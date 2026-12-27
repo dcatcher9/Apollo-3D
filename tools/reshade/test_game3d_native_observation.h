@@ -410,15 +410,18 @@ namespace {
       return result;
     }
 
-    // Presents through the caller until native Game 3D has rendered: the game
-    // stays 2D while the renderer compiles its shaders on the thread pool.
+    // Presents through the caller until native Game 3D has rendered and, with
+    // an attached consumer, published a picture: the game stays 2D while the
+    // thread pool compiles the renderer's shaders and builds the export ring.
     // Returns the last render's sequence; every later Present renders. It is
     // setup, before the game clock engages: its bound is wall time.
     std::uint64_t await_render(const std::function<void()> &present) const {
       const auto until = wall_now() + 30000;
       auto render = last_render();
-      while (!render.sequence && wall_now() < until) { present(); render = last_render(); }
+      const auto waits = [&] { return !render.sequence || (export_state_ && !newest_export()); };
+      while (waits() && wall_now() < until) { present(); render = last_render(); }
       require(render.sequence != 0, "Native Game 3D never rendered; its shaders did not finish compiling");
+      require(!waits(), "Native Game 3D never published a picture to its attached consumer");
       return render.sequence;
     }
 
@@ -436,6 +439,15 @@ namespace {
       InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&export_state_->consumer_nonce), 0x4e41544956455850LL);
     }
 
+    // The sequence of the newest publication in the ring, 0 without one.
+    std::uint64_t newest_export() const {
+      namespace wire = reshade_bridge;
+      std::uint64_t newest{};
+      for (auto &slot : export_state_->slots)
+        if (wire::control_state(load(slot.control)) == wire::slot_state::ready) newest = std::max(newest, load(slot.sequence));
+      return newest;
+    }
+
     // The attached consumer returns every publication but the newest, which
     // read_exported may still claim, once a Present (last_render), as a
     // streaming host does: the exporter ends an export whose consumer has
@@ -443,9 +455,7 @@ namespace {
     void return_older_exports() const {
       namespace wire = reshade_bridge;
       if (!export_state_) return;
-      std::uint64_t newest{};
-      for (auto &slot : export_state_->slots)
-        if (wire::control_state(load(slot.control)) == wire::slot_state::ready) newest = std::max(newest, load(slot.sequence));
+      const auto newest = newest_export();
       for (auto &slot : export_state_->slots) {
         const auto ready = load(slot.control);
         if (wire::control_state(ready) != wire::slot_state::ready || load(slot.sequence) >= newest) continue;
