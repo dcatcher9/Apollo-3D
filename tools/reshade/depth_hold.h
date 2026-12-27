@@ -246,7 +246,7 @@ namespace sunshine_game3d::depth_output {
     }
 
     // Only the caller's successful fresh copy can arm the cache. In particular,
-    // feeding a held output back here cannot refresh its age or NGX present limit.
+    // feeding a held output back here cannot refresh its age.
     // format and view_format: the copy's storage family and the view it is
     // read through (packet::format, packet::srv_format).
     // present_stamp: the copy's frame's present ordinal (packet::present).

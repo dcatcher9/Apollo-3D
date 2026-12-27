@@ -156,8 +156,7 @@ same depth-capture lease, resolves calibration once, renders and submits export.
 technique or effect callback is required. Other enabled depth effects get a state-only read lease
 around their effects pass without repeating selection, capture or calibration sampling.
 The native constant buffer always supports the capture's active rectangle, including allocation
-padding and nonzero crop origins. Reference FX must separately expose their rectangle uniform;
-the absence of an FX handle must never reject native cropped depth.
+padding and nonzero crop origins.
 Its color input is the game backbuffer before unrelated ReShade effects. Those effects can still
 run on the desktop view; they are not part of the native SBS pass graph.
 
@@ -1068,8 +1067,8 @@ Manual setup and presentation requirements:
    provided) or **Generic** (fallback). Active generic capture shows a warning that game-provided
    depth and camera data are not being used. Loading a Streamline DLL alone does not establish an
    active Streamline depth provider. AMD depth integration is not implemented yet.
-   Current depth-source status is in **Status**. **Last valid** describes history only; unavailable
-   current depth remains 2D.
+   For game-provided depth the size on that row is the last valid copy's, also through a gap; without
+   current depth the picture is 2D.
    The 3D strength chosen where the picture is shown, on the client or with the local surface's
    slider, scales the panel's strength while that picture runs; the panel keeps showing and saving
    its own value (**Consumer strength** in
@@ -2296,8 +2295,8 @@ mask pass loads only the selected candidate; the integer counts and the mask are
 this took UI detection from about 0.148 to 0.12 ms averaged over the provider fixture, which
 is mostly bound by reading the candidate textures.
 
-A bounded asynchronous 272-byte summary (192
-bytes in selection revision 9, 208 in revisions 5 to 8) may be
+A bounded asynchronous 192-byte summary (272
+bytes in selection revision 10, 208 in revisions 5 to 8) may be
 read at 100 ms intervals for diagnostics; it never authorizes protection and there is no full-frame
 CPU readback. Besides the decision, it carries the candidate bits the shader was offered, the
 accepted candidates pushed with the detection, the offered candidates that passed V1 or V2, the
@@ -2911,7 +2910,8 @@ The labels live next to the dumps, which stay outside the repository; at present
 only when every labelled screen of every game still passes; add a label whenever a new screen
 exposes a wrong decision. A dump's HUD-less capture can be later than the frame the live GPU used,
 so HUD-less labels accept either a partial or an empty mask when that pairing is uncertain.
-NGX UI resources remain discovery/dump observations; live NGX, FSR and XeSS UI adapters are not
+Of the NGX UI resources only DLSS-G's own inputs are used live; the others remain discovery/dump
+observations, and live FSR and XeSS UI adapters are not
 implemented. Current presented alpha is excluded while the retained FG mode is known enabled;
 an initial unknown mode alone does not establish that the presented color is generated.
 
@@ -3384,7 +3384,7 @@ The component-removal results of the previous ray renderer are in the
 
 ### Depth view, overlay and logging
 
-Use **Normal Depth View** to check that the selected buffer contains recognizable scene depth.
+Use the **Normal depth** view to check that the selected buffer contains recognizable scene depth.
 The exported diagnostic shows prepared scene depth before artistic stereo controls;
 it is not a calibrated measurement in meters. Missing depth returns duplicate source eyes.
 The integrated output preserves the normal mono game image while exporting a separate stereo texture.
@@ -3555,7 +3555,7 @@ source, such as Stellar Blade's SDR loading screen, as a shadow by default. Fix 
 (selection revision 6: the pre-UI change set and pin only UI) were removed by user decision, and
 selection revision 7 decides as revision 5. Selection revision 8 added the empty change set, and
 revision 9 removed H2 and S3, so it decides as revision 8 without source 11. Selection revision 10
-(WP1a, the current one) keeps the held decision across HUD-less re-offers (T1), judges the declared
+(WP1a) keeps the held decision across HUD-less re-offers (T1), judges the declared
 alphas one way within the exact pair's tag batch and no longer the layer copy (A2), counts both on
 status samples only, bounds the layer's glow tolerance (V1), restarts an inferred earning run after
 more than 2 s between selective samples (A1) and has H1 relabel every winner, flat ones included. S2b answered whether an exact HUD-less pair decides a
@@ -4207,11 +4207,8 @@ The ordered API tags share one pending-evaluation lifetime. An intermediate fail
 interrupt that lifetime; after it resolves, a known unsupported capture is not pending GPU work
 and cannot authorize holding historical stereo. Metadata nominations prefer their reserved slots
 so they do not take the last slot available for a usable tag's texture copy.
-The panel
-identifies this source as **Provided by game (Streamline)**, and selection logs name the tag type.
-The add-on panel shows current readiness and resolution. Its expandable details identify the
-source resource and tag. When a current frame is unavailable it shows 2D status and labels retained
-metadata **Last valid**, rather than presenting it as current depth.
+The panel names this source as `Depth: Streamline | <size> | game provided`, with the size of its last
+valid copy, and says in the status rows when no current depth is there. Selection logs name the tag type.
 No game middleware is loaded or replaced; the supported public interfaces are described in
 [Streamline ABI compatibility](#streamline-abi-compatibility).
 
@@ -4485,8 +4482,9 @@ texture created in an initial layout like one created in a state. The copy is ch
 its list is executed: if the proof changed meanwhile or another queue executes it, the copy is
 discarded (`proven_state_changed`).
 
-Ordering across queues is not observed, so a proof never crosses
-queues. A game that renders on another queue than the one ReShade presents on therefore gets no
+A proof never crosses queues: the add-on's barriers would run on a game resource without exclusive
+access ([Queue order](#queue-order)). A game that renders on another queue than the one ReShade
+presents on therefore gets no
 end-of-frame copy: its barriers and clears prove states on its render queue only. With Streamline's
 DLSS-G plugin loaded, the swapchain presents on DLSS-G's own queue, even with frame generation off.
 In the logs of 10-06 to 10-23, BF6 (multiplayer and campaign), Clair Obscur, RE9, Stellar Blade, The
@@ -4498,9 +4496,8 @@ no current capture to hold). The Present-queue
 copies of deferred tags find no proof there either and start from their declaration (R2).
 
 Accepting
-a proof from another queue needs one of two things. The presenting queue's work must be shown to be
-ordered after the proving list (a fence wait the frozen hook set does not observe), or the copy must
-be recorded on the proving queue. Both are open owner decisions. `DiscardResource` is not hooked
+a proof from another queue needs a copy that changes no state and is decided when the list executes,
+which does not exist yet. `DiscardResource` is not hooked
 (the hook set stays frozen until the new reporters), so a discard after the last barrier goes
 unseen; that is a content hazard, as it was before. Later
 copies whose own recording lacks a state can query the same fact (the capture owner reads its
@@ -5784,8 +5781,7 @@ deduplicates multiple effects passes within a presentation and excludes the curr
 bucket. Startup reports the shorter completed interval while collecting the full window. Fresh
 means newly copied depth, Previous means reused real depth, and Unavailable means no usable depth;
 these are not classifications of rendered versus generated color frames or counts of SBS
-publications. Source/FG-mode, focus and lifecycle changes reset the window. The source's stable
-ACTIVE label identifies ownership; these percentages describe how often its pixels were usable.
+publications. Source/FG-mode, focus and lifecycle changes reset the window.
 
 Current capture validation uses the production-owner `reshade_depth_queue_cycle_test` default,
 `--expect-cycle` (its control), `--pipeline`, `--foreign-reclaim` and `--content` cases plus `reshade_game3d_native_provider_runtime_test` with its
@@ -6553,8 +6549,8 @@ selection flicker or brief depth loss cannot starve it of fresh targets. Immutab
 the same independent gain and contrast-midpoint zero trial as Generic; this is
 not percentile clipping or a separate NGX strength formula. Rendering still requires current depth.
 
-The panel identifies **Depth path: NGX (game provided)** and displays the current active resource
-and active resolution. Generic fallback retains its warning. Logs distinguish capture readiness,
+The panel shows `Depth: NGX | <size> | game provided`, with the size of the last valid copy. Generic
+fallback keeps its warning. Logs distinguish capture readiness,
 projection availability and gain/placement state. A successful NGX evaluation and valid parameter
 getters do not prove that a depth copy was recorded. Bounded producer diagnostics retain the
 exact capture call's rejection stage and recording invalidation, independently of later consumer
@@ -6867,7 +6863,6 @@ The panel separately shows the per-eye source-width parallax limit at the curren
 The zero shows its applied value and contrast-midpoint target. A positive flat scene can show a zero target
 while its gain target is absent. **Reference midpoint q** shows the independently tracked historical UI
 depth and its extrema-midpoint target. These are diagnostics, not the live mode-5 placement input.
-The panel identifies adaptive UI targets as **0 / 10 / 25 / 50% of the front limit**.
 The exact consumed fraction and optional accepted-observation telemetry are recorded separately;
 the bounded conflict readback is not a covered-depth plane value.
 
@@ -6975,7 +6970,7 @@ screen.
 
 Ordinary generic capture does not reuse old color/depth; the explicit bounded
 API FG depth-retention path described above is separate.
-The zero-strength endpoint also returns current mono; an explicitly selected Normal Depth View
+The zero-strength endpoint also returns current mono; an explicitly selected **Normal depth** view
 still shows valid prepared depth. Gain attenuation and restoration require no user intervention.
 Broad game quality and moving-scene comfort remain acceptance work.
 
@@ -7198,7 +7193,7 @@ change.
 
 ### Selecting scene depth
 
-If **Normal Depth View** shows a white field, stripes or dots during gameplay, the selected source
+If the **Normal depth** view shows a white field, stripes or dots during gameplay, the selected source
 is not usable scene depth. **ReShade → Add-ons → Sunshine 3D → Status** names the depth provider
 and, for Generic depth, the bound buffer's size and format or why none is bound; the
 `Sunshine 3D depth:` log line adds the source id and the selection reason. Selection is always
@@ -8634,8 +8629,7 @@ The native add-on declares and validates the actual game swapchain color space:
 The HDR export preserves values above 1.0 and negative scRGB components. It applies no tone map
 to the shared texture. The normal game window retains its original color encoding. A float or
 10-bit format alone is not evidence of HDR: the native renderer uses the swapchain's declared
-color space and recreates its programs/resources when it changes. Reference FX must supply
-matching color-space annotations; a stale reference shader permutation is rejected.
+color space and recreates its programs/resources when it changes.
 
 SunshineGame3D decodes HDR10 texels before interpolating them. Interpolating PQ codes and
 decoding afterward darkens mixtures even when constant-color tests pass. The pack decodes the
@@ -8692,9 +8686,8 @@ highlights in an SDR game. For streamed HDR, enable HDR for the client session a
 or AV1 with a compatible decoder and display. Local glasses must themselves support HDR in
 their current display mode; the Windows HDR setting on another monitor does not establish that.
 
-Native Game 3D reads the game backbuffer before unrelated ReShade effects; reference FX exports
-are read after their technique. Auto HDR or driver processing applied after the corresponding
-capture point is not part of the export, so an HDR desktop does not prove that the
+Native Game 3D reads the game backbuffer before unrelated ReShade effects. Auto HDR or driver
+processing applied after that point is not part of the export, so an HDR desktop does not prove that the
 shared texture includes those enhancements. Native scRGB and PQ input are the supported HDR
 paths; actual Auto HDR integration requires separate validation.
 
@@ -8762,17 +8755,6 @@ The actual PerformanceMode1 check confirms calibration/readiness remain dynamic 
 ReShade specializes the user's artistic controls. Automatic uniforms omit explicit initializers
 so they cannot be converted into fixed specialization constants.
 
-The automatic-calibration fixture uses the production DLL, real DSV drawing, a busy flat decoy,
-and a lower-resolution scene in an offset viewport. It does not inject depth or calibration.
-It verifies source contents, direction, fresh calibration, the exact rectangle and exported
-diagnostic pixels; color-only frames (held with calibration within the source age, unready and
-uncalibrated beyond it), resource recreation, and an offset-only layout change exercise
-invalidation and recovery. These checks complement the existing broader selector tests.
-Its `--stale-config` mode writes every removed selection setting into `ReShade.ini`, checks that
-ReShade reads each one back, and requires the same automatic result as the default run. The
-auto-select, draw-statistics, size and format values would change that result if they still
-applied; the copy-mode and clear-index values are read-back checks only, because the fixture's
-scene is static, so a copy before its clear would read the same gradient.
 The runtime fixtures boot ReShade with a small effect of our own, `tools/reshade/test_boot_effect`;
 only the renderer's parity tests need a separately supplied, frozen `SunshineGame3D.fx`. Neither is
 packaged with the add-on, and the add-on exports nothing from them

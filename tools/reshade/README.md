@@ -286,7 +286,7 @@ their separate installation.
 The integrated selector supplies a borrowed shader-readable depth view and readiness directly to
 the renderer.
 The game stays mono at normal resolution while the add-on produces a
-separate full-resolution SBS export. Use **Normal Depth View** when checking buffer selection.
+separate full-resolution SBS export. Use the **Normal depth** view when checking buffer selection.
 See the [current renderer contract](../../docs/reshade-sbs.md#setup) for full-resolution conditioning,
 supported sizes and limitations.
 
@@ -414,9 +414,9 @@ state; unrelated or destroyed sources do not inherit an old calibration. Camera 
 also keep separate screen-plane histories. Switching representations is not guaranteed to be
 jump-free, and unknown raw encoding offsets prevent exact projection/raw equivalence.
 Capture availability,
-current source selection and numerical sample ingestion have separate interfaces. Brief missing
-captures return mono without restarting every controller, and initialization tolerates a moving
-scene.
+current source selection and numerical sample ingestion have separate interfaces. A capture missing for
+longer than the source age returns mono without restarting every controller, and initialization
+tolerates a moving scene.
 Missing depth shows the last applied screen plane as held. Source-associated depth and projection
 are required independently of that numerical state.
 The [raw integration contract](../../docs/reshade-sbs.md#experimental-raw-depth-automation) describes
@@ -483,10 +483,9 @@ linked contract for supported crops, feature lifetime and early-discovery limita
 Nested SDK calls are deduplicated only after a valid native copy is recorded, or under confirmed
 and live same-viewport SL FG authority. Rejected native copies and metadata-only nominations allow a usable
 nested NGX source to be captured.
-When a confirmed newer NGX capture is waiting only for GPU completion, the owned completed depth
-can bridge one native presentation. This holds its exact previous scene controls and never advances
-calibration. Unknown, failed, changed or stale input cannot authorize this hold; a second missing
-presentation returns to mono. No completion wait or extra copy is added.
+While a newer NGX capture is pending, failed or missing, the owned completed depth is held until it is
+250 ms old. This holds its exact previous scene controls and never advances calibration. A changed
+source, storage format or encoding ends the hold. No completion wait or extra copy is added.
 
 When a supported Streamline Frame Generation source is enabled, its depth and associated camera
 data take priority over NGX, including while its current snapshot is pending. A missing usable FG
@@ -942,8 +941,7 @@ Its `KNOWN_TODAY <stage> <rule>` lines name today's known-wrong outcomes by
 [UI decision framework](../../docs/reshade-sbs.md#ui-decision-framework) stage and rule ID, and
 its `KNOWN_LIMIT <rule>` lines name known limits that no stage changes. Neither fails the test. It
 ends with `PASS UI sequence replay: <groups> groups, 0 KNOWN_TODAY, 2 KNOWN_LIMIT`, both limits of
-Present counting under a misreported frame-generation multiplier (T1/E2); the
-[UI protection](../../docs/reshade-sbs.md#setup) contract gives the current group count. A
+Present counting under a misreported frame-generation multiplier (T1/E2). A
 replay `xfail` reason names the same rule IDs.
 
 ## Additional diagnostics
@@ -1396,13 +1394,6 @@ swapchain does so for a consumer that encodes HDR10 PQ; otherwise HDR exports li
 (1.0 = 80 cd/m²), PQ input decoded and its Rec.2020 primaries transformed first
 ([Color and HDR](../../docs/reshade-sbs.md#color-and-hdr)).
 
-For reference FX only, the required `sunshine_sbs_source_color_space` annotation records the shader's compiled
-`BUFFER_COLOR_SPACE`. It must match the game swapchain exactly: SDR, scRGB or HDR10/PQ.
-The separate `sunshine_sbs_color_space` annotation declares the exported `srgb` or `scrgb`
-texture. This prevents a stale PQ decoder from being accepted after a switch to native scRGB,
-even though both exports use FP16. Unknown/HLG declarations and contradictory combinations
-are rejected. A floating-point or 10-bit format alone never establishes HDR.
-
 Windows HDR can stay enabled for an SDR game. The exporter describes the game's ReShade input;
 Sunshine separately converts that SDR or HDR texture for its selected output. Windows Auto HDR
 is not itself evidence of native HDR at this hook: if an OS color expansion occurs after ReShade,
@@ -1412,7 +1403,7 @@ integration and per-game hook ordering require a running-game check.
 
 The active renderer must execute in each presented frame; a Present without it ends the export at
 once. Disable, a renderer that is not ready, failed source proof and
-focus loss invalidate metadata immediately; reference FX reload also invalidates its export. A game that stops presenting may retain its
+focus loss invalidate metadata immediately. A game that stops presenting may retain its
 last valid image; the exporter does not assign a false new timestamp to that retained image.
 
 The Direct3D 11 path uses `SHARED | SHARED_NTHANDLE` textures and native shared fences. Both APIs
@@ -2908,15 +2899,14 @@ C6, DLSS-G deferring to an earlier frame's FG tag copy (10-25, T2), is closed (1
 evaluation added no depth copy while any FG tag copy of its scope was younger than the source age
 (`tag_copy_recent`), a precedence meant for the same frame's tag, so a frame without an FG tag of
 its own had DLSS-G's fresher depth copied only once that copy's hold expired, and on DLSS-G's compute
-list (readable three evaluations later) those Presents were mono. The precedence now belongs to
+list (then readable three evaluations later) those Presents were mono. The precedence now belongs to
 the frame DLSS-G evaluates, the viewport's newest, begun by its Streamline constants: a tag call is
 that frame's when both name the same frame (its token), or, where either names none, when it came
 after those constants (its call sequence). DLSS-G stands aside when that frame's tag copy was
 recorded, or waits for the frame's Present (R2), while the scope's newest tag copy is younger than
 the source age (`frame_generation::depth_tag_precedence`); without the viewport's constants the
 source-age rule applies as before. The witness became the regression timeline
-`C6-dlssg-after-tag-copy`, which is lossless: with the source-age rule restored its three lost
-Presents meet C1's limitation (DLSS-G's compute copy), so any loss a known gap records fails it
+`C6-dlssg-after-tag-copy`, which is lossless: any loss a known gap records fails it
 too. The seam characterization pins the rule. C6's tagging (a frame without an FG tag, with
 DLSS-G's evaluation, within the source age of an FG tag copy) also covered losses of DLSS-G's
 compute copy that keying the precedence does not change, which the add-on loses the same way on
@@ -3193,8 +3183,8 @@ a fresh process's `--events` replay may still differ.
 The fixed set also runs one regression timeline per
 Assassin's Creed Shadows fix (and one for the generated Presents' hold, `repeated-frame-hold`,
 
-- two for C4's fix, `C4-no-fg-call` and `C4-cancelled-fg-tags` (and `C4-compute-copy-stops`, which pins
-  the C1 tagging of the frame after DLSS-G's last compute copy),
+- two for C4's fix, `C4-no-fg-call` and `C4-cancelled-fg-tags` (and `C4-compute-copy-stops`, the
+  frame after DLSS-G's last compute copy, judged as any),
 - one for C6's,
   `C6-dlssg-after-tag-copy`,
 - one for C7's, `C7-dlssg-stops`,

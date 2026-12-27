@@ -539,9 +539,7 @@ namespace {
   // trace.
   struct regression {
     const char *fix, *events;
-    // A loss a known gap records fails it too: with its fix reverted, the
-    // Presents it loses meet a row's limitation (C6's: C1, its DLSS-G compute
-    // copy readable three evaluations later), and with the fix it loses none.
+    // A loss a known gap records fails it too: with its fix it loses none.
     bool lossless {};
     // The late reads (unordered_read's R1 count) it must make at least: a
     // regression of O1's conflict pins the read the conflict reaches (until
@@ -574,7 +572,7 @@ namespace {
     {"46a4510e-ad66b1c8-dlssg-compute", "20*sr=local; fg=on,sr=local,dlssg=compute; 20*sr=local,dlssg=compute"},
     // A stray FG copy amid frames whose deferred FG copy an untag cancels,
     // with SR on the game's own queue: the FG copy is held over the SR copy
-    // still in flight (88b45edf; known gap C1 once that hold ages out).
+    // still in flight (88b45edf).
     {"88b45edf-stray-fg-copy", "20*sr=local; fg=on,tag=present_list; 15*tag=present_bare,entry=global,untag=after_global,sr=other_queue; tag=present_list; 15*tag=present_bare,entry=global,untag=after_global,sr=other_queue"},
     // Two generated Presents after each real one hold the real frame's copy
     // (decide_display's hold at a repeated frame): with that hold dropped
@@ -590,10 +588,8 @@ namespace {
     {"C4-cancelled-fg-tags", "20*sr=local; fg=on,sr=local,dlssg=direct; 40*tag=present_bare,entry=global,untag=after_global,sr=local"},
     // DLSS-G's evaluation stands aside only for its own frame's FG tag copy
     // (known gap C6 until then: for the source age after any FG tag copy, so
-    // its compute copy came only once that copy's hold expired, readable
-    // three evaluations later): one FG tag copy, then frames whose DLSS-G
-    // evaluation copies on its compute list. Lossless: with the source-age
-    // rule its three lost Presents meet C1's limitation.
+    // its compute copy came only once that copy's hold expired): one FG tag
+    // copy, then frames whose DLSS-G evaluation copies on its compute list.
     {"C6-dlssg-after-tag-copy", "20*sr=local; fg=on,tag=present_list; 30*dlssg=compute", true},
     // A deferred FG tag copy waits for DLSS-G's evaluation of its frame only
     // while DLSS-G evaluated the previous deferred frame (known gap C7 until
@@ -605,9 +601,9 @@ namespace {
     // An FG copy is held while the viewport's SR copy that follows it is in
     // flight (known gap C8 until then: at FG Off the provider dropped it as
     // a changed source): one FG tag copy, then FG off with the viewport's SR
-    // input on the game's own queue, never readable within the source age
-    // here (known gap C1 once the hold ages out), and FG on again within
-    // the hold, whose silent scope selects as without FG.
+    // input on the game's own queue, whose GPU work is held back until after
+    // each Present, and FG on again within the hold, whose silent scope
+    // selects as without FG.
     {"C8-fg-off-sr-other-queue", "20*sr=local; fg=on,tag=present_list; fg=off,sr=other_queue,sr_gpu=after_present; 4*sr=other_queue,sr_gpu=after_present; fg=on,sr=other_queue,sr_gpu=after_present; 15*sr=other_queue,sr_gpu=after_present"},
     // FG Off releases the queue's API association, yet the FG copy is held
     // within the source age (known gap C8 until then: color-only Presents
@@ -648,11 +644,10 @@ namespace {
     {"S11c-fg-until-evaluate-tag-then-evaluate", "20*sr=local; fg=on,tag=evaluate_list,sr=tag; 20*tag=evaluate_list,sr=tag"},
     {"S11c-fg-global-until-evaluate-tag-then-evaluate", "20*sr=local; fg=on,tag=evaluate_list,entry=global,sr=tag; 20*tag=evaluate_list,entry=global,sr=tag"},
     // DLSS-G's compute copies stop while SR depth stays copyable: the first
-    // frame without one is still the live scope's, and its Present can show
-    // only the scope's readable copy, three DLSS-G evaluations old, which
-    // expires there (known gap C1, its compute copy readable frames later;
-    // the round 3 review, soak seed 76a7d0a6922d20ea). Pins that frame's
-    // C1 tagging: untagged, its loss fails the set.
+    // frame without one is still the live scope's, and its Present shows the
+    // scope's newest compute copy (the round 3 review, soak seed
+    // 76a7d0a6922d20ea; until 10-27 that copy was readable only three
+    // evaluations later and expired there).
     {"C4-compute-copy-stops", "20*sr=local; fg=on,sr=local,dlssg=compute,generated=3; 11*sr=local,dlssg=compute,generated=3; 10*sr=local,generated=3"},
     // The game's CPU signals the presenting queue's order fence one value
     // ahead, so the next frame's wait is reached before that frame's work on

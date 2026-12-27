@@ -148,7 +148,7 @@ log report blamed the 100% current alpha left as the only candidate).
 Before WP1b clears and Presents were tracked
 with no reader.
 
-*Followed: "UI that moves in the layer can therefore show a one-frame edge or tear."*
+*Followed: "UI that moves in the layer can therefore show an edge or tear of as many frames."*
 
 A motion margin, the alpha dilated by 6 texels in rows and in columns, was removed on 2026-10-02
 after a live Stellar Blade test: its 13x13 window flattened a band of scene about 13 texels wide
