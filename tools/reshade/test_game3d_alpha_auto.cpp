@@ -1576,7 +1576,7 @@ namespace {
         "auto_frames=15 detection_frames=11 held={generated=2 none=1} reused=1 "
         "inactive={no_candidates=1 size=0 unprepared=0} decided={0=2 1=0 2=0 3=0 4=0 5=3 6=1 8=0 10=4} "
         "none={layer_aside=0 trusted_invalid=0 presented_blocked=0 ambiguous=0 difference_failed=1 gate_no_hold=1 "
-        "no_candidate=0 other=0 unaccepted=2} full={6=1 8=0 depth_not_current=1} full_d={hidden=1 ambiguous=0 visible=0 invalid=0} "
+        "no_candidate=0 other=0 unaccepted=2} full={depth_not_current=1} full_d={hidden=1 ambiguous=0 visible=0 invalid=0} "
         "scene={entered=1 released=1 refuted=2} inexact_difference=3 contradicted=2 full_alpha=2 trust={earned=1 revoked_exact=1 "
         "revoked_declared=0 lapsed=0 restored=0 forgotten=3 uncovered_color=5} samples=4 through_ms=12345",
       "The UI counters log text changed");

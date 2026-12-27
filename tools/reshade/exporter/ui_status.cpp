@@ -92,8 +92,8 @@ namespace sunshine_exporter {
     const auto &guard = value.coverage.scene_guard;
     char message[3072];
     std::snprintf(message, sizeof(message),
-      "Sunshine UI protection: runtime=%p mode=%s rendered=%d mask_path=%d input=%s retained=%d fg=%d "
-      "fg_known=%d fg_enabled=%d input_state=%s detection=%s selected=%s source=%s source_availability=%s "
+      "Sunshine UI protection: runtime=%p mode=%s rendered=%d input=%s fg=%d "
+      "input_state=%s detection=%s selected=%s source=%s source_availability=%s "
       "sampled_source=%u sampled_covered=%u sampled_pixels=%u sampled_candidates=0x%x "
       "sampled_alpha_covered=%u/%u/%u/%u sampled_alpha_invalid=%u/%u/%u/%u accepted=0x%x "
       "sampled_layer={covered=%u invalid=%u opaque=%u} sampled_one_way={strong=%u/%u contradicted=%u/%u} "
@@ -104,11 +104,11 @@ namespace sunshine_exporter {
       "sampled_pre_ui_scene={image=%s n=%u d=%.3f valid=%d} "
       "scene_guard={hidden=%d pre_ui=%d refuted=%u proven=%d} "
       "sampled_pre_ui_pixels={match=%u image_lit=%u} "
-      "sampled_declared_one_way={strong=%u/%u contradicted=%u/%u} status_revision=%llu",
+      "sampled_declared_one_way={strong=%u/%u contradicted=%u/%u}",
       static_cast<void *>(runtime), value.mode == sunshine_game3d::source_alpha_mode::automatic ? "auto" :
         value.mode == sunshine_game3d::source_alpha_mode::on ? "on" : "off",
-      int(value.rendered), int(value.applied), sunshine_game3d::name(value.input), int(value.retained_alpha_ready),
-      int(value.fg_active()), int(value.fg.known), int(value.fg.enabled), sunshine_game3d::name(value.input_state),
+      int(value.rendered), sunshine_game3d::name(value.input), int(value.fg_active()),
+      sunshine_game3d::name(value.input_state),
       sunshine_game3d::name(value.coverage.state), sunshine_game3d::ui_qualification::name(value.qualification.selected),
       sunshine_game3d::ui_qualification::name(value.qualification.candidate.source), value.source_availability(),
       value.coverage.source_kind, value.coverage.covered, value.coverage.pixels, evidence.candidates,
@@ -123,7 +123,7 @@ namespace sunshine_exporter {
       sunshine_game3d::ui_detection::name(scene.verdict), pre_ui_name, pre_ui_scene.n, double(pre_ui_scene.d),
       int(pre_ui_scene.valid), int(guard.hidden), int(guard.pre_ui), guard.refuted, int(guard.proven),
       evidence.pre_ui_match, evidence.pre_ui_image_lit, evidence.strong[0], evidence.strong[1], evidence.contradicted[0],
-      evidence.contradicted[1], static_cast<unsigned long long>(value.qualification.token));
+      evidence.contradicted[1]);
     log(reshade::log::level::info, message);
     if (counters_session) log_ui_counters(runtime, *counters_session);
   }

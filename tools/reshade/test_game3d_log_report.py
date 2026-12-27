@@ -54,7 +54,7 @@ def ui(t, source, covered, alpha, candidates, accepted, pixels=1000, hudless=(0,
                 'n=0 d=0.000 valid=0 ran=0 verdict=none')
     image, pre_ui_d, pre_ui_valid = pre_ui
     return line(t, f'[Sunshine 3D] Sunshine UI protection: runtime={runtime} mode={mode} rendered={rendered} '
-                f'mask_path=1 input=automatic_gpu_mask retained=1 fg={fg} fg_known=1 fg_enabled={fg} '
+                f'input=automatic_gpu_mask fg={fg} '
                 f'input_state=input_seen detection={detection} selected=automatic source=automatic '
                 f'source_availability={availability} '
                 f'sampled_source={source} sampled_covered={covered} sampled_pixels={pixels} '
@@ -71,8 +71,7 @@ def ui(t, source, covered, alpha, candidates, accepted, pixels=1000, hudless=(0,
                 f'valid={pre_ui_valid}}} scene_guard={{hidden={guard[0]} pre_ui={guard[1]} refuted={guard[2]} '
                 f'proven={guard[3]}}} '
                 f'sampled_pre_ui_pixels={{match={pre_ui_pixels[0]} image_lit={pre_ui_pixels[1]}}} '
-                f'sampled_declared_one_way={{strong={joined(declared[0])} contradicted={joined(declared[1])}}} '
-                'status_revision=1')
+                f'sampled_declared_one_way={{strong={joined(declared[0])} contradicted={joined(declared[1])}}}')
 
 
 def accepted_now(t, value):
@@ -88,7 +87,7 @@ COUNTER_GROUPS = (
     ('decided', ('0', '1', '2', '3', '4', '5', '6', '8', '10')),
     ('none', ('layer_aside', 'trusted_invalid', 'presented_blocked', 'ambiguous', 'difference_failed',
               'gate_no_hold', 'no_candidate', 'other', 'unaccepted')),
-    ('full', ('6', '8', 'depth_not_current')),
+    ('full', ('depth_not_current',)),
     ('full_d', ('hidden', 'ambiguous', 'visible', 'invalid')),
     ('scene', ('entered', 'released', 'refuted')),
     ('inexact_difference', None), ('contradicted', None), ('full_alpha', None),
@@ -1417,7 +1416,7 @@ class ReadinessReport(unittest.TestCase):
         text = ('auto_frames=15 detection_frames=11 held={generated=2 none=1} reused=1 '
                 'inactive={no_candidates=1 size=0 unprepared=0} decided={0=2 1=0 2=0 3=0 4=0 5=3 6=1 8=0 10=4} '
                 'none={layer_aside=0 trusted_invalid=0 presented_blocked=0 ambiguous=0 difference_failed=1 '
-                'gate_no_hold=1 no_candidate=0 other=0 unaccepted=2} full={6=1 8=0 depth_not_current=1} '
+                'gate_no_hold=1 no_candidate=0 other=0 unaccepted=2} full={depth_not_current=1} '
                 'full_d={hidden=1 ambiguous=0 visible=0 invalid=0} scene={entered=1 released=1 refuted=2} '
                 'inexact_difference=3 contradicted=2 full_alpha=2 trust={earned=1 revoked_exact=1 '
                 'revoked_declared=0 lapsed=0 restored=0 forgotten=3 uncovered_color=5} samples=4 through_ms=12345')
@@ -1812,7 +1811,7 @@ class ReadinessReport(unittest.TestCase):
         # sampled_declared_one_way UIAlpha and the UI colour tag.
         def flat(t):
             return line(t, '[Sunshine 3D] Sunshine UI protection: runtime=0000000000000001 mode=auto rendered=1 '
-                           'mask_path=1 input=automatic_gpu_mask retained=0 fg=0 fg_known=1 fg_enabled=0 '
+                           'input=automatic_gpu_mask fg=0 '
                            'input_state=input_seen detection=detected selected=automatic source=automatic '
                            'source_availability=detected sampled_source=3 sampled_covered=1000 sampled_pixels=1000 '
                            'sampled_candidates=0x34 sampled_alpha_covered=0/0/1000/0 sampled_alpha_invalid=0/0/0/0 '
@@ -1825,7 +1824,7 @@ class ReadinessReport(unittest.TestCase):
                            'sampled_pre_ui_scene={image=none n=0 d=0.000 valid=0} '
                            'scene_guard={hidden=0 pre_ui=0 refuted=0 proven=0} '
                            'sampled_pre_ui_pixels={match=7 image_lit=9} '
-                           'sampled_declared_one_way={strong=0/0 contradicted=0/0} status_revision=1')
+                           'sampled_declared_one_way={strong=0/0 contradicted=0/0}')
         sample = report.parse(BASE + [flat('10:00:12')]).ui[0]
         self.assertEqual((sample.strong, sample.contradicted, sample.one_way_counts(2), sample.one_way(2),
                           sample.declared_one_way, sample.scene.pre_ui_pixels, sample.scene.proven),

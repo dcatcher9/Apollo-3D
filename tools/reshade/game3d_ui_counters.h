@@ -245,8 +245,6 @@ namespace sunshine_game3d {
       for (std::size_t reason = 0; reason != ui_no_mask::count; ++reason) field(ui_no_mask::names[reason], c[n::none + reason]);
     });
     group("full", [&] {
-      field("6", c.decided(6));
-      field("8", c.decided(8));
       field("depth_not_current", c[n::depth_not_current]);
     });
     group("full_d", [&] {
