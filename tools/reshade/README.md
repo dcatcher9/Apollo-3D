@@ -817,20 +817,12 @@ refused more evaluations than it copied (other than for a tag's copy): each refu
 FG scope silent, so FG depth came and went. Evaluations made while no frame wanted depth
 (`inactive`: Game 3D off, or its renderer still being built) are left out.
 
-`Capture lock` (11-01) applies the owner's capture-lock
-split rule (Q5, docs/reshade-sbs.md, Capture lock waits) to each `Sunshine depth capture lock` window:
-WARN when a window met the trigger (game waits of 1 ms or more at least once a second, game p99 of
-0.25 ms or more, or a present p99 of 0.5 ms or more), or a stretch of 60 s of contiguous windows
-had game waits of 1% or more of wall time (since 11-25; per window before), with its holder sites,
-since whether it was steady and whether the holders are present-thread sections stay the owner's
-call; PASS when every window stayed parked (game p99 up to 50 us, largest wait below 0.5 ms); INFO
-in between, naming the holders to shorten first. A printed p99 is its bucket's exclusive upper
-bound, so the triggers need a bound above 250 us (game) or 500 us (present); until the 11-01 fix
-review they fired one bucket early (F34). `Capture lock longest wait` (11-25, no split trigger)
-names the holder of each window's largest wait of 4 ms or more (game) or 2 ms or more (present),
-or calls it ambiguous, and warns only for a present-role holder in a window without a transition
-(docs/reshade-sbs.md, Capture lock waits); otherwise INFO, naming the game-role holders to
-shorten. INFO `Second signaller` (11-01)
+`Capture lock` applies the owner's rule for splitting the capture lock (docs/reshade-sbs.md, Capture
+lock waits) to the `Sunshine depth capture lock` windows: WARN when game threads waited 1% or more of
+the time over 60 s of contiguous windows, PASS below, INFO without such 60 s. `Capture lock longest
+wait` names who held the lock through each window's longest wait of 4 ms or more (game) or 2 ms or
+more (present), and warns only for a present-role holder in a window without a transition.
+INFO `Second signaller` (11-01)
 lists each queue that poisoned a fence as its second signaller, with the first signaller and the
 calling modules, the live data the poison's relaxations wait for. `Queue order` warns on a late
 conflict as the residual R1 and names the relied reads a model reset or an eviction conflicted apart
@@ -1050,24 +1042,16 @@ zero installed FX techniques:
 reshade_game3d_native_provider_runtime_test.exe <ReShade64.dll> <bootShaders> <SunshineSBSTest.addon64> <fresh-output-directory> 3840 2160 <frame_generation_interposer.dll>
 ```
 
-Every run ends with `MEASURE capture lock run` lines: the capture lock's counters over the whole run
-and its Presents (`presents=`, every Present the effect runtimes saw, and `presents_per_s=`; both
-were 0 until 11-01), per role, with the present thread's holds and the holder sites ([Capture lock
-waits](../../docs/reshade-sbs.md#diagnostics-switch-and-per-present-cost)); the fixture records,
-submits and presents on one thread, so its game role stays near zero by construction. The
-contention mode appends `--recorder-threads N` (1 to 16) after the interposer: instead of the
+The contention mode appends `--recorder-threads N` (1 to 16) after the interposer: instead of the
 regressions, the main thread presents FG frames (SL camera, FG tags, DLSS-G's evaluation) for 60 s
 while N threads each record four lists per Present on the presenting queue (Reset, depth barriers, a
-depth copy, Close, ExecuteCommandLists), and `MEASURE capture lock contention` lines report the
-counters of that window (no timing verdict; it measures, for the owner's capture-lock split ruling
-Q5). `--copy-out` after N (11-25) evaluates the main thread's SR depth on a ring of lists of another
+depth copy, Close, ExecuteCommandLists), and `MEASURE capture lock contention` prints the add-on's
+own line of each window the threads filled ([Capture lock
+waits](../../docs/reshade-sbs.md#capture-lock-waits); no timing verdict). `--copy-out` after N
+(11-25) evaluates the main thread's SR depth on a ring of lists of another
 queue that the presenting queue waits for, as `sr-other-queue` does, so each frame's submission there
 makes a copy-out in the submission hook, the section that held E33's long waits; it requires the
-newest copy to have been copied out. Then, at rest (11-01, F91), it checks the counter's own invariants, which hold on any machine:
-the recorders' acquisitions count in the game role and at least one per Present in the present
-role, every role's histogram holds its waits (those of 1 ms or more from the 1000 us bucket on),
-each wait has one holder site, and with Diagnostics every present-thread hold is timed (none
-without); `MEASURE capture lock contention invariants` prints the counts it checked.
+newest copy to have been copied out.
 
 #### Depth production, display retirement and holds
 
@@ -2002,7 +1986,7 @@ unit. The contracts live in [docs/reshade-sbs.md](../../docs/reshade-sbs.md), no
 - [`streamline_depth_capture.cpp`](streamline_depth_capture.cpp): the capture owner's shell: every global in its original order, the part declarations, the public API that is not yet in a part. Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
 - [`streamline_depth_capture.h`](streamline_depth_capture.h): the capture owner's public API (inputs, packets, nomination, record, consume, reports). Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
 - [`depth_capture/state.h`](depth_capture/state.h): the capture owner's internal types and templates, the linkage switch, and the test views' declarations of its internals. Docs: [Test builds](#test-builds).
-- [`capture_lock_stats.h`](capture_lock_stats.h), [`depth_capture/lock_stats.inl`](depth_capture/lock_stats.inl) (part of `streamline_depth_capture.cpp`, included first among the parts at its end): the capture owner's mutex (`capture_mutex`, a counted `std::mutex`), its per-role wait counters and holder sites, the bounded `Sunshine depth capture lock:` line (`capture_lock_report`, from the provider's `depth list coverage report` step) and the test add-on's `SunshineDepthTestCaptureLockStats` (11-01, lane P; the PD design's section 8); CPU rows in [`test_capture_lock.cpp`](test_capture_lock.cpp). Docs: [Capture lock waits](../../docs/reshade-sbs.md#diagnostics-switch-and-per-present-cost).
+- [`capture_lock_stats.h`](capture_lock_stats.h), [`depth_capture/lock_stats.inl`](depth_capture/lock_stats.inl) (part of `streamline_depth_capture.cpp`, included first among the parts at its end): the capture owner's mutex (`capture_mutex`, a counted `std::mutex`), its per-role waits, and the bounded `Sunshine depth capture lock:` line (`capture_lock_report`, from the provider's `depth list coverage report` step); CPU rows in [`test_capture_lock.cpp`](test_capture_lock.cpp). Docs: [Capture lock waits](../../docs/reshade-sbs.md#capture-lock-waits).
 - [`capture_state_policy.h`](capture_state_policy.h): how an injected copy chooses its source's pre-copy state. Docs: [API contract matrix](#api-contract-matrix).
 - [`proven_state.h`](proven_state.h): the per-resource last-proven state the capture owner feeds from executed recordings. Docs: [API contract matrix](#api-contract-matrix).
 - [`api_contract.h`](api_contract.h): how an API's declaration of an input becomes the capture input's contract (state proof, lifetime, extent, format). Docs: [API contract matrix](#api-contract-matrix).
@@ -3911,23 +3895,13 @@ serial is 30 there); each Present establishes any selected copy, as
   direct queue was named `compute`, its type then read at the first logged Signal without the
   lock); of nine queues that each poison a fence, eight are reported (`report=1/8` to `8/8`).
 
-- [`test_capture_lock.cpp`](test_capture_lock.cpp) (`reshade_capture_lock`, 11-01) runs the
-  capture lock's wait counter on CPU threads with a `capture_mutex` of its own and a clock of its
-  own; its numbers decide the owner's capture-lock split ([Capture lock
-  waits](../../docs/reshade-sbs.md#diagnostics-switch-and-per-present-cost)), and no test read them
-  before (F91). Each row checks a rule that holds on any machine: the present thread's and other
-  threads' acquisitions count in their own role, each wait once with its holder's site and role,
-  and every role's histogram holds its waits (the waits of a millisecond or more are its buckets
-  from 1000 us); `bucket_of`'s edges and `quantile_us` over every acquisition; without Diagnostics a
-  window prints only for a game thread's wait of a millisecond or more. Its regressions (each failed
-  before, run alone): the present thread's holds are timed only with Diagnostics and printed only for
-  a window that timed some (F39: every present-thread hold read the clock twice, Diagnostics or
-  not); a wait before the first report call is no part of the first window's maximum
-  (F59); a counter reset takes a new window baseline (F71: the next window's `present_locks`
-  wrapped to 18446744073709551568); the holder sites past the named slots count as `other` (F56:
-  the 16th site took them under its own name). Deleting the present thread's naming, timing no
-  contended wait, shifting `bucket_of` or gating the line on the present thread's waits each fails
-  a row. `reshade_capture_lock_tests <row>` runs one row in a fresh process.
+- [`test_capture_lock.cpp`](test_capture_lock.cpp) (`reshade_capture_lock`) runs the capture lock's
+  wait counter ([Capture lock waits](../../docs/reshade-sbs.md#capture-lock-waits)) on CPU threads
+  with a clock of its own. Each row checks a rule that holds on any machine: a wait counts once, in
+  its waiter's role and window, with its holder's role and lock call; a shorter wait leaves the
+  longest one and its holder; a wait from before the first report call is in no line; without
+  Diagnostics a window prints only for a game thread's wait of a millisecond or more.
+  `reshade_capture_lock_tests <row>` runs one row in a fresh process.
 
 - [`test_proven_state.cpp`](test_proven_state.cpp) (`reshade_proven_state`) pins the per-resource
   last-proven state of [`proven_state.h`](proven_state.h), which admits the Generic end-of-frame

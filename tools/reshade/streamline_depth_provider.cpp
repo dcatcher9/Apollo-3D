@@ -452,7 +452,7 @@ namespace sunshine_streamline::provider {
       // Game threads' waits on the capture lock (capture_lock_stats.h): at most
       // every 10 s, for a window with a wait of a millisecond or more, or
       // every window with Diagnostics.
-      char waits[640];
+      char waits[320];
       if (depth_capture::capture_lock_report(sunshine_game3d::clock::game_now(), sunshine_game3d::diagnostics::enabled(), waits, sizeof(waits)))
         sunshine_log::message(reshade::log::level::info, waits);
     }

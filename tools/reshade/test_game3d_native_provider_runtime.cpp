@@ -13,7 +13,6 @@
 #include "test_queue_order_script.h"
 #include "test_sl_fixture_sdk.h"
 #include "test_fixture_files.h"
-#include "capture_lock_stats.h"
 #include "../../src/game3d_debug_protocol.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -94,10 +93,7 @@ namespace {
     if (!script_last_execute || !script_last_execute(&order_queue, &order_ticket, &quiet)) order_queue = order_ticket = 0;
     script_order.execute(queue, order_queue, order_ticket);
   }
-  // Every Present the effect runtimes saw (the whole run's capture lock line).
-  unsigned run_presents{};
   void record_present(api::effect_runtime *runtime) {
-    ++run_presents;
     game3d_continuity::supply frame;
     if (!continuity_log.generated) {
       frame = continuity_log.pending; continuity_log.pending = {};
@@ -271,56 +267,6 @@ namespace {
       values = {}; value = 0; at = 0;
     }
   };
-
-  // MEASURE lines of the capture lock's counters over a window of
-  // elapsed_ms (run_contention, or a whole run): per role the acquisitions,
-  // the contended ones, the summed and largest wait, the waits of a
-  // millisecond or more (and per second), and the median and 99th
-  // percentile wait over every acquisition and over the contended ones (an
-  // uncontended acquisition waits 0; bucket upper bounds in microseconds);
-  // the present thread's holds; and the holder sites waiters found, as
-  // offsets in the test add-on (map them with its symbols), the waits on
-  // sites past the named ones as holder other.
-  void report_capture_lock(const char *label, const sunshine_streamline::depth_capture::lock_stats::values &values,
-      std::uint64_t elapsed_ms, unsigned presents, unsigned threads, std::uint64_t lists) {
-    namespace stats = sunshine_streamline::depth_capture::lock_stats;
-    const double seconds = elapsed_ms ? double(elapsed_ms) / 1000. : 1.;
-    const auto contended = [](const stats::role_values &value) { auto only = value; only.locks = only.waits; return only; };
-    const auto role = [&](const char *name, const stats::role_values &value) {
-      std::printf("MEASURE capture lock %s %s: locks=%llu waits=%llu wait_ms=%.3f wait_pct=%.4f max_ms=%.3f waits_1ms=%llu "
-        "waits_1ms_per_s=%.3f p50_us=%llu p99_us=%llu contended_p50_us=%llu contended_p99_us=%llu" "\n", label, name,
-        static_cast<unsigned long long>(value.locks), static_cast<unsigned long long>(value.waits),
-        double(value.wait_ns) / 1e6, double(value.wait_ns) / 1e7 / seconds, double(value.max_ns) / 1e6,
-        static_cast<unsigned long long>(value.long_waits), double(value.long_waits) / seconds,
-        static_cast<unsigned long long>(stats::quantile_us(value, .5)), static_cast<unsigned long long>(stats::quantile_us(value, .99)),
-        static_cast<unsigned long long>(stats::quantile_us(contended(value), .5)),
-        static_cast<unsigned long long>(stats::quantile_us(contended(value), .99)));
-    };
-    std::printf("MEASURE capture lock %s: window_ms=%llu presents=%u presents_per_s=%.1f recorder_threads=%u recorder_lists=%llu" "\n",
-      label, static_cast<unsigned long long>(elapsed_ms), presents, double(presents) / seconds, threads,
-      static_cast<unsigned long long>(lists));
-    role("game", values.game);
-    role("present", values.present);
-    std::printf("MEASURE capture lock %s present_hold: holds=%llu hold_ms=%.3f p50_us=%llu p99_us=%llu max_ms=%.3f" "\n", label,
-      static_cast<unsigned long long>(values.present_hold.locks), double(values.present_hold.wait_ns) / 1e6,
-      static_cast<unsigned long long>(stats::quantile_us(values.present_hold, .5)),
-      static_cast<unsigned long long>(stats::quantile_us(values.present_hold, .99)), double(values.present_hold.max_ns) / 1e6);
-    auto holders = values.holders;
-    std::sort(holders.begin(), holders.end(), [](const auto &a, const auto &b) { return a.wait_ns > b.wait_ns; });
-    for (const auto &holder : holders) {
-      if (!holder.waits) continue;
-      if (!holder.site) {
-        std::printf("MEASURE capture lock %s holder other waits=%llu wait_ms=%.3f" "\n", label,
-          static_cast<unsigned long long>(holder.waits), double(holder.wait_ns) / 1e6);
-        continue;
-      }
-      const auto address = stats::site_address(holder.site);
-      std::printf("MEASURE capture lock %s holder %s rva=0x%llx waits=%llu wait_ms=%.3f" "\n", label,
-        stats::site_present(holder.site) ? "present" : "game",
-        static_cast<unsigned long long>(address && address >= values.module_base ? address - values.module_base : 0),
-        static_cast<unsigned long long>(holder.waits), double(holder.wait_ns) / 1e6);
-    }
-  }
 
   struct native_provider_fixture : direct_fixture {
     // Isolation retires a viewport by setting constants on as many scratch
@@ -2895,26 +2841,17 @@ namespace {
     // threads threads each record lists_per_frame lists per Present on the
     // presenting queue, as a game's render threads do: Reset, depth
     // barriers, a depth copy, Close and ExecuteCommandLists, the native
-    // entry points the capture owner observes on game threads. The add-on's
-    // counters (SunshineDepthTestCaptureLockStats) are reset when the threads
-    // run and read after seconds; MEASURE lines report them. The counter's
-    // own invariants are checked at rest, on any machine (11-01, F91: no
-    // test read the numbers the owner's split decision reads): the
-    // recorders' acquisitions count in the game role and the Presents' in
-    // the present role, every role's histogram holds its waits, each wait has
-    // one holder site, and with Diagnostics every present-thread hold is
-    // timed. With copy_out (--copy-out) the main thread's depth is SR depth
-    // evaluated on another queue's ring of lists, as fg_other_queue's game
-    // queue, which the presenting queue waits for: the presenting queue
-    // reads it, so each frame's submission on the other queue makes a
-    // copy-out in the submission hook (in live E33 logs the largest holder
-    // of the long waits, 11-25).
+    // entry points the capture owner observes on game threads. The numbers
+    // are the add-on's own lines (docs/reshade-sbs.md, Capture lock waits):
+    // with Diagnostics one per window of 10 s, printed here for the windows
+    // that the threads filled. With copy_out (--copy-out) the main thread's
+    // depth is SR depth evaluated on another queue's ring of lists, as
+    // fg_other_queue's game queue, which the presenting queue waits for: the
+    // presenting queue reads it, so each frame's submission on the other
+    // queue makes a copy-out in the submission hook (in live E33 logs the
+    // largest holder of the long waits, 11-25).
     void run_contention(HMODULE sdk, unsigned threads, unsigned seconds, bool copy_out) {
       using namespace sunshine_streamline;
-      using stats_t = BOOL (*)(depth_capture::lock_stats::values *, BOOL);
-      const auto stats = reinterpret_cast<stats_t>(GetProcAddress(GetModuleHandleW(L"SunshineSBSTest.addon64"),
-        "SunshineDepthTestCaptureLockStats"));
-      require(stats, "The test add-on does not export its capture lock counters");
       const auto getter = bind_streamline(sdk);
       require(getter && sl.new_token && sl.constants && sl.global_tag && sl.evaluate, "FG metadata fixture lacks public SL exports");
       void *function{};
@@ -3032,7 +2969,7 @@ namespace {
         { std::lock_guard lock(pace_mutex); ++frames; }
         pace.notify_all();
       }
-      stats(nullptr, TRUE);
+      const auto windows_before = reshade_log_count({"Sunshine depth capture lock:"});
       const auto lists_before = lists.load(std::memory_order_relaxed);
       // Real time: the contention mode never engages the game clock.
       const auto start = clock.wall_now();
@@ -3043,8 +2980,6 @@ namespace {
         { std::lock_guard lock(pace_mutex); ++frames; }
         pace.notify_all();
       }
-      depth_capture::lock_stats::values values;
-      stats(&values, FALSE);
       const auto elapsed = clock.wall_now() - start;
       const auto recorded = lists.load(std::memory_order_relaxed) - lists_before;
       if (copy_out) {
@@ -3066,38 +3001,13 @@ namespace {
       // Its recordings retire once their work completed, as a game's do.
       if (copy_out) producer_ring.drain();
       require(!failed.load(), "A recorder thread failed");
-      report_capture_lock("contention", values, elapsed, presents, threads, recorded);
-      // At rest: the recorders are joined; two equal reads 5 ms apart show no
-      // count of another thread in flight.
-      namespace lock_stats = depth_capture::lock_stats;
-      lock_stats::values rest, again;
-      for (unsigned attempt = 0; attempt != 20; ++attempt) {
-        stats(&rest, FALSE);
-        Sleep(5);
-        stats(&again, FALSE);
-        if (!std::memcmp(&rest, &again, sizeof(rest))) break;
-      }
-      const auto consistent = [](const lock_stats::role_values &role) {
-        std::uint64_t all = 0, long_ones = 0;
-        for (std::size_t i = 0; i != lock_stats::buckets; ++i) {
-          all += role.histogram[i];
-          if (i >= lock_stats::bucket_of(lock_stats::long_wait_ns)) long_ones += role.histogram[i];
-        }
-        return role.waits <= role.locks && all == role.waits && long_ones == role.long_waits;
-      };
-      std::uint64_t attributed = 0;
-      for (const auto &holder : rest.holders) attributed += holder.waits;
-      require(rest.game.locks > 0, "The recorder threads' acquisitions of the capture lock were not counted in the game role");
-      require(rest.present.locks >= presents, "The Presents' acquisitions of the capture lock were not counted in the present role");
-      require(consistent(rest.game) && consistent(rest.present) && consistent(rest.present_hold),
-        "A capture lock role's histogram does not hold its waits");
-      require(attributed == rest.game.waits + rest.present.waits, "A capture lock wait was not attributed to one holder site");
-      require(rest.present_hold.locks == (diagnostics_off() ? 0 : rest.present.locks),
-        "The present thread's holds were not timed exactly while Diagnostics was on");
-      std::printf("MEASURE capture lock contention invariants: game_locks=%llu present_locks=%llu waits=%llu attributed=%llu "
-        "present_holds=%llu" "\n", static_cast<unsigned long long>(rest.game.locks), static_cast<unsigned long long>(rest.present.locks),
-        static_cast<unsigned long long>(rest.game.waits + rest.present.waits), static_cast<unsigned long long>(attributed),
-        static_cast<unsigned long long>(rest.present_hold.locks));
+      std::printf("MEASURE capture lock contention: elapsed_ms=%llu presents=%u recorder_threads=%u recorder_lists=%llu" "\n",
+        static_cast<unsigned long long>(elapsed), presents, threads, static_cast<unsigned long long>(recorded));
+      // The first of them began before the threads ran.
+      const auto windows = reshade_log_lines({"Sunshine depth capture lock:"});
+      require(diagnostics_off() || windows.size() > windows_before + 1, "The add-on logged no window of the capture lock's waits");
+      for (auto i = windows_before + 1; i < windows.size(); ++i)
+        std::printf("MEASURE capture lock contention %s" "\n", windows[i].substr(windows[i].find("window_ms=")).c_str());
     }
 
     // Public SDK crops, real/generated pairs, dynamic resolution and FG off.
@@ -4781,7 +4691,6 @@ int main(int argc, char **argv) {
     std::fputs("--recorder-threads takes 1 to 16\n", stderr);
     return 2;
   }
-  const auto run_start = sunshine_game3d_fixture::game_clock::wall_now();
   // A hang bound, above the longest run (the FG runs take up to about 140 s,
   // 11-01) and below ctest's 240 s timeout. Until 11-01 it was 150 s, about
   // 11 s above native_provider_continuity's longest run.
@@ -4857,15 +4766,6 @@ int main(int argc, char **argv) {
     fixture.finish();
     fixture.clock.report("native-provider");
     game3d_present_trace::out.close();
-    // The whole run's capture lock counters (the fixture records, submits
-    // and presents on one thread outside the contention mode).
-    using stats_t = BOOL (*)(sunshine_streamline::depth_capture::lock_stats::values *, BOOL);
-    if (const auto stats = reinterpret_cast<stats_t>(GetProcAddress(GetModuleHandleW(L"SunshineSBSTest.addon64"),
-          "SunshineDepthTestCaptureLockStats")); stats && !contention) {
-      sunshine_streamline::depth_capture::lock_stats::values values;
-      stats(&values, FALSE);
-      report_capture_lock("run", values, sunshine_game3d_fixture::game_clock::wall_now() - run_start, run_presents, 0, 0);
-    }
     return 0;
   } catch (const std::exception &error) {
     std::fprintf(stderr, "FAIL %s\n", error.what()); return 1;

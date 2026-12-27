@@ -216,38 +216,31 @@ QUEUE_ORDER_OFF = re.compile(r'Sunshine 3D queue order: disabled \(QueueFenceOrd
 QUEUE_SIGNALLER = re.compile(r'Sunshine 3D queue order: second signaller fence=(\d+) value=(\d+) '
                              r'first=\{queue=(\d+) type=(\w+)\} second=\{queue=(\d+) type=(\w+) callers=([^}]*)\} '
                              r'report=(\d+)/(\d+)')
-# The capture lock's wait counter (since 11-01; docs/reshade-sbs.md, Capture lock waits): one line per window of at
-# most 10 s, every window with Diagnostics, else only a window in which a game thread waited a millisecond or more.
-# The present thread's holds come only with Diagnostics (since 11-01; before, every line).
-CAPTURE_LOCK = re.compile(r'Sunshine depth capture lock: window_ms=(\d+) game_locks=(\d+) game_waits=(\d+) '
-                          r'game_wait_ms=([0-9.]+) game_wait_pct=([0-9.]+) game_p50_us=(\d+) game_p99_us=(\d+) '
-                          r'game_max_ms=([0-9.]+) game_waits_1ms=(\d+) present_locks=(\d+) present_waits=(\d+) '
-                          r'present_wait_ms=([0-9.]+) present_p99_us=(\d+) present_max_ms=([0-9.]+)'
-                          r'(?: present_hold_p99_us=\d+ present_hold_max_ms=[0-9.]+)? holders=(\S+)')
-# Owner ruling Q5 (11-01; docs/reshade-sbs.md, Capture lock waits): the capture-lock split is justified when, over a
-# 60 s steady window, game threads wait a millisecond or more at least once a second, or their p99 wait is 0.25 ms or
-# more, or their summed wait 1% or more of wall time, or the present thread's p99 wait is 0.5 ms or more, and the
-# dominant holder sites are present-thread sections that perf items 1 and 2 do not remove. Below a p99 of 0.05 ms and
-# a largest wait of 0.5 ms it stays parked; in between, the named holder is shortened first. The report applies the
-# thresholds to each logged window, the wall-time share over Q5_WALL_S of contiguous windows (since 11-25: per window,
-# one wait of about 150 ms put a 10 s window over 1%); the steady window and the holder sites stay the owner's call.
-Q5_LONG_WAITS_PER_S, Q5_GAME_P99_US, Q5_GAME_WAIT_PCT, Q5_PRESENT_P99_US = 1.0, 250, 1.0, 500
-Q5_PARKED_P99_US, Q5_PARKED_MAX_MS = 50, 0.5
-Q5_WALL_S = 60.0
+# The capture lock's wait counter (docs/reshade-sbs.md, Capture lock waits): one line per window of 10 s or more, every
+# window with Diagnostics, else only one in which a game thread waited a millisecond or more. An older add-on's line has
+# more fields, and lists the sites with the largest summed waits (holders=) where a line now names the longest wait's
+# holder.
+CAPTURE_LOCK = re.compile(r'Sunshine depth capture lock: window_ms=(\d+) .*?game_wait_ms=([0-9.]+) '
+                          r'.*?game_max_ms=([0-9.]+)(?: game_max_holder=(\S+))? '
+                          r'.*?present_max_ms=([0-9.]+)(?: present_max_holder=(\S+))?(?:.* holders=(\S+))?')
+CAPTURE_LOCK_HOLDER = re.compile(r'([^:,]+):\d+/([0-9.]+)')
+# What a line prints in place of a site: the holder was just taking or releasing the lock (none, in an older line
+# g+0x0), or an older add-on had no name left for it (other).
+CAPTURE_LOCK_NO_SITE = ('none', 'g+0x0', 'other')
+# The capture lock is split when, in steady play, game threads wait for it LOCK_SPLIT_PCT of LOCK_SPLIT_S or more.
+LOCK_SPLIT_PCT, LOCK_SPLIT_S = 1.0, 60.0
 # Two logged windows are contiguous when the time between their lines differs from the later window's length by less
 # than this: half the shortest window (capture_lock_report: every window, logged or not, lasts 10 s or more), so a
-# window that went unlogged always breaks a run and the log writer's delay does not (live logs 11-04 to 11-25 differed
-# by at most 0.52 s). Fixtures on the virtual game clock print game-time windows, which never match the lines' times.
+# window that went unlogged always breaks a stretch and the log writer's delay does not (live logs differed by at most
+# 0.52 s). Fixtures on the virtual game clock print game-time windows, which never match the lines' times.
 CAPTURE_LOCK_CONTIGUOUS_S = 5.0
-# The largest single wait (11-25, not a split trigger): a window whose game_max_ms or present_max_ms reaches these names
-# the holder that can account for it.
-LONG_WAIT_GAME_MS, LONG_WAIT_PRESENT_MS = 4.0, 2.0
+# A longest wait of this many milliseconds names its holder, by the role of the thread that waited.
+LONG_WAIT_MS = {'game': 4.0, 'present': 2.0}
 # A long wait is excused by a transition in its window, or this close to it (the add-on writes its lines on a pool
 # thread, async_log.h, so lines of one moment may be written out of order): an export pause or start, the ReShade
 # overlay open, an FG mode change (which can move Present to DLSS-G's thread; the log names no present thread, since
 # the thread an add-on line shows is its log writer's) or a Present gap of LONG_WAIT_GAP_MS or more.
 LONG_WAIT_MARK_SLACK_S, LONG_WAIT_GAP_MS = 0.5, 250.0
-CAPTURE_LOCK_HOLDER = re.compile(r'(?:([gp])\+0x([0-9a-f]+)|other):(\d+)/([0-9.]+)')
 TIMING = re.compile(r'Sunshine Game 3D timing: presents=(\d+) cpu_ms=\{mean=([0-9.]+) max=([0-9.]+)\}'
                     r'.*?gpu_frames=(\d+)'
                     r' gpu_ms mean/max=\{total=([0-9.]+)/([0-9.]+)')
@@ -473,11 +466,15 @@ def counter_fields(text: str) -> dict[str, int]:
     return values
 
 
-def capture_lock_sites(text: str) -> list[tuple[str, int, float]]:
-    """A capture-lock line's printed holders (holders=, at most four by summed wait): each site as printed (its role,
-    p or g, and offset in the add-on module, or other), its waits and their summed ms."""
-    return [(f'{role}+0x{offset}' if role else 'other', int(waits), float(ms))
-            for role, offset, waits, ms in CAPTURE_LOCK_HOLDER.findall(text)]
+def capture_lock_window(window_ms, game_wait_ms, game_ms, game_holder, present_ms, present_holder, listed) -> dict:
+    """A capture-lock line (CAPTURE_LOCK): its window's length, game threads' summed wait, and per role the longest wait
+    and who held the lock through it. In an older line that is the only listed site whose summed wait can contain it."""
+    def longest(ms: str, holder: str | None) -> tuple[float, str]:
+        sites = [holder] if holder else [site for site, total in CAPTURE_LOCK_HOLDER.findall(listed or '')
+                                         if float(total) >= float(ms)]
+        return float(ms), sites[0] if len(sites) == 1 and sites[0] not in CAPTURE_LOCK_NO_SITE else 'an unknown site'
+    return {'window_ms': int(window_ms), 'game_wait_ms': float(game_wait_ms),
+            'game': longest(game_ms, game_holder), 'present': longest(present_ms, present_holder)}
 
 
 def layer_group(text: str) -> tuple[dict[str, str], dict[str, dict[str, str]], str] | None:
@@ -1135,12 +1132,7 @@ def parse(lines) -> Session:
             s.second_signallers.append((t, {'fence': g[0], 'value': g[1], 'first': g[2], 'first_type': g[3],
                                             'second': g[4], 'second_type': g[5], 'callers': g[6]}))
         if found := CAPTURE_LOCK.search(text):
-            g = found.groups()
-            s.capture_lock.append((t, {'window_ms': int(g[0]), 'game_waits': int(g[2]), 'game_wait_ms': float(g[3]),
-                                       'game_wait_pct': float(g[4]), 'game_p99_us': int(g[6]),
-                                       'game_max_ms': float(g[7]), 'game_waits_1ms': int(g[8]),
-                                       'present_p99_us': int(g[12]), 'present_max_ms': float(g[13]),
-                                       'holders': g[14], 'sites': capture_lock_sites(g[14])}))
+            s.capture_lock.append((t, capture_lock_window(*found.groups())))
         if found := HITCH.search(text):
             s.hitches.append((t, found.group(1), float(found.group(2)), float(found.group(3))))
         if found := PRESENT_GAP.search(text):
@@ -1860,104 +1852,42 @@ def second_signaller_checks(s: Session, add) -> None:
               + '; '.join(parts), [clock(t) for t, _ in s.second_signallers]))
 
 
-def capture_lock_runs(windows: list[tuple[float, dict]]) -> list[list[tuple[float, dict]]]:
-    """The logged capture-lock windows in runs of contiguous ones: each starts where the run's previous one ended
-    (CAPTURE_LOCK_CONTIGUOUS_S)."""
-    runs: list[list[tuple[float, dict]]] = []
-    for t, w in windows:
-        if runs and abs(t - runs[-1][-1][0] - w['window_ms'] / 1000) < CAPTURE_LOCK_CONTIGUOUS_S:
-            runs[-1].append((t, w))
-        else:
-            runs.append([(t, w)])
-    return runs
-
-
-def summed_sites(windows: list[tuple[float, dict]]) -> str:
-    """The printed holders of several windows summed per site, the four largest by summed wait, as a line prints
-    them (each window prints only its own four largest, so a sum is a lower bound)."""
-    waits: Counter = Counter()
-    ms: Counter = Counter()
-    for _, w in windows:
-        for site, count, total in w['sites']:
-            waits[site] += count
-            ms[site] += total
-    return ','.join(f'{site}:{waits[site]}/{total:.3f}' for site, total in ms.most_common(4)) or 'none'
-
-
 def capture_lock_checks(s: Session, add) -> None:
-    """'Capture lock' (since 11-01): the capture-lock counter's windows against owner ruling Q5. WARN when a window met
-    the split trigger, or, for the summed wait's share of wall time, a stretch of Q5_WALL_S of contiguous windows did
-    (since 11-25; per window until then, so one wait of about 150 ms put a 10 s window over 1%), naming its holder
-    sites (whether the stretch was steady and whether the holders are present-thread sections that perf items 1 and 2
-    do not remove stay the owner's call); PASS when every window stayed parked; INFO in between (the named holder is
-    shortened first). No line means no check: without Diagnostics a line comes only for a window with a game thread's
-    wait of a millisecond or more, so such a session is never parked, and an unlogged window breaks a stretch. A
-    printed percentile is its histogram bucket's exclusive upper bound (capture_lock_stats.h quantile_us): 250 means a
-    wait below 0.25 ms, so a p99 trigger of 0.25 ms or more needs a bound above 250 (500: 0.25 to 0.5 ms), and parked a
-    bound of at most 50 (below 0.05 ms). Until 11-01 the triggers compared the bound with >=, one bucket early.
-    A p99 is over all acquisitions, so its triggers fire only when more than 1% of acquisitions wait that long."""
-    if not s.capture_lock:
+    """'Capture lock': the share of the time that game threads waited for the capture lock, over the LOCK_SPLIT_S of
+    contiguous windows where it was largest. WARN from LOCK_SPLIT_PCT on, with who held the lock through each window's
+    longest wait (whether the time was steady play stays the owner's call); INFO without such a stretch, which an
+    unlogged window breaks. No line means no check."""
+    windows = s.capture_lock
+    if not windows:
         return
 
-    def trigger(w: dict) -> list[str]:
-        reasons = []
-        if w['game_waits_1ms'] * 1000 >= Q5_LONG_WAITS_PER_S * w['window_ms']:
-            reasons.append(f"{w['game_waits_1ms']} game waits of 1 ms or more in {w['window_ms'] / 1000:.1f} s")
-        if w['game_p99_us'] > Q5_GAME_P99_US:
-            reasons.append(f"game p99 {w['game_p99_us']} us")
-        if w['present_p99_us'] > Q5_PRESENT_P99_US:
-            reasons.append(f"present p99 {w['present_p99_us']} us")
-        return reasons
-
-    def wall_share(stretch: list[tuple[float, dict]]) -> float:
+    def share(stretch: list[tuple[float, dict]]) -> float:
         return sum(w['game_wait_ms'] for _, w in stretch) * 100 / sum(w['window_ms'] for _, w in stretch)
 
-    windows = s.capture_lock
-    summary = (f"{len(windows)} windows ({sum(w['window_ms'] for _, w in windows) / 1000:.0f} s): game p99 up to "
-               f"{max(w['game_p99_us'] for _, w in windows)} us, largest game wait "
-               f"{max(w['game_max_ms'] for _, w in windows):.3f} ms, "
-               f"{sum(w['game_waits_1ms'] for _, w in windows)} game waits of 1 ms or more, present p99 up to "
-               f"{max(w['present_p99_us'] for _, w in windows)} us")
-    met = [(t, w, reasons) for t, w in windows if (reasons := trigger(w))]
-    # Each run's stretches of Q5_WALL_S, one from each of its windows on (sliding), and per run the one with the
-    # largest share among those that met the wall-time trigger.
-    stretches = []
-    for run in capture_lock_runs(windows):
-        best = None
-        for i in range(len(run)):
-            j, total = i, 0
-            while j < len(run) and total < Q5_WALL_S * 1000:
-                total += run[j][1]['window_ms']
-                j += 1
-            if total >= Q5_WALL_S * 1000 and wall_share(run[i:j]) >= Q5_GAME_WAIT_PCT and \
-                    (best is None or wall_share(run[i:j]) > wall_share(best)):
-                best = run[i:j]
-        if best:
-            stretches.append(best)
-    if met or stretches:
-        parts, times = [], [clock(m[0]) for m in met]
-        if met:
-            t, w, reasons = max(met, key=lambda m: (len(m[2]), m[1]['game_wait_pct']))
-            parts.append(f'{len(met)} of {len(windows)} windows met the capture-lock split trigger (owner ruling Q5): '
-                         f"{', '.join(reasons)} at {clock(t)}, holders {w['holders']}")
-        if stretches:
-            worst = max(stretches, key=wall_share)
-            start, end = worst[0][0] - worst[0][1]['window_ms'] / 1000, worst[-1][0]
-            parts.append(f'{len(stretches)} stretch{"es" if len(stretches) != 1 else ""} of {Q5_WALL_S:.0f} s of '
-                         'contiguous windows met its wall-time trigger (owner ruling Q5): game waits '
-                         f'{wall_share(worst):.2f}% of wall time over {span(start, end)}, '
-                         f'holders {summed_sites(worst)}')
-            times += [span(stretch[0][0] - stretch[0][1]['window_ms'] / 1000, stretch[-1][0]) for stretch in stretches]
-        add(Check('WARN', 'Capture lock', '; '.join(parts) + f'; the split needs it over a {Q5_WALL_S:.0f} s steady '
-                  'window and dominant holders that perf items 1 and 2 do not remove (map the offsets with the add-on '
-                  f'symbols); {summary}', times))
+    worst = None
+    for i in range(len(windows)):
+        stretch: list[tuple[float, dict]] = []
+        for t, w in windows[i:]:
+            if stretch and abs(t - stretch[-1][0] - w['window_ms'] / 1000) >= CAPTURE_LOCK_CONTIGUOUS_S:
+                break
+            stretch.append((t, w))
+            if sum(w['window_ms'] for _, w in stretch) >= LOCK_SPLIT_S * 1000:
+                worst = max(worst or stretch, stretch, key=share)
+                break
+    summary = (f"{len(windows)} windows ({sum(w['window_ms'] for _, w in windows) / 1000:.0f} s), longest game wait "
+               f"{max(w['game'][0] for _, w in windows):.3f} ms")
+    if not worst:
+        add(Check('INFO', 'Capture lock', f'{summary}; no {LOCK_SPLIT_S:.0f} s of contiguous windows'))
         return
-    if all(w['game_p99_us'] <= Q5_PARKED_P99_US and w['game_max_ms'] < Q5_PARKED_MAX_MS for _, w in windows):
-        add(Check('PASS', 'Capture lock', f'{summary}: the split stays parked'))
+    when = span(worst[0][0] - worst[0][1]['window_ms'] / 1000, worst[-1][0])
+    detail = f'{summary}; game threads waited for it at most {share(worst):.2f}% of {LOCK_SPLIT_S:.0f} s, {when}'
+    if share(worst) < LOCK_SPLIT_PCT:
+        add(Check('PASS', 'Capture lock', detail))
         return
-    t, w = max(windows, key=lambda tw: (tw[1]['game_p99_us'], tw[1]['game_max_ms']))
-    add(Check('INFO', 'Capture lock', f'{summary}: between parked and the split trigger, so the named holder is '
-              f"shortened first: holders {w['holders']} at {clock(t)}"))
+    holders = Counter(w['game'][1] for _, w in worst if w['game'][0])
+    add(Check('WARN', 'Capture lock', f'{detail}: in steady play the lock is split from {LOCK_SPLIT_PCT:g}% on if '
+              'present-thread sections (p+) are the main holders; the longest waits were held by '
+              + ', '.join(f'{site} ({n})' for site, n in holders.most_common()), [when]))
 
 
 def transition_marks(s: Session, start: float, end: float) -> list[str]:
@@ -1984,50 +1914,25 @@ def transition_marks(s: Session, start: float, end: float) -> list[str]:
 
 
 def capture_lock_wait_checks(s: Session, add) -> None:
-    """'Capture lock longest wait' (since 11-25; not a split trigger): each capture-lock window whose largest game wait
-    is LONG_WAIT_GAME_MS or more, or whose largest present wait is LONG_WAIT_PRESENT_MS or more, names the holder site
-    that held the lock through it: the only printed holder whose summed wait can contain that wait (rounding both to
-    the line's 3 decimals keeps their order), else ambiguous. Live 11-04 to 11-25 every such wait fell in a load, a
-    menu, an FG change or the overlay, held by game-role sections. WARN when the holder is a present-role (p+) site in
-    a window without a transition (transition_marks): a present-thread section held the lock through a long wait in
-    steady play. Otherwise INFO, naming the game-role holders to shorten (g+0x0 is no site: the holder released the
-    lock as the wait began, and other is every site past the named 63)."""
-    entries = []  # time, role, longest wait (ms), holder (None: ambiguous), candidates, transitions
-    for t, w in s.capture_lock:
-        for role, longest, bound in (('game', w['game_max_ms'], LONG_WAIT_GAME_MS),
-                                     ('present', w['present_max_ms'], LONG_WAIT_PRESENT_MS)):
-            if longest < bound:
-                continue
-            candidates = [site for site, _, ms in w['sites'] if ms >= longest]
-            entries.append((t, role, longest, candidates[0] if len(candidates) == 1 else None, candidates,
-                            transition_marks(s, t - w['window_ms'] / 1000, t)))
+    """'Capture lock longest wait': each window whose longest wait reached the waiting role's LONG_WAIT_MS, with who
+    held the lock through it. WARN when a present-thread section (p+) held it in a window without a transition
+    (transition_marks), in steady play as far as the log shows; otherwise INFO."""
+    entries = [(t, role, *w[role], transition_marks(s, t - w['window_ms'] / 1000, t))
+               for t, w in s.capture_lock for role, bound in LONG_WAIT_MS.items() if w[role][0] >= bound]
     if not entries:
         return
-
-    def counted(n: int) -> str:
-        return f'{n} long single wait{"s" if n != 1 else ""}'
-
-    def described(entry: tuple) -> str:
-        t, role, longest, holder, candidates, marks = entry
-        held = (f'held by {holder}' if holder else
-                f"holder ambiguous ({', '.join(candidates)})" if candidates else 'holder not printed')
-        during = f"during {', '.join(marks)}" if marks else 'no transition'
-        return f'{clock(t)} {role} {longest:.3f} ms {held}, {during}'
-    rule = (f'game {LONG_WAIT_GAME_MS:g} ms or more, present {LONG_WAIT_PRESENT_MS:g} ms or more; transitions: export '
-            f'pause or start, overlay, FG mode change, present gap of {LONG_WAIT_GAP_MS:.0f} ms or more')
-    steady = [e for e in entries if e[3] and e[3].startswith('p+') and not e[5]]
+    steady = [e for e in entries if e[3].startswith('p+') and not e[4]]
     shown = steady or entries
-    listed = '; '.join(described(e) for e in shown[:6]) + (f'; {len(shown) - 6} more' if len(shown) > 6 else '')
+    listed = '; '.join(f'{clock(t)} {role} {ms:.3f} ms held by {holder}, '
+                       + (f"during {', '.join(marks)}" if marks else 'no transition')
+                       for t, role, ms, holder, marks in shown[:6]) \
+        + (f'; {len(shown) - 6} more' if len(shown) > 6 else '')
+    rule = ', '.join(f'{role} {bound:g} ms or more' for role, bound in LONG_WAIT_MS.items())
+    detail = f'{len(entries)} long wait{"s" if len(entries) != 1 else ""} ({rule})'
     if steady:
-        add(Check('WARN', 'Capture lock longest wait', f'{len(steady)} of {counted(len(entries))} ({rule}) were held '
-                  f'by a present-thread section without a transition: {listed}; not a split trigger, the '
-                  'present-thread holder is shortened (map the offsets with the add-on symbols)',
-                  [clock(e[0]) for e in steady]))
-        return
-    game = Counter(e[3] for e in entries if e[3] and e[3].startswith('g+') and e[3] != 'g+0x0')
-    names = ', '.join(f'{site} ({n})' for site, n in game.most_common()) or 'no single holder named'
-    add(Check('INFO', 'Capture lock longest wait', f'{counted(len(entries))} ({rule}), no split trigger: {listed}; '
-              f'game-role holders to shorten: {names}', [clock(e[0]) for e in entries]))
+        detail += f', {len(steady)} on a present-thread section without a transition, which is shortened'
+    add(Check('WARN' if steady else 'INFO', 'Capture lock longest wait', f'{detail}: {listed}',
+              [clock(e[0]) for e in shown]))
 
 
 def export_checks(s: Session, add) -> None:

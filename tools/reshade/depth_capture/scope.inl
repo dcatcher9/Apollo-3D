@@ -314,7 +314,7 @@ namespace sunshine_streamline::depth_capture {
     // for the current one).
     scope.presents.fetch_add(1, std::memory_order_acq_rel);
     // Its thread is the present role of the capture lock's waits.
-    lock_counters.present_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    mutex.present_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     // Only a Present ends the wish for depth, so a hitch between two of them
     // loses no copy recorded before the next one begins. One recorded between
     // that and this Present's want_depth keeps only its metadata.

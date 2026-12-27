@@ -22,7 +22,7 @@ Game 3D readiness: SB-Win64-Shipping.exe  14:17:01 to 14:21:45 (4m43s, exited (t
 [PASS] Observation losses: lifecycle 1
 [INFO] Depth losses: 2 episodes, 0.6 per streamed minute, 2.5 s without depth in the logged ones; retained_depth_expired 2
 [PASS] Queue order: 3 queues, 13 fences (11 settled), 465513 signals, 246324 waits; 58422 ordered verdicts, proofs inflight 29209; poisoned shared 1, unobserved 1; refused pending_hooks 20, unsettled 2
-[INFO] Capture lock: 27 windows (270 s): game p99 up to 50 us, largest game wait 1.096 ms, 1 game waits of 1 ms or more, present p99 up to 0 us: between parked and the split trigger, so the named holder is shortened first: holders g+0x103cda:7539/96.015,g+0x0:718/7.226,g+0x1056a9:150/0.120,p+0x1056a9:24/0.097 at 14:18:05
+[PASS] Capture lock: 27 windows (270 s), longest game wait 1.096 ms; game threads waited for it at most 0.48% of 60 s, 14:17:25-14:18:25
 [PASS] Export: not_foreground 2, runtime_reset 1
 [PASS] Present hitches: 1 at resets, FG switches or overlay opening
 [INFO] Diagnostics: Diagnostics=1: per-pass GPU timing is recorded

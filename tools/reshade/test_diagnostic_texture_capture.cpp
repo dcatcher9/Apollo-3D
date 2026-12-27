@@ -3109,15 +3109,11 @@ namespace {
     // frame. Only the Reset of a recording that a capture names (a copy, a
     // nomination's metadata alone, or a read) takes the capture lock.
     {
-      const auto locks = [] {
-        const auto values = capture::capture_lock_values();
-        return values.game.locks + values.present.locks;
-      };
       const auto cycle = [&](std::uint64_t command) {
-        const auto before = locks();
+        const auto before = capture::mutex.acquisitions;
         for (const auto value : {event::pass_begin, event::pass_end, event::closed, event::reset})
           capture::observe_list_event(command, value);
-        return locks() - before;
+        return capture::mutex.acquisitions - before;
       };
       require(!cycle(list), "a recording without a capture took the capture lock at a render pass, its Close or its Reset");
       require(record(list) && cycle(list) == 1, "the Reset of a recording with a copy did not retire it under the capture lock");
