@@ -968,6 +968,8 @@ namespace sunshine_exporter {
         }
         if (dump) capture_diagnostic(runtime, proof, commands, ring_.generation_->id, sequence);
         if (overlay_open(runtime)) {
+          ring_.generation_->composed_sequence = sequence;
+          ring_.generation_->composed_at = std::chrono::steady_clock::now();
           auto &overlay = ring_.generation_->overlays[index];
           if (!overlay) {
             overlay = std::make_unique<sunshine::overlay::compositor_t>();

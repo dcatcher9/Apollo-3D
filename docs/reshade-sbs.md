@@ -609,7 +609,8 @@ finished export rings stay, without any back-buffer reference (submitted sources
 compositors are released). Both are released only when ReShade destroys the swapchain itself
 (`destroy_swapchain` without resize) or its device. The overlay compositor's shaders for the current
 export transfer are compiled on the thread pool once a renderer is ready, so opening the overlay
-neither compiles nor stalls the Present.
+compiles no shader on the Present. Each slot's first composition still creates that slot's layer,
+root signatures and pipelines there, a hitch of up to 42 ms at 4K.
 
 #### Present-thread bookkeeping
 
@@ -8076,8 +8077,8 @@ runs the host's own encode loop on the same pattern (three slots: 34 dropped, 56
 four: 12 and 71.8). The fourth slot costs 66 MB at 7680x2160 RGB10A2 (sRGB or PQ) and 133 MB in
 FP16 scRGB, for the whole time a ring exists. Once the ReShade overlay has composed into a slot,
 that slot also keeps its own back-buffer-sized R16G16B16A16_FLOAT overlay layer (about 66 MB at
-3840x2160) until the ring is released, so with the overlay used the fourth slot costs another
-66 MB.
+3840x2160) until the overlay was closed for 10 s or the ring is released, so with the overlay open
+the fourth slot costs another 66 MB.
 
 Each slot retains its native source resource and a separate overlay compositor. They cannot be
 replaced while that slot's copy/composition remains in flight. Reload, deactivation and runtime

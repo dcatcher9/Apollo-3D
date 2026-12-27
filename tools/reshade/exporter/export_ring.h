@@ -175,6 +175,9 @@ namespace sunshine_exporter {
     // published. A later effects callback must not relabel an earlier copy.
     std::optional<output_sample> pending_output;
     std::array<std::unique_ptr<sunshine::overlay::compositor_t>, wire::slot_count> overlays;
+    // The last export the overlay was open for (release_idle_overlays).
+    std::uint64_t composed_sequence = 0;
+    std::chrono::steady_clock::time_point composed_at{};
     // A D3D12 command list does not retain the resource referenced by a recorded copy.
     // Hold the source across effect reload/destruction until submission is completed.
     std::array<com_ptr<IUnknown>, wire::slot_count> submitted_sources;
@@ -239,6 +242,16 @@ namespace sunshine_exporter {
       if (!finished()) return;
       for (auto &source : submitted_sources) source.reset();
       for (auto &overlay : overlays) overlay.reset();
+    }
+
+    // The overlay's compositors go once it was closed for `idle` and the GPU
+    // passed their last composition, also while the ring keeps exporting: each
+    // holds a back-buffer-sized FP16 layer. An overlay opened again creates
+    // them again.
+    void release_idle_overlays(std::chrono::steady_clock::time_point now, std::chrono::seconds idle) {
+      if (now - composed_at < idle || completed() < composed_sequence) return;
+      for (auto &overlay : overlays) overlay.reset();
+      composed_sequence = 0;
     }
 
     // A finished ring idle for idle_ring_reuse serves a new consumer under a new
@@ -708,9 +721,12 @@ namespace sunshine_exporter {
     // and has no unfinished work is released after export_ring_idle, so a
     // stereo-to-mono switch frees its four 2W x H slots (265-530 MB at 4K); a
     // later export allocates a new ring. The cached ring of the other colour
-    // transfer keeps its own cached_ring_idle.
+    // transfer keeps its own cached_ring_idle. An exporting ring gives up the
+    // compositors of an overlay closed as long.
     template<class Views>
     void release_idle_rings(const Views &release_views) {
+      if (generation_ && generation_->composed_sequence)
+        generation_->release_idle_overlays(std::chrono::steady_clock::now(), export_ring_idle);
       if ((!generation_ || generation_->runtime) && !cached_ring_) return;
       const auto now = std::chrono::steady_clock::now();
       if (generation_ && !generation_->runtime &&

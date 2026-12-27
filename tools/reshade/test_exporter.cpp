@@ -2682,6 +2682,33 @@ namespace sunshine_exporter {
       std::puts("PASS idle export ring released after 10 s");
     }
 
+    // The compositors of a closed overlay go while the ring keeps exporting,
+    // once idle for 10 s and once the GPU passed their last composition.
+    static void idle_overlay_release() {
+      publisher_t publisher;
+      require(publisher.init(), "mapping creation failed");
+      publisher.ring_.generation_ = std::make_unique<generation_t>();
+      auto &generation = *publisher.ring_.generation_;
+      generation.runtime = generation.owner_runtime = owner();
+      com_ptr<ID3D12Device> device;
+      require(SUCCEEDED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device.put()))) &&
+        SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(generation.fence12.put()))), "D3D12 fence creation failed");
+      generation.overlays[1] = std::make_unique<sunshine::overlay::compositor_t>();
+      generation.last_submitted = 6;
+      generation.composed_sequence = 5;
+      const auto kept = [&](int closed_seconds, std::uint64_t completed) {
+        generation.composed_at = std::chrono::steady_clock::now() - std::chrono::seconds(closed_seconds);
+        require(SUCCEEDED(generation.fence12->Signal(completed)), "D3D12 fence signal failed");
+        publisher.ring_.release_idle_rings(publisher_t::export_views{publisher});
+        require(publisher.ring_.generation_ != nullptr, "an exporting ring was released with its overlay");
+        return generation.overlays[1] != nullptr;
+      };
+      require(kept(9, 5), "a compositor idle for 9 s was released");
+      require(kept(11, 4), "a compositor was released before the GPU passed its composition");
+      require(!kept(11, 5), "a closed overlay kept its compositors while the ring exported");
+      std::puts("PASS closed overlay's compositors released after 10 s, behind the ring's fence");
+    }
+
     static void d3d12_async_ring() {
       publisher_t publisher;
       require(publisher.init(), "Async ring mapping creation failed");
@@ -2924,6 +2951,7 @@ int main(int argc, char **argv) {
     publisher_tests::present_signal(true);
     publisher_tests::present_signal(false);
     publisher_tests::idle_ring_release();
+    publisher_tests::idle_overlay_release();
     publisher_tests::native_sharing(false, DXGI_FORMAT_R10G10B10A2_UNORM);
     publisher_tests::native_sharing(true, DXGI_FORMAT_R10G10B10A2_UNORM);
     publisher_tests::native_sharing(false, DXGI_FORMAT_R16G16B16A16_FLOAT);
