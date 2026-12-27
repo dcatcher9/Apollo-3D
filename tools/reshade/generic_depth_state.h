@@ -60,7 +60,29 @@
 
 using namespace reshade::api;
 
-SUNSHINE_DEPTH_ADDON_SHARED std::shared_mutex s_mutex;
+// The lock of the state below: a Windows SRWLOCK behind the standard mutex
+// functions. Every draw on a D3D11 immediate context takes it, and MinGW's
+// std::shared_mutex costs over a microsecond each time. As with that one, a
+// thread that holds it must not take it again, nor turn a shared hold into an
+// exclusive one.
+class srw_shared_mutex
+{
+public:
+  srw_shared_mutex() noexcept = default;
+  srw_shared_mutex(const srw_shared_mutex &) = delete;
+  srw_shared_mutex &operator=(const srw_shared_mutex &) = delete;
+
+  void lock() noexcept { AcquireSRWLockExclusive(&_native); }
+  bool try_lock() noexcept { return TryAcquireSRWLockExclusive(&_native) != FALSE; }
+  void unlock() noexcept { ReleaseSRWLockExclusive(&_native); }
+  void lock_shared() noexcept { AcquireSRWLockShared(&_native); }
+  bool try_lock_shared() noexcept { return TryAcquireSRWLockShared(&_native) != FALSE; }
+  void unlock_shared() noexcept { ReleaseSRWLockShared(&_native); }
+
+private:
+  SRWLOCK _native = SRWLOCK_INIT;
+};
+SUNSHINE_DEPTH_ADDON_SHARED srw_shared_mutex s_mutex;
 SUNSHINE_DEPTH_ADDON_SHARED bool s_registered = false;
 SUNSHINE_DEPTH_ADDON_SHARED bool s_initialized = false;
 // Fixed for each add-on registration; changing the diagnostic requires restart.
@@ -422,7 +444,7 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
     }
 
     {
-      std::shared_lock<std::shared_mutex> lock(s_mutex);
+      std::shared_lock lock(s_mutex);
       if (depth_stencil_resources.find(depth_stencil) == depth_stencil_resources.end())
         return nullptr;
 
@@ -457,7 +479,7 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
         (desc.usage & existing_desc.usage) == desc.usage)
       {
         // Recording threads look backups up under the shared lock.
-        const std::unique_lock<std::shared_mutex> lock(s_mutex);
+        const std::unique_lock lock(s_mutex);
         backup.references++;
         backup.depth_stencil = depth_stencil;
         backup.destroy_after_frame = std::numeric_limits<uint64_t>::max();
@@ -480,7 +502,7 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
       new_backup.content_layout_supported = content_supported(desc);
 
       // Growth can move every entry: exclude recording-thread lookups.
-      const std::unique_lock<std::shared_mutex> lock(s_mutex);
+      const std::unique_lock lock(s_mutex);
       return &depth_stencil_backups.emplace_back(std::move(new_backup));
     }
     else
@@ -507,7 +529,7 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
     depth_stencil_backup &backup = *it;
     {
       // Recording threads look backups up by this source under the shared lock.
-      const std::unique_lock<std::shared_mutex> lock(s_mutex);
+      const std::unique_lock lock(s_mutex);
       backup.depth_stencil = { 0 };
     }
 

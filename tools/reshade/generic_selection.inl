@@ -170,7 +170,7 @@ static void select_depth_candidate(effect_runtime *runtime, device *const device
 
   runtime->get_screenshot_width_and_height(&frame_width, &frame_height);
 
-  std::shared_lock<std::shared_mutex> lock(s_mutex);
+  std::shared_lock lock(s_mutex);
   native_present_index = device_data->native_present_index;
   current_depth_stencil_resources = snapshot_depth_selection(device_data->depth_stencil_resources);
   // Unlock before calling into device below, since device may hold a lock itself and that then can deadlock another thread that calls into 'on_destroy_resource' from the device holding that lock

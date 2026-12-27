@@ -387,7 +387,7 @@ static void on_init_command_queue(command_queue *cmd_queue)
   generic_depth_device_data *const device_data = cmd_queue->get_device()->get_private_data<generic_depth_device_data>();
   // on_present walks this list under s_mutex; a queue can be created on
   // another thread during a Present (a swapchain or Frame Generation change).
-  const std::unique_lock<std::shared_mutex> lock(s_mutex);
+  const std::unique_lock lock(s_mutex);
   device_data->queues.push_back(cmd_queue);
 }
 static void on_destroy_command_queue(command_queue *cmd_queue)
@@ -400,7 +400,7 @@ static void on_destroy_command_queue(command_queue *cmd_queue)
   generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
   {
     // Out of the list on_present walks (under s_mutex) before its state goes.
-    const std::unique_lock<std::shared_mutex> lock(s_mutex);
+    const std::unique_lock lock(s_mutex);
     device_data->queues.erase(std::remove(device_data->queues.begin(), device_data->queues.end(), cmd_queue), device_data->queues.end());
   }
   cmd_queue->destroy_private_data<state_tracking>();
@@ -534,7 +534,7 @@ static void on_init_resource(device *device, const resource_desc &desc, const su
   // capture owner tracks it from this creation state.
   if (device->get_api() == device_api::d3d12)
     capture_inputs::resource_created(resource, initial_state);
-  const std::unique_lock<std::shared_mutex> lock(s_mutex);
+  const std::unique_lock lock(s_mutex);
 
   depth_stencil_resource info;
   info.desc = desc;
@@ -557,7 +557,7 @@ static void on_destroy_resource(device *device, resource resource)
   if (device_data == nullptr)
     return;
 
-  std::unique_lock<std::shared_mutex> lock(s_mutex);
+  std::unique_lock lock(s_mutex);
 
   // Remove this destroyed resource from the list of tracked depth-stencil resources
   if (const auto it = device_data->depth_stencil_resources.find(resource);
@@ -652,7 +652,7 @@ static void on_present(command_queue *presenting_queue, swapchain *swapchain, co
   // Also before the lock: its map is allocated and freed outside the exclusive
   // section that game-thread recording waits for.
   state_tracking queue_state(true);
-  std::unique_lock<std::shared_mutex> lock(s_mutex);
+  std::unique_lock lock(s_mutex);
   ++device_data->native_present_index;
   const auto demand = tracking_demand(*device_data);
 
@@ -1032,7 +1032,7 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
     data.shown.anchor = data.anchor_identity;
     data.shown.color_width = frame_width;
     data.shown.color_height = frame_height;
-    const std::shared_lock<std::shared_mutex> serial_lock(s_mutex);
+    const std::shared_lock serial_lock(s_mutex);
     for (const auto &backup : device_data->depth_stencil_backups)
       if (backup.depth_stencil == data.selected_depth_stencil && backup.backup_texture.handle == data.selected_record.sampled)
         data.shown.content_serial = backup.content_serial;

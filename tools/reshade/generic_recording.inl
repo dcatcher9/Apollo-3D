@@ -29,7 +29,7 @@ SUNSHINE_DEPTH_ADDON_INTERNAL bool on_draw(command_list *cmd_list, uint32_t vert
     return false; // This is a draw call with no depth-stencil bound
 
   // If this is queue state (happens if this is a immediate command list), need to protect access to it, since another thread may be in a present call, which can reset it
-  std::shared_lock<std::shared_mutex> lock(s_mutex, std::defer_lock);
+  std::shared_lock lock(s_mutex, std::defer_lock);
   if (state.is_queue)
     lock.lock();
 
@@ -65,7 +65,7 @@ SUNSHINE_DEPTH_ADDON_INTERNAL bool on_draw_indirect(command_list *cmd_list, indi
     return false; // This is a draw call with no depth-stencil bound
 
   // If this is queue state (happens if this is a immediate command list), need to protect access to it, since another thread may be in a present call, which can reset it
-  std::shared_lock<std::shared_mutex> lock(s_mutex, std::defer_lock);
+  std::shared_lock lock(s_mutex, std::defer_lock);
   if (state.is_queue)
     lock.lock();
 
@@ -134,7 +134,7 @@ static void prove_depth_clear(command_list *cmd_list, const depth_view_target &t
 static void observe_clear_content(command_list *cmd_list, const depth_view_target &target, float depth, uint32_t rect_count)
 {
   auto &state = *cmd_list->get_private_data<state_tracking>();
-  std::shared_lock<std::shared_mutex> lock(s_mutex, std::defer_lock);
+  std::shared_lock lock(s_mutex, std::defer_lock);
   if (state.is_queue)
     lock.lock();
   auto &stats = state.stats_per_used_depth_stencil[target.depth_stencil];
@@ -189,7 +189,7 @@ static bool on_begin_render_pass_with_depth_stencil(command_list *cmd_list, uint
     if (target.sampled_plane)
     {
       auto &state = *cmd_list->get_private_data<state_tracking>();
-      std::shared_lock<std::shared_mutex> lock(s_mutex, std::defer_lock);
+      std::shared_lock lock(s_mutex, std::defer_lock);
       if (state.is_queue)
         lock.lock();
       auto &stats = state.stats_per_used_depth_stencil[target.depth_stencil];
@@ -232,7 +232,7 @@ static bool on_end_render_pass(command_list *cmd_list)
   // The pass's depth ending access DISCARDs it now (render_pass_depth).
   if (state.render_pass_depth != 0)
   {
-    std::shared_lock<std::shared_mutex> lock(s_mutex, std::defer_lock);
+    std::shared_lock lock(s_mutex, std::defer_lock);
     if (state.is_queue)
       lock.lock();
     auto &stats = state.stats_per_used_depth_stencil[state.render_pass_depth];
@@ -271,7 +271,7 @@ static void record_copied_depth(command_list *cmd_list, resource source, resourc
   auto *device_data = cmd_list->get_device()->get_private_data<generic_depth_device_data>();
   if (device_data == nullptr) return;
   auto &state = *cmd_list->get_private_data<state_tracking>();
-  const std::shared_lock<std::shared_mutex> lock(s_mutex);
+  const std::shared_lock lock(s_mutex);
   const auto found = device_data->depth_stencil_resources.find(dest);
   if (found == device_data->depth_stencil_resources.end()) return; // Skip color and our sampling backups.
   full = full && whole_plane_box(dest_box, found->second.desc);
@@ -350,7 +350,7 @@ SUNSHINE_DEPTH_ADDON_INTERNAL bool on_dispatch_mesh(command_list *cmd_list, uint
   if (recording == nullptr) return false;
   auto &state = *recording;
   if (!groups_x || !groups_y || !groups_z || state.current_depth_stencil == 0) return false;
-  std::shared_lock<std::shared_mutex> lock(s_mutex, std::defer_lock);
+  std::shared_lock lock(s_mutex, std::defer_lock);
   if (state.is_queue) lock.lock();
   record_scene_write(state, state.current_depth_stencil, state.current_viewport, tracking_demand(cmd_list->get_device()), true);
   return false;
@@ -409,7 +409,7 @@ static void on_execute_primary(command_queue *queue, command_list *cmd_list)
   assert(target_state.is_queue && !source_state.is_queue);
 
   // Need to protect access to the queue state, since another thread may be in a present call, which can reset this state
-  const std::unique_lock<std::shared_mutex> lock(s_mutex);
+  const std::unique_lock lock(s_mutex);
 
   target_state.merge(source_state, tracking_demand(queue->get_device()));
 }
@@ -430,7 +430,7 @@ static void on_execute_secondary(command_list *cmd_list, command_list *secondary
   else
   {
     // If this is queue state (happens if this is a immediate command list), need to protect access to it, since another thread may be in a present call, which can reset it
-    std::shared_lock<std::shared_mutex> lock(s_mutex, std::defer_lock);
+    std::shared_lock lock(s_mutex, std::defer_lock);
     if (target_state.is_queue)
       lock.lock();
 

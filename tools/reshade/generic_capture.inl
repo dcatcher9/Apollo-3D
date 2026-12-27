@@ -60,7 +60,7 @@ static captured_depth capture_record(effect_runtime *runtime, const generic_dept
   bool using_backup, uint64_t capture_after = 0, bool presentation = true)
 {
   captured_depth result;
-  std::shared_lock<std::shared_mutex> lock(s_mutex);
+  std::shared_lock lock(s_mutex);
   const auto found = device_data.depth_stencil_resources.find(source);
   if (found == device_data.depth_stencil_resources.end() || found->second.identity != identity) return result;
   const auto &info = found->second;
@@ -152,7 +152,7 @@ static bool hold_shown_capture(effect_runtime *runtime, const generic_depth_data
   if (!sunshine_game3d::depth_output::generic_capture_matches(data, color_width, color_height,
     check_age, [] { return sunshine_game3d::clock::game_now(); })) return false;
   {
-    const std::shared_lock<std::shared_mutex> lock(s_mutex);
+    const std::shared_lock lock(s_mutex);
     const auto found = device_data.depth_stencil_resources.find(resource{record.source});
     if (found == device_data.depth_stencil_resources.end()) return false;
     const auto &info = found->second;
@@ -263,7 +263,7 @@ static void publish_preserved_depth(effect_runtime *runtime, command_list *comma
   resource destination{};
   uint64_t assignment{};
   {
-    const std::shared_lock<std::shared_mutex> lock(s_mutex);
+    const std::shared_lock lock(s_mutex);
     const auto found = device_data.depth_stencil_resources.find(source);
     const auto *view = device_data.find_depth_stencil_backup(source);
     if (found == device_data.depth_stencil_resources.end() || found->second.identity != identity || !view || !view->references ||
@@ -275,7 +275,7 @@ static void publish_preserved_depth(effect_runtime *runtime, command_list *comma
   }
   if (!sunshine_streamline::depth_capture::copy_preserved(commands->get_native(), runtime->get_command_queue()->get_native(),
     ticket, destination.handle, D3D12_RESOURCE_STATE_COPY_DEST)) return;
-  const std::unique_lock<std::shared_mutex> lock(s_mutex);
+  const std::unique_lock lock(s_mutex);
   for (auto &backup : device_data.depth_stencil_backups)
     if (backup.backup_texture == destination) backup.content_serial = ++device_data.next_content_serial;
   const auto found = device_data.depth_stencil_resources.find(source);
@@ -295,7 +295,7 @@ static void preserve_d3d12_at_effects(effect_runtime *runtime, command_list *com
   bool capture = false;
   uint64_t reservation = 0;
   {
-    const std::unique_lock<std::shared_mutex> lock(s_mutex);
+    const std::unique_lock lock(s_mutex);
     const auto found = device_data.depth_stencil_resources.find(source);
     const auto *view = device_data.find_depth_stencil_backup(source);
     if (found == device_data.depth_stencil_resources.end() || found->second.identity != identity || !view || !view->references ||
@@ -333,7 +333,7 @@ static void preserve_d3d12_at_effects(effect_runtime *runtime, command_list *com
       data->end_of_frame_refusal = refusal.stage;
     }
     {
-      const std::unique_lock<std::shared_mutex> lock(s_mutex);
+      const std::unique_lock lock(s_mutex);
       const auto found = device_data.depth_stencil_resources.find(source);
       if (found == device_data.depth_stencil_resources.end() || found->second.identity != identity ||
         device_data.frame_index != frame || device_data.native_present_index != present ||
@@ -376,7 +376,7 @@ static void preserve_depth_at_effects(effect_runtime *runtime, command_list *cmd
   viewport copied_viewport {};
   const uint64_t frame = device_data.frame_index, present = device_data.native_present_index;
   {
-    const std::unique_lock<std::shared_mutex> lock(s_mutex);
+    const std::unique_lock lock(s_mutex);
     const auto found = device_data.depth_stencil_resources.find(source);
     const auto *backup = device_data.find_depth_stencil_backup(source);
     if (found == device_data.depth_stencil_resources.end() || found->second.identity != identity ||
@@ -413,7 +413,7 @@ static void preserve_depth_at_effects(effect_runtime *runtime, command_list *cmd
     cmd_list->copy_resource(source, backup_texture);
     cmd_list->barrier(source, resource_usage::copy_source, old_state);
   }
-  const std::unique_lock<std::shared_mutex> lock(s_mutex);
+  const std::unique_lock lock(s_mutex);
   for (auto &entry : device_data.depth_stencil_backups)
     if (entry.backup_texture == backup_texture) entry.content_serial = ++device_data.next_content_serial;
   const auto found = device_data.depth_stencil_resources.find(source);
@@ -437,7 +437,7 @@ static void preserve_depth_at_effects(effect_runtime *runtime, command_list *cmd
 // roster entry follow the change when they would have with a copy.
 static void observe_uncopied_member(generic_depth_device_data &device_data, resource source, uint64_t identity, uint64_t capture_after)
 {
-  const std::unique_lock<std::shared_mutex> lock(s_mutex);
+  const std::unique_lock lock(s_mutex);
   const auto found = device_data.depth_stencil_resources.find(source);
   if (found == device_data.depth_stencil_resources.end() || found->second.identity != identity ||
     device_data.native_depth_present_index != device_data.native_present_index || !device_data.frame_index ||
@@ -544,7 +544,7 @@ static generic_depth_data::member_view *select_captured_depth(effect_runtime *ru
   next_roster.routing_epoch = group.epoch;
   next_roster.basis_epoch = data.raw_basis_epoch;
   {
-    const std::shared_lock<std::shared_mutex> lock(s_mutex);
+    const std::shared_lock lock(s_mutex);
     for (unsigned i = 0; i != group.count; ++i)
       for (const auto &[value, info] : device_data.depth_stencil_resources)
         if (info.identity == group.members[i])

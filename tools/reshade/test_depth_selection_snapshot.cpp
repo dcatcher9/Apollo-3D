@@ -19,9 +19,11 @@ int main(int argc, char **argv) {
     return 2;
   }
   using test_fn = BOOL (*)(unsigned, unsigned, sunshine_depth_snapshot_test_result *);
+  using draw_fn = BOOL (*)(unsigned, sunshine_depth_draw_test_result *);
   const auto test = reinterpret_cast<test_fn>(GetProcAddress(addon, "SunshineDepthTestSnapshot"));
-  if (!test) {
-    std::fprintf(stderr, "Test-only snapshot entry point is unavailable\n");
+  const auto draw_events = reinterpret_cast<draw_fn>(GetProcAddress(addon, "SunshineDepthTestDrawEvents"));
+  if (!test || !draw_events) {
+    std::fprintf(stderr, "Test-only snapshot or draw entry point is unavailable\n");
     FreeLibrary(addon);
     return 2;
   }
@@ -44,9 +46,25 @@ int main(int argc, char **argv) {
       static_cast<unsigned long long>(result.deep_value_bytes), static_cast<unsigned long long>(result.compact_value_bytes),
       static_cast<unsigned long long>(result.checksum));
   }
+  if (passed) {
+    constexpr unsigned draws = 20000;
+    sunshine_depth_draw_test_result result;
+    if (draw_events(draws, &result)) {
+      std::sort(std::begin(result.immediate_ns), std::end(result.immediate_ns));
+      std::sort(std::begin(result.recording_ns), std::end(result.recording_ns));
+      std::printf("DRAW events=%u rounds=%u immediate_median_ns=%.1f recording_median_ns=%.1f "
+        "immediate_range_ns=%.1f..%.1f recording_range_ns=%.1f..%.1f\n",
+        draws, result.rounds, result.immediate_ns[result.rounds / 2], result.recording_ns[result.rounds / 2],
+        result.immediate_ns[0], result.immediate_ns[result.rounds - 1], result.recording_ns[0], result.recording_ns[result.rounds - 1]);
+    } else {
+      std::fprintf(stderr, "FAIL depth draw events: %s\n", result.error);
+      passed = false;
+    }
+  }
   FreeLibrary(addon);
   if (!passed) return 1;
   std::puts("PASS actual depth-selector snapshot parity, independent ownership, resource lifetime/crop changes and inactive live-candidate evidence retention. "
-    "CPU timing includes snapshot construction, a common checksum visit and destruction; value bytes exclude allocator/node/bucket overhead. No GPU or FPS measurement.");
+    "CPU timing includes snapshot construction, a common checksum visit and destruction; value bytes exclude allocator/node/bucket overhead. "
+    "DRAW times the add-on's draw handler alone, without ReShade or a graphics driver. No GPU or FPS measurement.");
   return 0;
 }

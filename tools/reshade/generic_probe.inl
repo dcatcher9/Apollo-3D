@@ -102,7 +102,7 @@ static void prepare_probe_target(effect_runtime *runtime, command_list *cmd_list
     // large candidate list cannot age out a working selection's evidence.
     if (!data.probe_target_id && sunshine_game3d::clock::game_now() - data.last_current_sample_tick >= 1000)
     {
-      const std::shared_lock<std::shared_mutex> lock(s_mutex);
+      const std::shared_lock lock(s_mutex);
       if (const auto current = device_data.depth_stencil_resources.find(data.selected_depth_stencil);
         current != device_data.depth_stencil_resources.end() && current->second.last_used_in_frame == device_data.frame_index)
         data.probe_target_id = current->second.identity;
@@ -123,7 +123,7 @@ static void prepare_probe_target(effect_runtime *runtime, command_list *cmd_list
   resource target = { 0 };
   depth_stencil_resource info;
   {
-    const std::shared_lock<std::shared_mutex> lock(s_mutex);
+    const std::shared_lock lock(s_mutex);
     for (const auto &[candidate, candidate_info] : device_data.depth_stencil_resources)
     {
       if (candidate_info.identity == data.probe_target_id)
@@ -249,7 +249,7 @@ static void complete_raw_sample(effect_runtime *runtime, generic_depth_data &dat
   depth_stencil_resource info;
   bool found_source = false;
   {
-    const std::shared_lock<std::shared_mutex> lock(s_mutex);
+    const std::shared_lock lock(s_mutex);
     const auto found = device_data.depth_stencil_resources.find(data.sampled_depth_stencil);
     if (found != device_data.depth_stencil_resources.end() && found->second.identity == completed.token)
     {
@@ -348,7 +348,7 @@ static void sample_probe_target(effect_runtime *runtime, command_list *cmd_list,
   resource target = { 0 };
   depth_stencil_resource info;
   {
-    const std::shared_lock<std::shared_mutex> lock(s_mutex);
+    const std::shared_lock lock(s_mutex);
     for (const auto &[candidate, candidate_info] : device_data->depth_stencil_resources)
     {
       if (candidate_info.identity == target_id && candidate_info.last_used_in_frame == device_data->frame_index &&

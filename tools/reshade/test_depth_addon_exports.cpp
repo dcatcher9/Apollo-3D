@@ -830,6 +830,15 @@ static uint64_t depth_snapshot_checksum(const Snapshot &snapshot)
   return result;
 }
 
+template <typename Work>
+static double nanoseconds_per(unsigned iterations, Work work)
+{
+  const auto start = std::chrono::steady_clock::now();
+  for (unsigned i = 0; i < iterations; ++i) work();
+  const auto stop = std::chrono::steady_clock::now();
+  return std::chrono::duration<double, std::nano>(stop - start).count() / iterations;
+}
+
 extern "C" __declspec(dllexport) BOOL SunshineDepthTestSnapshot(unsigned buffers, unsigned iterations,
   sunshine_depth_snapshot_test_result *output)
 {
@@ -845,16 +854,13 @@ extern "C" __declspec(dllexport) BOOL SunshineDepthTestSnapshot(unsigned buffers
     const uint64_t expected = depth_snapshot_checksum(resources) * iterations;
     const auto measure = [&](bool deep) {
       uint64_t checksum = 0;
-      const auto start = std::chrono::steady_clock::now();
-      for (unsigned i = 0; i < iterations; ++i)
-      {
+      const double elapsed = nanoseconds_per(iterations, [&] {
         if (deep) { const auto snapshot = resources; checksum += depth_snapshot_checksum(snapshot); }
         else { const auto snapshot = snapshot_depth_selection(resources); checksum += depth_snapshot_checksum(snapshot); }
-      }
-      const auto stop = std::chrono::steady_clock::now();
+      });
       require_snapshot(checksum == expected, "Timed snapshots did not produce the same consumed values");
       output->checksum ^= checksum;
-      return std::chrono::duration<double, std::nano>(stop - start).count() / iterations;
+      return elapsed;
     };
     measure(true); measure(false); // Warm both allocation paths outside reported rounds.
     for (unsigned round = 0; round < output->rounds; ++round)
@@ -863,6 +869,64 @@ extern "C" __declspec(dllexport) BOOL SunshineDepthTestSnapshot(unsigned buffers
       else { output->deep_ns[round] = measure(true); output->compact_ns[round] = measure(false); }
     }
     output->checksum = expected;
+    return TRUE;
+  }
+  catch (const std::exception &error)
+  {
+    std::snprintf(output->error, sizeof(output->error), "%s", error.what());
+    return FALSE;
+  }
+}
+
+// Stand-ins for ReShade's device and command list with the functions a draw
+// handler calls, which are all in the interfaces' bases.
+struct draw_test_device final : api_object
+{
+  generic_depth_device_data data;
+
+  uint64_t get_native() const override { return 0; }
+  void get_private_data(const uint8_t *, uint64_t *value) const override { *value = reinterpret_cast<uintptr_t>(&data); }
+  void set_private_data(const uint8_t *, uint64_t) override {}
+};
+struct draw_test_list final : device_object
+{
+  draw_test_device &owner;
+  state_tracking state;
+
+  draw_test_list(draw_test_device &owner, bool immediate) : owner(owner), state(immediate)
+  {
+    state.current_depth_stencil = { 0x1000 };
+    state.current_viewport = { 0, 0, 3840, 2160, 0, 1 };
+  }
+  uint64_t get_native() const override { return 0; }
+  void get_private_data(const uint8_t *, uint64_t *value) const override { *value = reinterpret_cast<uintptr_t>(&state); }
+  void set_private_data(const uint8_t *, uint64_t) override {}
+  device *get_device() override { return static_cast<device *>(static_cast<api_object *>(&owner)); }
+};
+
+extern "C" __declspec(dllexport) BOOL SunshineDepthTestDrawEvents(unsigned draws, sunshine_depth_draw_test_result *output)
+{
+  if (!output) return FALSE;
+  *output = {};
+  try
+  {
+    require_snapshot(draws && draws <= 1000000, "Invalid benchmark workload");
+    draw_test_device device;
+    device.data.generic_capture_users.store(1);
+    const auto measure = [&](bool immediate) {
+      draw_test_list list(device, immediate);
+      auto *const commands = static_cast<command_list *>(static_cast<device_object *>(&list));
+      const double elapsed = nanoseconds_per(draws, [&] { on_draw(commands, 3, 1, 0, 0); });
+      const auto &total = list.state.stats_per_used_depth_stencil.at(list.state.current_depth_stencil).total;
+      require_snapshot(total.drawcalls == draws && total.vertices == 3 * draws, "Timed draw events were not all recorded");
+      return elapsed;
+    };
+    measure(true); measure(false); // Warm both paths outside reported rounds.
+    for (unsigned round = 0; round < output->rounds; ++round)
+    {
+      output->immediate_ns[round] = measure(true);
+      output->recording_ns[round] = measure(false);
+    }
     return TRUE;
   }
   catch (const std::exception &error)
@@ -960,7 +1024,7 @@ extern "C" __declspec(dllexport) BOOL SunshineDepthTestTracked(effect_runtime *r
   const auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>();
   if (runtime->get_private_data<generic_depth_data>() == nullptr || device_data == nullptr)
     return FALSE;
-  const std::shared_lock<std::shared_mutex> lock(s_mutex);
+  const std::shared_lock lock(s_mutex);
   const auto found = device_data->depth_stencil_resources.find(resource { native_resource });
   *tracked = found != device_data->depth_stencil_resources.end() &&
     found->second.last_used_in_frame == device_data->frame_index ? TRUE : FALSE;
@@ -993,13 +1057,13 @@ extern "C" __declspec(dllexport) BOOL SunshineDepthTestActivityAccounting(effect
     resource depth;
     viewport view;
     ~restore_state() {
-      const std::unique_lock<std::shared_mutex> lock(s_mutex);
+      const std::unique_lock lock(s_mutex);
       state.stats_per_used_depth_stencil = std::move(stats);
       state.current_depth_stencil = depth;
       state.current_viewport = view;
     }
   };
-  std::unique_lock<std::shared_mutex> lock(s_mutex);
+  std::unique_lock lock(s_mutex);
   restore_state saved {state, std::move(state.stats_per_used_depth_stencil), state.current_depth_stencil,
     state.current_viewport};
   state.stats_per_used_depth_stencil.clear();
@@ -1162,7 +1226,7 @@ extern "C" __declspec(dllexport) BOOL SunshineDepthTestCaptureTicket(effect_runt
   if (!s_registered || runtime == nullptr || native_resource == 0 || capture == nullptr) return FALSE;
   const auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>();
   if (device_data == nullptr) return FALSE;
-  const std::shared_lock<std::shared_mutex> lock(s_mutex);
+  const std::shared_lock lock(s_mutex);
   const auto found = device_data->depth_stencil_resources.find(resource { native_resource });
   *capture = 0;
   if (found != device_data->depth_stencil_resources.end() && found->second.last_frame_stats.capture_ticket)
@@ -1184,7 +1248,7 @@ extern "C" __declspec(dllexport) BOOL SunshineDepthTestLayoutEpoch(effect_runtim
   const auto *data = runtime->get_private_data<generic_depth_data>();
   const auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>();
   if (data == nullptr || device_data == nullptr) return FALSE;
-  const std::shared_lock<std::shared_mutex> lock(s_mutex);
+  const std::shared_lock lock(s_mutex);
   const auto found = device_data->depth_stencil_resources.find(resource { native_resource });
   *epoch = found != device_data->depth_stencil_resources.end() ? found->second.layout_epoch : 0;
   *member = std::any_of(data->member_views.begin(), data->member_views.end(), [native_resource](const auto &entry) {

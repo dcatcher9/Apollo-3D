@@ -45,7 +45,7 @@ std::size_t sunshine_depth::get_raw_samples(effect_runtime *runtime,
   if (!data || !device_data || !data->raw_scene_requested) return 0;
   std::size_t count = 0;
   const auto now = sunshine_game3d::clock::game_now();
-  const std::shared_lock<std::shared_mutex> lock(s_mutex);
+  const std::shared_lock lock(s_mutex);
   for (const auto &member : data->raw_members)
   {
     if (!member.available) continue;
@@ -77,7 +77,7 @@ bool sunshine_depth::get_raw_source_roster(effect_runtime *runtime, raw_source_r
   if (!data || !device_data || !data->raw_scene_requested) return false;
   output.routing_epoch = data->raw_roster.routing_epoch;
   output.basis_epoch = data->raw_basis_epoch; // Exporter can change this after the selector callback.
-  const std::shared_lock<std::shared_mutex> lock(s_mutex);
+  const std::shared_lock lock(s_mutex);
   output.observed_frame = {device_data->frame_index, data->runtime_epoch};
   for (unsigned i = 0; i != data->raw_roster.count; ++i)
   {
@@ -105,7 +105,7 @@ std::uint32_t sunshine_depth::validate_raw_history(effect_runtime *runtime,
   const auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>();
   if (!data || !device_data || !data->raw_scene_requested) return 0;
   std::uint32_t live = 0;
-  const std::shared_lock<std::shared_mutex> lock(s_mutex);
+  const std::shared_lock lock(s_mutex);
   for (std::size_t i = 0; i != history.size(); ++i)
   {
     const auto &member = history[i];

@@ -1587,7 +1587,9 @@ The policy has no `choose` without that readiness predicate, so a call site cann
 still compile; the policy tests' always-ready form is named `choose_assuming_ready` (the 11-01 fix
 review of F87).
 Its synthetic workload timings include construction, consumption and destruction; reported value
-bytes exclude allocator overhead.
+bytes exclude allocator overhead. Its `DRAW` row times the add-on's own draw handler per draw event:
+on a D3D11 immediate context, where every draw takes the shared state's lock, and on a recording
+list, which takes none.
 
 ## Diagnostics and validation
 

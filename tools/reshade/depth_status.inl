@@ -94,7 +94,7 @@ SUNSHINE_DEPTH_ADDON_INTERNAL sunshine_streamline::provider::source_status descr
   const auto *device_data = runtime->get_device()->get_private_data<generic_depth_device_data>();
   uint64_t present;
   {
-    const std::shared_lock<std::shared_mutex> status_lock(s_mutex);
+    const std::shared_lock status_lock(s_mutex);
     present = device_data ? device_data->native_present_index : std::numeric_limits<uint64_t>::max();
   }
   return sunshine_streamline::provider::describe(runtime, present);
@@ -135,7 +135,7 @@ static sunshine_game3d::depth_panel_status read_depth_panel_status(effect_runtim
   out.provided_height = provided.last_valid.height;
   out.presentations = provided.presentations;
   {
-    const std::shared_lock<std::shared_mutex> status_lock(s_mutex);
+    const std::shared_lock status_lock(s_mutex);
     out.generic_current = !provided.selected && device_data && (data.capture_ready || data.held) && data.selected_shader_resource != 0 &&
       data.selected_depth_stencil != 0 && data.native_access_present == device_data->native_present_index;
   }

@@ -77,7 +77,7 @@ set(allowed
   "exporter_internal.h|chrono|2|wall|the export ring's 2 s retry stamps"
   "game3d_renderer.cpp|chrono|6|wall|the background build's 4 ms present-thread time slice, and its build_ms"
   "game3d_ui_layer.cpp|chrono|1|perf|the skip gap's microsecond clock, for the timing line's maximum"
-  "test_depth_addon_exports.cpp|chrono|2|perf|SunshineDepthTestSnapshot's timed copies of the depth selection snapshot, a measurement"
+  "test_depth_addon_exports.cpp|chrono|2|perf|SunshineDepthTestSnapshot's timed copies of the depth selection snapshot and SunshineDepthTestDrawEvents' timed draw events, measurements"
   "test_addon_lifetime_exports.cpp|chrono|2|wall|SunshineGame3DTestQuiesce's bound: real time, so that a barrier that is never reached cannot hang"
   "game3d_pool_submit.h|pool|2|pool|pool::submit, shipping and test branch: every pool callback of the add-on starts here, by family, so the test add-on counts it until it returns"
   "test_game3d_clock.h|tick|2|wall|the fixture clock itself: game_clock::wall_now(), and now() until the clock engages"
