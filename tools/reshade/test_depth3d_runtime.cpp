@@ -183,13 +183,17 @@ namespace {
       }
     }
 
-    void initialize(const fs::path &runtime, const fs::path &shader_root, const fs::path &directory, unsigned source_color, unsigned hdr_compatible) {
+    // test_addon: the test add-on to load, in place of ReShade's Generic Depth.
+    void initialize(const fs::path &runtime, const fs::path &shader_root, const fs::path &directory, unsigned source_color, unsigned hdr_compatible, const fs::path &test_addon = {}) {
       sunshine_depth3d_fixture::select_effect();
       color = source_color;
       compatible = hdr_compatible;
       require(fs::exists(shader_root / effect_file), "Missing selected external full-pipeline shader");
       fs::create_directories(directory / "effects");
       fs::create_directories(directory / "addons");
+      if (!test_addon.empty()) {
+        fs::copy_file(test_addon, directory / "addons" / "SunshineSBSTest.addon64", fs::copy_options::overwrite_existing);
+      }
       // Personal probe copies remain only in the operator's ignored output directory.
       // Do not package these separately licensed external shader files.
       for (const auto &entry : fs::recursive_directory_iterator(shader_root)) {
@@ -203,7 +207,9 @@ namespace {
       fs::copy_file(runtime, directory / "dxgi.dll", fs::copy_options::overwrite_existing);
       {
         std::ofstream config(directory / "ReShade.ini");
-        config << "[ADDON]\nAddonPath=.\\addons\n[GENERAL]\nEffectSearchPaths=.\\effects\nPresetPath=.\\preset.ini\n"
+        config << "[ADDON]\nAddonPath=.\\addons\n"
+               << (test_addon.empty() ? "" : "DisabledAddons=Generic Depth\n")
+               << "[GENERAL]\nEffectSearchPaths=.\\effects\nPresetPath=.\\preset.ini\n"
                   "PerformanceMode=0\nSkipLoadingDisabledEffects=0\nEffectCachePath=.\\cache\n"
                   "PreprocessorDefinitions=HDR_Compatible_Mode="
                << compatible << sunshine_depth3d_fixture::configuration_definitions()

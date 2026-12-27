@@ -1572,8 +1572,14 @@ completion. Completed scratch resources are reused across changing source format
 and capture rectangles; the native tests check increasing fence values, unchanged capture metadata
 and release of completed source references. `--benchmark` reports preparation/submission/readback
 CPU costs separately from GPU execution. CPU timings are descriptive, without a noisy speed
-threshold. It does not exercise full D3D11 automatic selection. These
+threshold. These
 synthetic checks do not replace a game's DLSS/TAA acceptance test.
+
+The GPU test `reshade_depth_selection_runtime_d3d11` runs the whole D3D11 path, from a game's draws
+to the depth native Game 3D renders with: a D32 scene drawn on the immediate context, then a
+typeless D24S8 scene drawn by a deferred command list. Each must become the depth of the picture and
+on every one of the next 60 Presents be selected, hold the pixels that Present's frame drew, and be
+the texture native Game 3D rendered with.
 
 With runtime tests enabled, the CPU-only `reshade_depth_selection_snapshot` CTest loads the test
 add-on without initializing ReShade or a graphics device. It compares the former deep copy with
