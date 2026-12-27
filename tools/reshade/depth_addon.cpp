@@ -864,7 +864,7 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
   data.binding_state = current_depth_stencil_resources.empty() ? depth_binding_state::waiting_game :
     (any_filtered && any_recent_activity ? depth_binding_state::filtered : depth_binding_state::waiting_activity);
   data.binding_detail = current_depth_stencil_resources.empty() ? "Waiting for the game to create a depth buffer." :
-    (any_filtered && any_recent_activity ? "Depth buffers exist, but none meets the aspect or sample filters." :
+    (any_filtered && any_recent_activity ? "Depth buffers exist, but none has the picture's shape with one sample, one mip level and one slice." :
     (any_warming ? "New depth buffers are warming up; waiting for their next rendered frames." : "Depth buffers exist; waiting for active game rendering."));
   if (data.capture_wait_detail)
   {
