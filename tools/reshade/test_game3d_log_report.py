@@ -557,6 +557,8 @@ class ReadinessReport(unittest.TestCase):
         self.assertEqual(checks['Depth'].times, ['10:00:15-10:00:20'])
 
     def test_hitches_at_resets_and_overlay_are_expected(self):
+        # An add-on whose lines do not say where the export ring and the overlay compositor were built made both on the
+        # present thread.
         reset = '[Sunshine 3D] Sunshine SBS: export inactive (runtime_reset, routine); waiting'
         expected = run(BASE + [line('10:00:06', reset), line('10:00:07', hitch('stereo export', '43.7'), 'WARN'),
                                line('10:00:10', '[Sunshine 3D] Sunshine SBS: ReShade overlay opened; composing'),
@@ -565,11 +567,35 @@ class ReadinessReport(unittest.TestCase):
         self.assertEqual(run(BASE + [line('10:00:12', hitch('stereo export', '43.7'), 'WARN')])['Present hitches']
                          .status, 'WARN')
 
+    def test_an_export_hitch_is_expected_only_where_the_present_thread_built(self):
+        # A slow export step beside a ring or an overlay compositor that a pool thread built is a hitch of its own, the
+        # step's unlogged repeats too; beside one that the present thread built it is that build.
+        def generation(t, number, where):
+            return line(t, f'[Sunshine 3D] Sunshine SBS: generation {number}, 7680x2160 full SBS, DXGI 24, D3D12, '
+                        f'sRGB, protocol 4 (source color 1), built {where} the present thread in 43.1 ms')
+
+        def overlay(t, where):
+            built = f'[Sunshine 3D] Sunshine SBS: stereo overlay built {where} the present thread in 38.0 ms'
+            return [line(t, '[Sunshine 3D] Sunshine SBS: ReShade overlay opened; composing'), line(t, built)]
+        start = [generation('10:00:16', 1, 'off')]
+        reset = line('10:00:20', '[Sunshine 3D] Sunshine SBS: export inactive (runtime_reset, routine); waiting')
+        export = line('10:00:21', hitch('stereo export', '45.0'), 'WARN')
+        timing = ('[Sunshine 3D] Sunshine Game 3D timing: presents=900 cpu_ms={mean=0.400 max=45.200} '
+                  'cpu_worst_ms={setup=0.1 depth=0.1 ui=0.1 render=0.1 export=44.8} gpu_frames=0 gpu_ms mean/max={'
+                  'total=0.000/0.000 inputs=0.000/0.000} gpu_profile=disabled dropped_fence_pending=0 '
+                  'dropped_unresolved=0 incomplete=0 window_ms=10000')
+        for where, status in (('off', 'WARN'), ('on', 'PASS')):
+            ring = start + [reset, generation('10:00:20', 2, where)]
+            for name, lines in (('ring', ring + [export]), ('window', ring + [line('10:00:25', timing)]),
+                                ('overlay', start + overlay('10:00:20', where) + [export])):
+                with self.subTest(name, where=where):
+                    self.assertEqual(run(BASE + lines)['Present hitches'].status, status)
+
     def test_depth_hitches_at_fg_switches_and_overlay_are_listed(self):
         # ACS 10-27b: 2.2 s after the overlay opened and 0.46 s after FG On, both depth display retirements were
-        # excused as settling, and the report said 'worst 10.1 ms'. Only the export ring rebuild and the overlay
-        # compositor ('stereo export') are explained by a switch or the overlay; a depth step never is. Its enclosing
-        # steps log after it, as each stall's do: one entry per stall.
+        # excused as settling, and the report said 'worst 10.1 ms'. Only the step that builds the export ring and the
+        # overlay compositor ('stereo export') can be explained by a switch or the overlay; a depth step never is. Its
+        # enclosing steps log after it, as each stall's do: one entry per stall.
         reset = '[Sunshine 3D] Sunshine SBS: export inactive (runtime_reset, routine); waiting'
         checks = run(BASE + [line('10:00:06', '[Sunshine 3D] Sunshine SBS: ReShade overlay opened; composing'),
                              line('10:00:08', hitch('depth display retirement', '17.2', 5000.0), 'WARN'),
@@ -2857,6 +2883,15 @@ class SchemaMirrors(unittest.TestCase):
         # Each step that only a Dump 3D runs exists.
         steps = re.findall(r'slow_step \w+\("(Dump 3D [^"]*)"\)', exporter_sources() + source('game3d_debug_dump.cpp'))
         self.assertEqual(set(steps), report.DUMP_HITCH_STEPS)
+
+    def test_ring_work_lines(self):
+        # The lines that say where an export ring and its overlay compositor were built, filled in, are the ones the
+        # report reads.
+        for start in ('generation %llu, ', 'stereo overlay built '):
+            line_format = re.search(rf'"(Sunshine SBS: {re.escape(start)}[^"]*)"', exporter_sources()).group(1)
+            for where in ('on', 'off'):
+                text = re.sub(r'%(?:\.\d+)?(?:llu|u|f)', '1', line_format).replace('built %s', f'built {where}')
+                self.assertEqual(report.RING_WORK.search(text).group(1), where)
 
     def test_capture_statuses(self):
         names = enum_names(source('streamline_depth_capture.h'), 'status')

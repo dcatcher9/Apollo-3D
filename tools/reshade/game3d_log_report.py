@@ -53,6 +53,10 @@ COVERAGE = re.compile(
     r'Sunshine list lifecycle: admissions covered=(\d+) \(states observed=(\d+) declared=(\d+)\) '
     r'not_open=\{unknown=(\d+) closed=(\d+) pass=(\d+)')
 GENERATION = re.compile(r'Sunshine SBS: generation (\d+), (\d+)x(\d+) full SBS, DXGI (\d+), (\w+), (\w+)')
+# The end of a generation line and the overlay compositor's line: whether the export ring or the compositor was built
+# on the present thread (a single-threaded Direct3D 11 device, or no pool thread) or off it. An older add-on built both
+# on it, and its lines do not say.
+RING_WORK = re.compile(r'Sunshine SBS: (?:generation \d+, |stereo overlay ).*?\bbuilt (on|off) the present thread')
 # Each export pause names its class after its reason (routine or fault, export_pause_class in
 # exporter/export_ring.h).
 INACTIVE = re.compile(r'Sunshine SBS: export inactive \((\w+), (\w+)\)')
@@ -361,9 +365,10 @@ SETTLE_S = 3.0  # Recalibration and holds after an FG switch or runtime reset.
 # shown after an FG switch (the placement calibrates when another source takes over; since 12-26 not between a
 # viewport's FG and SR depth with one projection). Listed per switch, never dropped.
 FG_WARM_UP = 'FG-switch placement warm-up'
-# The one step whose hitch a reset, FG switch or overlay opening explains: it rebuilds the export ring and prepares the
-# overlay compositor. Any other step's hitch is listed wherever it falls (until 10-27 every step's was excused there,
-# which hid ACS 10-27b's 17.2 and 81.4 ms depth display retirements).
+# The one step whose hitch a reset, FG switch or overlay opening can explain: the present thread builds the export ring
+# and the overlay compositor there, where it builds them at all (RING_WORK). Any other step's hitch is listed wherever
+# it falls (until 10-27 every step's was excused there, which hid ACS 10-27b's 17.2 and 81.4 ms depth display
+# retirements).
 SETTLE_HITCH_STEPS = frozenset(('stereo export',))
 # The timing line's section those steps run in: a window's slowest Present there may be one of their repeats, which
 # the one-line-a-second throttle of a step name leaves unlogged.
@@ -833,6 +838,8 @@ class Session:
     overlay: list[float] = field(default_factory=list)
     overlay_closed: list[float] = field(default_factory=list)
     generations: list[float] = field(default_factory=list)  # Each export start (a new generation).
+    # Each export ring or overlay compositor that says where it was built: when, and whether on the present thread.
+    ring_work: list[tuple[float, bool]] = field(default_factory=list)
     fg_switches: list[tuple[float, int]] = field(default_factory=list)
     # The add-on's own line per FG mode change (FG_SWITCH_LINE): time, viewport, from, to, Presents, first fresh ms
     # (None: none within 1 s), held, oldest held ms, mono, first reason, its selection, and whether another runtime's
@@ -991,6 +998,8 @@ def parse(lines) -> Session:
             s.settle_resets.append(t)
             if not s.streamed or s.streamed[-1][1] is not None:
                 s.streamed.append([t, None])
+        if found := RING_WORK.search(text):
+            s.ring_work.append((t, found.group(1) == 'on'))
         if found := INACTIVE.search(text):
             pause(t, 'paused')  # Nothing is streamed from here until the next generation.
             reason, kind = found.groups()
@@ -1615,10 +1624,12 @@ def evaluate(s: Session) -> list[Check]:
 
     export_checks(s, add)
 
-    # A runtime reset or FG switch rebuilds the export ring and opening the
-    # ReShade overlay prepares its compositor: one slow present each is expected
-    # in the step that does that work (SETTLE_HITCH_STEPS), and only there.
-    expected_marks = s.settle + s.overlay
+    # A runtime reset or FG switch needs a new export ring and opening the
+    # ReShade overlay its compositor. Where the present thread built one (an
+    # older add-on's always did), one slow present is expected in the step that
+    # does that work (SETTLE_HITCH_STEPS), and only there.
+    switch_marks = s.settle + s.overlay
+    expected_marks = [t for t, here in s.ring_work if here] if s.ring_work else switch_marks
     expected = [h for h in s.hitches if h[1] in SETTLE_HITCH_STEPS and
                 any(0 <= h[0] - mark <= SETTLE_S for mark in expected_marks)]
 
@@ -1650,7 +1661,8 @@ def evaluate(s: Session) -> list[Check]:
     # A timing window's slowest Present over the hitch threshold that no listed stall and no Dump 3D there accounts for
     # (the slowest logged in it, within the hitch threshold) was slow in a section without a named step, or in more
     # steps than one line names (each step name logs once a second). Its time within the window is unknown: it is
-    # expected when a reset, FG switch, export start or overlay opening lies in the window or just before it, unless a
+    # expected when a reset, FG switch, export start or overlay opening lies in the window or just before it (in the
+    # export section, a ring or compositor that the present thread built), unless a
     # step that such a switch explains (SETTLE_HITCH_STEPS) logged there and the Present was slowest in another section
     # than that step's (so no unlogged repeat of it explains the Present either). Until 10-27 any hitch line in the
     # window, an excused one too, dropped the window.
@@ -1669,8 +1681,9 @@ def evaluate(s: Session) -> list[Check]:
         named_part = f', {logged:.1f} ms of it named' if logged else ''
         entry = (end, f'{section} section (no step named{named_part}; the slowest Present of {span(start, end)})',
                  slowest, '')
+        marks = expected_marks if section == SETTLE_HITCH_SECTION else switch_marks
         expect = ((not settled or section == SETTLE_HITCH_SECTION) and
-                  any(start - SETTLE_S <= mark <= end for mark in expected_marks))
+                  any(start - SETTLE_S <= mark <= end for mark in marks))
         (unnamed_expected if expect else unnamed).append(entry)
 
     def named(what: str) -> str:

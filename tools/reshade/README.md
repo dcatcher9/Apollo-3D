@@ -574,7 +574,9 @@ present-thread hitches, named by their step, and, from each timing line, a windo
 (8 ms) or more with no hitch line in it, named by its slowest section (no step named; before 10-22 the
 render section had none): its time within the window is unknown, so it is expected, and listed with
 the PASS, when a reset, FG switch, export start or overlay opening lies in that window or within the
-settle time before it; the time a Dump 3D took, which its hitch line states, is counted apart; Game 3D
+settle time before it (a slow `stereo export` step, or a window slowest in the export section, only when
+the add-on built the ring or the overlay compositor on the present thread, as its log line says); the
+time a Dump 3D took, which its hitch line states, is counted apart; Game 3D
 CPU and GPU cost over every timing window (means weighted by each window's Presents or GPU frames,
 and the largest maximum); `Stream delivery`, the new frames per second the host took (published
 minus overwritten-unconsumed slots) against what the game offered (published plus dropped), capped
