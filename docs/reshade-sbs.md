@@ -2726,10 +2726,17 @@ and the resulting mask (empty, partial HUD, or flat) with that label:
 ```
 
 The case file's `dump_root` names the folder of the packages it labels (by default the case
-file's own folder). The labelled packages and their case file lived in `E:\ApolloDev\sbs_dump`
-until 10-29, when that folder was emptied; the copy above names the 42 packages recovered from it,
-in `E:\ApolloDev\refactor_lane_fixtures\sbs_dump`, and the cases of the 7 that were already gone
-skip (`dump missing`).
+file's own folder); a case without its package is skipped (`dump missing`).
+
+The labelled packages and the case file named above are missing: neither
+`E:\ApolloDev\refactor_lane_fixtures` nor `E:\ApolloDev\sbs_dump` holds them any more, and no copy is
+known. Without a case the tool reports a failure, so it never passes silently. Until new packages
+are labelled, nothing replays the pixel counting, the hidden-scene evidence and the mask on real
+pictures. The decision can still be checked: the sequence test below holds 41 recorded results of 15
+of those packages (The Witcher 3, Expedition 33, Resident Evil Requiem, Stellar Blade in SDR and
+HDR, Hogwarts Legacy), and each must equal `decide()`. Keep new packages in a named folder outside
+`sbs_dump`, which Dump 3D writes to and which has been emptied twice, and add the recorded counts of
+each to the sequence test.
 
 It also pushes the exact 80-byte `b0` from `replay.parameter_hex`, as every renderer compute pass
 receives it, and binds the raw depth artifact at `t1` and the presented color at `t6` (`t0` stays
@@ -2914,7 +2921,8 @@ The single-frame replay remains the gate for decisions. `--log <ReShade.log>`, o
 replays logged samples through the trust policy and prints its predicted transitions beside the
 logged ones; logged samples are sparse, so this is informational only.
 
-The labels live next to the dumps, which stay outside the repository. A rule change is accepted
+The labels live next to the dumps, which stay outside the repository; at present both are
+[missing](#offline-detection-replay). A rule change is accepted
 only when every labelled screen of every game still passes; add a label whenever a new screen
 exposes a wrong decision. A dump's HUD-less capture can be later than the frame the live GPU used,
 so HUD-less labels accept either a partial or an empty mask when that pairing is uncertain.
