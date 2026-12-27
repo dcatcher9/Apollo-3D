@@ -6209,6 +6209,12 @@ call a reader queue submits from now on is ordered after a given submission on a
 add-on still never waits on the CPU for another queue and never inserts a GPU Wait into a game
 queue: it only observes the game's own signals and waits.
 
+The model stays: where a Present runs on another queue than the depth, as with frame generation, it
+is what lets that Present read this frame's copy instead of one a frame older. In recorded sessions
+it admitted 29,209 reads of a copy still in flight in Stellar Blade (about 99.8% of the evaluations)
+and 10,624 in The Witcher 3 (about 87% of the reads it was asked about). Expedition 33's fences are
+shared, which proves no order: such a game keeps the completion rule, at most a frame behind.
+
 **Positions.** Each hooked `ExecuteCommandLists`, `Signal` and `Wait` on a tracked queue takes a
 ticket `t = ++entered` at entry; a call is *quiet* when no later ticket of that queue was taken
 before its native call returned. A quiet call natively precedes every call with a larger ticket on
@@ -6367,8 +6373,7 @@ poison at the second signal had refused it and kept the completion rule. (a) dec
 the GPU finished before the CPU logged the next Signal, so the same game sequence would poison or
 not by timing, and the timelines' order forms would stop being deterministic rows. Which pattern
 games use is what the second-signaller line records (both queues' types and the signalling
-modules); the owner decides from a live session whether (a) and (b) are worth adding, together
-with Step 4's own fate.
+modules); the owner decides from a live session whether (a) and (b) are worth adding.
 
 ### Depth jitter registration
 
