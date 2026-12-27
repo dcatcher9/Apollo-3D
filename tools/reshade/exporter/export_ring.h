@@ -78,8 +78,7 @@ namespace sunshine_exporter {
   // presenting without a render or changing its colour space, and a
   // swapchain or frame not yet prepared. Each pause is logged as
   // "export inactive (reason, routine|fault)"; every other reason, a new one
-  // included, is a fault. game3d_log_report.py reads the class and mirrors
-  // this list for logs without it; its test reads the list from here.
+  // included, is a fault. game3d_log_report.py reads the class.
   inline constexpr std::array<std::string_view, 10> routine_export_pauses{
     "no_consumer", "ring_replaced", "consumer_transfer_changed", "not_foreground",
     "runtime_reset", "runtime_gone", "present_without_render", "color_space_changed", "swapchain_unknown",

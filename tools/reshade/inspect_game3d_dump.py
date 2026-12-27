@@ -279,8 +279,8 @@ def scene_code_luma(color, transfer):
 
 def scene_parallax(raw, parameters, width, height):
     """Strength-1 parallax in output pixels at every output pixel: the depth texel SunshineCameraDepthCoordinates
-    picks, decoded as SunshineHostCandidateCS decodes it at strength and blend one and clamped at the disparity limit
-    (zero where depth does not decode), in float32."""
+    picks, decoded as SunshineHostCandidateCS decodes it at strength and blend one, without the Volume relief that pass
+    adds, and clamped at the disparity limit (zero where depth does not decode), in float32."""
     f32 = np.float32
     words, integers = np.frombuffer(parameters, "<f4", 20), np.frombuffer(parameters, "<i4", 20)
     basis, scale, limit_uv = int(integers[4]), words[5], words[7]

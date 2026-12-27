@@ -9,8 +9,7 @@
 namespace sunshine_streamline::loss_diagnostics {
   // 1 and 2 were commands_busy and resource_table_full, raised by the command
   // and resource tables that structure refactor rounds D2 and D3 removed; the
-  // other values keep their numbers. game3d_log_report.py still reads both
-  // names in older add-ons' logs.
+  // other values keep their numbers.
   enum class reason {
     records_busy, invalid_input = 3,
     sdk_failure, token_replaced, lifecycle, test_injected, tokens_busy,

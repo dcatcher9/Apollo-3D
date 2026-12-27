@@ -2796,6 +2796,13 @@ class SchemaMirrors(unittest.TestCase):
         found = report.INACTIVE.search(line_format.replace('%s', 'ring_replaced', 1).replace('%s', 'routine', 1))
         self.assertEqual(found.groups(), ('ring_replaced', 'routine'))
 
+    def test_step_names(self):
+        # A step the report names logs its own hitch line in the add-on.
+        logged = {step for path in Path(__file__).resolve().parent.rglob('*')
+                  if path.suffix in ('.cpp', '.h', '.inl') and not path.name.startswith('test_')
+                  for step in re.findall(r'slow_step \w+\("([^"]+)"', path.read_text(encoding='utf-8'))}
+        self.assertLessEqual(report.DEPTH_FLIP_STEPS | report.SETTLE_HITCH_STEPS, logged)
+
     def test_capture_statuses(self):
         names = enum_names(source('streamline_depth_capture.h'), 'status')
         self.assertEqual(sorted(report.CAPTURE_OK | self.CAPTURE_FAIL), sorted(names))

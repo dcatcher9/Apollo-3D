@@ -1912,8 +1912,8 @@ cells: output pixel x lies in cell column
 `floor(x * 256 / width)` and row y in cell row `floor(y * 144 / height)` (15 pixels at 4K, 10 at
 1440p, 7.5 at 1080p). Each cell holds the area mean of perceptual-code luma (PQ code for HDR10, read
 before PQ linearization; sRGB code for SDR; PQ of luminance for scRGB) and of the strength-1
-parallax, decoded as the scene candidate pass decodes it but independent of the strength and blend
-controls, clamped at the disparity limit, from depth texel `floor(uv * size)`. A cell is a depth
+parallax, decoded as the scene candidate pass decodes it but independent of strength, blend and
+Volume, clamped at the disparity limit, from depth texel `floor(uv * size)`. A cell is a depth
 edge when its mean parallax steps by at least 4 pixels per 2160 output rows to the cell on its
 right or below; its activity is the same right or lower step of its mean luma. Each edge cell's
 activity is compared with the activity at four null cells, offset by (5, 3), (-7, 4), (8, -2) and

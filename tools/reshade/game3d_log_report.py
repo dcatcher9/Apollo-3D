@@ -167,8 +167,8 @@ VRAM_NEAR_S = 1.0
 # line (docs/reshade-sbs.md, depth handoff): named in the hitch details.
 DEPTH_FLIP_STEPS = frozenset((
     'native depth frame', 'depth display retirement', 'depth present observation', 'depth list coverage report',
-    'frame generation query', 'depth readiness trace', 'API depth binding', 'generic capture switch',
-    'generic challenger release', 'generic depth rebinding', 'depth capture acquisition', 'depth display preparation',
+    'depth readiness trace', 'API depth binding', 'generic capture switch', 'generic challenger release',
+    'generic depth rebinding', 'depth capture acquisition', 'depth display preparation',
     'depth display retire signal', 'depth present observation lock'))
 # The add-on's Diagnostics switch (game3d_diagnostics.h): off by default, which records no per-pass GPU timing.
 DIAGNOSTICS = re.compile(r'Sunshine Game 3D: diagnostics (on|off) \(Diagnostics=(\d)\)')

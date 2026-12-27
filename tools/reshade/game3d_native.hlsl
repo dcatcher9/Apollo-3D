@@ -1134,9 +1134,10 @@ uint SunshineSceneLuma(float3 rgb)
 }
 // The parallax SunshineHostCandidateCS decodes at this pixel for strength and
 // blend one, in output pixels, clamped at the disparity limit; zero where depth
-// does not decode. Stereo strength never changes the evidence. The depth texel
-// is floor(uv * size) rather than the sampler's, whose subtexel rounding is
-// the GPU's own, so the CPU oracle reproduces it exactly.
+// does not decode. Neither stereo strength nor Volume, whose GameSurfaceRelief
+// that pass adds, changes the evidence. The depth texel is floor(uv * size)
+// rather than the sampler's, whose subtexel rounding is the GPU's own, so the
+// CPU oracle reproduces it exactly.
 int SunshineSceneParallax(uint2 xy)
 {
     float2 coordinate = (float2(xy) + 0.5) / float2(BUFFER_WIDTH, BUFFER_HEIGHT);
