@@ -13,7 +13,7 @@
 #include <cstring>
 #include <d2d1.h>
 #include <d2d1_1.h>
-#include <dwrite.h>
+#include <dwrite_2.h>
 
 namespace sunshine_text_hook::helper::d2d {
   namespace {
@@ -33,8 +33,8 @@ namespace sunshine_text_hook::helper::d2d {
     constexpr std::uint64_t rebind_after_ms = 2000u;
     /// Text drawn fainter than this is not on screen: a layout pass, or the first step of a fade.
     constexpr float least_visible_alpha = 1.0f / 16.0f;
-    /// How many text draws of one frame are kept for comparison, and the room for their strings
-    /// and glyph runs. Past either, every draw is repeated on the picture, as all once were.
+    /// How many text draws of one frame are kept for comparison, and the room for their glyph
+    /// runs. Past either, every draw is repeated on the picture, as all once were.
     constexpr unsigned max_frame_draws = 4096u;
     constexpr std::uint32_t frame_pool_bytes = 1u << 20u;
 
@@ -50,9 +50,9 @@ namespace sunshine_text_hook::helper::d2d {
     };
 
     enum class kind_e : std::uint8_t {
-      text,
-      layout,
+      text,  ///< A string, repeated from the helper's own layout of it.
       glyph_run,
+      line,  ///< The rectangle of an underline or a strikethrough.
     };
 
     /** One text draw of the application: what it drew, and the state it drew it in. */
@@ -68,16 +68,15 @@ namespace sunshine_text_hook::helper::d2d {
       D2D1_COLOR_F colour;
       D2D1_DRAW_TEXT_OPTIONS options;
       DWRITE_MEASURING_MODE mode;
-      D2D1_POINT_2F origin;  ///< A layout's origin, or a glyph run's baseline.
+      D2D1_POINT_2F origin;  ///< A glyph run's baseline.
+      DWRITE_GLYPH_RUN run;
+      D2D1_RECT_F rect;  ///< A string's, or a line itself.
       const WCHAR *string;
       UINT32 length;
       IDWriteTextFormat *format;
-      D2D1_RECT_F rect;
-      IDWriteTextLayout *layout;
-      DWRITE_GLYPH_RUN run;
-      /// For a text draw: the helper's own layout of the string as it was drawn, made when the
-      /// draw was measured. A kept draw is repeated from it, since the application may change
-      /// its format, or release it, at any time after the draw.
+      /// The helper's own layout of the string as it was drawn, made when the draw was measured.
+      /// The draw is repeated from it, since the application may change its format, or release
+      /// it, at any time after the draw.
       IDWriteTextLayout *own_layout;
     };
 
@@ -163,14 +162,7 @@ namespace sunshine_text_hook::helper::d2d {
 
     void release_kept(const draw_t &draw) {
       if (draw.kind == kind_e::text) {
-        if (draw.own_layout) {
-          draw.own_layout->Release();
-        }
-        if (draw.format) {
-          draw.format->Release();
-        }
-      } else if (draw.kind == kind_e::layout && draw.layout) {
-        draw.layout->Release();
+        draw.own_layout->Release();
       } else if (draw.kind == kind_e::glyph_run && draw.run.fontFace) {
         draw.run.fontFace->Release();
       }
@@ -220,18 +212,11 @@ namespace sunshine_text_hook::helper::d2d {
       draw_t kept = draw;
       kept.pool_mark = frame_pool_used;
       bool room = frame_count < max_frame_draws && frame_pool;
-      if (room && draw.kind == kind_e::text && draw.own_layout) {
-        // The layout holds the string and the format as they were; nothing of the application's
-        // is kept.
+      if (room && draw.kind == kind_e::text) {
+        // The layout holds the string and the format as they were.
+        room = draw.own_layout != nullptr;
         kept.string = nullptr;
         kept.format = nullptr;
-      } else if (room && draw.kind == kind_e::text) {
-        auto *string = static_cast<WCHAR *>(pool_room(static_cast<std::size_t>(draw.length) * sizeof(WCHAR)));
-        room = string != nullptr;
-        if (room) {
-          std::memcpy(string, draw.string, static_cast<std::size_t>(draw.length) * sizeof(WCHAR));
-          kept.string = string;
-        }
       } else if (room && draw.kind == kind_e::glyph_run) {
         const std::size_t count = draw.run.glyphCount;
         auto *indices = draw.run.glyphIndices ? static_cast<UINT16 *>(pool_room(count * sizeof(UINT16))) : nullptr;
@@ -256,14 +241,8 @@ namespace sunshine_text_hook::helper::d2d {
         forget_frame();
         return false;
       }
-      // The application may release these at once; the kept draw may be repeated much later.
-      if (kept.kind == kind_e::text) {
-        if (kept.format) {
-          kept.format->AddRef();
-        }
-      } else if (kept.kind == kind_e::layout) {
-        kept.layout->AddRef();
-      } else if (kept.run.fontFace) {
+      // The application may release it at once; the kept draw may be repeated much later.
+      if (kept.kind == kind_e::glyph_run && kept.run.fontFace) {
         kept.run.fontFace->AddRef();
       }
       frame[frame_count++] = kept;
@@ -339,12 +318,22 @@ namespace sunshine_text_hook::helper::d2d {
         return;
       }
       batch_open = false;
+      bool drawn = true;
       if (own_drawing && own_target) {
         enter_call();
-        own_target->EndDraw();
+        drawn = SUCCEEDED(own_target->EndDraw());
         leave_call();
       }
       own_drawing = false;
+      if (!drawn) {
+        // Nobody knows what of the batch is on the picture. The next text begins a new one.
+        log_line("Direct2D: text could not be repeated");
+        publish(own, 0u, 0u, source_unsure, 0u, 0u, nullptr);
+        forget_frame();
+        release_own();
+        box_count = 0u;
+        return;
+      }
       // The rows around every box, and two more: an outline pass and antialiasing reach just
       // past the measured text.
       float top = 1e30f, bottom = -1e30f;
@@ -511,20 +500,21 @@ namespace sunshine_text_hook::helper::d2d {
           }
         }
       }
-      const float ascent = static_cast<float>(metrics.ascent) * scale, descent = static_cast<float>(metrics.descent) * scale;
+      float ascent = static_cast<float>(metrics.ascent) * scale, descent = static_cast<float>(metrics.descent) * scale;
+      if (run.isSideways) {
+        ascent = descent = (ascent + descent) * 0.5f;  // its glyphs lie across the baseline
+      }
       const bool reversed = (run.bidiLevel & 1u) != 0u;
       const float start = reversed ? -advance : 0.0f, end = reversed ? 0.0f : advance;
-      // A sideways run advances down the page, with its glyphs lying across the baseline.
-      box = run.isSideways ? box_t {baseline.x - ascent, baseline.y + start, baseline.x + descent, baseline.y + end} :
-                             box_t {baseline.x + start, baseline.y - ascent, baseline.x + end, baseline.y + descent};
+      box = {baseline.x + start, baseline.y - ascent, baseline.x + end, baseline.y + descent};
       return box.right > box.left && box.bottom > box.top;
     }
 
     /**
      * What tells one draw from another: everything that decides what lands where. A text format
-     * goes in by its properties, since an application may make a new one for every frame; a
-     * layout and a font face can only go in as the objects they are, which stay the same objects
-     * for as long as a kept draw holds them.
+     * goes in by its properties, since an application may make a new one for every frame; a font
+     * face can only go in as the object it is, which stays the same object for as long as a kept
+     * draw holds it.
      */
     std::uint64_t sign(const draw_t &draw, const ID2D1RenderTarget *target) {
       std::uint64_t hash = 14695981039346656037ull;
@@ -537,9 +527,9 @@ namespace sunshine_text_hook::helper::d2d {
       hash = mix_value(hash, draw.colour);
       hash = mix_value(hash, draw.options);
       hash = mix_value(hash, draw.mode);
+      hash = mix_value(hash, draw.rect);
       if (draw.kind == kind_e::text) {
         hash = mix(hash, draw.string, static_cast<std::size_t>(draw.length) * sizeof(WCHAR));
-        hash = mix_value(hash, draw.rect);
         WCHAR family[64] {};
         draw.format->GetFontFamilyName(family, 64u);
         hash = mix(hash, family, sizeof(family));
@@ -550,19 +540,7 @@ namespace sunshine_text_hook::helper::d2d {
         hash = mix_value(hash, draw.format->GetTextAlignment());
         hash = mix_value(hash, draw.format->GetParagraphAlignment());
         hash = mix_value(hash, draw.format->GetWordWrapping());
-      } else if (draw.kind == kind_e::layout) {
-        hash = mix_value(hash, draw.layout);
-        hash = mix_value(hash, draw.origin);
-        hash = mix_value(hash, draw.layout->GetMaxWidth());
-        hash = mix_value(hash, draw.layout->GetMaxHeight());
-        // An application may restyle a layout it keeps; what it then measures tells.
-        DWRITE_TEXT_METRICS metrics {};
-        if (SUCCEEDED(draw.layout->GetMetrics(&metrics))) {
-          hash = mix_value(hash, metrics.width);
-          hash = mix_value(hash, metrics.height);
-          hash = mix_value(hash, metrics.lineCount);
-        }
-      } else {
+      } else if (draw.kind == kind_e::glyph_run) {
         const auto &run = draw.run;
         hash = mix_value(hash, draw.origin);
         hash = mix_value(hash, run.fontFace);
@@ -583,31 +561,39 @@ namespace sunshine_text_hook::helper::d2d {
       return hash;
     }
 
+    /** Turn what is drawn from `origin` on by quarter turns about it, as text down the page is. */
+    void turn(D2D1_MATRIX_3X2_F &transform, const D2D1_POINT_2F origin, const unsigned quarters) {
+      constexpr float cosines[4] {1.0f, 0.0f, -1.0f, 0.0f}, sines[4] {0.0f, 1.0f, 0.0f, -1.0f};
+      const float c = cosines[quarters & 3u], s = sines[quarters & 3u];
+      const float dx = origin.x - origin.x * c + origin.y * s, dy = origin.y - origin.x * s - origin.y * c;
+      const D2D1_MATRIX_3X2_F page = transform;
+      transform._11 = c * page._11 + s * page._21;
+      transform._12 = c * page._12 + s * page._22;
+      transform._21 = c * page._21 - s * page._11;
+      transform._22 = c * page._22 - s * page._12;
+      transform._31 = dx * page._11 + dy * page._21 + page._31;
+      transform._32 = dx * page._12 + dy * page._22 + page._32;
+    }
+
     /** Where a draw lands, in pixels of the picture. False where that cannot be told. */
     bool measure(draw_t &draw, box_t &box) {
       box_t local {};
       bool measured = false;
       if (draw.kind == kind_e::text) {
-        // Direct2D lays this string out inside the rectangle; measure it the same way. The
-        // layout is the draw's own from here on: it is what a kept draw is repeated from.
-        IDWriteTextLayout *layout = nullptr;
-        DWRITE_TEXT_METRICS metrics {};
+        // Direct2D lays this string out inside the rectangle; lay it out the same way.
         const auto &rect = draw.rect;
-        if (SUCCEEDED(own_dwrite->CreateTextLayout(draw.string, draw.length, draw.format, max_of(rect.right - rect.left, 0.0f), max_of(rect.bottom - rect.top, 0.0f), &layout)) && layout) {
-          measured = SUCCEEDED(layout->GetMetrics(&metrics)) && metrics.width > 0.0f && metrics.height > 0.0f;
-          // Direct2D measures a GDI-compatible draw otherwise than this layout does: such a
-          // draw is repeated from the application's own string and format.
-          if (draw.mode == DWRITE_MEASURING_MODE_NATURAL) {
-            draw.own_layout = layout;
-          } else {
-            layout->Release();
-          }
+        const FLOAT width = max_of(rect.right - rect.left, 0.0f), height = max_of(rect.bottom - rect.top, 0.0f);
+        const HRESULT made = draw.mode == DWRITE_MEASURING_MODE_NATURAL ?
+                               own_dwrite->CreateTextLayout(draw.string, draw.length, draw.format, width, height, &draw.own_layout) :
+                               own_dwrite->CreateGdiCompatibleTextLayout(draw.string, draw.length, draw.format, width, height, draw.dpi_y / 96.0f, reinterpret_cast<const DWRITE_MATRIX *>(&draw.transform), draw.mode == DWRITE_MEASURING_MODE_GDI_NATURAL, &draw.own_layout);
+        DWRITE_TEXT_METRICS metrics {};
+        if (SUCCEEDED(made) && draw.own_layout) {
+          measured = SUCCEEDED(draw.own_layout->GetMetrics(&metrics)) && metrics.width > 0.0f && metrics.height > 0.0f;
           local = {rect.left + metrics.left, rect.top + metrics.top, rect.left + metrics.left + metrics.width, rect.top + metrics.top + metrics.height};
         }
-      } else if (draw.kind == kind_e::layout) {
-        DWRITE_TEXT_METRICS metrics {};
-        measured = SUCCEEDED(draw.layout->GetMetrics(&metrics)) && metrics.width > 0.0f && metrics.height > 0.0f;
-        local = {draw.origin.x + metrics.left, draw.origin.y + metrics.top, draw.origin.x + metrics.left + metrics.width, draw.origin.y + metrics.top + metrics.height};
+      } else if (draw.kind == kind_e::line) {
+        measured = true;
+        local = {draw.rect.left, draw.rect.top, draw.rect.right, draw.rect.bottom};
       } else {
         measured = glyph_run_box(draw.origin, draw.run, local);
       }
@@ -659,17 +645,15 @@ namespace sunshine_text_hook::helper::d2d {
     void issue(const draw_t &draw) {
       own_target->SetDpi(draw.dpi_x, draw.dpi_y);
       own_target->SetTransform(&draw.transform);
-      own_target->SetTextAntialiasMode(draw.antialias);
+      // ClearType writes no alpha, and the host reads nothing else.
+      own_target->SetTextAntialiasMode(draw.antialias == D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE ? D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE : draw.antialias);
       own_brush->SetColor(draw.colour);
-      if (draw.kind == kind_e::text && !draw.string) {
-        // A kept draw: from the helper's own layout of it.
+      if (draw.kind == kind_e::text && draw.own_layout) {
         own_target->DrawTextLayout(D2D1::Point2F(draw.rect.left, draw.rect.top), draw.own_layout, own_brush, draw.options);
-      } else if (draw.kind == kind_e::text) {
-        own_target->DrawText(draw.string, draw.length, draw.format, &draw.rect, own_brush, draw.options, draw.mode);
-      } else if (draw.kind == kind_e::layout) {
-        own_target->DrawTextLayout(draw.origin, draw.layout, own_brush, draw.options);
-      } else {
+      } else if (draw.kind == kind_e::glyph_run) {
         own_target->DrawGlyphRun(draw.origin, &draw.run, own_brush, draw.mode);
+      } else if (draw.kind == kind_e::line) {
+        own_target->FillRectangle(draw.rect, own_brush);
       }
       ++batch_draws;
     }
@@ -699,13 +683,6 @@ namespace sunshine_text_hook::helper::d2d {
       box_count = 0u;
       batch_draws = 0u;
       for (unsigned index = 0u; index < frame_count; ++index) {
-        // A draw kept by the application's own objects is repeated only while they are as they
-        // were. From one that has changed on, the draws are given up: the application draws
-        // them again, or they are gone.
-        if (!(frame[index].kind == kind_e::text && !frame[index].string) && sign(frame[index], text_target) != frame[index].signature) {
-          truncate_frame(index);
-          break;
-        }
         if (frame[index].have_box) {
           record(frame[index].box, tick);
         }
@@ -715,30 +692,37 @@ namespace sunshine_text_hook::helper::d2d {
     }
 
     /**
-     * Common path of the three hooks. A draw that repeats the kept one in its place is only
-     * counted. Any other is repeated on the helper's render target, where it lands is noted,
-     * and it is kept for the frames to come.
+     * The colour a brush gives to text. False where nothing of the text is seen. The brush's
+     * alpha is left out of the colour: whether faint text is on screen is the host's finding,
+     * from the picture.
+     */
+    bool colour_of(ID2D1Brush *brush, D2D1_COLOR_F &colour) {
+      colour = {1.0f, 1.0f, 1.0f, 1.0f};
+      float alpha = brush ? brush->GetOpacity() : 1.0f;
+      ID2D1SolidColorBrush *solid = nullptr;
+      if (brush && SUCCEEDED(brush->QueryInterface(__uuidof(ID2D1SolidColorBrush), reinterpret_cast<void **>(&solid))) && solid) {
+        colour = solid->GetColor();
+        alpha *= colour.a;
+        colour.a = 1.0f;
+        solid->Release();
+      }
+      return alpha >= least_visible_alpha;
+    }
+
+    /**
+     * Common path of the three hooks, for visible text. A draw that repeats the kept one in its
+     * place is only counted. Any other is repeated on the helper's render target, where it lands
+     * is noted, and it is kept for the frames to come.
      *
      * Everything the application's own objects have to say is asked without the lock. Those of a
      * multi-threaded factory wait for the factory's lock, and another thread may hold that one
      * while it presents its swap chain, as Direct2D asks it to, and wait for the helper's there.
      */
-    void observe(ID2D1RenderTarget *target, ID2D1Brush *brush, draw_t &draw) {
-      // The brush's alpha is left out of the colour: whether faint text is on screen is the
-      // host's finding, from the picture.
-      draw.colour = {1.0f, 1.0f, 1.0f, 1.0f};
-      float alpha = brush ? brush->GetOpacity() : 1.0f;
-      ID2D1SolidColorBrush *solid = nullptr;
-      if (brush && SUCCEEDED(brush->QueryInterface(__uuidof(ID2D1SolidColorBrush), reinterpret_cast<void **>(&solid))) && solid) {
-        draw.colour = solid->GetColor();
-        alpha *= draw.colour.a;
-        draw.colour.a = 1.0f;
-        solid->Release();
-      }
-      if (alpha < least_visible_alpha) {
-        return;
-      }
+    void observe(ID2D1RenderTarget *target, draw_t &draw, const unsigned quarter_turns = 0u) {
       target->GetTransform(&draw.transform);
+      if (quarter_turns != 0u) {
+        turn(draw.transform, draw.origin, quarter_turns);
+      }
       target->GetDpi(&draw.dpi_x, &draw.dpi_y);
       draw.antialias = target->GetTextAntialiasMode();
       draw.signature = sign(draw, target);
@@ -802,6 +786,127 @@ namespace sunshine_text_hook::helper::d2d {
       }
     }
 
+    /**
+     * Reads a layout of the application's by having it drawn: each glyph run and line of it is
+     * observed as a draw of its own, in the colour of its own brush, where Direct2D puts it. The
+     * layout cannot be drawn on the helper's render target: a brush set into it belongs to the
+     * application's factory, and an object set into it, a small image for one, is drawn by the
+     * application's own code. Such an object is left out. Lives for the length of one call.
+     */
+    class layout_reader_t final: public IDWriteTextRenderer1 {
+    public:
+      layout_reader_t(ID2D1RenderTarget *target, ID2D1Brush *brush, const D2D1_DRAW_TEXT_OPTIONS options):
+          target_(target),
+          brush_(brush),
+          options_(options) {
+      }
+
+      HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **object) override {
+        const bool known = IsEqualGUID(id, __uuidof(IDWriteTextRenderer1)) || IsEqualGUID(id, __uuidof(IDWriteTextRenderer)) || IsEqualGUID(id, __uuidof(IDWritePixelSnapping)) || IsEqualGUID(id, __uuidof(IUnknown));
+        *object = known ? this : nullptr;
+        return known ? S_OK : E_NOINTERFACE;
+      }
+
+      ULONG STDMETHODCALLTYPE AddRef() override {
+        return 1u;
+      }
+
+      ULONG STDMETHODCALLTYPE Release() override {
+        return 1u;
+      }
+
+      HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void *, WINBOOL *disabled) override {
+        *disabled = (options_ & D2D1_DRAW_TEXT_OPTIONS_NO_SNAP) != 0;
+        return S_OK;
+      }
+
+      HRESULT STDMETHODCALLTYPE GetCurrentTransform(void *, DWRITE_MATRIX *transform) override {
+        target_->GetTransform(reinterpret_cast<D2D1_MATRIX_3X2_F *>(transform));
+        return S_OK;
+      }
+
+      HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void *, FLOAT *pixels) override {
+        FLOAT x = 96.0f, y = 96.0f;
+        target_->GetDpi(&x, &y);
+        *pixels = y / 96.0f;
+        return S_OK;
+      }
+
+      HRESULT STDMETHODCALLTYPE DrawGlyphRun(void *, FLOAT x, FLOAT y, DWRITE_GLYPH_ORIENTATION_ANGLE angle, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run, const DWRITE_GLYPH_RUN_DESCRIPTION *, IUnknown *effect) override {
+        draw_t draw = begin(kind_e::glyph_run, x, y);
+        draw.mode = mode;
+        if (run->glyphCount == 0u || !run->glyphIndices || !colour_of(effect, draw.colour)) {
+          return S_OK;
+        }
+        draw.run = *run;
+        // The glyphs of a sideways run lie on their side until they are turned once more.
+        observe(target_, draw, angle + (run->isSideways ? 1u : 0u));
+        return S_OK;
+      }
+
+      HRESULT STDMETHODCALLTYPE DrawGlyphRun(void *context, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run, const DWRITE_GLYPH_RUN_DESCRIPTION *description, IUnknown *effect) override {
+        return DrawGlyphRun(context, x, y, DWRITE_GLYPH_ORIENTATION_ANGLE_0_DEGREES, mode, run, description, effect);
+      }
+
+      HRESULT STDMETHODCALLTYPE DrawUnderline(void *, FLOAT x, FLOAT y, DWRITE_GLYPH_ORIENTATION_ANGLE angle, const DWRITE_UNDERLINE *line, IUnknown *effect) override {
+        return draw_line(x, y, angle, line->width, line->offset, line->thickness, effect);
+      }
+
+      HRESULT STDMETHODCALLTYPE DrawUnderline(void *, FLOAT x, FLOAT y, const DWRITE_UNDERLINE *line, IUnknown *effect) override {
+        return draw_line(x, y, DWRITE_GLYPH_ORIENTATION_ANGLE_0_DEGREES, line->width, line->offset, line->thickness, effect);
+      }
+
+      HRESULT STDMETHODCALLTYPE DrawStrikethrough(void *, FLOAT x, FLOAT y, DWRITE_GLYPH_ORIENTATION_ANGLE angle, const DWRITE_STRIKETHROUGH *line, IUnknown *effect) override {
+        return draw_line(x, y, angle, line->width, line->offset, line->thickness, effect);
+      }
+
+      HRESULT STDMETHODCALLTYPE DrawStrikethrough(void *, FLOAT x, FLOAT y, const DWRITE_STRIKETHROUGH *line, IUnknown *effect) override {
+        return draw_line(x, y, DWRITE_GLYPH_ORIENTATION_ANGLE_0_DEGREES, line->width, line->offset, line->thickness, effect);
+      }
+
+      HRESULT STDMETHODCALLTYPE DrawInlineObject(void *, FLOAT, FLOAT, DWRITE_GLYPH_ORIENTATION_ANGLE, IDWriteInlineObject *, WINBOOL, WINBOOL, IUnknown *) override {
+        return S_OK;
+      }
+
+      HRESULT STDMETHODCALLTYPE DrawInlineObject(void *, FLOAT, FLOAT, IDWriteInlineObject *, WINBOOL, WINBOOL, IUnknown *) override {
+        return S_OK;
+      }
+
+    private:
+      draw_t begin(const kind_e kind, const FLOAT x, const FLOAT y) const {
+        draw_t draw {};
+        draw.kind = kind;
+        draw.origin = {x, y};
+        return draw;
+      }
+
+      /** The colour of a part of the text: its own brush's, or that of the whole draw. */
+      bool colour_of(IUnknown *effect, D2D1_COLOR_F &colour) const {
+        ID2D1Brush *own = nullptr;
+        if (effect) {
+          effect->QueryInterface(__uuidof(ID2D1Brush), reinterpret_cast<void **>(&own));
+        }
+        const bool visible = d2d::colour_of(own ? own : brush_, colour);
+        if (own) {
+          own->Release();
+        }
+        return visible;
+      }
+
+      HRESULT draw_line(const FLOAT x, const FLOAT y, const DWRITE_GLYPH_ORIENTATION_ANGLE angle, const FLOAT width, const FLOAT offset, const FLOAT thickness, IUnknown *effect) const {
+        draw_t draw = begin(kind_e::line, x, y);
+        draw.rect = {x, y + offset, x + width, y + offset + thickness};
+        if (colour_of(effect, draw.colour)) {
+          observe(target_, draw, angle);
+        }
+        return S_OK;
+      }
+
+      ID2D1RenderTarget *target_;
+      ID2D1Brush *brush_;
+      D2D1_DRAW_TEXT_OPTIONS options_;
+    };
+
     void STDMETHODCALLTYPE draw_text_hook(ID2D1RenderTarget *self, const WCHAR *string, UINT32 length, IDWriteTextFormat *format, const D2D1_RECT_F *rect, ID2D1Brush *brush, D2D1_DRAW_TEXT_OPTIONS options, DWRITE_MEASURING_MODE mode) {
       if (!nested() && string && length != 0u && length <= 65536u && format && rect && own_dwrite) {
         draw_t draw {};
@@ -812,7 +917,9 @@ namespace sunshine_text_hook::helper::d2d {
         draw.rect = *rect;
         draw.options = options;
         draw.mode = mode;
-        observe(self, brush, draw);
+        if (colour_of(brush, draw.colour)) {
+          observe(self, draw);
+        }
       }
       enter_call();
       original_draw_text(self, string, length, format, rect, brush, options, mode);
@@ -821,12 +928,8 @@ namespace sunshine_text_hook::helper::d2d {
 
     void STDMETHODCALLTYPE draw_text_layout_hook(ID2D1RenderTarget *self, D2D1_POINT_2F origin, IDWriteTextLayout *layout, ID2D1Brush *brush, D2D1_DRAW_TEXT_OPTIONS options) {
       if (!nested() && layout) {
-        draw_t draw {};
-        draw.kind = kind_e::layout;
-        draw.layout = layout;
-        draw.origin = origin;
-        draw.options = options;
-        observe(self, brush, draw);
+        layout_reader_t reader(self, brush, options);
+        layout->Draw(nullptr, &reader, origin.x, origin.y);
       }
       enter_call();
       original_draw_text_layout(self, origin, layout, brush, options);
@@ -840,7 +943,9 @@ namespace sunshine_text_hook::helper::d2d {
         draw.run = *run;
         draw.origin = baseline;
         draw.mode = mode;
-        observe(self, brush, draw);
+        if (colour_of(brush, draw.colour)) {
+          observe(self, draw);
+        }
       }
       enter_call();
       original_draw_glyph_run(self, baseline, run, brush, mode);

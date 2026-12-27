@@ -37,6 +37,11 @@
  *                first go too, 1 when calls on it still reach the helper, 2 when the helper still
  *                holds it, 3 when no helper came, 4 when it could not make the devices
  *   d2d          text drawn with Direct2D
+ *   d2d-layout   as d2d, with ClearType's smoothing, from a text layout the program keeps: the
+ *                whole line has a brush of its own in its colour, the layout is drawn with
+ *                another colour, and it ends in an icon that the program draws itself. Direct2D
+ *                asks for the icon once for every time the layout is drawn; asked again, the
+ *                program ends with exit code 6
  *   d2d-threads  as d2d, with a multi-threaded factory that a second thread uses too, over and
  *                over: it draws on a window of its own, and it presents a swap chain while it
  *                holds the factory's lock, as Direct2D asks of a program that does both
@@ -45,10 +50,10 @@
  *                frame. It ends after four seconds; its exit code is the number of frames drawn in
  *                the last three, so that a helper loaded in the first is counted throughout
  * The window repaints ten times a second. WM_APP + 1 with wParam 0 or 1 hides or shows the
- * text, and with wParam 2 the d2d mode draws a second line under it. With wParam 3 the line is
- * drawn by another means than the mode's own: once with Direct2D on a small bitmap, or, in the
- * d2d mode, with GDI on the window for the four seconds that its own drawing then rests.
- * WM_CLOSE ends the program.
+ * text, and with wParam 2 the d2d and d2d-layout modes draw a second line under it. With wParam 3
+ * the line is drawn by another means than the mode's own: once with Direct2D on a small bitmap,
+ * or, in the d2d mode, with GDI on the window for the four seconds that its own drawing then
+ * rests. WM_CLOSE ends the program.
  * Not shipped.
  */
 #include <cwchar>
@@ -83,6 +88,7 @@ namespace {
     d3d11_threads,
     d3d11_devices,
     d2d,
+    d2d_layout,
     d2d_threads,
     d2d_busy,
   };
@@ -95,8 +101,9 @@ namespace {
   BITMAPINFO buffer_info {};
   bool layer_drawn = false, layer_shows = false;
   ID2D1HwndRenderTarget *target = nullptr;
-  ID2D1SolidColorBrush *brush = nullptr;
+  ID2D1SolidColorBrush *brush = nullptr, *other_brush = nullptr;
   IDWriteTextFormat *format = nullptr;
+  IDWriteTextLayout *layout = nullptr;
 
   // The second thread of the modes that have one. Its windows belong to the first, which reads
   // their messages, and are never shown.
@@ -574,6 +581,60 @@ namespace {
     return 0u;
   }
 
+  /** The icon at the end of d2d-layout's line. */
+  class icon_t final: public IDWriteInlineObject {
+  public:
+    unsigned drawn = 0u;
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **object) override {
+      const bool known = IsEqualGUID(id, __uuidof(IDWriteInlineObject)) || IsEqualGUID(id, __uuidof(IUnknown));
+      *object = known ? this : nullptr;
+      return known ? S_OK : E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+      return 1u;
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+      return 1u;
+    }
+
+    HRESULT STDMETHODCALLTYPE Draw(void *, IDWriteTextRenderer *, FLOAT, FLOAT, WINBOOL, WINBOOL, IUnknown *) override {
+      ++drawn;
+      return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetMetrics(DWRITE_INLINE_OBJECT_METRICS *metrics) override {
+      *metrics = {16.0f, 16.0f, 14.0f, FALSE};
+      return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetOverhangMetrics(DWRITE_OVERHANG_METRICS *overhangs) override {
+      *overhangs = {};
+      return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetBreakConditions(DWRITE_BREAK_CONDITION *before, DWRITE_BREAK_CONDITION *after) override {
+      *before = *after = DWRITE_BREAK_CONDITION_NEUTRAL;
+      return S_OK;
+    }
+  };
+
+  icon_t icon;
+
+  void draw_line_d2d(const D2D1_RECT_F &rect) {
+    if (layout) {
+      icon.drawn = 0u;
+      target->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout, other_brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+      if (icon.drawn != 1u) {
+        ExitProcess(6u);
+      }
+    } else {
+      target->DrawText(line, static_cast<UINT32>(std::wcslen(line)), format, &rect, brush, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+    }
+  }
+
   void paint_d2d(HWND window) {
     if (!target) {
       ID2D1Factory *factory = nullptr;
@@ -597,6 +658,15 @@ namespace {
       dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 32.0f, L"en-us", &format);
       if (target) {
         target->CreateSolidColorBrush(D2D1::ColorF(240.0f / 255.0f, 232.0f / 255.0f, 224.0f / 255.0f, 1.0f), &brush);
+      }
+      if (mode == mode_e::d2d_layout && brush) {
+        wchar_t with_icon[64];
+        const auto length = static_cast<UINT32>(std::swprintf(with_icon, 64, L"%ls\xfffc", line));
+        target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+        target->CreateSolidColorBrush(D2D1::ColorF(1.0f, 0.0f, 0.0f, 1.0f), &other_brush);
+        dwrite->CreateTextLayout(with_icon, length, format, 580.0f, 80.0f, &layout);
+        layout->SetDrawingEffect(brush, {0u, length});
+        layout->SetInlineObject(&icon, {length - 1u, 1u});
       }
       if (mode == mode_e::d2d_threads) {
         second_windows[0] = hidden_window(64, 64);
@@ -629,10 +699,9 @@ namespace {
         // Exercise a slow frame: the cleared surface is not displayed between Clear and EndDraw.
         Sleep(75);
         const D2D1_RECT_F rect {static_cast<float>(text_x), static_cast<float>(text_y), 620.0f, 140.0f};
-        target->DrawText(line, static_cast<UINT32>(std::wcslen(line)), format, &rect, brush, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+        draw_line_d2d(rect);
         if (second_line) {
-          const D2D1_RECT_F below {rect.left, rect.top + 80.0f, rect.right, rect.bottom + 80.0f};
-          target->DrawText(line, static_cast<UINT32>(std::wcslen(line)), format, &below, brush, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+          draw_line_d2d({rect.left, rect.top + 80.0f, rect.right, rect.bottom + 80.0f});
         }
       }
       target->EndDraw();
@@ -697,7 +766,7 @@ namespace {
           draw_line(dc, text_x, layer_y);
           ReleaseDC(window, dc);
           ValidateRect(window, nullptr);
-        } else if (mode == mode_e::d2d || mode == mode_e::d2d_threads || mode == mode_e::d2d_busy) {
+        } else if (mode == mode_e::d2d || mode == mode_e::d2d_layout || mode == mode_e::d2d_threads || mode == mode_e::d2d_busy) {
           paint_d2d(window);
         } else if (mode == mode_e::d3d11_devices) {
           ValidateRect(window, nullptr);  // presents by itself
@@ -741,6 +810,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     mode = mode_e::d3d11_devices;
   } else if (std::wcscmp(arguments, L"d2d") == 0) {
     mode = mode_e::d2d;
+  } else if (std::wcscmp(arguments, L"d2d-layout") == 0) {
+    mode = mode_e::d2d_layout;
   } else if (std::wcscmp(arguments, L"d2d-threads") == 0) {
     mode = mode_e::d2d_threads;
   } else if (std::wcscmp(arguments, L"d2d-busy") == 0) {

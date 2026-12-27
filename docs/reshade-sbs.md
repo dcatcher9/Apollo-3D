@@ -8387,7 +8387,8 @@ anew with the next text the game draws:
 
 - *Direct2D.* The helper replaces the `DrawText`, `DrawTextLayout`, shared `DrawGlyphRun`,
   `Clear` and `EndDraw` entries of the Direct2D render-target vtables and repeats each text draw,
-  in the brush's own colour, on a render target of its own. Text is published when the game ends
+  in the brush's own colour, on a render target of its own, there never with ClearType's
+  smoothing, which writes no coverage. Text is published when the game ends
   the drawing it belongs to, or 50 ms after the last text draw. Text is taken to be gone when the
   game clears the surface it is on, or draws new text over text that has been there for more than
   100 ms. Where a game draws text on targets of several sizes, the largest is its picture.
@@ -8396,9 +8397,12 @@ anew with the next text the game draws:
   draw by draw: nothing is drawn or published for a frame that repeats them. A frame that adds
   to them draws what it adds; one that stops short or differs is redone from the kept draws
   that were repeated. A `DrawText` is kept as a layout of the helper's own, made when the draw
-  was measured, so it is redone as it was drawn whatever the game does to its format since; a
-  layout or glyph run of the game's is redone only while it still measures as it did. Up to
-  4096 draws are kept; a busier frame is drawn in full every time.
+  was measured, and a layout of the game's as the glyph runs and lines it consists of, each in
+  the colour of its own brush; both are redone as they were drawn, whatever the game does to
+  them since. An object set into a layout is the game's own to draw and is not repeated, and
+  neither are the dots that DirectWrite puts where it cuts a line short. Up to 4096 draws are
+  kept; a busier frame is drawn in full every time. Where the helper's own drawing fails, it is
+  unsure of the text until the game draws it again.
 
 - *GDI.* The helper points the `TextOut`, `ExtTextOut`, `DrawText` and `DrawTextEx` imports of the
   game's own modules at itself, together with the calls that move or erase what was drawn:

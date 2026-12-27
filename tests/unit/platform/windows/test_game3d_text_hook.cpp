@@ -564,6 +564,8 @@ namespace {
     )
   );
 
+  // The line of d2d-layout has a brush of its own, which is of no use to any render target but
+  // the sample's, and the sample ends when its icon is asked for more often than it is drawn.
   INSTANTIATE_TEST_SUITE_P(
     Sources, Game3DTextHookSample,
     testing::Values(
@@ -576,6 +578,7 @@ namespace {
       sample_case_t {32u, "d3d11-own", 76u, 98u, true},
       sample_case_t {32u, "d3d11-cache", 76u, 98u, true},
       sample_case_t {32u, "d2d", 76u, 98u, false},
+      sample_case_t {32u, "d2d-layout", 76u, 98u, false},
       sample_case_t {64u, "gdi-window", 76u, 98u, true},
       sample_case_t {64u, "gdi-buffer", 76u, 98u, true},
       sample_case_t {64u, "gdi-layer", 226u, 248u, true},
@@ -584,7 +587,8 @@ namespace {
       sample_case_t {64u, "d3d11-direct", 76u, 98u, true},
       sample_case_t {64u, "d3d11-own", 76u, 98u, true},
       sample_case_t {64u, "d3d11-cache", 76u, 98u, true},
-      sample_case_t {64u, "d2d", 76u, 98u, false}
+      sample_case_t {64u, "d2d", 76u, 98u, false},
+      sample_case_t {64u, "d2d-layout", 76u, 98u, false}
     )
   );
 
@@ -649,7 +653,12 @@ namespace {
   INSTANTIATE_TEST_SUITE_P(
     Sources,
     Game3DTextHookDirect2DSample,
-    testing::Values(sample_case_t {32u, "d2d", 76u, 98u, false}, sample_case_t {64u, "d2d", 76u, 98u, false})
+    testing::Values(
+      sample_case_t {32u, "d2d", 76u, 98u, false},
+      sample_case_t {32u, "d2d-layout", 76u, 98u, false},
+      sample_case_t {64u, "d2d", 76u, 98u, false},
+      sample_case_t {64u, "d2d-layout", 76u, 98u, false}
+    )
   );
 
   // A program may draw with two threads, and one of them may hold Direct2D's or Direct3D's own
