@@ -17,6 +17,7 @@
 #include <reshade.hpp>
 #include "addon_lifetime.h"
 #include "game3d_pool_submit.h"
+#include "game3d_shader_source.h"
 #include "async_log.h"
 
 // Compiled bytecode for the production Game 3D shader. D3DCompile of the whole
@@ -98,7 +99,7 @@ namespace sunshine_game3d::shader_cache {
     }
     inline std::string config_key(const configuration &config) {
       char text[160];
-      std::snprintf(text, sizeof(text), "%s|%s|%ux%u|c%u|f%u", SUNSHINE_GAME3D_SHADER_SHA256, compiler_identity().c_str(),
+      std::snprintf(text, sizeof(text), "%s|%s|%ux%u|c%u|f%u", game3d_shader_sha256, compiler_identity().c_str(),
         config.width, config.height, config.color, static_cast<unsigned>(compile_flags));
       return text;
     }

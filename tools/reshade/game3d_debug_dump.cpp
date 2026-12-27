@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "game3d_debug_dump.h"
 
+#include "game3d_build_info.h"
 #include "game3d_diagnostic_metadata.h"
 #include "game3d_ui_capture.h"
 #include "game3d_ui_detection_contract.h"
@@ -29,13 +30,6 @@
 #include "game3d_clock.h"
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
   #include "game3d_test_teardown.h"
-#endif
-
-#ifndef SUNSHINE_GAME3D_SHADER_SHA256
-  #define SUNSHINE_GAME3D_SHADER_SHA256 "unknown"
-#endif
-#ifndef SUNSHINE_GAME3D_BUILD_REVISION
-  #define SUNSHINE_GAME3D_BUILD_REVISION "unknown"
 #endif
 
 namespace sunshine_game3d {
@@ -475,7 +469,7 @@ namespace sunshine_game3d {
       const auto &provided = d.provided;
       nlohmann::json result {
         {"schema", "sunshine.game3d.gpu-dump.v1"},
-        {"build", {{"revision", SUNSHINE_GAME3D_BUILD_REVISION}, {"native_shader_sha256", SUNSHINE_GAME3D_SHADER_SHA256}, {"date", __DATE__}, {"time", __TIME__}, {"reshade_sdk", "6.8.0"}, {"reshade_api", RESHADE_API_VERSION},
+        {"build", {{"revision", build_info.revision}, {"native_shader_sha256", build_info.shader_sha256}, {"date", build_info.date}, {"time", build_info.time}, {"reshade_sdk", "6.8.0"}, {"reshade_api", RESHADE_API_VERSION},
 #ifdef __VERSION__
                    {"compiler", __VERSION__},
 #else

@@ -1,3 +1,5 @@
 // Generated from the maintained GPU source. Do not edit.
 #pragma once
+// The source's SHA-256, which names it in the compiled-shader cache and Dump 3D.
+inline constexpr char game3d_shader_sha256[] = "@SUNSHINE_GAME3D_SHADER_SHA256@";
 inline constexpr char game3d_shader_source[] = R"SUNSHINE_HLSL(@GAME3D_HLSL@)SUNSHINE_HLSL";

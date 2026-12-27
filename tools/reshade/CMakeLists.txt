@@ -35,10 +35,10 @@ endif()
 # with nothing else. A packed branch has no loose ref until its next commit
 # creates one, so then it depends on that ref's directory and packed-refs
 # instead (other branches' updates there re-run only the configure). Only
-# game3d_debug_dump.cpp prints the revision, so a new one recompiles that file
-# in each view and relinks; nothing else changes (until 11-01 every file had
-# the definition, so any configure rebuilt them all, while a commit alone left
-# the revision old).
+# game3d_build_info.cpp has the revision, so a new one recompiles that small
+# file and relinks. The shader's hash is in the generated game3d_shader_source.h
+# beside its source: as a definition of every file, it would make a shader edit
+# recompile them all.
 execute_process(COMMAND git rev-parse --path-format=absolute --git-path HEAD
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE sunshine_git_files
   OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
@@ -78,16 +78,16 @@ endforeach()
 if(NOT sunshine_git_watched)
   message(STATUS "Game 3D build.revision: no git HEAD file found; the revision changes only at the next configure")
 endif()
-add_compile_definitions(SUNSHINE_GAME3D_SHADER_SHA256="${SUNSHINE_GAME3D_SHADER_SHA256}")
-set_property(SOURCE game3d_debug_dump.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+set_property(SOURCE game3d_build_info.cpp APPEND PROPERTY COMPILE_DEFINITIONS
   SUNSHINE_GAME3D_BUILD_REVISION="${SUNSHINE_GAME3D_BUILD_REVISION}")
 # The UI decision framework's pure CPU policy (game3d_ui_policy.cpp): the add-on,
 # the replays and the policy tests link the same bodies.
 add_library(sunshine_game3d_ui_policy STATIC game3d_ui_policy.cpp)
 target_compile_features(sunshine_game3d_ui_policy PUBLIC cxx_std_17)
-add_library(sunshine_game3d_diagnostics STATIC game3d_diagnostic_metadata.cpp)
+add_library(sunshine_game3d_diagnostics STATIC game3d_diagnostic_metadata.cpp game3d_build_info.cpp)
 target_compile_features(sunshine_game3d_diagnostics PUBLIC cxx_std_17)
 target_link_libraries(sunshine_game3d_diagnostics PUBLIC nlohmann_json::nlohmann_json version)
+target_include_directories(sunshine_game3d_diagnostics PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(sunshine_game3d_diagnostics PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -585,8 +585,9 @@ if(BUILD_TESTING)
   add_executable(reshade_game3d_shader_cache_tests test_game3d_shader_cache.cpp)
   target_compile_features(reshade_game3d_shader_cache_tests PRIVATE cxx_std_17)
   target_include_directories(reshade_game3d_shader_cache_tests SYSTEM PRIVATE "${SUNSHINE_RESHADE_INCLUDE_DIR}")
+  target_include_directories(reshade_game3d_shader_cache_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   target_compile_definitions(reshade_game3d_shader_cache_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX SUNSHINE_SYNCHRONOUS_LOG)
-  target_link_libraries(reshade_game3d_shader_cache_tests PRIVATE d3dcompiler)
+  target_link_libraries(reshade_game3d_shader_cache_tests PRIVATE d3dcompiler bcrypt)
   if(MINGW)
     target_link_options(reshade_game3d_shader_cache_tests PRIVATE -static)
   endif()

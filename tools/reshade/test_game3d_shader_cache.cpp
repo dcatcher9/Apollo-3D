@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "game3d_shader_cache.h"
 
+#include <bcrypt.h>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -99,6 +100,21 @@ namespace {
     fs::remove(file);
   }
 
+  // Bytecode cached for another version of the embedded shader is never read.
+  void test_key_names_the_embedded_shader() {
+    unsigned char digest[32]{};
+    check(!BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char *>(game3d_shader_source)),
+      ULONG(sizeof(game3d_shader_source) - 1), digest, sizeof(digest)), "Could not hash the embedded shader");
+    std::string expected;
+    for (const unsigned char byte : digest) {
+      char hex[3];
+      std::snprintf(hex, sizeof(hex), "%02x", byte);
+      expected += hex;
+    }
+    check(!cache::detail::config_key({game3d_shader_source, 4, 4, 1}).compare(0, 65, expected + '|'),
+      "The cache key must start with the embedded shader's SHA-256");
+  }
+
   void test_prepare(const fs::path &root) {
     const fs::path directory = cache::detail::directory();
     check(directory == root / "Sunshine3D" / "game3d-shaders", "The cache must live below LOCALAPPDATA");
@@ -156,9 +172,10 @@ int main() {
     fs::create_directories(root);
     check(SetEnvironmentVariableW(L"LOCALAPPDATA", root.c_str()), "Could not redirect LOCALAPPDATA");
     test_file_format(root);
+    test_key_names_the_embedded_shader();
     test_prepare(root);
     fs::remove_all(root);
-    std::puts("PASS Game 3D shader cache: file format, pool preparation, persistence and pruning");
+    std::puts("PASS Game 3D shader cache: file format, embedded shader's key, pool preparation, persistence and pruning");
     return 0;
   } catch (const std::exception &error) {
     std::fprintf(stderr, "FAIL %s\n", error.what());

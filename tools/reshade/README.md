@@ -118,9 +118,9 @@ and obsolete files left in an existing build directory are not part of that pack
 Dump 3D's `build.revision` is the git HEAD of the last configure (with `-dirty` when tracked files,
 staged or not, differed from that HEAD then). The configure depends on the worktree's HEAD file and
 its branch ref, so the next build after a commit, checkout or pull re-runs it and names the new
-revision; only `game3d_debug_dump.cpp`, the one file that prints it, recompiles for that. A
-configure that finds no HEAD file to depend on says so in a status line; its revision then changes
-only at the next configure.
+revision; only `game3d_build_info.cpp` recompiles for that, and `build.date` and `build.time` are
+when it did. A configure that finds no HEAD file to depend on says so in a status line; its revision
+then changes only at the next configure.
 
 ## GPU tests
 
@@ -2100,7 +2100,7 @@ Docs: [Depth output](../../docs/reshade-sbs.md#depth-output).
 - [`game3d_renderer.cpp`](game3d_renderer.cpp), [`game3d_renderer.h`](game3d_renderer.h), [`game3d_shader_cache.h`](game3d_shader_cache.h), [`game3d_stereo_contract.h`](game3d_stereo_contract.h): the native Game 3D renderer, its compiled-shader cache and the stereo displacement budget. Docs: [Native renderer ownership](../../docs/reshade-sbs.md#native-renderer-ownership).
 - [`overlay_compositor.cpp`](overlay_compositor.cpp), [`overlay_compositor.h`](overlay_compositor.h), [`overlay_shaders.h`](overlay_shaders.h): the overlay compositor and its GUI shaders. Docs: [Color and HDR](../../docs/reshade-sbs.md#color-and-hdr).
 - [`game3d_controls.cpp`](game3d_controls.cpp), [`game3d_controls.h`](game3d_controls.h), [`game3d_controls_model.h`](game3d_controls_model.h): the overlay controls and their settings model, and the overlay's settings panel (`draw_settings_panel`: the controls, then the Status, Troubleshooting and Calibration tabs), whose depth rows it draws from the depth selector's read-only `depth_panel_status`. Docs: [Setup](../../docs/reshade-sbs.md#setup).
-- [`game3d_debug_dump.cpp`](game3d_debug_dump.cpp), [`game3d_debug_dump.h`](game3d_debug_dump.h), [`game3d_diagnostic_metadata.cpp`](game3d_diagnostic_metadata.cpp), [`game3d_diagnostic_metadata.h`](game3d_diagnostic_metadata.h): Dump 3D and its bounded metadata observation. Docs: [Dump 3D diagnostics](../../docs/reshade-sbs.md#dump-3d-diagnostics).
+- [`game3d_debug_dump.cpp`](game3d_debug_dump.cpp), [`game3d_debug_dump.h`](game3d_debug_dump.h), [`game3d_build_info.cpp`](game3d_build_info.cpp), [`game3d_build_info.h`](game3d_build_info.h), [`game3d_diagnostic_metadata.cpp`](game3d_diagnostic_metadata.cpp), [`game3d_diagnostic_metadata.h`](game3d_diagnostic_metadata.h): Dump 3D and its bounded metadata observation. Docs: [Dump 3D diagnostics](../../docs/reshade-sbs.md#dump-3d-diagnostics).
 - [`addon_lifetime.h`](addon_lifetime.h), [`freshness.h`](freshness.h), [`game3d_clock.h`](game3d_clock.h): the process-exit fence for detours and callbacks, every API depth age limit, defined once, and the game clock those ages are read on ([Test builds](#test-builds)). Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
 - [`game3d_pool_submit.h`](game3d_pool_submit.h): the add-on's one thread-pool submission, by family, and the test add-on's count of each family's callbacks. Docs: [Test builds](#test-builds).
 
