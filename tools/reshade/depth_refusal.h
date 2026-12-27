@@ -93,7 +93,6 @@ namespace sunshine_depth_refusal {
     {"boundary_without_commands", reason_class::no_copy_point},  // A tag without a command list other than ValidUntilPresent (S2).
     {"no_observation", reason_class::internal},
     {"observation_lost", reason_class::internal},
-    {"camera_reset", reason_class::internal},  // A reset without a usable camera (the add-on's camera policy).
     {"not_rendering_game_frames", reason_class::absent},
     {"metadata_busy", reason_class::internal},
     {"epoch_changed", reason_class::internal},

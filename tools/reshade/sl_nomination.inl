@@ -38,13 +38,12 @@ namespace sunshine_streamline {
       if (snapshot.tag_boundary && !snapshot.command_buffer && !snapshot.frame_generation_input)
         return "boundary_without_commands";
       if (snapshot.loss_revision != loss_revision.load(std::memory_order_acquire)) return "observation_lost";
-      if (snapshot.frame_correlated && snapshot.decoded == decode_status::ok) {
-        const bool current_reset = snapshot.camera.reset == 1 && snapshot.projection.valid() &&
-          snapshot.status == evidence_status::camera_reset;
-        if (snapshot.camera.reset != 0 && !current_reset) return "camera_reset";
-        if (snapshot.frame.kind == frame_identity_kind::v1_numeric && snapshot.camera.not_rendering_game_frames != 0)
-          return "not_rendering_game_frames";
-      }
+      // The camera is optional for depth: a camera cut or an unusable camera
+      // leaves the frame its depth (store_camera starts the new history). Only
+      // 1.x constants can say that the call shows no game frame.
+      if (snapshot.frame_correlated && snapshot.decoded == decode_status::ok &&
+          snapshot.frame.kind == frame_identity_kind::v1_numeric && snapshot.camera.not_rendering_game_frames != 0)
+        return "not_rendering_game_frames";
       auto pin = read_metadata();
       if (!pin && metadata.has_publication()) return "metadata_busy";
       static const metadata_state empty;

@@ -258,8 +258,9 @@ namespace sunshine_streamline {
       if (serial < record.camera_serial) return;
       // Invalid constants and resets are observed facts, not lost evidence: the
       // camera is optional for depth. A reset ends only this viewport's
-      // temporal history; it never revokes depth or other viewports.
-      if (!invalid_camera && camera.reset == 1) ++record.history;
+      // temporal history, whether or not its projection is usable; it never
+      // revokes depth or other viewports.
+      if (decoded == decode_status::ok && camera.reset == 1) ++record.history;
       if (invalid_camera) record.steady_frames = 0;
       else {
         const bool same = record.steady_frames && sunshine_scene_depth::same_projection(checked.depth_offset,

@@ -3745,13 +3745,20 @@ namespace {
     require(nominated_source(view.value, 0, normalized) && normalized.feedback.reset && normalized.projection.supplied &&
         normalized.observation_revision == depth_observation_revision() && normalized.frame_generation_input,
       "valid global FG reset frame lost current depth/projection");
+    // The camera is optional for depth: a reset flag the game never set (the
+    // SDK's invalid Boolean), a camera cut with an unusable projection and that
+    // projection alone supply no metric scale, but never withhold the tagged
+    // depth itself. Only the cut starts a new temporal history.
+    const auto history = normalized.feedback.revision;
     constants.reset = 2; call_v2_constants(constants, token.ref(), view); tag_now();
-    require(!nominated_source(view.value, 0, normalized), "malformed reset flag entered global FG capture");
+    require(nominated_source(view.value, 0, normalized) && !normalized.projection.supplied &&
+        !normalized.feedback.reset && normalized.feedback.revision == history,
+      "unset reset flag supplied FG metric scale, started a history or withheld its depth");
     constants = modern_camera(); constants.reset = 1; constants.common.camera_view_to_clip.m[0][0] = 0;
     call_v2_constants(constants, token.ref(), view); tag_now();
-    require(!nominated_source(view.value, 0, normalized), "reset admitted an invalid projection into global FG capture");
-    // The camera is optional for depth: an invalid projection supplies no
-    // metric scale, but never withholds the tagged depth itself.
+    require(nominated_source(view.value, 0, normalized) && !normalized.projection.supplied &&
+        normalized.feedback.reset && normalized.feedback.revision == history + 1,
+      "camera cut with an unusable projection withheld its depth or kept the old history");
     constants = modern_camera(); constants.common.camera_view_to_clip.m[0][0] = 0;
     call_v2_constants(constants, token.ref(), view); tag_now();
     require(nominated_source(view.value, 0, normalized) && !normalized.projection.supplied,

@@ -4769,7 +4769,7 @@ Resolving the public function or loading middleware does not enable FG; a succes
 call is still required. Global `OnlyValidNow` tags may pair with the latest successful constants
 call for that viewport when a frame-token creation was not observed. This bounded association
 uses the constants-call identity, ordering, observation generation and age, never an invented
-numeric frame index. Newer constants, invalid/reset camera data or lost observations invalidate it.
+numeric frame index. Newer constants or lost observations invalidate it.
 An ordinary synchronous tag without a current camera identity still supplies raw depth, with no
 projection, direction, jitter or SDK-frame claim borrowed from older constants or another API.
 The existing raw-depth calibration and orientation requirements continue to apply. This fallback
