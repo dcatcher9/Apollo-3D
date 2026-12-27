@@ -741,6 +741,13 @@ TEST(DirectxShaderSourceTest, AdaptiveReuseUsesExactCurrentPublicationAndActualD
   // reported after it, may compare the identical endpoint. Changed content must
   // advance within the same DDup history.
   EXPECT_NE(authorization.find("pad_edit || source_admission.text_changed"), std::string::npos);
+  // The converter asks for that report before the frame takes its text, and counts it as this
+  // frame's only once the frame was submitted.
+  const auto report_asked = display.find(".text_changed = text_game_text.uses_host_depth() && text_game_text.text_changed(),");
+  EXPECT_NE(display.find("text_game_text.give_text(", report_asked), std::string::npos);
+  const auto submitted = display.find("if (depth_transaction_enqueued) {", enqueue);
+  ASSERT_NE(submitted, std::string::npos);
+  EXPECT_LT(display.find("text_game_text.note_text_submitted();", submitted), display.find('}', submitted));
   EXPECT_NE(display.find("candidate.inference_ddup_damage->history != baseline.inference_ddup_damage->history"), std::string::npos);
   EXPECT_NE(display.find("baseline.inference_ddup_damage->token == 0u"), std::string::npos);
   const auto paused = display.find("if (candidate.inference_content_timestamp == baseline.inference_content_timestamp) {");
