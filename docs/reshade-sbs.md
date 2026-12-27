@@ -870,7 +870,7 @@ retry. A file that changed since, such as a `ReShade.ini` the stopped step alrea
 with the backups and named in the setup message; the retry then stops until it is removed or
 restored. A leftover preset without
 a runtime or `ReShade.ini` can be retained during setup; the add-on installer backs it up and
-applies its ordinary settings migration.
+turns off the old stereo techniques in it.
 
 ### Confirmed setup of a folder with ReShade
 
@@ -988,8 +988,7 @@ Manual setup and presentation requirements:
 2. Run the package's `install.ps1` with `-GameExecutable <game.exe>`.
    For a missing native add-on, `-AllowRunningGame` permits preparing the next launch without
    closing the game; it refuses existing Sunshine add-on DLLs and `ReShade.ini` paths that use
-   environment variables. Close the game for manual updates, such paths, or migration of an
-   existing installation.
+   environment variables. Close the game for manual updates and for such paths.
    `SunshineSBS.addon64` contains the GPU renderer, controls, depth capture and export; no FX shader
    or external Depth3D checkout is required. The installer migrates saved strength and depth-view
    settings into `[SUNSHINE_GAME3D]` in ReShade.ini, preserving existing native preferences.

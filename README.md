@@ -107,8 +107,8 @@ converts its picture and keeps the game's own text readable; see
 [text games](./docs/reshade-sbs.md#text-games).
 Adjust strength in **ReShade → Add-ons → Sunshine 3D**; native controls save automatically.
 Select Game 3D in Moonlight 3D without changing a host provider toggle or
-restarting Sunshine. SDR and native HDR DirectX 11/12 input are supported; an HDR10 game reaches a
-current host as 10-bit PQ and an older host as FP16 scRGB. Live game/glasses/headset
+restarting Sunshine. SDR and native HDR DirectX 11/12 input are supported; an HDR10 game reaches the
+host as 10-bit PQ. Live game/glasses/headset
 compatibility depends on the game and display. Original SuperDepth3D is an optional comparison
 renderer, not part of normal installation. For local AR glasses, set **3D source for local AR glasses**
 (`local_ar_mode`) to Game 3D to select this provider. Host AI 3D always uses Sunshine's AI conversion.

@@ -201,6 +201,12 @@ another graphics proxy or an unclear ReShade configuration. Read the message on 
 failed confirmed installation is tried again at the game's next launch. The causes are listed in
 [Confirmed setup of a folder without ReShade](reshade-sbs.md#confirmed-setup-of-a-folder-without-reshade).
 
+Sunshine knows a ReShade only in the game folder and under a name that the game itself loads, such
+as `dxgi.dll`. When another tool loads it (OptiScaler, Special K or an ASI loader), install the
+add-on by hand with `install.ps1` ([Manual setup](#manual-setup)), and again after each Sunshine
+update. When `ReShade.ini` names another folder as `BasePath`, copy `SunshineSBS.addon64` into the
+add-on folder of that ReShade instead.
+
 ### The game is set up but stays 2D
 
 - Restart the game. New files load only at the next launch.

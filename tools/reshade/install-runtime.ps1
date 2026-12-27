@@ -94,7 +94,7 @@ function Assert-FreshTarget([string] $Directory) {
     }
     # A preset and shader directory may remain after an old runtime was removed.
     # They do not load ReShade and must not block fresh runtime setup. Leave the
-    # preset untouched here; the add-on installer backs it up before migration.
+    # preset untouched here; the add-on installer backs it up before it changes it.
     $preset = Get-Item -LiteralPath (Join-Path $Directory 'ReShadePreset.ini') -Force -ErrorAction SilentlyContinue
     if ($preset -and ($preset.PSIsContainer -or ($preset.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
         throw "Existing ReShade preset must be a regular file for automatic runtime installation: $($preset.FullName). Existing files are never replaced; resolve the preset path before installing."
