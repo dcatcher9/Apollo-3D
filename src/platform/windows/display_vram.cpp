@@ -721,9 +721,9 @@ namespace platf::dxgi {
           const bool was_host = text_game_text.uses_host_depth();
           if (text_game_text.switch_route(text_game_in_front)) {
             const bool host = text_game_text.uses_host_depth();
-            if (was_host && !depth_estimator) {
-              // The headset's loading sign belongs to the model. Without one nothing else in this
-              // session takes the sign back.
+            if (!host && !depth_estimator) {
+              // The headset's loading sign belongs to the model. Without one nothing else takes it
+              // back, whether this converter raised it or the one before the display was reopened.
               publish_depth_status(0);
             }
             if (host || was_host) {
