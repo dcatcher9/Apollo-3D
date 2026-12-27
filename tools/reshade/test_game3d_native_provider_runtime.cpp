@@ -37,9 +37,8 @@ namespace {
 
   // The live layer as the add-on's execute handler left it, read inside
   // ReShade's execute event of the one list armed here (list: that native
-  // list only; 0: the first executed): ReShade invokes callbacks in
-  // registration order, so the test add-on's own handler ran and the native
-  // ExecuteCommandLists has not yet (layer queue order).
+  // list only; 0: the first executed), which ReShade raises before the native
+  // ExecuteCommandLists (layer queue order).
   struct execute_probe_t {
     BOOL (*query)(sunshine_game3d::ui_layer::test_live_state *){};
     sunshine_game3d::ui_layer::test_live_state seen{};
@@ -1652,10 +1651,10 @@ namespace {
         require(live.order == unsigned(order::queue) && !live.fence_value,
           "A layer copy on the presenting queue was ordered by a fence instead of queue order");
         // Inside ReShade's execute event of the frame's list, before the
-        // native call, its copy on the presenting queue is held too (a Present
-        // on another thread would otherwise read it before its write reached
-        // the queue) and the copy before it stays offered; once the call
-        // returned the submission hook offers it in queue order, no fence.
+        // native call, its copy on the presenting queue is not offered yet (a
+        // Present on another thread would otherwise read it before its write
+        // reached the queue) and the copy before it stays offered; once the
+        // call returned the submission hook offers it in queue order, no fence.
         {
           const auto before_same = live;
           execute_probe = {};
@@ -1674,18 +1673,18 @@ namespace {
             present_frame();
           }
           const auto &window = execute_probe.seen;
-          require(execute_probe.probed && window.capture_id == before_same.capture_id + 1 && window.owing == 1 &&
-              !window.awaiting && window.offered_id == before_same.offered_id,
+          require(execute_probe.probed && window.capture_id == before_same.capture_id + 1 && !window.awaiting &&
+              window.offered_id == before_same.offered_id,
             ("A layer copy on the presenting queue was offered before its native submission returned: probed=" +
-              std::to_string(execute_probe.probed) + " owing=" + std::to_string(window.owing) + " offered=" +
+              std::to_string(execute_probe.probed) + " offered=" +
               std::to_string(window.offered_id) + " captured=" + std::to_string(window.capture_id) + " before=" +
               std::to_string(before_same.offered_id)).c_str());
           live = query();
-          require(!live.owing && !live.awaiting && live.offered_id == window.capture_id && live.in_order &&
+          require(!live.awaiting && live.offered_id == window.capture_id && live.in_order &&
               live.order == unsigned(order::queue) && !live.fence_value && live.presents_since_copy == 1 &&
               live.executed_queue == live.presenting_queue,
             ("A layer copy on the presenting queue was not offered in queue order once its native submission returned: "
-              "owing=" + std::to_string(live.owing) + " offered=" + std::to_string(live.offered_id) + " order=" +
+              "offered=" + std::to_string(live.offered_id) + " order=" +
               std::to_string(live.order) + " presents_since_copy=" + std::to_string(live.presents_since_copy)).c_str());
         }
         // A layer list executed on a second direct queue: the add-on's
@@ -1801,9 +1800,9 @@ namespace {
           return clock.engaged() || elapsed_ms < gate_limit_ms / 2;
         };
         // Held, then offered: the second queue's copy waits for a gate. Inside
-        // ReShade's execute event, after the add-on's own handler and before
-        // the native call, the copy is held for its fence signal; once the
-        // call returned its signal is recorded but the CPU sees the fence
+        // ReShade's execute event, before the native call, the copy is not
+        // offered; once the call returned its signal is recorded but the CPU
+        // sees the fence
         // below it, so it stays held and the previous copy stays offered. A
         // Present meanwhile reads that previous copy at once (no GPU wait). A
         // reset of its list right after the submission (legal while it runs)
@@ -1833,16 +1832,16 @@ namespace {
           }
           const auto submitted = query();
           const auto &window = execute_probe.seen;
-          require(execute_probe.probed && window.capture_id == before_held.capture_id + 1 && window.owing == 1 &&
+          require(execute_probe.probed && window.capture_id == before_held.capture_id + 1 && !window.awaiting &&
               window.offered_id == before_held.offered_id && window.offered_id != window.capture_id,
             ("A second-queue layer copy was offered before its fence signal was recorded: probed=" +
-              std::to_string(execute_probe.probed) + " owing=" + std::to_string(window.owing) + " offered=" +
+              std::to_string(execute_probe.probed) + " offered=" +
               std::to_string(window.offered_id) + " captured=" + std::to_string(window.capture_id) + " before=" +
               std::to_string(before_held.offered_id)).c_str());
-          require(!submitted.owing && submitted.awaiting == 1 && submitted.capture_id == window.capture_id &&
+          require(submitted.awaiting == 1 && submitted.capture_id == window.capture_id &&
               submitted.offered_id == before_held.offered_id && submitted.order == unsigned(order::queue),
             ("A second-queue layer copy was offered before the CPU saw its fence reach the value signalled after it: "
-              "owing=" + std::to_string(submitted.owing) + " awaiting=" + std::to_string(submitted.awaiting) +
+              "awaiting=" + std::to_string(submitted.awaiting) +
               " offered=" + std::to_string(submitted.offered_id)).c_str());
           gate.arm(gate_limit_ms);
           held_present_ms = timed_step();
@@ -1960,6 +1959,20 @@ namespace {
             live.order == unsigned(order::fence_passed) && live.fence_value > held_fence_value &&
             live.executed_queue != live.presenting_queue,
           "Once their fences reached them, the schedule's second-queue layer copies were not offered in fence order");
+        // The game submits that copy's closed list a second time, which writes
+        // the copy again: it is withdrawn before the native call and never
+        // offered again, so the next Present reads the one before it.
+        {
+          const auto withdrawn = live.offered_id;
+          ID3D12CommandList *again[]{foreign[1].list.p};
+          second->ExecuteCommandLists(1, again);
+          wait(second.p);
+          present_frame();
+          live = query();
+          require(!live.awaiting && live.offered_id == withdrawn - 1 && live.order == unsigned(order::fence_passed),
+            ("A layer copy whose list ran twice was offered again: offered=" + std::to_string(live.offered_id) + " withdrawn=" +
+              std::to_string(withdrawn) + " awaiting=" + std::to_string(live.awaiting)).c_str());
+        }
         // The game's own fence orders the presenting queue after the second
         // queue's copy (handoff: signalled there after the layer list, waited
         // for before the frame): the next Present reads that copy at once,
@@ -2035,6 +2048,7 @@ namespace {
           "offered) until its fence signal is recorded after the native submission and the CPU sees that fence reach it, "
           "also across an early reset of its list; a Present meanwhile never waits for it; the frame-generation schedule "
           "that closed a cycle with a GPU wait runs at GPU speed and its copies are offered in fence order once reached; "
+          "a copy whose list is submitted twice is never offered again; "
           "a copy the game's own fence orders the presenting queue after is offered in the next Present though it cannot "
           "have run yet, and held again once a CPU signal breaks that proof; "
           "the next copy on the presenting queue is in queue order again");

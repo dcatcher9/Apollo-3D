@@ -364,17 +364,10 @@ int main() {
     }
     std::puts("PASS UI layer queue order: a copy run on the presenting queue is in order; one run on another queue, before "
       "it executed or with an unknown presenting queue is not");
-    // Cross-queue order: on D3D12 a copy run on another queue owes a fence
-    // signal after its submission. The presenting queue never waits for it:
-    // the copy is held while the CPU sees its fence below the value signalled
-    // after it.
+    // Cross-queue order: the presenting queue never waits for a copy another
+    // queue ran: the copy is held while the CPU sees that queue's fence below
+    // the value signalled after it.
     {
-      constexpr std::uint64_t presenting = 0x10, other = 0x20;
-      require(layer::owes_signal(true, other, presenting) && layer::owes_signal(true, other, 0),
-        "A D3D12 copy run on another queue, or with an unknown presenting queue, owed no fence signal");
-      require(!layer::owes_signal(true, presenting, presenting) && !layer::owes_signal(false, other, presenting) &&
-          !layer::owes_signal(true, 0, presenting),
-        "A copy on the presenting queue, on D3D11 or not yet executed owed a fence signal");
       using order = layer::read_order;
       require(std::string(layer::name(order::queue)) == "queue" && std::string(layer::name(order::fence_passed)) == "fence_passed" &&
           std::string(layer::name(order::unordered)) == "unordered" && std::string(layer::name(order::ordered)) == "ordered",
@@ -384,204 +377,159 @@ int main() {
       require(layer::fence_pending(4, 0) && layer::fence_pending(4, 3) && !layer::fence_pending(4, 4) &&
           !layer::fence_pending(4, 9) && !layer::fence_pending(4, UINT64_MAX) && !layer::fence_pending(0, 0),
         "A copy was released before the CPU saw its fence reach its value, or held after it");
-      // Every executed D3D12 copy, one on the presenting queue included, is
-      // held for the submission hook after its native call (ReShade reports
-      // the execution before it), but only while the hook is heard; D3D11 is
-      // never held.
-      require(layer::held_for_submission(true, presenting, true) && layer::held_for_submission(true, other, true),
-        "A D3D12 copy was offered before its native submission returned");
-      require(!layer::held_for_submission(true, presenting, false) && !layer::held_for_submission(false, presenting, true) &&
-          !layer::held_for_submission(true, 0, true),
-        "A copy was held without a listener, on D3D11 or before it executed");
     }
-    std::puts("PASS UI layer cross-queue order: only a D3D12 copy run on another queue owes a fence signal; it is held "
-      "while the CPU sees its fence below the value signalled after it (never a GPU wait); every D3D12 copy is held for "
-      "the submission hook only while it is heard");
+    std::puts("PASS UI layer cross-queue order: a copy run on another queue is held while the CPU sees its fence below the "
+      "value signalled after it (never a GPU wait)");
     // The shared copy transitions (copy_order) of live and census copies:
     // written (a queue may read it, native_observer::copy_readable) only once
-    // its one execution is submitted, and held from being written again until
-    // its fence reached the value signalled after it.
+    // the submission of a list carrying it returned, and held from being
+    // written again until its fence reached the value signalled after it.
     {
-      constexpr std::uint64_t list = 0x100, native = 0x200, presenting = 0x10, other = 0x20;
+      constexpr std::uint64_t list = 0x100, presenting = 0x10, other = 0x20;
       layer::copy_order live;
-      require(!layer::order_recorded(live, list, native, presenting) && live.pending() && live.carries(list),
-        "A recorded live copy was readable before a list carrying it executed");
-      require(!layer::order_executed(live, native, presenting, true, true, presenting) && live.owed == native &&
-          live.pending() && !live.unobserved() && !live.written(),
-        "A D3D12 live copy on the presenting queue was readable before its submission hook");
-      require(layer::order_submitted(live) && !live.pending() && live.written() && live.queue == presenting,
-        "The submission hook did not release a live copy run on the presenting queue");
-      require(!layer::order_reset(live, list, native) && !live.carried() && !live.pending() && live.written(),
+      layer::order_recorded(live, presenting, presenting);
+      require(live.written() && !live.pending() && !live.carried() && live.queue == presenting,
+        "A live copy recorded on the presenting queue itself (D3D11) was not readable at once");
+      layer::order_recorded(live, list, presenting);
+      require(live.pending() && live.carries(list) && !live.written(),
+        "A recorded live copy was readable before a list carrying it was submitted");
+      require(!layer::order_submitting(live) && live.pending() && !live.written(),
+        "A live copy was withdrawn, or readable, before its first submission returned");
+      layer::order_executed(live, presenting);
+      require(!live.pending() && live.written() && live.queue == presenting,
+        "The submission's return did not release a live copy run on the presenting queue");
+      layer::order_reset(live, list);
+      require(!live.carried() && !live.pending() && live.written(),
         "Resetting the list of a submitted live copy withdrew it or held it");
-      // Another queue: owed, then signalled, held until the fence reached it.
-      layer::order_recorded(live, list, native, presenting);
-      require(!layer::order_executed(live, native, other, true, true, presenting) && live.owed == native,
-        "A cross-queue live copy was not held for its submission hook");
-      require(!layer::order_signalled(live, 1, 9, 3) && live.awaiting() && live.written() && live.fence == 1 &&
-          live.fence_generation == 9,
+      // Another queue: held until its fence reached the value signalled after it.
+      layer::order_recorded(live, list, presenting);
+      layer::order_submitting(live);
+      layer::order_executed(live, other, 1, 9, 3, {1, 5, true});
+      require(live.awaiting() && live.written() && live.fence == 1 && live.fence_generation == 9 && live.position.ticket == 5,
         "A cross-queue live copy with a fence value was not held for its fence");
+      auto reset = live;
+      layer::order_reset(reset, list);
+      require(!reset.carried() && reset.awaiting(), "Resetting the list of a live copy its queue may still write released it");
       require(!layer::order_settled(live, true, 2) && live.awaiting() && layer::order_settled(live, true, 3) && !live.pending() &&
           live.written(),
         "A cross-queue live copy was not released exactly once its fence reached its value");
-      // Run a second time: never readable again, whichever queue ran it, and
-      // held as after its first run.
+      // Its list submitted again: withdrawn before the native call and never
+      // readable again, whichever queue runs it, reported once, and held as
+      // after its first submission.
       for (const auto queue : {presenting, other}) {
         auto again = live;
-        require(!layer::order_executed(again, native, queue, true, true, presenting) && again.replayed && again.pending() &&
-            !again.written(),
-          "A D3D12 live copy whose list ran again was still readable");
-        layer::order_signalled(again, 1, 9, 4);
-        layer::order_settled(again, true, 4);
-        require(!again.pending() && again.replayed && !again.written(), "A live copy whose list ran again became readable");
-        layer::order_recorded(again, list, native, presenting);
+        require(layer::order_submitting(again) && again.pending() && !again.written(),
+          "A live copy was still readable, or free to be written, while its list was submitted again");
+        require(!layer::order_submitting(again), "A withdrawn live copy was reported twice");
+        layer::order_executed(again, queue, 1, 9, 4);
+        require(again.awaiting() && !again.written() && layer::order_settled(again, true, 4) && !again.pending() && !again.written(),
+          "A live copy whose list ran again became readable, or was not held for its fence");
+        layer::order_recorded(again, list, presenting);
         require(!again.replayed, "A new recording into a withdrawn live copy's storage stayed withdrawn");
       }
-      // Without a value, or a listener, nothing holds it and nothing orders it.
-      layer::order_recorded(live, list, native, presenting);
-      layer::order_executed(live, native, other, true, true, presenting);
-      require(layer::order_signalled(live, -1, 0, 0) && !live.pending() && !live.signalled,
-        "A cross-queue live copy no value could be signalled for stayed held");
-      layer::order_recorded(live, list, native, presenting);
-      require(layer::order_executed(live, native, other, true, false, presenting) && live.unobserved() && !live.owed,
-        "A cross-queue live copy without a listener was held, or taken as observed");
-      // A reset before the hook releases it, unobserved; one unexecuted drops back.
-      layer::order_recorded(live, list, native, presenting);
-      layer::order_executed(live, native, other, true, true, presenting);
-      require(layer::order_reset(live, list, native) && live.unobserved() && !live.pending(),
-        "A live copy whose hook can no longer come stayed held");
-      layer::order_recorded(live, list, native, presenting);
-      require(!layer::order_reset(live, list, native) && !live.pending() && !live.written(),
-        "A live copy reset unexecuted was readable or stayed held");
+      // Without a value, or once its fence's record is gone, nothing holds it
+      // and no fence orders it.
+      layer::order_recorded(live, list, presenting);
+      layer::order_executed(live, other);
+      require(!live.pending() && !live.signalled, "A cross-queue live copy no value could be signalled for stayed held");
+      layer::order_recorded(live, list, presenting);
+      layer::order_executed(live, other, 1, 4, 9);
+      auto lost = live;
+      require(!layer::order_settled(lost, false, 0) && !lost.pending() && !lost.signalled && lost.fence < 0,
+        "A cross-queue live copy whose fence record is gone stayed held or kept its value");
+      // Neither submitted nor reset for too long: abandoned, but never while
+      // its queue may still write it. Reset before a submission: drops back.
+      require(!layer::order_abandoned(live) && live.awaiting(), "A live copy held for its fence was abandoned");
+      layer::order_recorded(live, list, presenting);
+      require(layer::order_abandoned(live) && !live.pending() && !live.carried() && !live.written(),
+        "A live copy no list submitted or reset was not abandoned");
+      layer::order_recorded(live, list, presenting);
+      layer::order_reset(live, list);
+      require(!live.pending() && !live.written(), "A live copy reset unexecuted was readable or stayed held");
     }
-    std::puts("PASS UI layer copy transitions: a live copy is readable once its submission hook ran, held until its fence on "
-      "another queue, unobserved after an early reset or without a listener, never readable again once its list ran twice, "
-      "and never when its list was reset unexecuted");
+    std::puts("PASS UI layer copy transitions: a live copy is readable once the submission of its list returned, held until "
+      "its fence on another queue, never readable again once its list was submitted twice, and never when its list was "
+      "reset unexecuted or abandoned");
     // A Dump 3D census copy is read only with CPU proof (census_verdict),
     // never a GPU wait; undecided copies are waited for (census_waiting).
     {
       using status = layer::census_status;
       using order = layer::read_order;
-      constexpr std::uint64_t list = 0x100, native = 0x200, reading = 0x10, other = 0x20;
+      constexpr std::uint64_t list = 0x100, reading = 0x10, other = 0x20;
       // Read on the reading queue unless another one is named.
-      const auto verdict = [](const layer::copy_order &c, bool d3d12, std::uint64_t queue = 0x10) {
-        return layer::census_verdict(c, d3d12, queue);
+      const auto captured = [](const layer::copy_order &c, order expected) {
+        const auto verdict = layer::census_verdict(c, 0x10);
+        return verdict.status == status::captured && verdict.order == expected && !verdict.reason;
       };
-      // Cross-queue D3D12 with the hook heard: owed, then held for the fence,
-      // then captured in fence order, its list reset or not.
-      layer::copy_order cross;
-      layer::order_recorded(cross, list, native, reading);
-      require(verdict(cross, true).status == status::not_executed, "An unexecuted census copy was not not_executed");
-      layer::order_executed(cross, native, other, true, true, reading);
-      require(verdict(cross, true).status == status::awaiting_submission,
-        "A census copy executed before its submission hook was not awaiting_submission");
-      layer::order_signalled(cross, 0, 1, 3);
-      layer::order_settled(cross, true, 2);
-      require(verdict(cross, true).status == status::awaiting_fence, "A census copy below its fence value was not awaiting_fence");
-      layer::order_settled(cross, true, 3);
+      const auto unordered = [](const layer::copy_order &c, const char *reason, std::uint64_t queue = 0x10) {
+        const auto verdict = layer::census_verdict(c, queue);
+        return verdict.status == status::unordered && std::string(verdict.reason) == reason;
+      };
+      const auto waits_as = [](const layer::copy_order &c, status expected) {
+        return layer::census_verdict(c, 0x10).status == expected;
+      };
+      // Another queue: held for its fence, then captured in fence order, its
+      // list reset or not.
       for (const bool reset : {false, true}) {
-        if (reset) layer::order_reset(cross, list, native);
-        const auto captured = verdict(cross, true);
-        require(captured.status == status::captured && captured.order == order::fence_passed && !captured.reason,
-          "A census copy proven by its fence was not captured in fence order");
+        layer::copy_order cross;
+        layer::order_recorded(cross, list, reading);
+        layer::order_submitting(cross);
+        require(waits_as(cross, status::not_executed), "A census copy was not not_executed before its submission returned");
+        layer::order_executed(cross, other, 0, 1, 3);
+        if (reset) layer::order_reset(cross, list);
+        layer::order_settled(cross, true, 2);
+        require(waits_as(cross, status::awaiting_fence), "A census copy below its fence value was not awaiting_fence");
+        layer::order_settled(cross, true, 3);
+        require(captured(cross, order::fence_passed), "A census copy proven by its fence was not captured in fence order");
       }
-      // An early reset (after the submission, before the fence) keeps it held.
-      layer::copy_order early;
-      layer::order_recorded(early, list, native, reading);
-      layer::order_executed(early, native, other, true, true, reading);
-      layer::order_signalled(early, 0, 1, 4);
-      layer::order_reset(early, list, native);
-      require(verdict(early, true).status == status::awaiting_fence, "An early list reset dropped a census copy's fence");
-      layer::order_settled(early, true, 4);
-      require(verdict(early, true).status == status::captured && verdict(early, true).order == order::fence_passed,
-        "A census copy reset early was not captured once its fence reached it");
-      // The reading queue: held for the hook, then captured in queue order;
-      // read on another queue nothing orders it.
+      // The reading queue: captured in queue order (D3D11's immediate context
+      // at once, a deferred list or a D3D12 one once it ran); read on another
+      // queue nothing orders it.
       layer::copy_order same;
-      layer::order_recorded(same, list, native, reading);
-      layer::order_executed(same, native, reading, true, true, reading);
-      require(verdict(same, true).status == status::awaiting_submission,
-        "A census copy on the reading queue was not held for its submission hook");
-      layer::order_submitted(same);
-      require(verdict(same, true).status == status::captured && verdict(same, true).order == order::queue,
-        "A census copy on the reading queue was not captured in queue order");
-      require(verdict(same, true, other).status == status::unordered &&
-          std::string(verdict(same, true, other).reason) == "no_fence" &&
-          verdict(same, true, 0).status == status::unordered,
+      layer::order_recorded(same, reading, reading);
+      require(captured(same, order::queue), "A D3D11 immediate census copy was not captured in queue order");
+      layer::order_recorded(same, list, reading);
+      require(waits_as(same, status::not_executed), "An unexecuted census copy was not not_executed");
+      layer::order_executed(same, reading);
+      require(captured(same, order::queue), "A census copy on the reading queue was not captured in queue order");
+      require(unordered(same, "no_fence", other) && unordered(same, "no_fence", 0),
         "A census copy read on a queue other than the one that ran it, or an unknown one, was ordered without a fence");
-      // Executed again before the dump, on either queue: never read.
+      // Submitted again before the dump, on either queue: never read.
       for (const auto queue : {reading, other}) {
-        layer::order_recorded(same, list, native, reading);
-        layer::order_executed(same, native, reading, true, true, reading);
-        layer::order_submitted(same);
-        layer::order_executed(same, native, queue, true, true, reading);
-        require(verdict(same, true).status == status::unordered && std::string(verdict(same, true).reason) == "replayed",
-          "A census copy whose list ran twice was not unordered");
+        layer::order_recorded(same, list, reading);
+        layer::order_executed(same, reading);
+        layer::order_submitting(same);
+        require(unordered(same, "replayed"), "A census copy was readable while its list was submitted again");
+        layer::order_executed(same, queue);
+        require(unordered(same, "replayed"), "A census copy whose list ran twice was not unordered");
       }
-      // D3D11: the immediate context is the reading queue (captured at once);
-      // a deferred list is captured once the immediate context ran it.
-      layer::copy_order immediate, deferred;
-      layer::order_recorded(immediate, list, reading, reading);
-      require(verdict(immediate, false).status == status::captured && verdict(immediate, false).order == order::queue,
-        "A D3D11 immediate census copy was not captured in queue order");
-      layer::order_recorded(deferred, list, native, reading);
-      require(verdict(deferred, false).status == status::not_executed, "An unexecuted D3D11 deferred census copy was readable");
-      layer::order_executed(deferred, 0, reading, false, false, reading);
-      require(verdict(deferred, false).status == status::captured && verdict(deferred, false).order == order::queue,
-        "A D3D11 deferred census copy run by the immediate context was not captured in queue order");
-      // No proof can come: the hook not heard (either queue), no fence value,
-      // a lost fence record, or a reset before the hook.
-      for (const auto queue : {reading, other}) {
-        layer::copy_order unheard;
-        layer::order_recorded(unheard, list, native, reading);
-        layer::order_executed(unheard, native, queue, true, false, reading);
-        require(verdict(unheard, true).status == status::unordered &&
-            std::string(verdict(unheard, true).reason) == "submission_not_observed",
-          "A D3D12 census copy whose submission the hook did not see was not unordered");
-      }
-      layer::copy_order unsignalled;
-      layer::order_recorded(unsignalled, list, native, reading);
-      layer::order_executed(unsignalled, native, other, true, true, reading);
-      layer::order_signalled(unsignalled, -1, 0, 0);
-      layer::order_reset(unsignalled, list, native);
-      require(verdict(unsignalled, true).status == status::unordered &&
-          std::string(verdict(unsignalled, true).reason) == "no_fence",
-        "A cross-queue census copy without a fence value was not unordered");
+      // No proof can come: no fence value, or a lost fence record.
       layer::copy_order lost;
-      layer::order_recorded(lost, list, native, reading);
-      layer::order_executed(lost, native, other, true, true, reading);
-      layer::order_signalled(lost, 0, 1, 5);
-      layer::order_reset(lost, list, native);
+      layer::order_recorded(lost, list, reading);
+      layer::order_executed(lost, other);
+      require(unordered(lost, "no_fence"), "A cross-queue census copy without a fence value was not unordered");
+      layer::order_recorded(lost, list, reading);
+      layer::order_executed(lost, other, 0, 1, 5);
       layer::order_settled(lost, false, 0);
-      require(verdict(lost, true).status == status::unordered && std::string(verdict(lost, true).reason) == "no_fence",
-        "A census copy whose fence record is gone was not unordered");
-      layer::copy_order unsigned_reset;
-      layer::order_recorded(unsigned_reset, list, native, reading);
-      layer::order_executed(unsigned_reset, native, reading, true, true, reading);
-      layer::order_reset(unsigned_reset, list, native);
-      require(verdict(unsigned_reset, true).status == status::unordered &&
-          std::string(verdict(unsigned_reset, true).reason) == "submission_not_observed",
-        "A census copy whose list was reset before its hook was not unordered");
-      layer::copy_order unexecuted;
-      layer::order_recorded(unexecuted, list, native, reading);
-      layer::order_reset(unexecuted, list, native);
-      require(verdict(unexecuted, true).status == status::reset_unexecuted, "A census copy reset unexecuted was not reset_unexecuted");
+      require(unordered(lost, "no_fence"), "A census copy whose fence record is gone was not unordered");
+      layer::order_recorded(lost, list, reading);
+      layer::order_reset(lost, list);
+      require(waits_as(lost, status::reset_unexecuted), "A census copy reset unexecuted was not reset_unexecuted");
       // The dump waits only for copies that can still be proven.
-      require(layer::census_waiting(status::not_executed) && layer::census_waiting(status::awaiting_submission) &&
-          layer::census_waiting(status::awaiting_fence) &&
+      require(layer::census_waiting(status::not_executed) && layer::census_waiting(status::awaiting_fence) &&
           !layer::census_waiting(status::captured) && !layer::census_waiting(status::reset_unexecuted) &&
           !layer::census_waiting(status::unordered) && layer::census_wait_ms == 1000,
         "The census waits for a decided copy, or not for an undecided one");
       require(std::string(layer::name(status::captured)) == "captured_before_clear" &&
           std::string(layer::name(status::not_executed)) == "not_executed" &&
           std::string(layer::name(status::reset_unexecuted)) == "reset_unexecuted" &&
-          std::string(layer::name(status::awaiting_submission)) == "awaiting_submission" &&
           std::string(layer::name(status::awaiting_fence)) == "awaiting_fence" &&
           std::string(layer::name(status::unordered)) == "unordered",
         "The census status names changed");
     }
-    std::puts("PASS UI layer census order: a census copy is captured only with CPU proof (D3D11: run on the reading queue; "
-      "D3D12: its one submission seen, on the reading queue or its fence reached); undecided "
-      "copies are waited for and the others are omitted unordered, unexecuted or reset unexecuted");
+    std::puts("PASS UI layer census order: a census copy is captured only with CPU proof (run once, on the reading queue or "
+      "its fence reached); undecided copies are waited for and the others are omitted unordered, unexecuted or reset "
+      "unexecuted");
     // An older copy offered while a newer one is held names its own Present.
     {
       layer::layer_tracker tracker;

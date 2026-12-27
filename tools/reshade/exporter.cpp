@@ -289,8 +289,8 @@ extern "C" {
       reshade::register_event<reshade::addon_event::reshade_open_overlay>(sunshine_addon_lifetime::guarded<on_overlay>);
       reshade::register_event<reshade::addon_event::reshade_overlay>(sunshine_addon_lifetime::guarded<on_draw_overlay>);
       sunshine_game3d::ui_layer::register_events();
-      // The layer's cross-queue fence is signalled right after each native
-      // submission that ran a copy away from the presenting queue.
+      // The layer follows its copies by the native submissions of the lists
+      // that carry them.
       sunshine_streamline::native_observer::set_submission_listener(sunshine_game3d::ui_layer::observed_submission);
       return true;
     } catch (...) {

@@ -80,9 +80,9 @@ namespace sunshine_streamline::native_observer {
   void initialize(callbacks value);
   void set_active(bool value);
   void shutdown();
-  // A second owner's view of submissions (the offscreen UI layer's cross-queue
-  // fence, game3d_ui_layer.h): called like callbacks::submitted, after the
-  // native ExecuteCommandLists returns and under the same suppression, while
+  // A second owner's view of submissions (the offscreen UI layer's copies,
+  // game3d_ui_layer.h): called with queue 0 like callbacks::submitting, then
+  // like callbacks::submitted, under the same suppression, while
   // the capture owner keeps the observer active. Its failures are its own: a
   // listener never invalidates the capture owner's evidence. Null removes it;
   // an already entered call may still finish.

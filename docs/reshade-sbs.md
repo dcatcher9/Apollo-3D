@@ -499,9 +499,10 @@ allocation failed is taken last, so it is allocated again only when no entry wit
 as a growth would be, and the ring keeps rotating its existing copies meanwhile.
 
 A recorded copy is
-pending until a list carrying it executes (on D3D12, until the submission hook ran after the native
-call, and when it owes the layer cross-queue fence a signal, until the CPU saw the fence reach it);
-only then is it offered, so detection reads the newest such copy as
+pending until a list carrying it executed (on D3D12, until the native call that submits it returned,
+and for one run on another queue, until the CPU saw the layer cross-queue fence reach the value
+signalled after it). It is offered once it executed and the presenting queue may read it
+([Queue order](#queue-order)), so detection reads the newest such copy as
 the single live texture did. A carrying list reset unexecuted returns the entry
 (never offered), and a copy pending for 2 s is abandoned. Dump 3D census copies follow the same
 pending rule (never abandoned) and are read only once proven complete
@@ -532,14 +533,13 @@ names the first direct read of each kind once (`Sunshine UI input: reading ... d
 the rule for every copy the add-on records ([Queue order](#queue-order)): ordered
 by the game's own fences where the model proves them, and else by a fence
 of the add-on that only the CPU reads (`ui_layer::read_order`); the presenting queue
-never waits for a layer copy. ReShade reports an execution before the native
-`ExecuteCommandLists`, so the execution only marks the copy as owed to that native list; the
+never waits for a layer copy. The
 add-on's own submission hook (the capture owner's native observer, which already watches every
-queue's `ExecuteCommandLists`, through `native_observer::set_submission_listener`) runs right after
-the native call returns. Until then every D3D12 copy executed on one queue stays pending
-(`ui_layer::held_for_submission`), the presenting queue's own included: a Present on another thread
-(a frame-generation pacer, an engine's separate submission thread) between ReShade's event and the
-native call would otherwise bind the copy in queue order and submit its reads before the copy's
+queue's `ExecuteCommandLists`, through `native_observer::set_submission_listener`) tells the layer
+which queue ran the list right after the native call returns. Until then every D3D12 copy stays
+pending, the presenting queue's own included: a Present on another thread (a frame-generation
+pacer, an engine's separate submission thread) that read it at ReShade's execution event, which
+comes before the native call, would bind the copy in queue order and submit its reads before the copy's
 write reached the queue, reading the entry's previous content or, in a new entry, an empty layer.
 
 The hook then offers a copy that ran on the presenting queue in queue order, without a fence, and
@@ -551,14 +551,15 @@ whenever a Present asks for the layer (`ui_layer::latest`) and before a clear pi
 Every Present asks anew for the newest entry the rule lets its queue read
 (`ui_layer::newest_readable`), so nothing rests on a proof that broke since; the copy offered before
 a newer one stays offered until that one is readable, and
-while the hook is heard a Present never reads a copy whose write is not yet submitted or may still
-run (offering a cross-queue copy at the execution event let a concurrent Present copy it unordered
-while the game's queue wrote it). The read is on the runtime's
+a Present never reads a copy whose write is not yet submitted or may still run beside the read
+(offering a cross-queue copy at the execution event let a concurrent Present copy it unordered
+while the game's queue wrote it). A proof is refused while another thread holds its lock
+([Queue order](#queue-order)), so a copy still in flight can be offered to one Present and not to
+the next, which then reads the newest completed one; a tagged buffer has no older copy left by
+then, and the [temporal hold](#temporal-hold) covers that Present. The read is on the runtime's
 immediate list, which that queue executes in this Present. An entry whose list the game submits a
-second time is withdrawn at ReShade's execution event, before the native call, and counted
-(`replays`, [Queue order](#queue-order)).
-Without the hook heard (below) a same-queue copy is offered at
-its execution event and relies on the game submitting and presenting from one thread, as before. The
+second time is withdrawn at the hook's entry, before the native call, and counted
+(`replays`, [Queue order](#queue-order)). The
 layer is at least one frame late by design (E2); a cross-queue copy without that proof is offered a
 frame or more later still while its queue runs behind the CPU (three Presents after it was recorded
 in Stellar Blade), which the readiness report's `UI layer age` names, and the dumps' `presents_since_copy`, `age_ms` and
@@ -571,12 +572,9 @@ and bound directly like a same-queue one. Only the copy's own queue signals its 
 increasing values, and nothing signals it from the CPU, so a reached value stays reached (a removed
 device reads `UINT64_MAX`, which reaches it). A reset of the carrying list after its submission
 (legal while its work runs) keeps the entry held for its fence. A submission the hook never reports
-cannot hold a copy forever: a reset of its list before the hook releases it to the queue it ran on
-alone, a copy held for the hook for
-2 s is abandoned like an unexecuted one (one whose fence signal is recorded is never abandoned,
-since its queue may still write it), and while the hook was not heard in the last second (the
-capture owner's observer inactive) an execution releases its copy at once, to that queue
-alone. The fence is created on first use, one per device and queue (at most four),
+cannot hold a copy forever: such a copy counts as unexecuted, so a reset of its list returns the
+entry and after 2 s it is abandoned (one whose fence signal is recorded is never abandoned, since
+its queue may still write it). The fence is created on first use, one per device and queue (at most four),
 from the queue's own device; a record is reused only once no live or census copy names it and its
 last signal ran.
 
@@ -591,11 +589,12 @@ frame-generation interposer) reproduces that schedule, each frame's copy run on 
 behind a signal the presenting queue queues after its Present and the next frame waiting for the
 previous copy: two frames now complete in 16 ms, where the wait closed them into a cycle that only
 the 1 s rescue left. A copy that a game fence orders the presenting queue after is offered in the
-next Present while its queue is still gated. A Present while the second queue is gated for up to 1 s reads the previous
+next Present while its queue is still gated, and one whose list the second queue runs twice is never
+offered again. A Present while the second queue is gated for up to 1 s reads the previous
 copy without waiting (the whole Present step measured 0 ms at the tick counter's resolution), and
 the gated copy is offered in fence order once its fence reached it.
 
-A copy that no fence can order (its submission not observed, the fence not created or not
+A copy that the game's fences do not order and the add-on's cannot (it was not created or not
 signalled, each logged once) is not offered to another queue. The
 first copy from another queue offered in fence order logs `Sunshine UI layer: the live layer copy
 executed on queue ..., not on the presenting queue ...; such a copy is offered once the CPU
@@ -3729,19 +3728,18 @@ same carriers, submission hook and
 [layer cross-queue fence](#diagnostics-switch-and-per-present-cost)). The dump reads it only with
 CPU proof that its write completed before the dump's own reads on the presenting queue, never with
 a GPU wait (`ui_layer::census_verdict`). On D3D11 it ran on that queue (the immediate context, or a
-deferred list the immediate context executed). On D3D12 the submission hook ran after its
-execution, and it ran on the dump's queue or the CPU saw its queue's fence reach
+deferred list the immediate context executed). On D3D12 its submission returned, and it ran on the
+dump's queue or the CPU saw its queue's fence reach
 the value signalled after it (the completion half of the rule in [Queue order](#queue-order)).
 
 The capture is deferred while any copy is undecided (`ui_layer::census_pending`: still being
-allocated, not executed, or held for the hook or its fence), for at most
+allocated, not executed, or held for its fence), for at most
 `ui_layer::census_wait_ms` (1000 ms) after the dump was armed; Presents keep presenting and the
 presenting queue never waits meanwhile. Then the dump is taken, and each copy without proof is
 omitted (no artifact, `captured: false`) with a status that says why: `not_executed`,
-`reset_unexecuted` (every carrying list reset before running it), `awaiting_submission`,
+`reset_unexecuted` (every carrying list reset before running it),
 `awaiting_fence`, or `unordered` when nothing can prove it, with
-`unordered_reason` `replayed` (its list ran twice), `submission_not_observed` (the hook did not see
-it, or its list was reset before the hook ran) or `no_fence` (run on another queue than the dump's
+`unordered_reason` `replayed` (its list ran twice) or `no_fence` (run on another queue than the dump's
 with no fence value, or its fence record was released). Each omission logs once per status and
 reason (`Sunshine UI layer: a Dump 3D census copy was not proven complete before the dump read it
 (...)`). A copy that a list may still write, omitted or read by the dump, is destroyed after 10 s

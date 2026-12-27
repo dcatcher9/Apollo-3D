@@ -220,8 +220,8 @@ namespace sunshine_streamline::native_observer {
         }
       }
     }
-    // The submission listener: the same post-call point and suppression as
-    // notify, without its fail-closed invalidation (the listener is noexcept).
+    // The submission listener: the same points and suppression as notify,
+    // without its fail-closed invalidation (the listener is noexcept).
     void listen(std::uintptr_t queue, unsigned count, const command_identity *commands) noexcept {
       const auto listener = listener_callback.load(std::memory_order_acquire);
       if (!listener || !enabled() || suppression_depth) return;
@@ -296,7 +296,10 @@ namespace sunshine_streamline::native_observer {
           identity.native_command = reinterpret_cast<std::uintptr_t>(commands[i]);
           identity.recording_cookie = get_recording_cookie(identity.native_command);
         }
-        if (complete) notify(submitting_callback.load(std::memory_order_acquire), count, identities.data());
+        if (complete) {
+          notify(submitting_callback.load(std::memory_order_acquire), count, identities.data());
+          listen(0, count, identities.data());
+        }
       }
       // A ticket, suppressed or not.
       order_enter(call, queue, false);

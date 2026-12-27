@@ -410,10 +410,17 @@ namespace {
     SetLastError(0xbadf00d);
   }
   void on_invalidated() { ++invalidations; SetLastError(0xbadf00d); }
-  // The submission listener (the UI layer's cross-queue fence).
-  unsigned listen_events{}, listened_count{}, listened_owner_events{}, listened_originals{};
-  std::uint64_t listened_queue{}, listened_command{};
+  // The submission listener (the UI layer's copies): queue 0 announces a
+  // submission before its original.
+  unsigned listen_events{}, listened_count{}, listened_owner_events{}, listened_originals{}, announced_events{}, announced_originals{};
+  std::uint64_t listened_queue{}, listened_command{}, announced_command{};
   void on_listen(std::uint64_t queue, unsigned count, const observer::command_identity *commands) noexcept {
+    if (!queue) {
+      ++announced_events; announced_originals = original_submissions;
+      announced_command = count == 1 ? commands[0].native_command : 0;
+      SetLastError(0xbadf00d);
+      return;
+    }
     ++listen_events; listened_queue = queue; listened_count = count;
     listened_command = count ? commands[0].native_command : 0;
     listened_owner_events = submit_events; listened_originals = original_submissions;
@@ -1579,22 +1586,27 @@ int main() {
     submit(queues[0], 1, &submitted_command);
     require(submit_events == before_shutdown + 1, "reinitialized observer lost retained hooks");
     {
-      // The submission listener sees each submission once, innermost, after
+      // The submission listener is told of each submission before the
+      // original, and sees it once, innermost, after
       // the original and the capture owner's callback, with the same native
       // identities; never under suppression nor once removed.
       observer::set_submission_listener(on_listen);
       const auto listened = listen_events;
+      const unsigned originals = original_submissions;
       submit(queues[1], 1, &submitted_command);
+      require(announced_events && announced_originals == originals && announced_command == address(commands[0]),
+        "the submission listener was not told of a submission before its original");
       require(listen_events == listened + 1 && listened_queue == address(queues[0]) && listened_count == 1 &&
           listened_command == address(commands[0]) && listened_owner_events == submit_events &&
           listened_originals == original_submissions, "the submission listener missed, repeated or preceded a submission");
+      const auto announced = announced_events;
       { observer::suppression_scope scope; submit(queues[0], 1, &submitted_command); }
-      require(listen_events == listened + 1, "the submission listener ran under suppression");
+      require(listen_events == listened + 1 && announced_events == announced, "the submission listener ran under suppression");
       observer::set_submission_listener(nullptr);
       submit(queues[0], 1, &submitted_command);
-      require(listen_events == listened + 1, "a removed submission listener still ran");
+      require(listen_events == listened + 1 && announced_events == announced, "a removed submission listener still ran");
     }
-    std::puts("PASS submission listener: once per submission, innermost, after the original and the owner's callback, never suppressed or after removal");
+    std::puts("PASS submission listener: told before the original, then once per submission, innermost, after the original and the owner's callback, never suppressed or after removal");
     throw_callback = true;
     const auto before_throw = original_submissions.load();
     submit(queues[0], 1, &submitted_command);
