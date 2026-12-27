@@ -159,6 +159,20 @@ namespace sunshine_game3d {
     return {evidence.strong[i], evidence.contradicted[i]};
   }
 
+  // Whether a candidate shows UI in a sample: valid and covering a part of the
+  // frame (a partial change set for a HUD-less pair), and for the offscreen
+  // layer no scene image.
+  inline bool ui_on_screen(const alpha_auto_decision::detection_evidence &evidence, std::uint32_t pixels) {
+    for (const auto k : ui_selection::draw_order) {
+      if (!(ui_selection::bit(k) & evidence.candidates & evidence.valid_bits)) continue;
+      if (k == ui_selection::kind::ui_layer &&
+          ui_selection::layer_uncovered_color(evidence.pre_ui_image_lit, evidence.layer_covered, evidence.layer_opaque)) continue;
+      if (ui_selection::selective(ui_selection::alpha_kind(k) ? alpha_counts_of(evidence, k).covered : evidence.hudless_changed,
+            pixels)) return true;
+    }
+    return false;
+  }
+
   // The acceptance signature of every candidate kind a detection offers
   // (A1): each kind's typed DXGI format and the swapchain color space. FG
   // mode is not part of it. Only offered kinds are read.
@@ -278,12 +292,13 @@ namespace sunshine_game3d {
     // an unjudged one. A3: restored entries lapse
     // unless earned again within alpha_trust_reconfirm_ms of testable time.
     // A testable sample could earn or refute the source: offered, valid (V1,
-    // or V2 for a HUD-less pair) and not full (below 90% coverage, or a
-    // partial or empty change set). The clock counts only the time between
-    // consecutive testable samples of the entry, each gap capped at
-    // alpha_trust_reconfirm_gap_ms, so an invalid run, a long full-screen
-    // menu, samples of another signature or kind, a manual period or a time
-    // without samples never count beyond one capped gap.
+    // or V2 for a HUD-less pair) and covering a part of the frame, or empty
+    // while another candidate shows UI (ui_on_screen). The clock counts only the
+    // time between consecutive testable samples of the entry, each gap capped
+    // at alpha_trust_reconfirm_gap_ms, so an invalid run, a long full-screen
+    // menu, play without any UI on screen, samples of another signature or
+    // kind, a manual period or a time without samples never count beyond one
+    // capped gap.
     // H1 (d), fix 1: an offered layer without coverage (layer_covered zero)
     // earns its signature's pre-UI proof (key ui_selection::pre_ui_key) like
     // an inferred source: alpha_trust_samples samples spanning

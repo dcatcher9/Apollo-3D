@@ -53,6 +53,9 @@ namespace {
       }
       return *this;
     }
+    // Beside the offscreen UI layer showing UI, in which an empty sample of
+    // another source is testable (A3).
+    sample &beside_ui() { return alpha(kind::ui_layer, 30); }
     // The layer's lit pixels, by its own colour, and its fully opaque ones.
     sample &layer_pixels(std::uint32_t lit, std::uint32_t opaque) {
       e.pre_ui_image_lit = lit;
@@ -537,25 +540,40 @@ namespace {
     late.restore("current:24:srgb");
     feed(late, sample().alpha(kind::backbuffer, 0), 1000);
     feed(late, sample().alpha(kind::current, 500, 600), 2000);
-    for (std::uint64_t tick = 30000; tick < 90000; tick += 100) feed(late, sample().alpha(kind::current, 0), tick);
+    for (std::uint64_t tick = 30000; tick < 90000; tick += 100) feed(late, sample().alpha(kind::current, 0).beside_ui(), tick);
     require(accepts(late, kind::current), "The lapse clock started before the source was testable");
-    feed(late, sample().alpha(kind::current, 0), 90000);
+    feed(late, sample().alpha(kind::current, 0).beside_ui(), 90000);
     require(!accepts(late, kind::current), "The lapse clock did not start at the first testable sample");
     // A sample opaque almost everywhere (a full menu: Stellar Blade's presented
     // alpha while frame generation is suspended) can neither earn nor refute
     // the source, so a run of them counts no more than one capped gap.
     alpha_auto_policy menus;
     menus.restore("current:24:srgb");
-    feed(menus, sample().alpha(kind::current, 0), 1000);
+    feed(menus, sample().alpha(kind::current, 0).beside_ui(), 1000);
     for (std::uint64_t tick = 1100; tick < 201000; tick += 100) feed(menus, sample().alpha(kind::current, 1000), tick);
     require(accepts(menus, kind::current) && menus.counters()[ui_counter::trust_lapsed] == 0,
       "Full menus ran the reconfirm clock of a restored source");
     const std::uint64_t menus_due = 201000 + alpha_trust_reconfirm_ms - alpha_trust_reconfirm_gap_ms;
     std::uint64_t at = 201000;
-    for (; at < menus_due; at += 100) feed(menus, sample().alpha(kind::current, 0), at);
+    for (; at < menus_due; at += 100) feed(menus, sample().alpha(kind::current, 0).beside_ui(), at);
     require(accepts(menus, kind::current), "The clock counted the full menus");
-    feed(menus, sample().alpha(kind::current, 0), at);
+    feed(menus, sample().alpha(kind::current, 0).beside_ui(), at);
     require(!accepts(menus, kind::current), "An unconfirmed source did not lapse after 60 s of testable time");
+    // Five minutes without any UI on screen (a cutscene, a hidden HUD) say
+    // nothing about the remembered sources: every one is empty, beside an
+    // opaque final image, an invalid alpha and a scene image in the layer.
+    alpha_auto_policy hidden;
+    hidden.restore("ui_alpha:61:srgb,ui_layer:10:srgb,backbuffer:24:srgb,hudless:24:srgb");
+    const auto remembered_sources = hidden.stored();
+    for (std::uint64_t tick = 1000; tick < 301000; tick += 100)
+      feed(hidden, sample().alpha(kind::ui_alpha, 0).alpha(kind::ui_layer, 0).alpha(kind::backbuffer, 0)
+        .alpha(kind::current, (tick / 100) % 2 ? 1000u : 300u, (tick / 100) % 2 ? 0u : 600u).pair(0, 1000), tick);
+    for (std::uint64_t tick = 301000; tick < 601000; tick += 100)
+      feed(hidden, sample().alpha(kind::ui_alpha, 0).alpha(kind::backbuffer, 0).pair(0, 1000)
+        .alpha(kind::ui_layer, 5).layer_pixels(538, 0), tick, 1);
+    require(hidden.stored() != remembered_sources && accepts(hidden, kind::ui_alpha) && accepts(hidden, kind::backbuffer) &&
+        accepts(hidden, kind::hudless) && !accepts(hidden, kind::ui_layer) && hidden.counters()[ui_counter::trust_lapsed] == 1,
+      "Minutes without any UI on screen lapsed a remembered source that was empty, or kept a layer that held scene images");
     // Time while the source is not testable never counts beyond one capped
     // gap: two minutes each of frame generation that stops offering current
     // alpha, of samples of another signature (an HDR toggle), of a manual
@@ -564,22 +582,23 @@ namespace {
     // then lapses after a minute of testable samples.
     alpha_auto_policy absent;
     absent.restore("current:24:srgb");
-    feed(absent, sample().alpha(kind::current, 0), 1000);
+    feed(absent, sample().alpha(kind::current, 0).beside_ui(), 1000);
     for (std::uint64_t tick = 1100; tick < 121000; tick += 100)
       feed(absent, sample().alpha(kind::ui_layer, 30).alpha(kind::backbuffer, 0), tick);
-    for (std::uint64_t tick = 121000; tick < 241000; tick += 100) feed(absent, sample().alpha(kind::current, 0), tick, 3);
+    for (std::uint64_t tick = 121000; tick < 241000; tick += 100)
+      feed(absent, sample().alpha(kind::current, 0).beside_ui(), tick, 3);
     absent.set_manual(true);
-    for (std::uint64_t tick = 241000; tick < 361000; tick += 100) feed(absent, sample().alpha(kind::current, 0), tick);
+    for (std::uint64_t tick = 241000; tick < 361000; tick += 100) feed(absent, sample().alpha(kind::current, 0).beside_ui(), tick);
     absent.set_automatic();
     const std::uint64_t absent_due = 481000 + alpha_trust_reconfirm_ms - alpha_trust_reconfirm_gap_ms;
     for (at = 481000; at < absent_due; at += 100) {
-      feed(absent, sample().alpha(kind::current, 0), at);
+      feed(absent, sample().alpha(kind::current, 0).beside_ui(), at);
       if (at == 481000)
         require(accepts(absent, kind::current) && !absent.counters()[ui_counter::trust_lapsed],
           "Time without testable samples lapsed a restored source");
     }
     require(accepts(absent, kind::current), "The absence counted more than one capped gap");
-    feed(absent, sample().alpha(kind::current, 0), at);
+    feed(absent, sample().alpha(kind::current, 0).beside_ui(), at);
     require(!accepts(absent, kind::current) && absent.counters()[ui_counter::trust_lapsed] == 1,
       "A restored source never lapsed after its absence and a minute of testable samples");
     // A restored declared source confirmed by one selective sample keeps it.
@@ -596,15 +615,15 @@ namespace {
     // have run the clock for a minute in total.
     alpha_auto_policy rejected;
     rejected.restore("ui_color:87:srgb");
-    feed(rejected, sample().alpha(kind::ui_color, 0), 1000);
+    feed(rejected, sample().alpha(kind::ui_color, 0).beside_ui(), 1000);
     for (std::uint64_t tick = 1100; tick < 100500; tick += 100)
       feed(rejected, sample().alpha(kind::ui_color, 0, 600).alpha(kind::current, 400), tick);
     require(accepts(rejected, kind::ui_color) && !rejected.counters()[ui_counter::trust_lapsed],
       "A restored tag lapsed while it was offered but invalid");
     const std::uint64_t rejected_due = 100500 + alpha_trust_reconfirm_ms - alpha_trust_reconfirm_gap_ms;
-    for (at = 100500; at < rejected_due; at += 100) feed(rejected, sample().alpha(kind::ui_color, 0), at);
+    for (at = 100500; at < rejected_due; at += 100) feed(rejected, sample().alpha(kind::ui_color, 0).beside_ui(), at);
     require(accepts(rejected, kind::ui_color), "The invalid run counted more than one capped gap");
-    feed(rejected, sample().alpha(kind::ui_color, 0), at);
+    feed(rejected, sample().alpha(kind::ui_color, 0).beside_ui(), at);
     require(!accepts(rejected, kind::ui_color) && rejected.counters()[ui_counter::trust_lapsed] == 1,
       "The clock never lapsed after the invalid run");
     // Invalid offers never restart the clock: a tag invalid on every other
@@ -612,9 +631,9 @@ namespace {
     alpha_auto_policy alternating;
     alternating.restore("ui_color:87:srgb");
     for (std::uint64_t tick = 1000; tick < 61000; tick += 100)
-      feed(alternating, (tick / 100) % 2 ? sample().alpha(kind::ui_color, 0, 600) : sample().alpha(kind::ui_color, 0), tick);
+      feed(alternating, sample().alpha(kind::ui_color, 0, (tick / 100) % 2 ? 600u : 0u).beside_ui(), tick);
     require(accepts(alternating, kind::ui_color), "An alternating tag lapsed before 60 s");
-    feed(alternating, sample().alpha(kind::ui_color, 0), 61000);
+    feed(alternating, sample().alpha(kind::ui_color, 0).beside_ui(), 61000);
     require(!accepts(alternating, kind::ui_color) && alternating.counters()[ui_counter::trust_lapsed] == 1,
       "Invalid offers kept restarting the clock of a tag that never confirmed");
     alpha_auto_policy recovered;
@@ -626,32 +645,33 @@ namespace {
     require(accepts(recovered, kind::ui_color) && recovered.counters()[ui_counter::trust_earned] == 1,
       "A tag that confirmed after its invalid run was not kept");
     // A restored HUD-less pair is testable only on valid samples that are not
-    // full (a partial or, here, an empty change set): mispaired (middle-band,
+    // full (a partial or, here beside UI, an empty change set): mispaired (middle-band,
     // V2-invalid) samples and full change sets (a menu) count no more than
     // one capped gap, exact or not.
     alpha_auto_policy pair;
     pair.restore("hudless:24:srgb");
-    feed(pair, sample().pair(0, 1000, false), 1000);
+    feed(pair, sample().pair(0, 1000, false).beside_ui(), 1000);
     for (std::uint64_t tick = 1100; tick < 100500; tick += 100)
       feed(pair, (tick / 100) % 2 ? sample().pair(500, 500, false) : sample().pair(990, 10), tick);
     require(accepts(pair, kind::hudless) && !pair.counters()[ui_counter::trust_lapsed],
       "A restored HUD-less pair lapsed during mispaired samples or full menus");
     const std::uint64_t pair_due = 100500 + alpha_trust_reconfirm_ms - alpha_trust_reconfirm_gap_ms;
-    for (at = 100500; at < pair_due; at += 100) feed(pair, sample().pair(0, 1000, (at / 100) % 2 != 0), at);
+    for (at = 100500; at < pair_due; at += 100) feed(pair, sample().pair(0, 1000, (at / 100) % 2 != 0).beside_ui(), at);
     require(accepts(pair, kind::hudless), "Mispaired samples or full menus counted more than one capped gap");
-    feed(pair, sample().pair(0, 1000, false), at);
+    feed(pair, sample().pair(0, 1000, false).beside_ui(), at);
     require(!accepts(pair, kind::hudless) && pair.counters()[ui_counter::trust_lapsed] == 1,
       "A restored HUD-less pair never lapsed after 60 s of testable samples");
     // Inferred entries count the same way: invalid samples neither run nor
     // re-arm the clock.
     alpha_auto_policy inferred;
     inferred.restore("current:24:srgb");
-    feed(inferred, sample().alpha(kind::current, 0), 1000);
-    for (std::uint64_t tick = 1100; tick < 61000; tick += 100) feed(inferred, sample().alpha(kind::current, 0, 600), tick);
+    feed(inferred, sample().alpha(kind::current, 0).beside_ui(), 1000);
+    for (std::uint64_t tick = 1100; tick < 61000; tick += 100)
+      feed(inferred, sample().alpha(kind::current, 0, 600).beside_ui(), tick);
     const std::uint64_t inferred_due = 61000 + alpha_trust_reconfirm_ms - alpha_trust_reconfirm_gap_ms;
-    for (at = 61000; at < inferred_due; at += 100) feed(inferred, sample().alpha(kind::current, 0), at);
+    for (at = 61000; at < inferred_due; at += 100) feed(inferred, sample().alpha(kind::current, 0).beside_ui(), at);
     require(accepts(inferred, kind::current), "Invalid samples ran an inferred entry's clock");
-    feed(inferred, sample().alpha(kind::current, 0), at);
+    feed(inferred, sample().alpha(kind::current, 0).beside_ui(), at);
     require(!accepts(inferred, kind::current) && inferred.counters()[ui_counter::trust_lapsed] == 1,
       "An inferred entry never lapsed after 60 s of testable samples");
   }
@@ -1613,7 +1633,8 @@ namespace {
     // earn that confirms it counts.
     alpha_auto_policy lapsing;
     lapsing.restore("backbuffer:24:srgb");
-    for (std::uint64_t tick = 1000; tick <= 61000; tick += 100) feed(lapsing, sample().alpha(kind::backbuffer, 0), tick);
+    for (std::uint64_t tick = 1000; tick <= 61000; tick += 100)
+      feed(lapsing, sample().alpha(kind::backbuffer, 0).beside_ui(), tick);
     require(!accepts(lapsing, kind::backbuffer) && lapsing.counters()[n::trust_restored] == 1 &&
         lapsing.counters()[n::trust_lapsed] == 1, "A restore or a provisional lapse was not counted");
     alpha_auto_policy confirmed;

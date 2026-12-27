@@ -226,6 +226,9 @@ namespace sunshine_game3d {
     for (const auto k : {kind::ui_alpha, kind::ui_color})
       if ((offered & ui_selection::bit(k)) && !(invalid & ui_selection::bit(k)) && accepts_locked(signatures.of(k)))
         declared[declared_count++] = alpha_counts_of(evidence, k).covered;
+    // A3: an empty source missed UI only when another one shows some in the
+    // same sample. A sample without any UI on screen says nothing about it.
+    const bool other_ui = ui_on_screen(evidence, pixels);
     for (const auto k : ui_selection::draw_order) {
       if (!ui_selection::alpha_kind(k) || !(offered & ui_selection::bit(k))) continue;
       const auto covered = alpha_counts_of(evidence, k).covered;
@@ -247,8 +250,9 @@ namespace sunshine_game3d {
       // run advances or restarts, and since it cannot earn them it is not
       // testable for them either (A3).
       const bool voided = void_sample && judged && !ui_selection::declared(k);
-      // A3: neither can a sample opaque almost everywhere (a full menu).
-      if (!voided && !ui_selection::full(covered, pixels)) reconfirm_tested(e, tick_ms);
+      // A3: neither can a sample opaque almost everywhere (a full menu), nor
+      // an empty one without any UI on screen.
+      if (!voided && !ui_selection::full(covered, pixels) && (covered || other_ui)) reconfirm_tested(e, tick_ms);
       const auto [strong, contradicted] = one_way_of(evidence, k);
       const bool exact_basis = judged && exact_judge && strong != 0;
       const bool declared_basis = judged && !ui_selection::declared(k) && declared_count != 0;
@@ -298,8 +302,9 @@ namespace sunshine_game3d {
     // its pixels (a game may tag only HUDLessColor, whose pairs are then all
     // counted and inexact: Hogwarts Legacy 10-05). Only an exact pair judges
     // (A2). A3: its testable samples are those that could earn or refute
-    // it, offered V2-valid and not full (a partial or empty change set), as
-    // an alpha's are; a full menu or a mispaired (V2-invalid) sample is not.
+    // it, offered V2-valid and not full (a partial change set, or an empty one
+    // while another source shows UI), as an alpha's are; a full menu or a
+    // mispaired (V2-invalid) sample is not.
     if (offered & candidate::hudless) {
       auto &e = at(signatures.of(kind::hudless));
       // The GPU's V2 verdict (valid bits): a valid set is partial (some
@@ -307,7 +312,8 @@ namespace sunshine_game3d {
       // pair, full (98%), so a valid selective one is the partial change
       // set (ui_selection::change_set_selective).
       const bool valid = (evidence.valid_bits & candidate::hudless) != 0u;
-      if (valid && !ui_selection::full(evidence.hudless_changed, pixels)) reconfirm_tested(e, tick_ms);
+      if (valid && !ui_selection::full(evidence.hudless_changed, pixels) && (evidence.hudless_changed || other_ui))
+        reconfirm_tested(e, tick_ms);
       if (valid && ui_selection::selective(evidence.hudless_changed, pixels)) accept(e);
       lapse_if_due(e);
     }

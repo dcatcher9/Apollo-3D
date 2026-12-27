@@ -1394,11 +1394,13 @@ namespace {
       });
       restore(session, backbuffer, 1);
       require(heard.empty() && session.counters()[ui_counter::trust_restored] == 1, "A restore called the listener");
+      // Beside a current alpha that shows UI, but swings too much to be
+      // accepted.
       sequence s(session, [reconfirm](const gpu_inputs &in) {
-        return backbuffer_alpha(reconfirm ? 200 : 0).words(in);
+        return backbuffer_alpha(reconfirm ? 200 : 0).alpha(kind::current, in.now_ms / 200 % 2 ? 100 : 400).words(in);
       });
       present p;
-      p.offered = candidate::backbuffer;
+      p.offered = candidate::backbuffer | candidate::current;
       run(s, p, 10000, 75000, 50);
       require(s.frames.front().gpu.accepted == candidate::backbuffer && s.frames.front().source == 3, "Restored acceptance did not decide from the first frame");
       const auto c = session.counters();
@@ -1412,6 +1414,25 @@ namespace {
         require(c[ui_counter::trust_lapsed] == 1 && !c[ui_counter::trust_earned], "The lapse was not counted once");
       }
       check_counters(s, reconfirm ? "reconfirmed restore" : "lapsed restore");
+    }
+    {
+      // Two minutes without any UI on screen (a cutscene, a hidden HUD): the
+      // restored source is empty and nothing else shows UI. The HUD that then
+      // comes back is protected in its first frame.
+      constexpr std::uint64_t hud_returns = 130000;
+      alpha_auto_policy session;
+      restore(session, backbuffer, 1);
+      sequence s(session, [](const gpu_inputs &in) {
+        return backbuffer_alpha(in.now_ms < hud_returns ? 0 : 200).words(in);
+      });
+      present p;
+      p.offered = candidate::backbuffer;
+      run(s, p, 10000, hud_returns + 1000, 50);
+      const auto hud = std::find_if(s.frames.begin(), s.frames.end(), [](const frame_result &f) {
+        return f.now_ms >= hud_returns;
+      });
+      require(hud != s.frames.end() && hud->source == 3 && hud->covered == 200 && s.trust.empty() && !session.counters()[ui_counter::trust_lapsed], "A remembered source lapsed while no UI was on screen, and the HUD came back without its mask");
+      check_counters(s, "restore without UI on screen");
     }
     // Entries that are not keys are ignored; a key beside them is restored (A1).
     alpha_auto_policy session;
