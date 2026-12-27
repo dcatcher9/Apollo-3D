@@ -10,10 +10,10 @@
 // be outstanding. Publish request_id/response_id/released_id with Interlocked operations.
 namespace game3d_debug {
   inline constexpr std::uint64_t magic = 0x31504D5544334753ULL;
-  inline constexpr std::uint32_t version = 3;
+  inline constexpr std::uint32_t version = 4;
   inline constexpr wchar_t mapping_prefix[] = L"Local\\Sunshine3D.ReShade.Dump.";
   inline constexpr std::uint32_t max_textures = 40;
-  inline constexpr std::uint32_t max_json_bytes = 256 * 1024;
+  inline constexpr std::uint32_t max_json_bytes = 1024 * 1024;
   inline constexpr std::uint32_t max_dimension = 16384;
   inline constexpr std::uint64_t max_capture_bytes = 768ULL * 1024 * 1024;
   // Out-of-band reporting survives even an already-full primary JSON envelope.

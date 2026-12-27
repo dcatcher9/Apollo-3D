@@ -3733,7 +3733,9 @@ interposer) reads a copy gated on a second queue in fence order, with the layer'
 fence reached it and its list was reset, with no Present waiting meanwhile, and omits one still gated
 at the deadline (`awaiting_fence`) and one whose list never executed (`not_executed`).
 
-The request uses diagnostic wire v3 with capacity for 40 textures, independent of streaming SBS v2.
+The request uses diagnostic wire v4 with capacity for 40 textures and 1 MiB of metadata, independent
+of the streaming protocol. The largest SDK inventory, the embedded shader and a row for every
+optional resource fit into it together.
 Host and add-on must agree on this mapping version; incompatible versions fail explicitly.
 The additive on-disk artifact schema remains `sunshine.game3d.dump.v1`.
 Optional metadata publication is transactional. If its serialization or mailbox budget fails,

@@ -264,6 +264,9 @@ namespace sunshine_game3d_test {
           policy.at("depth_statistics").is_null(), "Missing-depth dump borrowed held UI statistics or targets");
       }
       const auto &replay = json.at("replay");
+      // The largest-inventory test reserves this much for a frame's own fields.
+      check(response.json_bytes - replay.at("shader_source").dump().size() - json.at("latest_observations").dump().size() < 64 * 1024,
+        "A frame's own metadata outgrew what the largest inventory leaves it in the mailbox");
       check(replay.at("source_alpha_ui") == frame_.source_alpha_ui &&
         replay.at("ui_constant_binding").at("uint32")[0] == (frame_.source_alpha_ui ? 1u : 0u),
         "Dump lost the actual source-alpha UI selection or its b1 binding");

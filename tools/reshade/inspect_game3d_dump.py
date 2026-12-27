@@ -9,7 +9,7 @@ import numpy as np
 
 from game3d_ui_discovery import artifact_facts, discover_ui, format_report, review_template
 
-MAX_ARTIFACTS = 40  # game3d_debug_protocol.h v3; disk artifact schema stays v1.
+MAX_ARTIFACTS = 40  # game3d_debug_protocol.h v4; disk artifact schema stays v1.
 PRIMARY_ARTIFACTS = {"source_color", "raw_depth", "candidate", "vertical_majorant",
                      "vertical_field", "final_field", "sbs", "linear_color", "ui_source_color"}
 ALPHA_FORMATS = {2, 10, 24, 28, 29, 87, 91}  # Decoded formats with a real A component.

@@ -189,7 +189,7 @@ The instructions below also cover manual setup and standalone add-on development
 For a troubleshooting capture, use the client's **Dump 3D** action while in Game 3D. See the
 [Game dump contract](../../docs/reshade-sbs.md#dump-3d-diagnostics) for the lossless artifacts,
 SL/NGX observations, missing-data reporting and output location.
-Dump wire v3 also carries optional UI-related resources, including
+Dump wire v4 also carries optional UI-related resources, including
 the NGX DLSS-G HUDLess, UI, UIAlpha and Backbuffer inputs on the existing direct/fallback NGX
 path. Successful SL capture keeps its existing priority; nested NGX textures are not captured again.
 An armed dump still queries bounded NGX UI parameters under SL depth ownership and reports

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "game3d_ui_capture.h"
 #include "game3d_diagnostic_metadata.h"
+#include "game3d_shader_source.h"
 #include "streamline_buffer_contract.h"
 #include "streamline_depth_capture.h"
 #include "test_game3d_clock.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <nlohmann/json.hpp>
@@ -630,6 +632,46 @@ int main(int argc, char **argv) try {
     }
     reset_native();
   }
+  // The largest SDK inventory, the shader every dump embeds and a snapshot of
+  // every optional resource fit the mailbox together, so a game that names all
+  // of its buffers keeps their images.
+  {
+    ui_capture_batch batch(begin_window());
+    const auto at = stamp();
+    for (const auto &description : ui::catalog) {
+      const std::uint64_t native = 0x7ffe'0000'0000 + description.artifact_id;
+      if (description.source == ui::provider::ngx) ngx(description.artifact_id, native, at, 12);
+      else tag(description.tag_type, native, at);
+    }
+    d::finish_sl_call(at, true);
+    d::finish_ngx(at, 12, true);
+    for (auto &value : operations) value.completed = true;
+    require(operations.size() == std::size(ui::catalog), "largest-inventory fixture did not snapshot every optional resource");
+    for (unsigned id = 1; id != 4; ++id) {
+      sl::abi_v2::resource resource {};
+      resource.base.type = sl::resource_guid; resource.base.version = 1;
+      resource.native = reinterpret_cast<void *>(0x7ffe'0000'1000); resource.state = 128;
+      std::array<sl::abi_v2::resource_tag, 32> tags {};
+      for (unsigned i = 0; i != tags.size(); ++i) {
+        tags[i].base.type = sl::tag_guid; tags[i].base.version = 1;
+        tags[i].type = i; tags[i].resource_ptr = &resource; tags[i].area = {3, 5, 3840, 2160};
+      }
+      sl::abi_v2::viewport viewport {};
+      viewport.base.type = sl::viewport_guid; viewport.base.version = 1; viewport.value = id;
+      d::observe_sl_tags_v2(at, viewport, tags.data(), unsigned(tags.size()), d::tag_scope::frame);
+    }
+    batch.freeze();
+    const auto observations = json::parse(sunshine_game3d::diagnostic_metadata_json());
+    require(observations["serialization_omitted"]["sl_tags"] > 0, "largest-inventory fixture stayed below the SDK part's own bound");
+    // The frame's own fields and their explanations; dump_fixture::verify holds real dumps to this size.
+    json document {{"latest_observations", observations}, {"replay", {{"shader_source", game3d_shader_source}}},
+      {"frame", std::string(64 * 1024, 'x')}};
+    auto metadata = document.dump();
+    auto response = primary(); std::uint64_t bytes = 64;
+    require(batch.append(response, bytes, metadata, true) && !(response.flags & wire::optional_metadata_omitted) &&
+            response.texture_count == 1 + std::size(ui::catalog), "the largest dump lost its optional images to the mailbox size");
+  }
+  reset_native();
   // Optional provenance must fit together with its pixels. A valid primary
   // dump near the mailbox limit must survive unchanged when that is impossible.
   // Invalid JSON exercises the same transactional exception boundary directly.

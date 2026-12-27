@@ -420,7 +420,8 @@ int main(int argc, char **argv) {
     require(fs::is_directory(directory) && fs::is_regular_file(dll), "Expected dump directory and official runtime file");
     output = fs::weakly_canonical(fs::absolute(fs::u8path(argv[3])));
     require(!fs::exists(output) && !inside(directory, output), "Output directory must be new and outside the captured dump");
-    const auto manifest_bytes = read_file(directory / "manifest.json", 512 * 1024);
+    // The host writes the mailbox's metadata indented, which makes it longer.
+    const auto manifest_bytes = read_file(directory / "manifest.json", 4 * std::uint64_t(game3d_debug::max_json_bytes));
     const auto manifest = json::parse(manifest_bytes.begin(), manifest_bytes.end());
     const auto package = replay::parse(manifest);
     // Validate every artifact before loading a DLL or issuing GPU work. Each is

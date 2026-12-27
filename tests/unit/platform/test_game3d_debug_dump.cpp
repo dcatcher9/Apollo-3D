@@ -197,7 +197,7 @@ TEST(Game3DDumpProtocol, OptionalCatalogCannotInvalidatePrimaryReplayDescriptors
   EXPECT_FALSE(dump::detail::validate_response(response, 123, reason));
 }
 
-TEST(Game3DDumpProtocol, ConsumedUiAndEntireCatalogFitV3Envelope) {
+TEST(Game3DDumpProtocol, ConsumedUiAndEntireCatalogFitV4Envelope) {
   auto response = valid_response();
   response.texture_count = 0;
   for (unsigned id = 1; id <= static_cast<unsigned>(wire::artifact::linear_color); ++id) {
@@ -215,7 +215,7 @@ TEST(Game3DDumpProtocol, ConsumedUiAndEntireCatalogFitV3Envelope) {
       DXGI_FORMAT_R8G8B8A8_UNORM, 3000 + index};
   }
   response.textures[response.texture_count++] = {wire::artifact::ui_source_color, 8, 4, DXGI_FORMAT_R10G10B10A2_UNORM, 9000};
-  EXPECT_EQ(wire::version, 3u);
+  EXPECT_EQ(wire::version, 4u);
   // Primary artifacts, every catalog resource, the candidate UI layers and the consumed UI mask.
   EXPECT_EQ(response.texture_count, 8u + std::size(sunshine_game3d::ui_resources::catalog) + wire::ui_layer_count + 1u);
   EXPECT_LE(response.texture_count, wire::max_textures);
@@ -251,7 +251,7 @@ namespace {
       ASSERT_NE(GetLastError(), ERROR_ALREADY_EXISTS);
       shared = static_cast<wire::shared_state_t *>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(wire::shared_state_t)));
       ASSERT_NE(shared, nullptr);
-      *shared = wire::shared_state_t {};
+      new (shared) wire::shared_state_t {};
       shared->producer_pid = GetCurrentProcessId();
       FILETIME creation {}, exit {}, kernel {}, user {};
       ASSERT_TRUE(GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user));
