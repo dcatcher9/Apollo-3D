@@ -32,8 +32,10 @@
 // offscreen UI layer candidate, in a slot of its own beside any tagged
 // UIColorAndAlpha (UI framework E1, candidate bit 0x40 at t7). It decides only
 // once accepted by its own evidence (A1) and only in a frame where it is valid
-// (V1): at most 1% of pixels out of range or above the premultiplied bound (no
-// RGB above twice its alpha). The same cleared target can hold a scene image
+// (V1): at most 1% of pixels out of range, those above the premultiplied bound
+// (RGB above twice their alpha) included, unless they lie on at most 5% of the
+// frame and the layer's opaque pixels outnumber them, as beside a glow strip.
+// The same cleared target can hold a scene image
 // instead (Stellar Blade in SDR: color nearly everywhere, alpha nowhere); such
 // a copy is V1-invalid, so it neither decides nor blocks another candidate
 // (see docs/reshade-sbs.md, UI decision framework).

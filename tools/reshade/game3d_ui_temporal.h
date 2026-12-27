@@ -41,9 +41,10 @@
 //          scene_guard.enter_scope(epoch, viewport) (game3d_scene_guard.h:
 //          only an identity change clears it), then poll_detection; then
 //          per_frame = scene_guard.per_frame(now, bits, signatures) |
-//          t.per_frame | depth_not_current | per_frame_reoffer (the
-//          provider's hudless_reoffer of an inexact HUD-less snapshot
-//          without a UIAlpha, UI color or Backbuffer tag) | the offered
+//          t.per_frame | depth_not_current | per_frame_reoffer (an
+//          offered inexact HUD-less snapshot that the previous Present
+//          offered already, the provider's hudless_reoffer, whatever is
+//          offered beside it) | the offered
 //          declared tags outside the exact pair's tag batch shifted by
 //          per_frame_unaligned_shift (the provider's
 //          unaligned_declared), and detection

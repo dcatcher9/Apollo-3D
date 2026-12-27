@@ -1649,9 +1649,12 @@ bit `0x40`, deciding as source 10) beside any tagged UIColorAndAlpha; the two ne
 or an acceptance (E1). Until S4 one layer, the tracker's active one, is offered. Copies are released through their own device, at the latest when it is
 destroyed.
 
-It is one frame late, and its UI may have moved since, but its
+It is at least one frame late, and later still where the game draws it on another queue that no
+fence of its own orders before the Present ([Layer cross-queue fence](#layer-cross-queue-fence)). Its
+UI may have moved since, but its
 consumed mask is its raw alpha, exactly like every other source; the **UI pin band** (below) pins
-only finite positive alpha. UI that moves in the layer can therefore show a one-frame edge or tear.
+only finite positive alpha. UI that moves in the layer can therefore show an edge or tear of as many
+frames.
 Detection,
 coverage and acceptance read the same raw alpha.
 
@@ -2586,7 +2589,7 @@ nothing there, so its reduce reads state none and never reuses a decision.
 **UI counters.** Each `Sunshine UI protection` line describes the latest 100 ms status sample;
 the UI counters count every frame. `tools/reshade/game3d_ui_counters.h` owns their names, the GPU
 word indices and the log text. On every detection frame thread 0 of `SunshineUIDetectionReduceCS` adds
-the frame's outcome to a 26-word `R32_UINT` texture, `SunshineUICountersStore` at `u7`, which is
+the frame's outcome to a 24-word `R32_UINT` texture, `SunshineUICountersStore` at `u7`, which is
 bound for the reduce only. `SUNSHINE_UI_COUNTER_*` defines mirror the word indices, and
 `reshade_game3d_ui_layer` fails when they disagree. The renderer zero-clears the texture once and
 copies it beside the decision texels on sample frames, under the same fence. It then adds the
