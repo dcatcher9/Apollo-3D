@@ -54,7 +54,7 @@ namespace sunshine_raw_scene {
     }
     // A Present its caller showed without Game 3D stereo.
     void shown_without_depth(std::uint64_t now_ms) noexcept { update(false, now_ms); }
-#if defined(SUNSHINE_SBS_TEST) || defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON)
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
     // Test view only (the test add-on's per-Present trace,
     // game3d_test_render.h): the ramp's phase without its times. none: it
     // never heard ready depth; lost: the last Present it heard was not ready;

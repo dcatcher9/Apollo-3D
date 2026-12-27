@@ -274,7 +274,7 @@ namespace sunshine_game3d {
 
   // Exporter-owned policy state. Values contain no borrowed GPU objects.
   automatic_status query_automatic(reshade::api::effect_runtime *runtime);
-#if defined(SUNSHINE_SBS_TEST) || defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON)
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
   bool recalibrate_automatic(reshade::api::effect_runtime *runtime);
 #endif
 

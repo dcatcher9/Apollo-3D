@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // In-process fixtures (README, Test builds): an executable that links a view
-// of the add-on's sources with the test clock's seam (the probe and renderer
-// views) runs the add-on's code in its own process, so it exports the test
+// of the add-on's sources with the test clock's seam (the probe and runtime
+// test views) runs the add-on's code in its own process, so it exports the test
 // add-on's clock exports itself (test_game3d_clock_exports.cpp, built into the
 // same executable) and this barrier, over its own view's pool count and log
 // queue. test_game3d_clock.h then binds the executable

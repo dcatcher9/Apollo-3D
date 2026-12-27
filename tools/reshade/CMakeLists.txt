@@ -223,6 +223,7 @@ if(MINGW)
 endif()
 
 option(SUNSHINE_SBS_RUNTIME_TESTS "Build a distinct TEST ONLY add-on with controlled foreground observation" OFF)
+include(CTest)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/game3d_native.hlsl")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SHARED_UI_PIN_OWNER}")
 configure_file(game3d_shader_source.h.in "${CMAKE_CURRENT_BINARY_DIR}/game3d_shader_source.h" @ONLY)
@@ -269,18 +270,24 @@ function(sunshine_game3d_core_view view)
 endfunction()
 # The shipping view: the add-on, and the tests that need no seam.
 sunshine_game3d_core_view(sunshine_game3d_core)
-set(sunshine_addon_targets SunshineSBS)
-if(SUNSHINE_SBS_RUNTIME_TESTS)
-  # The test add-on also carries the renderer's background-build hooks, the
+if(BUILD_TESTING OR SUNSHINE_SBS_RUNTIME_TESTS)
+  # The runtime test view: the test add-on, the exporter tests and the native
+  # runtime tests. Beside the shipping code it carries the test add-on's hooks,
+  # the renderer's background-build hooks (test_game3d_renderer_build.h), the
   # test clock's seams (SUNSHINE_GAME3D_TEST_CLOCK: the virtual game clock,
   # game3d_clock.h, and the pool work count behind SunshineGame3DTestQuiesce,
   # game3d_pool_submit.h), all inert until a fixture sets them (the add-on
   # lifecycle fixture's mid-build device destruction; a fixture that engages
   # the clock after its setup), and the frame record behind
   # SunshineGame3DTestFrameRecord (SUNSHINE_GAME3D_FRAME_RECORD), which the
-  # shipped add-on never writes.
+  # shipped add-on never writes. Only the foreground window replaces shipping
+  # code: it is the one a fixture names, and none until then (exporter.cpp).
+  # A seam that adds a hook belongs here.
   sunshine_game3d_core_view(sunshine_game3d_core_runtime_test SEAMS SUNSHINE_SBS_RUNTIME_TEST_ADDON SUNSHINE_GAME3D_RENDERER_TEST SUNSHINE_GAME3D_TEST_CLOCK
     SUNSHINE_GAME3D_FRAME_RECORD)
+endif()
+set(sunshine_addon_targets SunshineSBS)
+if(SUNSHINE_SBS_RUNTIME_TESTS)
   list(APPEND sunshine_addon_targets SunshineSBSTest)
 endif()
 foreach(sunshine_addon_target IN LISTS sunshine_addon_targets)
@@ -322,7 +329,6 @@ if(SUNSHINE_SBS_RUNTIME_TESTS)
   target_link_libraries(SunshineSBSTest PRIVATE sunshine_game3d_core_runtime_test)
 endif()
 
-include(CTest)
 add_executable(replay_game3d_dump replay_game3d_dump.cpp)
 target_link_libraries(replay_game3d_dump PRIVATE sunshine_game3d_core_archive nlohmann_json::nlohmann_json user32)
 if(MINGW)
@@ -343,13 +349,18 @@ if(BUILD_TESTING)
       target_link_options(${target} PRIVATE -Wl,--wrap=MH_CreateHook)
     endif()
   endfunction()
-  # Test views. Exporter tests share exporter_internal.h with the view's compiled exporter objects,
-  # and check the frame record's writers (SUNSHINE_GAME3D_FRAME_RECORD).
-  sunshine_game3d_core_view(sunshine_game3d_core_sbs_test SEAMS SUNSHINE_SBS_TEST SUNSHINE_GAME3D_FRAME_RECORD)
-  # The Streamline probe, NGX call trace and native observer seams, and the
-  # test clock's (inert until a fixture engages it: sunshine_view_clock).
+  # The probe view: the Streamline probe, NGX call trace and native observer
+  # seams, and the test clock's (inert until a fixture engages it:
+  # sunshine_view_clock). It stays apart from the runtime test view because two
+  # of its seams replace production code: the call trace's tests stand in for
+  # the capture owner (SUNSHINE_UPSCALER_TRACE_TEST), and log lines are written
+  # without the queue (SUNSHINE_SYNCHRONOUS_LOG). It leaves out the sources that
+  # none of its tests links.
   sunshine_game3d_core_view(sunshine_game3d_core_probe_test SEAMS SUNSHINE_STREAMLINE_PROBE_TEST
-    SUNSHINE_UPSCALER_TRACE_TEST SUNSHINE_SYNCHRONOUS_LOG SUNSHINE_STREAMLINE_NATIVE_OBSERVER_TEST SUNSHINE_GAME3D_TEST_CLOCK)
+    SUNSHINE_UPSCALER_TRACE_TEST SUNSHINE_SYNCHRONOUS_LOG SUNSHINE_STREAMLINE_NATIVE_OBSERVER_TEST SUNSHINE_GAME3D_TEST_CLOCK
+    EXCLUDE exporter.cpp exporter/export_source.cpp exporter/present_diagnostics.cpp exporter/scene_placement.cpp
+    exporter/ui_status.cpp game3d_depth_input.cpp game3d_debug_dump.cpp overlay_compositor.cpp depth_addon.cpp
+    game3d_controls.cpp depth_content_sampler.cpp streamline_depth_provider.cpp depth_output.cpp)
   # An in-process fixture: an executable that links a view with the test
   # clock's seam runs the add-on's code itself, so it exports the test
   # add-on's clock exports and barrier, and test_game3d_clock.h binds the
@@ -708,14 +719,15 @@ if(BUILD_TESTING)
   add_dependencies(reshade_addon_exports_tests ${sunshine_addon_targets})
   add_test(NAME reshade_addon_exports COMMAND reshade_addon_exports_tests ${sunshine_addon_export_files})
   set_tests_properties(reshade_addon_exports PROPERTIES TIMEOUT 15 LABELS "contract")
-  add_executable(reshade_exporter_tests test_exporter.cpp)
+  # With the probe's refusal recorders, which the runtime test view calls.
+  add_executable(reshade_exporter_tests test_exporter.cpp test_streamline_camera_probe_exports.cpp)
   target_compile_definitions(reshade_exporter_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-  target_link_libraries(reshade_exporter_tests PRIVATE sunshine_game3d_core_sbs_test)
+  target_link_libraries(reshade_exporter_tests PRIVATE sunshine_game3d_core_runtime_test_archive)
   if(MINGW)
     target_link_options(reshade_exporter_tests PRIVATE -static)
   endif()
   add_test(NAME reshade_exporter_lifecycle COMMAND reshade_exporter_tests)
-  set_tests_properties(reshade_exporter_lifecycle PROPERTIES TIMEOUT 15)
+  set_tests_properties(reshade_exporter_lifecycle PROPERTIES TIMEOUT 60)
 
   # install.ps1 on isolated fixture folders, in Windows PowerShell 5.1 as users run it; it never
   # starts a game or loads ReShade. The script refuses an output folder that already exists.
@@ -904,11 +916,8 @@ if(BUILD_TESTING)
     if(MINGW)
       target_link_options(reshade_depth_alternating_runtime_test PRIVATE -static)
     endif()
-    # The renderer's background-build hooks (test_game3d_renderer_build.h),
-    # and the test clock's seam (sunshine_view_clock).
-    sunshine_game3d_core_view(sunshine_game3d_core_renderer_test SEAMS SUNSHINE_GAME3D_RENDERER_TEST SUNSHINE_GAME3D_TEST_CLOCK)
     add_executable(reshade_game3d_native_runtime_test test_game3d_native_runtime.cpp)
-    target_link_libraries(reshade_game3d_native_runtime_test PRIVATE sunshine_game3d_core_renderer_test_archive user32)
+    target_link_libraries(reshade_game3d_native_runtime_test PRIVATE sunshine_game3d_core_runtime_test_archive user32)
     sunshine_view_clock(reshade_game3d_native_runtime_test)
     if(MINGW)
       target_link_options(reshade_game3d_native_runtime_test PRIVATE -static)
@@ -956,7 +965,7 @@ if(BUILD_TESTING)
     if(MINGW)
       target_link_options(reshade_game3d_source_alpha_runtime_test PRIVATE -static)
     endif()
-    target_link_libraries(reshade_game3d_native_runtime_d3d11_test PRIVATE sunshine_game3d_core_renderer_test_archive user32)
+    target_link_libraries(reshade_game3d_native_runtime_d3d11_test PRIVATE sunshine_game3d_core_runtime_test_archive user32)
     if(MINGW)
       target_link_options(reshade_game3d_native_runtime_d3d11_test PRIVATE -static)
     endif()

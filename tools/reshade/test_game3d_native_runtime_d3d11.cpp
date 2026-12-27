@@ -116,7 +116,7 @@ namespace {
     std::ofstream report(directory / "native-parity.txt");
     // The frozen FX warps both eyes with the scene field alone. Before each
     // production render, a second renderer with its eye limiter off (the
-    // renderer view's renderer::set_eye_limiter) renders the case so, and
+    // runtime test view's renderer::set_eye_limiter) renders the case so, and
     // every case is compared with the FX; a frame the production pack shows
     // without stereo (no depth, zero strength or the depth preview) is that
     // parity frame byte for byte, and a stereo frame keeps every other check.

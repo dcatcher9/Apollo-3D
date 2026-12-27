@@ -209,7 +209,7 @@ namespace sunshine_exporter {
       proof.raw_log = {};
       proof.raw_reentry = {};
     };
-#if defined(SUNSHINE_SBS_TEST) || defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON)
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
     if (take_recalibration(runtime)) {
       if (projection_provided) {
         proof.projection_policy.reset_reference(follow_camera(proof, depth, now), now);

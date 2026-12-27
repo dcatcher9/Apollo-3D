@@ -11,19 +11,15 @@ namespace sunshine_exporter {
   decltype(addon_session_t::ui_mutex) &automatic_ui_mutex = addon_session().ui_mutex;
   decltype(addon_session_t::ui) &automatic_ui = addon_session().ui;
 
-#if defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON) || defined(SUNSHINE_SBS_TEST)
-  // Only the distinct test DLL can substitute this observation. Null fails closed
-  // until its fixture explicitly selects a real window owned by this process. The
-  // unit tests substitute it only while set, and otherwise observe Windows.
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
+  // Only the test add-on's view can substitute this observation. Null fails closed
+  // until a fixture explicitly selects a window.
   std::atomic<HWND> test_foreground_window {nullptr};
 #endif
 
   HWND observed_foreground_window() {
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
     return test_foreground_window.load(std::memory_order_acquire);
-#elif defined(SUNSHINE_SBS_TEST)
-    const HWND window = test_foreground_window.load(std::memory_order_acquire);
-    return window ? window : GetForegroundWindow();
 #else
     return GetForegroundWindow();
 #endif
@@ -44,12 +40,7 @@ namespace sunshine_exporter {
   }
 
   void log(reshade::log::level level, const char *message) {
-#ifdef SUNSHINE_SBS_TEST
-    (void) level;
-    std::puts(message);
-#else
     sunshine_log::message(level, message);
-#endif
   }
 
   void log_hr(const char *operation, HRESULT hr) {

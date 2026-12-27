@@ -4,6 +4,10 @@
 extern "C" {
   BOOL WINAPI DllMain(HINSTANCE, DWORD, LPVOID);
   __declspec(dllexport) void AddonUninit(HMODULE addon, HMODULE reshade);
+  // ReShade's header-only logging API locates these exports; no ReShade is loaded here.
+  __declspec(dllexport) bool ReShadeRegisterAddon(void *, std::uint32_t) { return false; }
+  __declspec(dllexport) void ReShadeUnregisterAddon(void *) {}
+  __declspec(dllexport) void ReShadeLogMessage(void *, int, const char *message) { std::puts(message); }
 }
 #include "depth_hold.h"
 #include "streamline_depth_provider.h"
@@ -1397,7 +1401,7 @@ namespace sunshine_exporter {
       on_root.window = root;
       {
         publisher_t publisher;
-        test_foreground_window.store(root, std::memory_order_release);
+        const HWND foreground = test_foreground_window.exchange(root, std::memory_order_acq_rel);
         std::lock_guard<std::mutex> lock(publisher.mutex_);
         publisher.runtimes_[&on_child];
         require(publisher.owns_foreground_locked(&on_child, child, true), "The exporter refused a child swapchain covering the foreground root");
@@ -1418,7 +1422,7 @@ namespace sunshine_exporter {
         publisher.runtimes_.erase(&on_root);
         SetWindowPos(child, nullptr, 0, 0, 160, 180, SWP_NOZORDER | SWP_NOACTIVATE);
         require(!publisher.owns_foreground_locked(&on_child, child, true), "The exporter accepted a partial child swapchain");
-        test_foreground_window.store(nullptr, std::memory_order_release);
+        test_foreground_window.store(foreground, std::memory_order_release);
         publisher.runtimes_.clear();
       }
       DestroyWindow(popup);
@@ -1430,7 +1434,7 @@ namespace sunshine_exporter {
 
     static void activate(publisher_t &publisher, bool rendered = true) {
       auto metadata = publisher.ring_.identity_;
-      metadata.window = reinterpret_cast<std::uint64_t>(GetForegroundWindow());
+      metadata.window = reinterpret_cast<std::uint64_t>(observed_foreground_window());
       metadata.generation = 1;
       publisher.runtimes_[owner()].rendered_since_present = rendered;
       publisher.ring_.publish(metadata, true, owner());
@@ -2575,7 +2579,7 @@ namespace sunshine_exporter {
       publisher_t publisher;
       require(publisher.init(), "mapping creation failed");
       auto metadata = publisher.ring_.identity_;
-      metadata.window = reinterpret_cast<std::uint64_t>(GetForegroundWindow());
+      metadata.window = reinterpret_cast<std::uint64_t>(observed_foreground_window());
       metadata.generation = 1;
       publisher.runtimes_[&runtime].rendered_since_present = true;
       publisher.ring_.publish(metadata, true, &runtime);
@@ -2811,6 +2815,8 @@ namespace sunshine_exporter {
 
 int main(int argc, char **argv) {
   try {
+    // The publishers' window is the foreground window, whatever the PC shows in front during the run.
+    test_foreground_window.store(GetDesktopWindow(), std::memory_order_release);
     if (argc == 2 && std::strcmp(argv[1], "--scene-strength") == 0) {
       publisher_tests::adaptive_ui_source_provenance();
       publisher_tests::source_alpha_scope_lifetime();

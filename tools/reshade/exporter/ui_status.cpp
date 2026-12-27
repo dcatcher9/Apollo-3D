@@ -31,7 +31,7 @@ namespace sunshine_exporter {
   void publish_automatic_ui(api::effect_runtime *runtime, sunshine_game3d::automatic_status status) {
     std::lock_guard<std::mutex> lock(automatic_ui_mutex);
     auto &entry = automatic_ui[runtime];
-#if defined(SUNSHINE_SBS_TEST) || defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON)
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
     if (entry.recalibrate) return;
 #endif
     if (status.phase != sunshine_game3d::automatic_phase::ready) status.scale.active = false;
@@ -128,7 +128,7 @@ namespace sunshine_exporter {
     if (counters_session) log_ui_counters(runtime, *counters_session);
   }
 
-#if defined(SUNSHINE_SBS_TEST) || defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON)
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
   bool take_recalibration(api::effect_runtime *runtime) {
     std::lock_guard<std::mutex> lock(automatic_ui_mutex);
     const auto found = automatic_ui.find(runtime);
@@ -153,7 +153,7 @@ namespace sunshine_game3d {
     return found == automatic_ui.end() ? automatic_status{} : found->second.status;
   }
 
-#if defined(SUNSHINE_SBS_TEST) || defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON)
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
   bool recalibrate_automatic(reshade::api::effect_runtime *runtime) {
     std::lock_guard<std::mutex> lock(automatic_ui_mutex);
     const auto found = automatic_ui.find(runtime);

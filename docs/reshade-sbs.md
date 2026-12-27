@@ -7164,7 +7164,7 @@ includes. `exporter.cpp` supplies the one session, UI aliases and callbacks;
 UI status publication, each in its own translation unit. Every view, shipping
 and the runtime-test add-on included, uses one top-level namespace,
 `sunshine_exporter`, which looks names up as the anonymous namespace it replaced
-did; the SBS unit view preserves the friend fixture, and the constexpr
+did; the runtime test view preserves the friend fixture, and the constexpr
 classifier definitions and three `inline` constant objects are shared between
 the TUs of every view. This packaging has no source behavior or fixture-oracle
 change.

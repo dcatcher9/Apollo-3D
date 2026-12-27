@@ -260,7 +260,7 @@ namespace sunshine_streamline::provider {
     std::atomic<bool> refuse_next_display_copy{};
 #endif
   }
-#ifdef SUNSHINE_SBS_TEST
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
   // Exercise the exact value-only publication used by the renderer and dump
   // without allocating resources or executing a GPU capture.
   void test_describe_copied_depth(sunshine_depth::frame_depth &out, const depth_capture::packet &packet,

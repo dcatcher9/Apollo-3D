@@ -1821,7 +1821,7 @@ namespace {
 
     sunshine_game3d::renderer renderer;
     // The frozen FX warps both eyes with the scene field alone. Before each production render, a
-    // second renderer of the same shader with its eye limiter off (the renderer view's
+    // second renderer of the same shader with its eye limiter off (the runtime test view's
     // renderer::set_eye_limiter) renders the case so, and every case is compared with the FX;
     // the production renderer's own state never sees that render.
     sunshine_game3d::renderer parity;
@@ -2462,10 +2462,10 @@ int main(int argc, char **argv) {
     sunshine_game3d::diagnostics::set_enabled(true);
     fixture_t fixture;
     fixture.initialize(fs::absolute(argv[1]), fs::absolute(argv[2]), directory, color, 0);
-    // The renderer view's game clock, in this executable (sunshine_view_clock):
+    // The runtime test view's game clock, in this executable (sunshine_view_clock):
     // engaged once the native phase's setup is done (check_native_parity),
     // every Present then ends at a virtual frame boundary.
-    require(fixture.clock.bind(GetModuleHandleW(nullptr)), "the renderer view's test clock exports are missing");
+    require(fixture.clock.bind(GetModuleHandleW(nullptr)), "the runtime test view's test clock exports are missing");
     check_native_parity(fixture, directory);
     fixture.clock.report("native runtime");
     return 0;

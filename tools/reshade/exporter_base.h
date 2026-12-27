@@ -73,9 +73,9 @@
 static_assert(RESHADE_API_VERSION == 20, "Build against the pinned ReShade 6.8.0 SDK (docs/reshade-sbs.md, ReShade versions)");
 static_assert(sizeof(void *) == 8, "Only 64-bit games are supported");
 
-// The exporter's internal namespace, the same in every view (shipping, the test
-// add-on and the SBS unit tests), so that its parts compile as translation units
-// of their own. A top-level namespace looks names up as the anonymous namespace
+// The exporter's internal namespace, the same in every view (shipping and the
+// test add-on's), so that its parts compile as translation units of their own.
+// A top-level namespace looks names up as the anonymous namespace
 // it replaced did (its own scope, then the global one), and this using-directive
 // gives exporter.cpp's exports, the public UI queries and the lifecycle fixture
 // its names unqualified, as that namespace's implicit one did.
@@ -99,7 +99,7 @@ namespace sunshine_exporter {
     // the runtime's reset or destruction ends the log with the session totals.
     sunshine_game3d::alpha_auto_policy *ui_session = nullptr;
     bool counters_logged = false;
-#if defined(SUNSHINE_SBS_TEST) || defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON)
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
     // Explicit resets exist only for controlled regression fixtures.
     bool recalibrate = false;
 #endif
@@ -146,11 +146,11 @@ namespace sunshine_exporter {
   void publish_automatic_ui(api::effect_runtime *runtime, sunshine_game3d::automatic_status status);
   void publish_source_alpha_ui(api::effect_runtime *runtime, sunshine_game3d::source_alpha_ui_decision value,
       bool game3d_enabled = true, sunshine_game3d::alpha_auto_policy *ui_session = nullptr);
-#if defined(SUNSHINE_SBS_TEST) || defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON)
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
   bool take_recalibration(api::effect_runtime *runtime);
 #endif
 
-#if defined(SUNSHINE_SBS_RUNTIME_TEST_ADDON) || defined(SUNSHINE_SBS_TEST)
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
   extern std::atomic<HWND> test_foreground_window;
 #endif
   HWND observed_foreground_window();

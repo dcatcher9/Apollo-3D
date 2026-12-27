@@ -3,10 +3,11 @@
 // streamline_camera_probe.cpp: they drive the real capture boundary with
 // actual native resources and command lists.
 // The probe's refusal recorders for SunshineDepthTestLastRefusal live here
-// too. Built only into SunshineSBSTest; they reach the probe's internals
-// through streamline_camera_probe_test_access.h.
+// too. Built only into SunshineSBSTest and, for the recorders, the exporter
+// tests, which link the same view of the probe; they reach the probe's
+// internals through streamline_camera_probe_test_access.h.
 #ifndef SUNSHINE_SBS_RUNTIME_TEST_ADDON
-#error "Built only into the test add-on (SunshineSBSTest)"
+#error "Needs the test add-on's view of the add-on (SUNSHINE_SBS_RUNTIME_TEST_ADDON)"
 #endif
 #include "streamline_camera_probe_test_access.h"
 #include "streamline_v1_resource_state.h"

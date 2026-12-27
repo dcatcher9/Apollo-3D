@@ -5,8 +5,8 @@
 // exporter.cpp defines the session, UI aliases, callbacks and ReShade events;
 // exporter/ defines the publisher's present diagnostics, scene placement and
 // export source and the UI status publication, each in its own translation
-// unit. The SBS unit tests (SUNSHINE_SBS_TEST) include it from their own TU and
-// link those objects of their view.
+// unit. The exporter tests (test_exporter.cpp) include it from their own TU and
+// link those objects of the test add-on's view.
 #pragma once
 #include "exporter_base.h"
 #include "exporter/export_ring.h"
@@ -1009,7 +1009,7 @@ namespace sunshine_exporter {
       debug_dump_.capture(runtime, commands, frame);
     }
 
-#ifdef SUNSHINE_SBS_TEST
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
     friend struct publisher_tests;
 #endif
 
@@ -1145,6 +1145,3 @@ namespace sunshine_exporter {
   void on_destroy(api::effect_runtime *runtime);
 
 }  // namespace sunshine_exporter
-#ifdef SUNSHINE_SBS_TEST
-using sunshine_exporter::publisher;
-#endif

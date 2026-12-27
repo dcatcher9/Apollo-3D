@@ -372,7 +372,7 @@ namespace sunshine_exporter {
   // published slot's sample to its runtime's SBS output counters.
   class export_ring {
     friend class publisher_t;
-#ifdef SUNSHINE_SBS_TEST
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
     friend struct publisher_tests;
 #endif
 

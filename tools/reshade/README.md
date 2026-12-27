@@ -1813,11 +1813,15 @@ every file of a binary sees the same declarations; a binary links one view.
 
 | View | Seam defines | Linked by |
 |---|---|---|
-| `sunshine_game3d_core` | none | `SunshineSBS`, `replay_game3d_dump`, and the tests without a seam (UI mask, UI capture, UI layer, camera data, queue-cycle and source-alpha) |
-| `sunshine_game3d_core_runtime_test` | `SUNSHINE_SBS_RUNTIME_TEST_ADDON`, `SUNSHINE_GAME3D_RENDERER_TEST` (the renderer's build hooks, inert until the lifecycle test sets them, and its eye-limiter switch, which the add-on never turns off), `SUNSHINE_GAME3D_TEST_CLOCK` (the test clock's seams: the virtual game clock, inert until a fixture engages it, and the pool work count) | `SunshineSBSTest` |
-| `sunshine_game3d_core_sbs_test` | `SUNSHINE_SBS_TEST` | `reshade_exporter_tests`, whose test file includes `exporter_internal.h` and links this view's compiled exporter objects |
-| `sunshine_game3d_core_probe_test` | Streamline probe, NGX call trace, native observers, synchronous log | the probe, contract matrix (pure, hook and device layers), seam characterization, call trace, native observer and diagnostic-texture tests |
-| `sunshine_game3d_core_renderer_test` | `SUNSHINE_GAME3D_RENDERER_TEST` (also the renderer's eye-limiter switch, `renderer::set_eye_limiter`, on unless a native runtime test turns it off for its frozen-FX parity render) | the native runtime tests |
+| `sunshine_game3d_core` | none | `SunshineSBS`, `replay_game3d_dump`, and the tests without a seam (UI mask, UI layer, camera data, display depth cache, hook set, provider log lines, queue-cycle and source-alpha) |
+| `sunshine_game3d_core_runtime_test` | `SUNSHINE_SBS_RUNTIME_TEST_ADDON` (the test add-on's hooks and the foreground window a fixture names), `SUNSHINE_GAME3D_RENDERER_TEST` (the renderer's build hooks, inert until a test sets them, and its eye-limiter switch, `renderer::set_eye_limiter`, on unless a native runtime test turns it off for its frozen-FX parity render), `SUNSHINE_GAME3D_TEST_CLOCK` (the test clock's seams: the virtual game clock, inert until a fixture engages it, and the pool work count), `SUNSHINE_GAME3D_FRAME_RECORD` | `SunshineSBSTest`, the native runtime tests, and `reshade_exporter_tests`, whose test file includes `exporter_internal.h` and links this view's compiled exporter objects |
+| `sunshine_game3d_core_probe_test` | Streamline probe, NGX call trace, native observers, synchronous log, test clock | the probe, contract matrix (pure, hook and device layers), seam characterization, call trace, capture lock, native observer, queue order, UI capture and diagnostic-texture tests |
+
+A seam that adds a hook, inert until a test sets it, belongs in the runtime test view. Only its
+foreground window is not inert: it is the one a fixture names, and none until then. The probe view
+is separate because two of its seams replace production code: the call trace's tests stand in for the
+capture owner, and log lines are written without the queue. It compiles only the sources its tests
+link (`EXCLUDE` in `CMakeLists.txt`).
 
 Production files hold no tests. A white-box test reaches a file's internals through that file's
 `*_test_access.h`, or the capture owner's [`depth_capture/state.h`](depth_capture/state.h): the
@@ -1895,10 +1899,9 @@ alternating's cadence goes on, as before the clock.
 branch.
 
 In-process fixtures link a view of the add-on's sources into their own executable instead of
-loading the test add-on. The probe view (`sunshine_game3d_core_probe_test`) and the renderer view
-(`sunshine_game3d_core_renderer_test`) also carry `SUNSHINE_GAME3D_TEST_CLOCK`, and
-CMakeLists.txt's `sunshine_view_clock(target)` builds the clock exports
-([`test_game3d_clock_exports.cpp`](test_game3d_clock_exports.cpp)) and a barrier over the view's
+loading the test add-on. The probe view and the runtime test view both carry
+`SUNSHINE_GAME3D_TEST_CLOCK`, and CMakeLists.txt's `sunshine_view_clock(target)` builds the clock
+exports ([`test_game3d_clock_exports.cpp`](test_game3d_clock_exports.cpp)) and a barrier over the view's
 own pool count and log queue ([`test_game3d_view_quiesce.cpp`](test_game3d_view_quiesce.cpp)) into
 the executable, which binds itself (`bind(GetModuleHandleW(nullptr))`). The seam characterization,
 the Streamline probe (with the capture owner's regressions it runs), the NGX call trace, the UI
@@ -2066,7 +2069,7 @@ Docs: [Depth output](../../docs/reshade-sbs.md#depth-output).
 
 - [`exporter.cpp`](exporter.cpp): the add-on's entry and its ReShade events: the session, UI aliases, callbacks, `DllMain`, `AddonInit` and `AddonUninit`. Docs: [GPU handoff contract](../../docs/reshade-sbs.md#gpu-handoff-contract).
 - [`exporter_base.h`](exporter_base.h): the declarations every exporter source shares: the exporter's one namespace, `sunshine_exporter` (the same in every view), the session and its UI status entries, logging, foreground observation and the handle owner. Docs: [Exporter test boundary](../../docs/reshade-sbs.md#exporter-test-boundary).
-- [`exporter_internal.h`](exporter_internal.h): the exporter's internal view: the publisher (`publisher_t`, whose per-Present path `render_present` calls the UI observe/request/acquire flow) and its runtime state, on top of `exporter_base.h`, `exporter/export_ring.h` and `exporter/scene_placement.h`, and the declarations of the present diagnostics' free functions. Every exporter translation unit includes it, and so does the lifecycle fixture (`SUNSHINE_SBS_TEST`), which links its view's exporter objects. Until 11-01 it was `exporter_test_access.h`; until 11-27 the exporter was one translation unit whose parts were `.inl` files in an anonymous namespace, named only in the test view. Docs: [Exporter test boundary](../../docs/reshade-sbs.md#exporter-test-boundary).
+- [`exporter_internal.h`](exporter_internal.h): the exporter's internal view: the publisher (`publisher_t`, whose per-Present path `render_present` calls the UI observe/request/acquire flow) and its runtime state, on top of `exporter_base.h`, `exporter/export_ring.h` and `exporter/scene_placement.h`, and the declarations of the present diagnostics' free functions. Every exporter translation unit includes it, and so does the lifecycle fixture, which links the runtime test view's exporter objects. Until 11-01 it was `exporter_test_access.h`; until 11-27 the exporter was one translation unit whose parts were `.inl` files in an anonymous namespace, named only in the test view. Docs: [Exporter test boundary](../../docs/reshade-sbs.md#exporter-test-boundary).
 - [`exporter/export_ring.h`](exporter/export_ring.h): the wire helpers (slot states, the consumer's nonce, capabilities and protocol), the transfer and pause-class rules, the export colour and source descriptions, one export ring's slots and GPU resources (`generation_t`), and `export_ring`, the export slot owner and wire producer: the shared state's view, the published metadata, the active, retired and cached rings and their renewal, slot admission (`acquire_slot`), publication and its fence signal, export pauses (`deactivate`) and idle release. Docs: [GPU handoff contract](../../docs/reshade-sbs.md#gpu-handoff-contract).
 - [`exporter/scene_placement.h`](exporter/scene_placement.h), [`exporter/scene_placement.cpp`](exporter/scene_placement.cpp): scene/frame values, placement reports and exact-source reuse helpers, and `publisher_t`'s frame decision, calibration controllers and stereo reentry. Runtime fields are in `exporter_internal.h`. Docs: [Scene placement](../../docs/reshade-sbs.md#scene-placement).
 - [`exporter/export_source.cpp`](exporter/export_source.cpp): a Present's export source, the native renderer's packed SBS output (`publisher_t::describe`).
