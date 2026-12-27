@@ -81,7 +81,7 @@ SUNSHINE_DEPTH_ADDON_INTERNAL bool raw_alignment_assumed(const capture_region &r
 SUNSHINE_DEPTH_ADDON_INTERNAL void observe_preserved_layout(depth_stencil_resource &info, const depth_stencil_frame_stats &stats);
 template <typename DepthInfo>
 SUNSHINE_DEPTH_ADDON_INTERNAL bool candidate_matches_shape(const DepthInfo &info, uint32_t width, uint32_t height);
-static void select_depth_candidate(effect_runtime *runtime, device *const device,
+static void select_depth_candidate(effect_runtime *runtime,
   generic_depth_device_data *const device_data, generic_depth_data &data,
   const std::optional<sunshine_depth::sample_result> &completed_sample,
   const sunshine_depth::depth_quality &completed_quality, const bool completed_other_raw_sample,
@@ -456,33 +456,24 @@ static void on_destroy_effect_runtime(effect_runtime *runtime)
 #endif
 }
 
-static bool on_create_resource(device *device, resource_desc &desc, subresource_data *, resource_usage)
+SUNSHINE_DEPTH_ADDON_INTERNAL bool on_create_resource(device *device, resource_desc &desc, subresource_data *, resource_usage)
 {
-  // Another device API's resources are never changed (supported_api).
-  const device_api api = device->get_api();
-  if (api != device_api::d3d11 && api != device_api::d3d12)
+  // Only a D3D11 depth texture is changed. A D3D12 one can be copied as it
+  // is, and ReShade creates a texture reported as changed without the game's
+  // optimized clear value, which fast depth clears need. Another device
+  // API's resources are never changed (supported_api).
+  if (device->get_api() != device_api::d3d11)
     return false;
 
   if (desc.type != resource_type::surface && desc.type != resource_type::texture_2d)
     return false; // Skip resources that are not 2D textures
 
-  if ((desc.texture.samples > 1 && !device->check_capability(device_caps::resolve_depth_stencil)) || (desc.usage & resource_usage::depth_stencil) == 0 || desc.texture.format == format::s8_uint)
+  if (desc.texture.samples > 1 || (desc.usage & resource_usage::depth_stencil) == 0 || desc.texture.format == format::s8_uint)
     return false; // Skip multisampled textures and resources that are not used as depth buffers
 
-  if (api == device_api::d3d11)
-  {
-    // Allow shader access to textures that are used as depth-stencil attachments
-    desc.texture.format = format_to_typeless(desc.texture.format);
-    desc.usage |= resource_usage::shader_resource;
-  }
-  else
-  {
-    // D3D12 always uses a backup texture, but needs to be able to copy to it
-    if (desc.texture.samples > 1)
-      desc.usage |= resource_usage::resolve_source;
-    else
-      desc.usage |= resource_usage::copy_source;
-  }
+  // Allow shader access to textures that are used as depth-stencil attachments
+  desc.texture.format = format_to_typeless(desc.texture.format);
+  desc.usage |= resource_usage::shader_resource;
 
   return true;
 }
@@ -494,7 +485,7 @@ static bool on_create_resource_view(device *device, resource resource, resource_
 
   const resource_desc texture_desc = device->get_resource_desc(resource);
   // Only non-multisampled textures where modified, so skip all others
-  if ((texture_desc.texture.samples > 1 && !device->check_capability(device_caps::resolve_depth_stencil)) || (texture_desc.usage & resource_usage::depth_stencil) == 0)
+  if (texture_desc.texture.samples > 1 || (texture_desc.usage & resource_usage::depth_stencil) == 0)
     return false;
 
   switch (usage_type)
@@ -839,7 +830,7 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
   uint64_t native_present_index;
   depth_selection_snapshot current_depth_stencil_resources;
   bool any_recent_activity, any_filtered, any_warming;
-  select_depth_candidate(runtime, device, device_data, data, completed_sample, completed_quality,
+  select_depth_candidate(runtime, device_data, data, completed_sample, completed_quality,
     completed_other_raw_sample, selected_depth_stencil, selected_depth_stencil_info, frame_width, frame_height,
     native_present_index, current_depth_stencil_resources, any_recent_activity, any_filtered, any_warming);
 

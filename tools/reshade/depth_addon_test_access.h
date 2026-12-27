@@ -43,8 +43,10 @@ void prune_depth_selection(generic_depth_data &data, const std::vector<uint64_t>
 void observe_preserved_layout(depth_stencil_resource &info, const depth_stencil_frame_stats &stats);
 template <typename DepthInfo>
 bool candidate_matches_shape(const DepthInfo &info, uint32_t width, uint32_t height);
+bool candidate_competes(const depth_selection_resource &info, uint32_t width, uint32_t height);
 bool validate_capture_record(effect_runtime *runtime, const generic_depth_data &data,
   const generic_depth_device_data &device_data, const sunshine_depth_capture::capture_record &record);
+bool on_create_resource(device *device, resource_desc &desc, subresource_data *, resource_usage);
 void on_bind_depth_stencil_impl(command_list *cmd_list, resource_view depth_stencil_view, bool direct_binding);
 bool on_draw(command_list *cmd_list, uint32_t vertices, uint32_t instances, uint32_t, uint32_t);
 bool on_draw_indexed(command_list *cmd_list, uint32_t indices, uint32_t instances, uint32_t, int32_t, uint32_t);

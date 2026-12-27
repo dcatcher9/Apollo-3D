@@ -204,7 +204,7 @@ static void prepare_probe_target(effect_runtime *runtime, command_list *cmd_list
     return;
   }
 
-  if ((info.desc.usage & (resource_usage::copy_source | resource_usage::resolve_source)) != 0)
+  if ((info.desc.usage & resource_usage::copy_source) != 0)
     preserve_depth_at_effects(runtime, cmd_list, device_data, target, info.identity, data.challenger_started_frame);
   else if (device_data.frame_index > data.challenger_started_frame + 120)
   {

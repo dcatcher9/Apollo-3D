@@ -315,7 +315,6 @@ struct depth_stencil_backup
   // Changes with every copy written into the backup (both APIs), so a held
   // capture can prove its pixels are still the ones it showed; zero: none.
   uint64_t content_serial = 0;
-  bool content_layout_supported = false;
 
   // Index of the frame after which the backup resource may be destroyed (used to delay destruction until resource is no longer in use)
   uint64_t destroy_after_frame = std::numeric_limits<uint64_t>::max();
@@ -457,13 +456,6 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
     desc.type = resource_type::texture_2d;
     desc.heap = memory_heap::default_;
     desc.usage = resource_usage::shader_resource | resource_usage::copy_dest;
-
-    if (desc.texture.samples > 1)
-    {
-      desc.texture.samples = 1;
-      desc.usage |= resource_usage::resolve_dest;
-    }
-
     desc.texture.format = format_to_typeless(desc.texture.format);
 
     // First try to revive a backup resource that was previously enqueued for delayed destruction
@@ -488,7 +480,6 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
         backup.content_identity = sunshine_native_identity::allocate_identity();
         backup.published_ticket = backup.published_present = 0;
         backup.content_serial = 0;
-        backup.content_layout_supported = content_supported(existing_desc);
 
         return &backup;
       }
@@ -501,7 +492,6 @@ struct __declspec(uuid("94e283ef-6714-4d50-b936-71d6308a4be4")) generic_depth_de
     {
       device->set_resource_name(new_backup.backup_texture, "Sunshine depth presentation texture");
       new_backup.content_identity = sunshine_native_identity::allocate_identity();
-      new_backup.content_layout_supported = content_supported(desc);
 
       // Growth can move every entry: exclude recording-thread lookups.
       const std::unique_lock lock(s_mutex);

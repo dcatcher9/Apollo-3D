@@ -179,6 +179,22 @@ static void check_candidate_shape_table()
   }
 }
 
+// A buffer that Generic can neither copy nor sample never competes with one
+// that it can, whatever its shape.
+static void check_unsupported_candidates()
+{
+  const auto competes = [](uint16_t layers, uint16_t levels, uint16_t samples) {
+    depth_stencil_resource info;
+    info.desc.type = resource_type::texture_2d;
+    info.desc.texture = { 1920, 1080, layers, levels, format::d32_float, samples };
+    return candidate_competes(depth_selection_resource(info), 1920, 1080);
+  };
+  require_snapshot(competes(1, 1, 1), "An ordinary scene depth buffer does not compete");
+  require_snapshot(!competes(1, 1, 4), "A multisampled depth buffer competes");
+  require_snapshot(!competes(1, 2, 1), "A depth buffer with a mip chain competes");
+  require_snapshot(!competes(2, 1, 1), "A depth buffer with two array slices competes");
+}
+
 // The capture crop is the largest viewport drawn since the last full depth
 // clear, in execution order across merged recordings (docs/reshade-sbs.md,
 // Scene-depth selection limits).
@@ -715,9 +731,13 @@ static void check_won_challenger_takeover()
     "A won challenger whose probe visit tracks its backup did not take over on its rendered Present");
 }
 
+static void check_created_depth_textures(); // Defined after the device stand-in it needs.
+
 static void check_depth_snapshot_contract()
 {
+  check_created_depth_textures();
   check_candidate_shape_table();
+  check_unsupported_candidates();
   check_capture_extent();
   check_whole_image_table();
   check_end_discard();
@@ -950,14 +970,16 @@ extern "C" __declspec(dllexport) BOOL SunshineDepthTestSnapshot(unsigned buffers
 }
 
 // Stand-ins for ReShade's device and command list with the functions a draw
-// handler calls, which are all in the interfaces' bases.
+// handler calls, which are all in the interfaces' bases, and the device's API.
 struct draw_test_device final : api_object
 {
   generic_depth_device_data data;
+  device_api api = device_api::d3d11;
 
   uint64_t get_native() const override { return 0; }
   void get_private_data(const uint8_t *, uint64_t *value) const override { *value = reinterpret_cast<uintptr_t>(&data); }
   void set_private_data(const uint8_t *, uint64_t) override {}
+  virtual device_api get_api() const { return api; } // Where the device interface has it: first after its base's.
 };
 struct draw_test_list final : device_object
 {
@@ -974,6 +996,24 @@ struct draw_test_list final : device_object
   void set_private_data(const uint8_t *, uint64_t) override {}
   device *get_device() override { return static_cast<device *>(static_cast<api_object *>(&owner)); }
 };
+
+// The creation of a game's depth texture: ReShade drops the optimized clear
+// value of one reported as changed, so only a D3D11 one is, to let shaders
+// read it.
+static void check_created_depth_textures()
+{
+  draw_test_device stand_in;
+  auto *const creator = static_cast<device *>(static_cast<api_object *>(&stand_in));
+  const resource_desc asked(1920, 1080, 1, 1, format::d32_float, 1, memory_heap::default_, resource_usage::depth_stencil);
+  auto desc = asked;
+  stand_in.api = device_api::d3d12;
+  require_snapshot(!on_create_resource(creator, desc, nullptr, resource_usage::depth_stencil) && desc.usage == asked.usage &&
+    desc.texture.format == asked.texture.format, "A D3D12 depth texture was changed at its creation and loses its optimized clear value");
+  stand_in.api = device_api::d3d11;
+  require_snapshot(on_create_resource(creator, desc, nullptr, resource_usage::depth_stencil) &&
+    desc.usage == (asked.usage | resource_usage::shader_resource) && desc.texture.format == format::r32_typeless,
+    "A D3D11 depth texture was not made readable by shaders");
+}
 
 extern "C" __declspec(dllexport) BOOL SunshineDepthTestDrawEvents(unsigned draws, sunshine_depth_draw_test_result *output)
 {

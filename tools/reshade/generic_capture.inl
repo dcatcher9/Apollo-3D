@@ -386,7 +386,7 @@ static void preserve_depth_at_effects(effect_runtime *runtime, command_list *cmd
     const auto &info = found->second;
     if (info.last_used_in_frame != frame || !info.last_frame_stats.total.has_work() ||
       info.last_frame_stats.copied_during_frame || info.last_frame_stats.copy_provenance_ambiguous ||
-      (info.desc.usage & (resource_usage::copy_source | resource_usage::resolve_source)) == 0) return;
+      (info.desc.usage & resource_usage::copy_source) == 0) return;
     // The copy holds what the source holds now: a game that cleared or
     // reused it after its scene leaves flat depth here, and no earlier
     // copy point exists (on D3D11/12 the content checks refuse it).
@@ -399,21 +399,9 @@ static void preserve_depth_at_effects(effect_runtime *runtime, command_list *cmd
     found->second.last_frame_stats.copy_provenance_ambiguous = true;
   }
   const resource_usage old_state = desc.usage & (resource_usage::depth_stencil | resource_usage::shader_resource);
-  if (desc.texture.samples > 1)
-  {
-    if (!device->check_capability(device_caps::resolve_depth_stencil)) return;
-    cmd_list->barrier(source, old_state, resource_usage::resolve_source);
-    cmd_list->barrier(backup_texture, resource_usage::copy_dest, resource_usage::resolve_dest);
-    cmd_list->resolve_texture_region(source, 0, nullptr, backup_texture, 0, 0, 0, 0, format_to_default_typed(desc.texture.format));
-    cmd_list->barrier(backup_texture, resource_usage::resolve_dest, resource_usage::copy_dest);
-    cmd_list->barrier(source, resource_usage::resolve_source, old_state);
-  }
-  else
-  {
-    cmd_list->barrier(source, old_state, resource_usage::copy_source);
-    cmd_list->copy_resource(source, backup_texture);
-    cmd_list->barrier(source, resource_usage::copy_source, old_state);
-  }
+  cmd_list->barrier(source, old_state, resource_usage::copy_source);
+  cmd_list->copy_resource(source, backup_texture);
+  cmd_list->barrier(source, resource_usage::copy_source, old_state);
   const std::unique_lock lock(s_mutex);
   for (auto &entry : device_data.depth_stencil_backups)
     if (entry.backup_texture == backup_texture) entry.content_serial = ++device_data.next_content_serial;

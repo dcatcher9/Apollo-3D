@@ -7577,6 +7577,11 @@ accepted consequences:
 
 - **Vulkan, OpenGL, D3D9 and D3D10.** Not supported: the game stays 2D and the panel says why.
 
+- **Multisampled, mipped or array depth.** Generic can neither copy nor sample a depth buffer with
+  more than one sample, mip level or array slice, so such a buffer never competes. A game that
+  draws its scene with MSAA stays 2D, unless it also writes that depth into a single-sample
+  depth-stencil. Turning MSAA off in the game avoids it.
+
 - **Saved non-default `[DEPTH]` values.** The add-on reads nothing from `[DEPTH]`.
   A game whose `ReShade.ini` holds a non-default copy, clear-index, draw-statistics, aspect or
   format/resolution filter value there (including values left from earlier use of ReShade's

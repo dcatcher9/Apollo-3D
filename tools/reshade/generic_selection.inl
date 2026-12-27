@@ -150,6 +150,14 @@ SUNSHINE_DEPTH_ADDON_INTERNAL bool candidate_matches_shape(const DepthInfo &info
   return check_aspect_ratio(static_cast<float>(region.width), static_cast<float>(region.height), static_cast<float>(width), static_cast<float>(height));
 }
 
+// Whether a depth-stencil may compete for the scene's depth: it has the
+// picture's shape and can be copied and sampled, unlike a multisampled,
+// mipped or array one.
+SUNSHINE_DEPTH_ADDON_INTERNAL bool candidate_competes(const depth_selection_resource &info, uint32_t width, uint32_t height)
+{
+  return content_supported(info.desc) && candidate_matches_shape(info, width, height);
+}
+
 // The selector's choice for one Present (selection_policy::choose). A
 // challenger takes over only on a Present that advanced the depth frame with
 // its own work, and only with a backup already tracked for it (the probe's,
@@ -171,7 +179,7 @@ SUNSHINE_DEPTH_ADDON_INTERNAL sunshine_depth::selection_result choose_generic_so
 // source and settles the probe. Its parameters are begin_depth_frame's
 // locals under their names, inputs first; it assigns every output (selected
 // .. any_warming) in the order begin_depth_frame declared them.
-static void select_depth_candidate(effect_runtime *runtime, device *const device,
+static void select_depth_candidate(effect_runtime *runtime,
   generic_depth_device_data *const device_data, generic_depth_data &data,
   const std::optional<sunshine_depth::sample_result> &completed_sample,
   const sunshine_depth::depth_quality &completed_quality, const bool completed_other_raw_sample,
@@ -188,7 +196,7 @@ static void select_depth_candidate(effect_runtime *runtime, device *const device
   std::shared_lock lock(s_mutex);
   native_present_index = device_data->native_present_index;
   current_depth_stencil_resources = snapshot_depth_selection(device_data->depth_stencil_resources);
-  // Unlock before calling into device below, since device may hold a lock itself and that then can deadlock another thread that calls into 'on_destroy_resource' from the device holding that lock
+  // Unlock before releasing a challenger below, which takes this lock itself and can destroy the game's resource ('on_destroy_resource' takes it too)
   lock.unlock();
 
   uint64_t current_id = 0;
@@ -209,13 +217,7 @@ static void select_depth_candidate(effect_runtime *runtime, device *const device
     if (info.first_used_in_frame != std::numeric_limits<uint64_t>::max() && device_data->frame_index <= info.first_used_in_frame + 1)
       any_warming = true;
 
-    if (info.desc.texture.samples > 1 && !device->check_capability(device_caps::resolve_depth_stencil))
-    {
-      any_filtered = true;
-      continue; // Ignore multisampled textures, since they would need to be resolved first
-    }
-
-    if (!candidate_matches_shape(info, frame_width, frame_height))
+    if (!candidate_competes(info, frame_width, frame_height))
     {
       any_filtered = true;
       continue; // Not a good fit
