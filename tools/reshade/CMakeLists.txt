@@ -1077,12 +1077,17 @@ if(BUILD_TESTING)
         ARGS --family ${family} ${gpu_boot} ${family_interposers})
     endforeach()
     # The session-level tests: the provider fixture's frame scripts judged by the continuity
-    # invariant (without FG, the display cases that the FG run leaves out), the fixed set of seeded
-    # timelines and the add-on's lifecycle.
+    # invariant (without FG, the display cases that the FG run leaves out), its UI modes with public
+    # tags only, the fixed set of seeded timelines and the add-on's lifecycle.
     add_gpu_test(reshade_native_provider_continuity reshade_game3d_native_provider_runtime_test 240 CONTRACT
       ARGS ${gpu_boot} 1280 720 ${gpu_interposer})
     add_gpu_test(reshade_native_provider_without-fg reshade_game3d_native_provider_runtime_test 240
       ARGS ${gpu_boot} 1280 720)
+    add_gpu_test(reshade_native_provider_public-ui reshade_game3d_native_provider_runtime_test 240
+      ENVIRONMENT "SUNSHINE_GAME3D_UI_PUBLIC_TAG_TEST=1" ARGS ${gpu_boot} 1280 720 ${gpu_interposer})
+    add_gpu_test(reshade_native_provider_public-ui-failed-off reshade_game3d_native_provider_runtime_test 240
+      ENVIRONMENT "SUNSHINE_GAME3D_UI_PUBLIC_TAG_TEST=1;SUNSHINE_GAME3D_UI_FAILED_OFF_TEST=1"
+      ARGS ${gpu_boot} 1280 720 ${gpu_interposer})
     add_gpu_test(reshade_session_timelines reshade_game3d_session_timeline_runtime_test 480 CONTRACT
       ARGS ${gpu_boot} ${gpu_interposer})
     add_gpu_test(reshade_addon_unload_runtime reshade_addon_unload_runtime_test 200 CONTRACT

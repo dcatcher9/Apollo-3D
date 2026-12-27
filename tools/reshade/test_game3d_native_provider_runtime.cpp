@@ -2458,12 +2458,13 @@ namespace {
         for (unsigned i = 0; i != box.state->response.texture_count; ++i) {
           const auto &item = box.state->response.textures[i];
           if (item.kind == dump::artifact::sbs) {
-            require(item.dxgi_format == DXGI_FORMAT_R16G16B16A16_FLOAT && item.width == 2 * width && item.height == height,
+            // An HDR10 game's export is always 10-bit PQ (exports_pq).
+            require(item.dxgi_format == DXGI_FORMAT_R10G10B10A2_UNORM && item.width == 2 * width && item.height == height,
               "Public standalone depth dump has wrong SBS format");
             com_ptr<ID3D12Resource> texture;
             checked(game->OpenSharedHandle(reinterpret_cast<HANDLE>(item.handle), IID_PPV_ARGS(texture.put())), "Open standalone public-tag SBS");
             const auto bytes = read(texture.p, D3D12_RESOURCE_STATE_COMMON);
-            const auto eye_row = size_t(width) * 8;
+            const auto eye_row = size_t(width) * 4;
             require(bytes.size() == eye_row * 2 * height, "Public standalone SBS has wrong byte count");
             for (unsigned y = 0; y < height; ++y)
               stereo |= std::memcmp(bytes.data() + y * eye_row * 2, bytes.data() + y * eye_row * 2 + eye_row, eye_row) != 0;
@@ -4690,8 +4691,8 @@ int main(int argc, char **argv) {
     // Game time from here (README, native provider fixture): the clock
     // engages once setup is done, 120 s ahead, so every window, hitch and
     // source age below is exact game time. The contention mode measures real
-    // contention over 60 s and never engages; the public UI regression
-    // (manual, not in a check) stays on the real clock too.
+    // contention over 60 s and never engages; the public UI modes stay on
+    // the real clock too.
     if (!contention && !public_ui) {
       require(fixture.clock.bind(GetModuleHandleW(L"SunshineSBSTest.addon64")),
         "The test add-on lacks the game clock exports");

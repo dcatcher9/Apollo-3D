@@ -167,10 +167,8 @@ is a little longer than the program's own watchdog. On a computer busy with othe
 that timed out, or that reports GPU work over its time limit, alone (`-R '^<test>$'`) before you call
 it a failure.
 
-Not registered are the measurements (`--benchmark`, `--recorder-threads`), the publication tests with
-the receiver in a separate process, and the provider fixture's public UI modes
-(`SUNSHINE_GAME3D_UI_PUBLIC_TAG_TEST=1`). The last fail today: they still expect an FP16 picture, but
-HDR10 is exported as 10-bit PQ.
+Not registered are the measurements (`--benchmark`, `--recorder-threads`) and the publication tests
+with the receiver in a separate process.
 
 ## Install and enable
 
@@ -1243,6 +1241,8 @@ and omitted resource dimensions. Two production dumps must retain one request ge
 contain the exact expected GPU mask and produce distinct stereo eyes. Also set
 `SUNSHINE_GAME3D_UI_FAILED_OFF_TEST=1` to follow every tag batch with a failed FG Off call,
 checking that this unrelated repeated failure cannot erase the independent UI input. The
+[GPU tests](#gpu-tests) `reshade_native_provider_public-ui` and
+`reshade_native_provider_public-ui-failed-off` run both. The
 fixture's foreground override applies only to dump ownership; it does not change desktop focus.
 See the [canonical capture diagnostics](../../docs/reshade-sbs.md) for the gate and request fields.
 Run these functional cases serially when they share resources or output directories; their timing
