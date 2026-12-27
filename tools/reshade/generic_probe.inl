@@ -182,18 +182,10 @@ static void prepare_probe_target(effect_runtime *runtime, command_list *cmd_list
   depth_stencil_backup *const backup = device_data.find_depth_stencil_backup(target);
   if (backup == nullptr || backup->backup_texture == 0)
     return;
-  if (info.last_frame_stats.copied_during_frame)
-  {
-    // This frame's end-of-frame copy (a capture member's or another
-    // runtime's) already holds the D3D12 pixels in the common owner's
-    // snapshot. Unqualified challengers have no member/selected
-    // publication path yet; publish that snapshot so the probe can
-    // establish quality.
-    if (device->get_api() == device_api::d3d12)
-      preserve_depth_at_effects(runtime, cmd_list, device_data, target, info.identity, data.challenger_started_frame);
-    return;
-  }
-
+  // A copy already made this frame (a capture member's or another runtime's) is
+  // not repeated. On D3D12 its pixels are in the common owner's snapshot, and
+  // this call publishes it: unqualified challengers have no member/selected
+  // publication path yet, and the probe needs it to establish quality.
   preserve_depth_at_effects(runtime, cmd_list, device_data, target, info.identity, data.challenger_started_frame);
 }
 
