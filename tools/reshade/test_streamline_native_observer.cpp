@@ -460,9 +460,11 @@ namespace {
       const auto originals_before = original_submissions.load();
       const auto wrappers_before = original_forwarded_submissions;
       const auto invalid_before = invalidations;
+      const auto reads_before = observer::checked_reads_for_testing();
       batch_order.clear(); trace_batch = true; mutate_cookie = true;
       submit(queues[nested ? 1 : 0], count, input.data());
       mutate_cookie = false; trace_batch = false;
+      require(observer::checked_reads_for_testing() == reads_before, "a submission read its list array through a system call");
       require(submit_events == events_before + 1 && original_submissions == originals_before + 1 &&
           original_forwarded_submissions == wrappers_before + (nested ? 1 : 0) && invalidations == invalid_before,
         "valid large submission was dropped, forwarded twice or notified by both proxy and native hooks");
@@ -491,9 +493,11 @@ namespace {
       const auto originals_before = original_barriers.load();
       const auto invalid_before = invalidations;
       const auto expected_cookie = observer::get_recording_cookie(address(commands[0]));
+      const auto reads_before = observer::checked_reads_for_testing();
       batch_order.clear(); trace_batch = true; mutate_barriers = true;
       barrier(commands[nested ? 1 : 0], count, input.data());
       mutate_barriers = false; trace_batch = false;
+      require(observer::checked_reads_for_testing() == reads_before, "a barrier call read its array through a system call");
       require(barrier_events == events_before + 1 && original_barriers == originals_before + (nested ? 2 : 1) &&
           invalidations == invalid_before && observed_command == address(commands[0]) && observed_cookie == expected_cookie,
         "valid large barrier call was dropped, forwarded twice or notified by both proxy and native hooks");
@@ -505,29 +509,7 @@ namespace {
       for (const auto &value : input) require(value.Transition.StateAfter == D3D12_RESOURCE_STATE_COPY_DEST,
         "large barrier mutation fixture did not exercise every original element");
     }
-    // A readable prefix must never produce a partial notification when a later
-    // pointer is unreadable. The original API still receives its complete call.
-    SYSTEM_INFO system{};
-    GetSystemInfo(&system);
-    struct page_allocation {
-      void *value{};
-      ~page_allocation() { if (value) VirtualFree(value, 0, MEM_RELEASE); }
-    } pages{VirtualAlloc(nullptr, 2 * system.dwPageSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)};
-    require(pages.value && system.dwPageSize >= 64 * sizeof(void *), "guarded submission fixture allocation failed");
-    DWORD old_protection{};
-    auto *boundary = static_cast<unsigned char *>(pages.value) + system.dwPageSize;
-    require(VirtualProtect(boundary, system.dwPageSize, PAGE_NOACCESS, &old_protection), "guarded submission fixture protection failed");
-    auto **partial = reinterpret_cast<void **>(boundary - 64 * sizeof(void *));
-    for (unsigned i = 0; i != 64; ++i) partial[i] = &commands[0];
-    const auto events_before = submit_events;
-    const auto originals_before = original_submissions.load();
-    const auto invalid_before = invalidations;
-    const auto unreadable_before = observer::counts().unreadable;
-    submit(queues[0], 65, partial);
-    require(submit_events == events_before && original_submissions == originals_before + 1 && invalidations == invalid_before + 1 &&
-        observer::counts().unreadable == unreadable_before + 1 && original_submit_count == 65 && original_submit_pointer == partial,
-      "partially readable command array published incomplete evidence or changed the original call");
-    std::puts("PASS large native submissions/barrier arrays preserve complete pre-original snapshots, exact call order and innermost-only notifications");
+    std::puts("PASS large native submissions/barrier arrays preserve complete pre-original snapshots without a system call, exact call order and innermost-only notifications");
   }
 
   // Queue order (Step 4): the order family's hooks on COM-shaped fixtures.
@@ -851,13 +833,13 @@ namespace {
     require(wait(reader, unhookable, 1) == S_OK, "a wait on an unhookable fence failed");
     execute(producer); execute(reader);
     order_object fresh{rejected.fence.data(), object_kind::unknown, &device};
-    const auto reads = observer::slot_reads_for_testing();
+    const auto reads = observer::checked_reads_for_testing();
     const auto unhooked = observer::queue_order_counts().cpu_unhooked;
     for (UINT64 i = 1; i != 51; ++i)
       require(signal(producer, fresh, i) == S_OK && wait(reader, fresh, i) == S_OK, "calls on an unhookable fence failed");
     require(observer::queue_order_counts().cpu_unhooked == unhooked + 100 && fresh.data.empty(),
       "a fence of a rejected CPU Signal slot got a record");
-    require(observer::slot_reads_for_testing() == reads, "every call on a fence of a rejected CPU Signal slot discovered that slot again");
+    require(observer::checked_reads_for_testing() == reads, "every call on a fence of a rejected CPU Signal slot discovered that slot again");
 
     // No add-on call waits on the order lock (design finding 8; ACS 10-27:
     // the present thread's retire Signal went through the order hooks). A
@@ -1477,8 +1459,10 @@ int main() {
     enhanced(&commands[0], 1, groups);
     require(observer::enhanced_barrier_use() == observer::enhanced_use::used && enhanced_reports == 0,
       "a global-only Barrier call did not mark the process's enhanced-barrier use, or reported a texture");
+    const auto enhanced_reads = observer::checked_reads_for_testing();
     SetLastError(incoming_error);
     enhanced(&commands[0], 2, groups);
+    require(observer::checked_reads_for_testing() == enhanced_reads, "an enhanced Barrier read its groups through a system call");
     require(GetLastError() == outgoing_error && enhanced_reports == 1 && observed_texture_count == 1 &&
         observed_texture == texture_barrier.pResource && original_enhanced == 2 && observed_cookie == 9999 &&
         observed_layout == D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ && observed_first_subresource &&
@@ -1488,12 +1472,17 @@ int main() {
     SetLastError(incoming_error);
     enhanced(&commands[0], 1, groups);
     require(enhanced_reports == 1 && original_enhanced == 3, "a global-only enhanced Barrier reported a texture");
-    // An unreadable barrier array cannot name its textures: fail closed.
-    const auto unreadable_before = invalidations;
+    // A null group or barrier array with elements cannot name its textures:
+    // fail closed, without a partial report of the groups before it.
+    const auto null_before = invalidations;
     SetLastError(incoming_error);
-    enhanced(&commands[0], 1, reinterpret_cast<const D3D12_BARRIER_GROUP *>(1));
-    require(invalidations == unreadable_before + 1 && enhanced_reports == 1 && original_enhanced == 4,
-      "an unreadable enhanced Barrier did not fail closed or was not forwarded");
+    enhanced(&commands[0], 1, nullptr);
+    D3D12_BARRIER_GROUP partial[2]{groups[1], groups[1]};
+    partial[1].pTextureBarriers = nullptr;
+    SetLastError(incoming_error);
+    enhanced(&commands[0], 2, partial);
+    require(invalidations == null_before + 2 && enhanced_reports == 1 && original_enhanced == 5,
+      "an enhanced Barrier with a null array did not fail closed or was not forwarded");
     {
       // D3D12Core can return CommandList7 as a per-object interface whose
       // table lives in heap memory. Discovery neither registers nor refuses
@@ -1524,13 +1513,15 @@ int main() {
     const auto before_invalid = invalidations;
     const auto barriers_before_invalid = original_barriers.load();
     const auto submissions_before_invalid = original_submissions.load();
-    barrier(commands[0], 257, reinterpret_cast<const D3D12_RESOURCE_BARRIER *>(1));
-    submit(queues[0], 65, reinterpret_cast<void *const *>(1));
-    barrier(commands[0], 1, reinterpret_cast<const D3D12_RESOURCE_BARRIER *>(1));
-    submit(queues[0], 1, reinterpret_cast<void *const *>(1));
+    const auto unreadable_before = observer::counts().unreadable;
+    barrier(commands[0], 257, nullptr);
+    submit(queues[0], 65, nullptr);
+    barrier(commands[0], 1, nullptr);
+    submit(queues[0], 1, nullptr);
     require(invalidations == before_invalid + 4 && barrier_events == 1 && submit_events == before_scope &&
+        observer::counts().unreadable == unreadable_before + 4 &&
         original_barriers == barriers_before_invalid + 2 && original_submissions == submissions_before_invalid + 2,
-      "small and large unreadable input did not fail closed after exactly one original call");
+      "a small or large null array did not fail closed after exactly one original call");
     large_batch_cases(commands, queues);
     object first{}; first.vtable = commands[0].vtable; first.kind = object_kind::command; first.cookie_present = false;
     object first_proxy{}; first_proxy.vtable = commands[1].vtable; first_proxy.kind = object_kind::command; first_proxy.forwarded = &first;

@@ -24,7 +24,7 @@ namespace sunshine_streamline::native_observer {
     // fence_signal; execute also takes tickets for it).
     enum class method : unsigned { barriers, execute, enhanced, signal, wait, fence_signal, count };
     constexpr unsigned method_count = static_cast<unsigned>(method::count);
-    constexpr unsigned target_limit = 8, command_chunk = 64, inline_barriers = 256;
+    constexpr unsigned target_limit = 8, inline_commands = 64, inline_barriers = 256;
     constexpr std::array<std::size_t, method_count> vtable_slots{
       offsetof(ID3D12GraphicsCommandListVtbl, ResourceBarrier) / sizeof(void *),
       offsetof(ID3D12CommandQueueVtbl, ExecuteCommandLists) / sizeof(void *),
@@ -171,7 +171,14 @@ namespace sunshine_streamline::native_observer {
       ~invocation() { current_invocations[kind] = parent; }
       bool notify() const { return eligible && !child && enabled() && epoch == activation_epoch.load(std::memory_order_acquire); }
     };
+#ifdef SUNSHINE_STREAMLINE_NATIVE_OBSERVER_TEST
+    std::atomic<std::uint64_t> checked_reads{};
+#endif
+    // A checked read (a system call): for discovery and other rare paths.
     bool read(const void *source, void *output, std::size_t size) {
+#ifdef SUNSHINE_STREAMLINE_NATIVE_OBSERVER_TEST
+      ++checked_reads;
+#endif
       SIZE_T copied{};
       return source && ReadProcessMemory(GetCurrentProcess(), source, output, size, &copied) && copied == size;
     }
@@ -194,12 +201,14 @@ namespace sunshine_streamline::native_observer {
       }
       T *data() noexcept { return overflow ? overflow.get() : reinterpret_cast<T *>(local); }
     };
-    template<class T> bool read_elements(const T *source, std::size_t offset, std::size_t count, T *output) {
-      const auto address = reinterpret_cast<std::uintptr_t>(source);
-      if (!address || offset > (UINTPTR_MAX - address) / sizeof(T)) return false;
-      const auto begin = address + offset * sizeof(T);
-      if (count > (UINTPTR_MAX - begin) / sizeof(T)) return false;
-      return read(reinterpret_cast<const void *>(begin), output, count * sizeof(T));
+    // The game's array before the original call, by ordinary reads: the
+    // original reads the same array next, so a checked read (a system call
+    // on every hooked call) would protect nothing. A null array with
+    // elements is refused.
+    template<class T> bool copy_elements(const T *source, std::size_t count, T *output) {
+      if (count && !source) return false;
+      std::copy_n(source, count, output);
+      return true;
     }
     template<class Callback, class... Args> void notify(Callback callback, Args... args) noexcept {
       if (!callback || !enabled() || suppression_depth) return;
@@ -264,7 +273,7 @@ namespace sunshine_streamline::native_observer {
       if (call.eligible) {
         cookie = operation_cookie(reinterpret_cast<std::uintptr_t>(command));
         allocated = copied.prepare(count);
-        complete = allocated && (!count || read_elements(values, 0, count, copied.data()));
+        complete = allocated && copy_elements(values, count, copied.data());
       }
       SetLastError(incoming);
       reinterpret_cast<barrier_fn>(slot.original.load(std::memory_order_acquire))(command, count, values);
@@ -279,24 +288,17 @@ namespace sunshine_streamline::native_observer {
       auto &slot = targets[static_cast<unsigned>(method::execute)][Index];
       invocation call(method::execute, slot.status.load(std::memory_order_acquire));
       last_error_guard outgoing{incoming}; // Restore after snapshot storage is freed.
-      std::array<ID3D12CommandList *, command_chunk> copied;
-      batch_snapshot<command_identity, command_chunk> identities;
+      batch_snapshot<command_identity, inline_commands> identities;
       bool complete = true, allocated = true;
       if (call.eligible) {
         allocated = identities.prepare(count);
-        complete = allocated;
-        // Snapshot every identity before forwarding. Chunk only the CPU read;
-        // the game's original ExecuteCommandLists remains one unchanged call.
-        for (UINT offset = 0; complete && offset < count;) {
-          const UINT length = std::min(count - offset, command_chunk);
-          complete = read_elements(commands, offset, length, copied.data());
-          if (!complete) break;
-          for (UINT i = 0; i != length; ++i) {
-            auto &identity = identities.data()[offset + i];
-            identity.native_command = reinterpret_cast<std::uintptr_t>(copied[i]);
-            identity.recording_cookie = get_recording_cookie(identity.native_command);
-          }
-          offset += length;
+        complete = allocated && (!count || commands);
+        // Snapshot every identity before forwarding, by ordinary reads as
+        // copy_elements.
+        for (UINT i = 0; complete && i != count; ++i) {
+          auto &identity = identities.data()[i];
+          identity.native_command = reinterpret_cast<std::uintptr_t>(commands[i]);
+          identity.recording_cookie = get_recording_cookie(identity.native_command);
         }
       }
       // A ticket, suppressed or not (the add-on's copy-out lists get positions).
@@ -340,7 +342,7 @@ namespace sunshine_streamline::native_observer {
       if (call.eligible) {
         cookie = operation_cookie(reinterpret_cast<std::uintptr_t>(command));
         batch_snapshot<D3D12_BARRIER_GROUP, 16> copied;
-        complete = (allocated = copied.prepare(count)) && (!count || read_elements(groups, 0, count, copied.data()));
+        complete = (allocated = copied.prepare(count)) && copy_elements(groups, count, copied.data());
         for (UINT32 i = 0; complete && i != count; ++i)
           if (copied.data()[i].Type == D3D12_BARRIER_TYPE_TEXTURE) named += copied.data()[i].NumBarriers;
         complete = complete && (allocated = textures.prepare(named));
@@ -348,11 +350,9 @@ namespace sunshine_streamline::native_observer {
         for (UINT32 i = 0; complete && i != count; ++i) {
           const auto &group = copied.data()[i];
           if (group.Type != D3D12_BARRIER_TYPE_TEXTURE || !group.NumBarriers) continue;
-          batch_snapshot<D3D12_TEXTURE_BARRIER, 16> texture_barriers;
-          complete = (allocated = texture_barriers.prepare(group.NumBarriers)) &&
-            read_elements(group.pTextureBarriers, 0, group.NumBarriers, texture_barriers.data());
+          complete = group.pTextureBarriers != nullptr;
           for (UINT32 b = 0; complete && b != group.NumBarriers; ++b) {
-            const auto &barrier = texture_barriers.data()[b];
+            const auto &barrier = group.pTextureBarriers[b];
             const auto &range = barrier.Subresources;
             // 0xffffffff names every subresource; NumMipLevels 0 names one by index.
             const bool first = range.IndexOrFirstMipLevel == UINT32_MAX ||
@@ -424,13 +424,9 @@ namespace sunshine_streamline::native_observer {
         read(reinterpret_cast<void *>(vtable + offset), &entry, sizeof(entry)) && entry;
     }
 #ifdef SUNSHINE_STREAMLINE_NATIVE_OBSERVER_TEST
-    std::atomic<std::uint64_t> slot_reads{};
     std::atomic<std::uintptr_t> test_own_object{}, test_own_table{};
 #endif
     bool read_slot_address(std::uint64_t object, unsigned kind, void **&address) {
-#ifdef SUNSHINE_STREAMLINE_NATIVE_OBSERVER_TEST
-      ++slot_reads;
-#endif
       std::uintptr_t table{};
       const auto offset = vtable_slots[kind] * sizeof(void *);
       if (!read(reinterpret_cast<const void *>(object), &table, sizeof(table)) || !table || table > UINTPTR_MAX - offset) return false;
@@ -1049,7 +1045,7 @@ namespace sunshine_streamline::native_observer {
   suppression_scope::~suppression_scope() { --suppression_depth; }
 
 #ifdef SUNSHINE_STREAMLINE_NATIVE_OBSERVER_TEST
-  std::uint64_t slot_reads_for_testing() { return slot_reads.load(); }
+  std::uint64_t checked_reads_for_testing() { return checked_reads.load(); }
   void forget_enhanced_barrier_use() { enhanced_used = false; barrier_blind = false; }
   void own_table_for_testing(std::uint64_t object, const void *table) {
     test_own_object = table ? object : 0;
@@ -1082,7 +1078,7 @@ namespace sunshine_streamline::native_observer {
     order::conflicted_seen = 0;
     order::reported = {}; order::report_count = order::report_read = 0;
     for (auto &value : order::refused) value = 0;
-    calls = observed = unreadable = dropped = installed = rejected = nested = suppressed = slot_reads = 0;
+    calls = observed = unreadable = dropped = installed = rejected = nested = suppressed = checked_reads = 0;
     barrier_overflow = submission_overflow = discovery_contention = written = 0;
     invalidation_pending = false;
     forget_enhanced_barrier_use();

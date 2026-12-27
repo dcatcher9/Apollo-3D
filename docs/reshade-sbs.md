@@ -6083,7 +6083,9 @@ Native barrier and submission batches have no fixed-count admission cutoff. Smal
 inline storage; larger snapshots allocate invocation-owned storage before calling the original.
 The application still receives its original single call, count and arguments. Post-call observation
 uses every captured barrier/command identity in order, and nested forwarding reports only the
-innermost observed call. Unreadable input or failed snapshot allocation still invalidates evidence;
+innermost observed call. The snapshot is taken by ordinary reads: the original reads the same
+arrays next, so a checked read, a system call on every hooked call, would protect nothing.
+A null array with elements or failed snapshot allocation still invalidates evidence;
 the overflow counters describe allocation/size failure rather than exceeding inline capacity.
 
 Native command observation is scoped to the authenticated COM interface's vtable slot.

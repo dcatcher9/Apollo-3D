@@ -289,8 +289,8 @@ namespace sunshine_streamline::native_observer {
   // Fixture only: callbacks are quiescent. Restore only still-owned vtable
   // slots, preserving any third-party replacements, then release the banks.
   void reset_after_hooks_removed();
-  // Vtable slot addresses read so far (a checked read each).
-  std::uint64_t slot_reads_for_testing();
+  // Checked memory reads (a system call each) so far.
+  std::uint64_t checked_reads_for_testing();
   // Forgets enhanced_barrier_use's evidence (a Barrier call seen, a list
   // whose recording the hooks may have missed), as a fresh session's.
   void forget_enhanced_barrier_use();
