@@ -2733,6 +2733,29 @@ class Comparison(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             report.main(['ReShade.log', '--compare'])
 
+    def test_a_game_folder_reads_the_newest_log_in_which_the_add_on_registered(self):
+        session, launcher = BASE + [line('10:00:20', 'Finished exiting.')], [BASE[0]]
+        cases = (
+            # A game that starts itself again: its first process still held ReShade.log when the session began.
+            ((('ReShade.log', launcher), ('ReShade.log1', session)), 'ReShade.log1', 0, ''),
+            # The numbered log is an earlier session's.
+            ((('ReShade.log1', session), ('ReShade.log', session)), 'ReShade.log', 0, ''),
+            # A process without the add-on wrote last, a crash reporter for example; ReShade writes no .log11.
+            ((('ReShade.log', session), ('ReShade.log10', launcher), ('ReShade.log11', session)), 'ReShade.log', 0,
+             ' (the add-on never registered in the newer {}ReShade.log10)'),
+            ((('ReShade.log', launcher), ('ReShade.log1', launcher)), 'ReShade.log1', 1, ''))
+        for logs, read, exit_code, passed_over in cases:
+            with self.subTest(read=read, logs=[name for name, _ in logs]), TemporaryDirectory() as directory:
+                folder = Path(directory) / 'Binaries'
+                folder.mkdir()
+                for hour, (name, lines) in enumerate(logs, 10):  # Oldest first.
+                    (folder / name).write_text('\n'.join(lines) + '\n', encoding='utf-8')
+                    written = datetime(2026, 11, 1, hour).timestamp()
+                    os.utime(folder / name, (written, written))
+                with contextlib.redirect_stdout(io.StringIO()) as text:
+                    self.assertEqual(report.main([directory]), exit_code)
+                self.assertIn(f'\nLog: {folder / read}{passed_over.format(str(folder) + os.sep)}\n', text.getvalue())
+
 
 def source(name):
     """An add-on source file beside this test."""

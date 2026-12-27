@@ -523,6 +523,10 @@ reach, and the report below names each known failure signature:
 python tools\reshade\game3d_log_report.py "D:\Games\<game>" --host-log E:\ApolloDev\config\sunshine.log
 ```
 
+Given a folder, it reads the newest `ReShade.log`, or `ReShade.log1` to `.log10`, under it in which
+the add-on registered, and prints which one. ReShade writes a numbered log while another process
+still holds `ReShade.log`, for example the first process of a game that starts itself a second time.
+
 It reads existing log lines only and prints PASS, WARN or FAIL per check with the times to look
 at; the exit code is 1 when a check failed. The checks cover: add-on and renderer readiness;
 fresh depth and gaps outside the settle time after export starts and runtime resets (depth starts at the

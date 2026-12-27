@@ -4,6 +4,8 @@
 Reads a game's ReShade.log (and optionally Sunshine's host log) and reports
 PASS/WARN/FAIL for each known failure signature, with the times to look at.
 It only reads existing log lines; it adds no diagnostics to the add-on.
+In a game's folder it reads the newest ReShade.log, or .log1 to .log10, in which
+the add-on registered, and prints which one.
 
     python tools/reshade/game3d_log_report.py <ReShade.log | game folder> [--host-log sunshine.log]
         [--save-dir E:/ApolloDev/game3d-reports [--compare [summary.json]]]
@@ -285,6 +287,9 @@ LAYER_REFUSAL_NAMES = {'simultaneous': 'simultaneous access', 'enhanced': 'enhan
                        'interop': 'named by an enhanced barrier', 'unproven': 'first clear deferred',
                        LAYER_REFUSED_ONCE_REASON: 'enhanced-barrier layout or simultaneous access'}
 LOADED = re.compile(r"loaded from '.*' into '(.*)'")
+REGISTERED = 'Registered add-on "Sunshine 3D"'
+# ReShade's log, or the numbered one it writes while another process of the game still holds ReShade.log (dll_main.cpp).
+LOG_NAME = re.compile(r'ReShade\.log(?:[1-9]|10)?', re.I)
 # ReShade tears its runtimes down when the game closes; some games (Unreal) end the process before ReShade logs its own
 # exit, so a teardown at the end of the log is a normal exit.
 TEARDOWN = 'Destroyed runtime environment on runtime'
@@ -962,7 +967,7 @@ def parse(lines) -> Session:
             s.overlay.append(t)
         if 'ReShade overlay closed' in text:
             s.overlay_closed.append(t)
-        if 'Registered add-on "Sunshine 3D"' in text:
+        if REGISTERED in text:
             s.addon = True
         if 'add-on GPU renderer ready' in text:
             s.renderer = True
@@ -3177,13 +3182,16 @@ def saved_session(folder: Path | None, own: str) -> tuple[str, dict] | None:
     return None
 
 
-def find_log(path: Path) -> Path:
-    if path.is_file():
-        return path
-    found = sorted(path.rglob('ReShade.log'), key=lambda p: p.stat().st_mtime, reverse=True)
-    if not found:
-        raise FileNotFoundError(f'no ReShade.log under {path}')
-    return found[0]
+def find_log(folder: Path) -> tuple[Path, list[Path]]:
+    """The newest log under folder in which the add-on registered (else the newest), and the newer ones without it."""
+    logs = sorted((p for p in folder.rglob('ReShade.log*') if LOG_NAME.fullmatch(p.name)),
+                  key=lambda p: p.stat().st_mtime, reverse=True)
+    if not logs:
+        raise FileNotFoundError(f'no ReShade.log under {folder}')
+    for i, log in enumerate(logs):
+        if REGISTERED in log.read_text(encoding='utf-8', errors='replace'):
+            return log, logs[:i]
+    return logs[0], []
 
 
 def main(argv=None) -> int:
@@ -3201,7 +3209,7 @@ def main(argv=None) -> int:
     if args.compare == '' and not args.save_dir:
         parser.error('--compare without a summary needs --save-dir')
     try:
-        log = find_log(args.log)
+        log, passed_over = (args.log, []) if args.log.is_file() else find_log(args.log)
         lines = log.read_text(encoding='utf-8', errors='replace').splitlines()
         session = parse(lines)
     except OSError as error:
@@ -3224,6 +3232,9 @@ def main(argv=None) -> int:
              'ended without exiting (crash or kill?)')
     emit(f'Game 3D readiness: {session.exe or log}  {clock(session.first)} to {clock(session.last)} '
          f'({int(duration // 60)}m{int(duration % 60):02}s, {state})')
+    if log != args.log:
+        emit(f'Log: {log}' + (f' (the add-on never registered in the newer {", ".join(map(str, passed_over))})'
+                              if passed_over else ''))
     start, end = session_dates(log, session)
     if args.host_log:
         timeline = host_stream_fps(args.host_log, start, end)
