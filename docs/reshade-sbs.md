@@ -1013,6 +1013,8 @@ Manual setup and presentation requirements:
 
 3. Put the game in fullscreen or borderless fullscreen on Sunshine's virtual display at the normal resolution.
    Its client area must exactly cover that display, and ReShade and Sunshine must use the same GPU.
+   A window resized by hand to an odd width or height keeps the game in 2D, which the panel and one
+   ReShade.log line say; one pixel more or less, or fullscreen, brings 3D back.
    Windows display scaling above 100% on that display makes a game that is not DPI aware see the
    display at its logical size (3840 × 2160 at 150% looks like 2560 × 1440), so a borderless game
    renders there whatever its own resolution setting says. When the game's back buffer equals that
@@ -3339,9 +3341,10 @@ The [Game3D pipeline comparison](game3d-pipeline-comparison.md) records the stag
 and measured differences from the retired renderer.
 
 The renderer preserves full source resolution through 3840×2160 (also portrait), HDR conversion,
-export, overlay and mono fallback. Both source dimensions must be at most
+export, overlay and mono fallback. Both source dimensions must be even and at most
 3840; larger sources show an explicit unsupported-resolution message and export duplicate mono
-eyes. There is no hidden alternative warp. Per-eye displacement is bounded to 4% of source width
+eyes, and odd ones stay 2D under a message of their own.
+There is no hidden alternative warp. Per-eye displacement is bounded to 4% of source width
 before conditioning. Conditioning can shorten stretched mixed-color strips, but can bend outlines
 and flatten nearby background depth; it cannot recover unseen background or repair unaligned depth.
 The September 18 live test reported reduced halos. That report does not establish artifact-free

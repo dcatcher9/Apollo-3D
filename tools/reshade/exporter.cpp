@@ -114,6 +114,12 @@ namespace sunshine_exporter {
         scale.game_width, scale.game_height, scale.display_width, scale.display_height, scale.scale_percent);
       log(reshade::log::level::warning, message);
     }
+    if (sunshine_game3d::odd_size(width, height)) {
+      char message[192];
+      std::snprintf(message, sizeof(message), "Sunshine Game 3D: the game window has an odd width or height (%ux%u), so the "
+        "game stays 2D; resize it by one pixel or use fullscreen", width, height);
+      log(reshade::log::level::info, message);
+    }
   }
 
 

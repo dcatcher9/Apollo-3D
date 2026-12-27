@@ -418,7 +418,9 @@ namespace sunshine_exporter {
             "The foreground Game 3D renderer is unavailable for this swapchain format, extent or transition.");
           ring_.deactivate(runtime, preparing ? "renderer_preparing" : "renderer_unavailable");
           sunshine_game3d::automatic_status unavailable;
+          const auto size = device->get_resource_desc(backbuffer).texture;
           unavailable.phase = preparing ? sunshine_game3d::automatic_phase::renderer_preparing :
+            sunshine_game3d::odd_size(size.width, size.height) ? sunshine_game3d::automatic_phase::odd_size :
             sunshine_game3d::automatic_phase::renderer_unavailable;
           publish_automatic_ui(runtime, unavailable);
           return;

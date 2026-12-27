@@ -252,6 +252,10 @@ namespace sunshine_game3d {
     std::uint64_t scene_evidence = 0; // Recorded hidden-scene evidence passes (one per evaluated sample).
   };
 
+  // A size that renderer::configure refuses. Only a window resized by hand has
+  // one, so the panel and one log line name it (automatic_phase::odd_size).
+  constexpr bool odd_size(std::uint32_t width, std::uint32_t height) { return width % 2 || height % 2; }
+
   // One runtime owns its GPU working set. All passes run on ReShade's graphics
   // queue; borrowed depth is consumed entirely within the owner's read lease.
   class renderer {

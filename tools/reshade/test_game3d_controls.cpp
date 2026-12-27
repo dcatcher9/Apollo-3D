@@ -625,7 +625,8 @@ namespace {
     check(label() == "Depth preview: stereo depth", "Stereo depth was labeled as the game image");
     for (auto phase : {automatic_phase::unavailable, automatic_phase::waiting_for_depth,
         automatic_phase::calibrating, automatic_phase::suspended, automatic_phase::unsupported_resolution,
-        automatic_phase::renderer_unavailable, automatic_phase::renderer_preparing, automatic_phase::unsupported_api}) {
+        automatic_phase::renderer_unavailable, automatic_phase::renderer_preparing, automatic_phase::unsupported_api,
+        automatic_phase::odd_size}) {
       status.phase = phase;
       for (int view = 0; view < 3; ++view) {
         settings.depth_view = view;
@@ -651,6 +652,10 @@ namespace {
       "The unsupported-API warning did not name the supported APIs and what is off");
     check(std::string_view(unsupported_api_ui_text) == "inactive without Direct3D 11 or 12",
       "UI protection on an unsupported device API did not read inactive");
+    // A window resized by hand to an odd size stays 2D; the panel names the cause and the fix.
+    status.phase = automatic_phase::odd_size;
+    check(label() == "2D: the game window has an odd width or height; resize it by one pixel",
+      "An odd window size was not named in the status");
   }
 
   void automatic_scale_tracks_applied_basis() {

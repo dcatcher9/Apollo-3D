@@ -265,6 +265,7 @@ namespace sunshine_game3d {
       case automatic_phase::renderer_unavailable: return "2D: Game 3D renderer unavailable for this display mode";
       case automatic_phase::renderer_preparing: return "2D: preparing Game 3D shaders";
       case automatic_phase::unsupported_api: return "2D: the game does not use Direct3D 11 or 12";
+      case automatic_phase::odd_size: return "2D: the game window has an odd width or height; resize it by one pixel";
       case automatic_phase::ready: break;
     }
     // Normal depth remains visible at zero strength. Stereo depth follows the

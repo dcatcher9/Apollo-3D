@@ -1642,7 +1642,7 @@ namespace sunshine_game3d {
     const auto format = typed(desc.texture.format);
     const uint32_t c = color == api::color_space::srgb ? 1 : color == api::color_space::scrgb ? 2 : color == api::color_space::hdr10_pq ? 3 : 0;
     if (!c || desc.type != api::resource_type::texture_2d || !desc.texture.width || !desc.texture.height ||
-        desc.texture.width > 8192 || desc.texture.height > 8192 || (desc.texture.width % 2) || (desc.texture.height % 2) ||
+        desc.texture.width > 8192 || desc.texture.height > 8192 || odd_size(desc.texture.width, desc.texture.height) ||
         desc.texture.samples != 1 || desc.texture.depth_or_layers != 1 ||
         // ReShade draws its GUI to an internal alpha-bearing resolve target
         // for X8 swapchains. Our native overlay target must be the backbuffer.
