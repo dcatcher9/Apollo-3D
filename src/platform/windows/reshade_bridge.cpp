@@ -54,23 +54,6 @@ namespace platf::reshade_bridge {
 
     using game3d::win32::process_creation_time;
 
-
-    // The swapchain window's chain in physical pixels, the coordinates of
-    // foreground_window::sample(). Empty when the thread cannot become DPI aware or the window
-    // no longer exists; identify() then treats it as a plain identity mismatch (classify() says
-    // not_child), not as a refused child, so the consumer keeps its request.
-    ::reshade_bridge::window_owner::chain_t query_window_physical(std::uint64_t window) {
-      const auto previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-      ::reshade_bridge::window_owner::chain_t chain;
-      if (previous && AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
-        chain = ::reshade_bridge::window_owner::query(reinterpret_cast<HWND>(static_cast<std::uintptr_t>(window)));
-      }
-      if (previous) {
-        SetThreadDpiAwarenessContext(previous);
-      }
-      return chain;
-    }
-
     std::chrono::steady_clock::time_point frame_time(std::uint64_t qpc) {
       LARGE_INTEGER now {}, frequency {};
       const auto steady_now = std::chrono::steady_clock::now();
@@ -83,6 +66,18 @@ namespace platf::reshade_bridge {
       return steady_now - std::chrono::duration_cast<std::chrono::steady_clock::duration>(elapsed);
     }
   }  // namespace
+
+  ::reshade_bridge::window_owner::chain_t query_window_physical(std::uint64_t window) {
+    const auto previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ::reshade_bridge::window_owner::chain_t chain;
+    if (previous && AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
+      chain = ::reshade_bridge::window_owner::query(reinterpret_cast<HWND>(static_cast<std::uintptr_t>(window)));
+    }
+    if (previous) {
+      SetThreadDpiAwarenessContext(previous);
+    }
+    return chain;
+  }
 
   class receiver_t::impl_t {
     // A replaced slot whose conversion reads may still be running on the GPU: it returns to free
@@ -582,6 +577,7 @@ namespace platf::reshade_bridge {
       }
       const auto verdict = owner::classify(query_window_(metadata.window), window_, pid_, source_);
       if (verdict == owner::verdict::not_child) {
+        // Also a window that no longer exists: not a refused child, so the request is kept.
         return identity_e::mismatch;
       }
       report_child(metadata.window, verdict);

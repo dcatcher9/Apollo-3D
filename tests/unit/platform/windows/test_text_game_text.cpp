@@ -121,6 +121,38 @@ namespace {
     return observation;
   }
 
+  /** Real windows of this process, placed in physical pixels off every screen and never activated. */
+  class test_windows_t {
+  public:
+    test_windows_t() = default;
+    test_windows_t(const test_windows_t &) = delete;
+    test_windows_t &operator=(const test_windows_t &) = delete;
+
+    ~test_windows_t() {
+      for (const HWND window : roots_) {
+        DestroyWindow(window);  // Its children go with it.
+      }
+      SetThreadDpiAwarenessContext(previous_);
+    }
+
+    HWND root(const int left) {
+      const HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Static", L"", WS_POPUP, left, -20000, 640, 480, nullptr, nullptr, nullptr, nullptr);
+      if (window) {
+        roots_.push_back(window);
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+      }
+      return window;
+    }
+
+    static HWND child_filling(const HWND parent) {
+      return CreateWindowExW(0u, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, 640, 480, parent, nullptr, nullptr, nullptr);
+    }
+
+  private:
+    const DPI_AWARENESS_CONTEXT previous_ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    std::vector<HWND> roots_;
+  };
+
   rows_t rows_of(const mask_t &mask) {
     return {mask.top, mask.rows};
   }
@@ -315,6 +347,52 @@ namespace {
     controller.note_submission(5u, false, false, false);
     controller.report(now, false);
     EXPECT_EQ(hook::protection(process, created), unprotected(hook::unprotected_e::unavailable));
+  }
+
+  TEST_F(TextGameText, TextInAChildWindowIsTheGamesWhileTheChildFillsItsWindow) {
+    test_windows_t windows;
+    const HWND game = windows.root(-20000), other = windows.root(-19000);
+    ASSERT_TRUE(game && other);
+    const HWND child = test_windows_t::child_filling(game), other_child = test_windows_t::child_filling(other);
+    ASSERT_TRUE(child && other_child);
+    const auto process = approve(GetCurrentProcessId());
+    fake_helper_t helper(process);
+    ASSERT_TRUE(helper.ready());
+    auto foreground = in_front(process, foreground_window::status_e::ok, {-20000, -20000, -19360, -19520});
+    foreground.window = reinterpret_cast<std::uintptr_t>(game);
+    controller_t controller;
+    const auto now = std::chrono::steady_clock::now();
+    const auto look = [&](const controller_t::time_point_t at) {
+      return controller.observe(at, {-20100, -20050, -18180, -18970}, [&] {
+        return foreground;
+      }, [](std::uint32_t) {
+        return created;
+      });
+    };
+    const auto text_in = [&](const HWND window) {
+      helper.window = reinterpret_cast<std::uintptr_t>(window);
+      helper.publish(400u, 440u);
+      return give(controller);
+    };
+    ASSERT_TRUE(look(now));
+    // The game draws its whole picture in a child of its window: that picture is the one in
+    // front, and it is placed like the window's own.
+    const auto mask = text_in(child);
+    ASSERT_TRUE(mask);
+    EXPECT_EQ(mask->rect, (std::array {100.0f, 50.0f, 1.0f / 640.0f, 1.0f / 480.0f}));
+    // Another window of the game is not in front, and neither is what fills it.
+    EXPECT_FALSE(text_in(other));
+    EXPECT_FALSE(text_in(other_child));
+    EXPECT_TRUE(text_in(child));
+
+    // A child that covers only a part of the window has a picture that must not be laid over
+    // the whole of it.
+    ASSERT_TRUE(SetWindowPos(child, nullptr, 0, 0, 600, 480, SWP_NOZORDER | SWP_NOACTIVATE));
+    ASSERT_TRUE(look(now + 300ms));
+    EXPECT_FALSE(text_in(child));
+    ASSERT_TRUE(SetWindowPos(child, nullptr, 0, 0, 640, 480, SWP_NOZORDER | SWP_NOACTIVATE));
+    ASSERT_TRUE(look(now + 600ms));
+    EXPECT_TRUE(text_in(child));
   }
 
   TEST_F(TextGameText, HelperTextIsGivenAsAMaskOnItsOwnRows) {

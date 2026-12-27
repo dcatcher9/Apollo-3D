@@ -6,6 +6,7 @@
 #include "text_game_text.h"
 
 #include "game3d_win32_util.h"
+#include "reshade_bridge.h"
 
 // standard includes
 #include <algorithm>
@@ -82,6 +83,8 @@ namespace platf::dxgi {
     // whole picture, and give_text() places its rows by this rectangle.
     client_ = {client.left - screen.left, client.top - screen.top, client.right - screen.left, client.bottom - screen.top};
     window_ = foreground.window;
+    window_client_ = client;
+    other_window_.reset();
     const identity_t identity {foreground.process_id, creation_time, 0u};
     if (!helper_identity_ || *helper_identity_ != identity) {
       // Nothing learned about one game, or still on its way back from the GPU, is another's.
@@ -121,13 +124,33 @@ namespace platf::dxgi {
     return true;
   }
 
+  bool text_game_text_t::shows_picture_in_front(const std::uint64_t window) {
+    // Window handles are 32 bits in either process.
+    if (window == 0u || static_cast<std::uint32_t>(window) == static_cast<std::uint32_t>(window_)) {
+      return true;
+    }
+    if (!other_window_ || other_window_->first != window) {
+      // The rule an add-on game's child window is taken by, and for the same reason: where the
+      // child covers a part only, its picture is not the one laid over the whole client.
+      namespace owner = ::reshade_bridge::window_owner;
+      const auto verdict = owner::classify(
+        platf::reshade_bridge::query_window_physical(window),
+        window_,
+        source_->process_id,
+        {window_client_.left, window_client_.top, window_client_.right, window_client_.bottom}
+      );
+      other_window_.emplace(window, verdict == owner::verdict::owner);
+    }
+    return other_window_->second;
+  }
+
   bool text_game_text_t::take_text(const bool answered, const platf::game3d::text_hook::text_t &text) {
     namespace hook = platf::game3d::text_hook;
     // A helper that knows its window reports for that one only. A dialog of the game that lies
     // on its picture leaves the game's window the one in front; one that reaches past it, or
     // another window of the game, is in front itself and is not the picture the text was drawn
-    // on. Window handles are 32 bits in either process.
-    if (!answered || text.unsure || text.top >= text.bottom || (text.window != 0u && static_cast<std::uint32_t>(text.window) != static_cast<std::uint32_t>(window_))) {
+    // on.
+    if (!answered || text.unsure || text.top >= text.bottom || !shows_picture_in_front(text.window)) {
       unprotected_ = !answered ? hook::unprotected_e::no_helper : text.unsure ? hook::unprotected_e::unsure :
                                                                          hook::unprotected_e::no_text;
       if (answered && text.unsure) {

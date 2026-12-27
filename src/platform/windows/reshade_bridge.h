@@ -45,6 +45,11 @@ namespace platf::reshade_bridge {
     std::uint64_t resource_generation = 0;
   };
 
+  // ::reshade_bridge::window_owner::query() in physical pixels, the coordinates of
+  // foreground_window::sample(). Empty when the thread cannot become DPI aware or the window no
+  // longer exists: classify() then says not_child.
+  [[nodiscard]] ::reshade_bridge::window_owner::chain_t query_window_physical(std::uint64_t window);
+
   class receiver_t {
   public:
     // Tests can supply foreground observations without moving real windows or displays.

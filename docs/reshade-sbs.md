@@ -8454,7 +8454,10 @@ anew with the next text the game draws:
     and the blending the helper's.
 
   - *What is published.* One swap chain is followed, the one with the largest picture that is
-    presenting. The mask of its back buffer is read back without waiting when the game
+    presenting. If it presents to a child window, the host takes its text while that child is
+    all that the game's window shows, by the rule for
+    [child swapchain windows](#child-swapchain-windows). The mask of its back buffer is read
+    back without waiting when the game
     presents: every second frame while the text changes, otherwise every sixth. A mask that
     covers more than 15% of the picture is not text; the helper then publishes no text and says
     that it is unsure.

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <utility>
 
 // platform includes
 #include <d3d11.h>
@@ -174,6 +175,13 @@ namespace platf::dxgi {
     bool take_text(bool answered, const platf::game3d::text_hook::text_t &text);
 
     /**
+     * Whether the picture in the window the helper names is the picture in front: the game's
+     * window there, or a child of it that is all the window shows. Zero, a helper that cannot
+     * tell its window, reports for the one in front.
+     */
+    [[nodiscard]] bool shows_picture_in_front(std::uint64_t window);
+
+    /**
      * An observation found the helper's text protected, and the observations since have not
      * found it for more than three seconds: a line that fades or a pause between two lines does
      * not make the card say the text is unprotected. The time runs from the first observation
@@ -190,6 +198,10 @@ namespace platf::dxgi {
     // whole picture: it may reach slightly past the source and is never cut to it.
     foreground_window::rect_t client_ {};
     std::uintptr_t window_ = 0u;  ///< The game's window in front.
+    foreground_window::rect_t window_client_ {};  ///< Its client area on the desktop.
+    /// Another window the helper named, and shows_picture_in_front() of it: asked once for each
+    /// sample of the foreground.
+    std::optional<std::pair<std::uint64_t, bool>> other_window_;
     mask_rows_t rows_;  ///< The rows the mask has covered so far for this picture.
     time_point_t rows_needed_at_ {};  ///< When the text last needed half of them.
     bool protected_seen_ = false;  ///< An observation found the text protected.
