@@ -4372,7 +4372,8 @@ presentation textures, filled from an admitted snapshot; they no longer constitu
 capture-pixel lifetime. The Direct3D 11 path keeps its own Generic end-of-frame copy into the
 backup texture; this native owner does not claim to unify D3D11 and D3D12 synchronization.
 
-API nominations always capture at the middleware boundary and leave Generic capture dormant,
+API nominations capture at the middleware boundary while a frame may read depth (below) and leave
+Generic capture dormant,
 including for tracked depth-stencil resources. Fallback selection resumes Generic capture
 before selection. Stable API frames do not toggle that demand or repeatedly clear
 Generic capture state. All depth-readiness writers share one per-runtime uniform cache, reflected

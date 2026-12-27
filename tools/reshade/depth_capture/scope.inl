@@ -316,7 +316,8 @@ namespace sunshine_streamline::depth_capture {
     // Its thread is the present role of the capture lock's waits.
     lock_counters.present_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     // Only a Present ends the wish for depth, so a hitch between two of them
-    // loses no copy.
+    // loses no copy recorded before the next one begins. One recorded between
+    // that and this Present's want_depth keeps only its metadata.
     if (auto asked = scope.depth_wanted_tick.load(std::memory_order_acquire); asked &&
         !sunshine_freshness::ahead_tolerant_lt(asked, sunshine_game3d::clock::game_now(), sunshine_freshness::association_ms))
       scope.depth_wanted_tick.compare_exchange_strong(asked, 0, std::memory_order_acq_rel);
