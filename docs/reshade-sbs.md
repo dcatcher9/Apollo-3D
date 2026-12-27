@@ -3747,6 +3747,7 @@ the producer keeps the primary response unchanged and sets the wire `optional_me
 flag; the host records that failure without requiring another byte in the producer JSON.
 
 Only an explicit dump request allocates diagnostic snapshot textures or arms detailed middleware observation.
+Its capture makes one Present of the game longer; the hitch line of the step `Dump 3D capture` states by how much.
 Main replay snapshots use the rendering queue inside its depth lease. Optional UI resources
 are copied at their authenticated SDK call on that call's command list, with the original resource
 state restored. They reuse the native capture owner's state, submission and retirement checks,

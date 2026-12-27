@@ -3,6 +3,7 @@
 
 #include "game3d_build_info.h"
 #include "game3d_diagnostic_metadata.h"
+#include "game3d_slow_step.h"
 #include "game3d_ui_capture.h"
 #include "game3d_ui_detection_contract.h"
 #include "game3d_ui_layer.h"
@@ -1067,6 +1068,7 @@ namespace sunshine_game3d {
   }
 
   void debug_dump::poll(bool foreground_frame) {
+    const slow_step step("Dump 3D mailbox");
     std::lock_guard<std::mutex> lock(data_->mutex);
     data_->poll(foreground_frame);
   }

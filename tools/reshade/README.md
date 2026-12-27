@@ -522,7 +522,8 @@ reach, and the report below names each known failure signature:
 
 1. Play about 2 minutes with FG off and 2 minutes with FG on (if the game has it).
 2. Open a full-screen menu and a pause menu.
-3. Take one Dump 3D during play and one in a menu.
+3. Take one Dump 3D during play and one in a menu. Each makes one slow Present, which the report
+   counts as the dump's.
 4. Run the report on the game's log, with the host log when Sunshine streamed the session:
 
 ```powershell
@@ -573,7 +574,7 @@ present-thread hitches, named by their step, and, from each timing line, a windo
 (8 ms) or more with no hitch line in it, named by its slowest section (no step named; before 10-22 the
 render section had none): its time within the window is unknown, so it is expected, and listed with
 the PASS, when a reset, FG switch, export start or overlay opening lies in that window or within the
-settle time before it; Game 3D
+settle time before it; the time a Dump 3D took, which its hitch line states, is counted apart; Game 3D
 CPU and GPU cost over every timing window (means weighted by each window's Presents or GPU frames,
 and the largest maximum); `Stream delivery`, the new frames per second the host took (published
 minus overwritten-unconsumed slots) against what the game offered (published plus dropped), capped

@@ -144,6 +144,9 @@ HITCH = re.compile(r'Game 3D hitch: (.+?) took ([0-9.]+) ms on the present threa
 # A step logs its hitch line from this long on (game3d_slow_step.h); the timing line's slowest Present (cpu_ms max,
 # split into its sections) shows a hitch in a section without a named step.
 HITCH_MS = 8.0
+# The steps that only a Dump 3D runs. The player asked for the time of its capture, so it explains the steps around it.
+DUMP_CAPTURE = 'Dump 3D capture'
+DUMP_HITCH_STEPS = frozenset((DUMP_CAPTURE, 'Dump 3D mailbox'))
 TIMING_WORST = re.compile(r'cpu_worst_ms=\{setup=([0-9.]+) depth=([0-9.]+) ui=([0-9.]+) render=([0-9.]+) '
                           r'export=([0-9.]+)\}')
 TIMING_SECTIONS = ('setup', 'depth', 'ui', 'render', 'export')
@@ -423,7 +426,8 @@ SOURCE_NAMES = {0: 'no mask', 1: 'UI alpha', 2: 'UI colour', 3: 'Backbuffer alph
 CLAIM_PRE_UI = 0x80  # The pre-UI scene image's informative claim (ui_detection::claim_pre_ui).
 NO_MASK_REASONS = ('layer_aside', 'trusted_invalid', 'presented_blocked', 'ambiguous', 'difference_failed',
                    'gate_no_hold', 'no_candidate', 'other', 'unaccepted')
-# Held frames by kind: a generated Present showing a real frame's decision, or one without such a decision (T1).
+# Held frames by kind: a generated Present showing a real frame's decision (or one that nobody sees between two status
+# samples keeping the last), or one without such a decision (T1).
 HOLD_KINDS = ('generated', 'none')
 INACTIVE_REASONS = ('no_candidates', 'size', 'unprepared')
 
@@ -1617,11 +1621,17 @@ def evaluate(s: Session) -> list[Check]:
     expected_marks = s.settle + s.overlay
     expected = [h for h in s.hitches if h[1] in SETTLE_HITCH_STEPS and
                 any(0 <= h[0] - mark <= SETTLE_S for mark in expected_marks)]
-    unexpected = [h for h in s.hitches if h not in expected]
 
     def encloses(outer: tuple, inner: tuple) -> bool:
         return (outer[3] <= inner[3] + NESTED_HITCH_SLACK_MS and
                 inner[3] + inner[2] <= outer[3] + outer[2] + NESTED_HITCH_SLACK_MS)
+
+    dumps = [h for h in s.hitches if h[1] == DUMP_CAPTURE]
+
+    def dumped(hitch: tuple) -> bool:
+        return hitch[1] in DUMP_HITCH_STEPS or any(
+            encloses(hitch, dump) and hitch[2] - dump[2] < HITCH_MS for dump in dumps)
+    unexpected = [h for h in s.hitches if h not in expected and not dumped(h)]
     # One entry per stall: its steps nest, each logged after the one inside it. The entry names the innermost step and
     # the stall's length (its outermost logged step's); where that is a millisecond or more longer than the innermost
     # step, the step it was spent within is named too, so a short inner line never stands for a long stall.
@@ -1637,8 +1647,8 @@ def evaluate(s: Session) -> list[Check]:
         label = inner[1] if outer[2] - inner[2] < 1.0 else f'{inner[1]} {inner[2]:.1f} ms within {outer[1]}'
         entries.append((inner[0], label, outer[2], inner[1]))
 
-    # A timing window's slowest Present over the hitch threshold that no listed stall in the window accounts for (the
-    # slowest stall logged there, within the hitch threshold) was slow in a section without a named step, or in more
+    # A timing window's slowest Present over the hitch threshold that no listed stall and no Dump 3D there accounts for
+    # (the slowest logged in it, within the hitch threshold) was slow in a section without a named step, or in more
     # steps than one line names (each step name logs once a second). Its time within the window is unknown: it is
     # expected when a reset, FG switch, export start or overlay opening lies in the window or just before it, unless a
     # step that such a switch explains (SETTLE_HITCH_STEPS) logged there and the Present was slowest in another section
@@ -1652,7 +1662,8 @@ def evaluate(s: Session) -> list[Check]:
             return start - LOG_GATE_S <= t <= end + LOG_GATE_S
         logged = max((ms for t, _, ms, _ in entries if near(t)), default=0.0)
         settled = max((h[2] for h in expected if near(h[0])), default=0.0)
-        if slowest < HITCH_MS or slowest <= max(logged, settled) + HITCH_MS:
+        dump = max((d[2] for d in dumps if near(d[0])), default=0.0)
+        if slowest < HITCH_MS or slowest <= max(logged, settled, dump) + HITCH_MS:
             continue
         section = TIMING_SECTIONS[max(range(len(sections)), key=lambda k: sections[k])]
         named_part = f', {logged:.1f} ms of it named' if logged else ''
@@ -1665,14 +1676,17 @@ def evaluate(s: Session) -> list[Check]:
     def named(what: str) -> str:
         return ' (depth-source flip step)' if what in DEPTH_FLIP_STEPS else ''
     s.metrics['present_hitches'] = len(entries) + len(unnamed)
+    at_dump = [f'{len(dumps)} at a Dump 3D, worst {max(d[2] for d in dumps):.1f} ms'] if dumps else []
     if entries or unnamed:
         worst = sorted(entries + unnamed, key=lambda h: -h[2])[:3]
-        add(Check('WARN', 'Present hitches', f'{len(entries) + len(unnamed)} not explained by a reset, FG switch or '
-                  f'overlay opening, worst {worst[0][2]:.1f} ms',
+        add(Check('WARN', 'Present hitches', '; '.join(
+            [f'{len(entries) + len(unnamed)} not explained by a reset, FG switch or overlay opening, '
+             f'worst {worst[0][2]:.1f} ms'] + at_dump),
                   [f'{clock(t)} {what} {ms:.1f} ms{named(step)}' for t, what, ms, step in worst]))
     else:
         count = len(expected) + len(unnamed_expected)
-        add(Check('PASS', 'Present hitches', f'{count} at resets, FG switches or overlay opening' if count else 'none',
+        at_switch = [f'{count} at resets, FG switches or overlay opening'] if count else []
+        add(Check('PASS', 'Present hitches', '; '.join(at_switch + at_dump) or 'none',
                   [f'{clock(t)} {what} {ms:.1f} ms' for t, what, ms, _ in unnamed_expected][:3]))
 
     if s.diagnostics:
@@ -2289,8 +2303,9 @@ def counter_checks(c: dict[str, int], add, overrides_sampled: list[str], contrad
               'from a Present-counted pair, validated by its own pixels (V2)' if inexact else
               'no HUD-less difference decided from an inexact pair'))
 
-    # T1: a generated Present shows the decision of the real frame it shows (generated) or has none (none); a real
-    # frame without a decision of its own reuses the previous real frame's once, counted as a detection frame.
+    # T1: a generated Present shows the decision of the real frame it shows (generated) or has none (none), and so does
+    # one that nobody sees between two status samples; a real frame without a decision of its own reuses the previous
+    # real frame's once, counted as a detection frame.
     reused = get('reused')
     add(Check('INFO', 'UI holds',
               f'generated {get("held.generated")}, none {get("held.none")} ({percent(held, auto)} of Auto frames); '

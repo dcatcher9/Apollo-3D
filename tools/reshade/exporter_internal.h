@@ -991,6 +991,7 @@ namespace sunshine_exporter {
     void capture_diagnostic(api::effect_runtime *runtime, runtime_t &proof, api::command_list *commands,
         std::uint64_t generation, std::uint64_t sequence) {
       if (!proof.renderer) return;
+      const sunshine_game3d::slow_step step("Dump 3D capture");
       proof.renderer->pack(commands); // The dump reads the internal SBS image.
       LARGE_INTEGER qpc{}; QueryPerformanceCounter(&qpc);
       sunshine_game3d::diagnostic_frame frame;

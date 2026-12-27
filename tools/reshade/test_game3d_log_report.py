@@ -631,6 +631,29 @@ class ReadinessReport(unittest.TestCase):
         self.assertEqual(checks['Present hitches'].times,
                          ['10:00:12 depth display retirement 145.0 ms (depth-source flip step)'])
 
+    def test_a_dumps_own_time_is_explained(self):
+        # The first run asks for a dump during play and one in a menu, and each makes one slow Present.
+        timing = line('10:00:15', '[Sunshine 3D] Sunshine Game 3D timing: presents=900 cpu_ms={mean=0.400 max=31.200} '
+                      'cpu_worst_ms={setup=0.1 depth=2.1 ui=2.6 render=0.1 export=26.3} gpu_frames=0 gpu_ms mean/max={'
+                      'total=0.000/0.000 inputs=0.000/0.000} gpu_profile=disabled dropped_fence_pending=0 '
+                      'dropped_unresolved=0 incomplete=0 window_ms=10000')
+        steps = [line('10:00:12', hitch('Dump 3D capture', '26.0', 5000.0), 'WARN'),
+                 line('10:00:12', hitch('stereo frame end', '26.2', 4999.9), 'WARN')]
+        checks = run(BASE + steps + [line('10:00:13', hitch('Dump 3D mailbox', '9.0', 5030.0), 'WARN'), timing])
+        self.assertEqual((checks['Present hitches'].status, checks['Present hitches'].detail),
+                         ('PASS', '1 at a Dump 3D, worst 26.0 ms'))
+        # Only the dump's own time: a step around it that took a hitch's time more, and another step's hitch, count.
+        longer = line('10:00:12', hitch('stereo frame end', '40.0', 4990.0), 'WARN')
+        checks = run(BASE + [steps[0], longer,
+                             line('10:00:13', hitch('depth display retirement', '17.2', 5100.0), 'WARN'), timing])
+        self.assertEqual(checks['Present hitches'].status, 'WARN')
+        self.assertEqual(checks['Present hitches'].detail, '2 not explained by a reset, FG switch or overlay opening, '
+                         'worst 40.0 ms; 1 at a Dump 3D, worst 26.0 ms')
+        # The same Present without a dump is a hitch.
+        self.assertEqual(run(BASE + [steps[1], timing])['Present hitches'].status, 'WARN')
+        self.assertEqual(run(BASE + [timing])['Present hitches'].times,
+                         ['10:00:15 export section (no step named; the slowest Present of 10:00:05-10:00:15) 31.2 ms'])
+
     def test_export_pauses_are_judged_by_their_class(self):
         def pause(t, reason, kind):
             return line(t, f'[Sunshine 3D] Sunshine SBS: export inactive ({reason}, {kind}); waiting for a valid '
@@ -2829,6 +2852,11 @@ class SchemaMirrors(unittest.TestCase):
                   if path.suffix in ('.cpp', '.h', '.inl') and not path.name.startswith('test_')
                   for step in re.findall(r'slow_step \w+\("([^"]+)"', path.read_text(encoding='utf-8'))}
         self.assertLessEqual(report.DEPTH_FLIP_STEPS | report.SETTLE_HITCH_STEPS, logged)
+
+    def test_dump_steps(self):
+        # Each step that only a Dump 3D runs exists.
+        steps = re.findall(r'slow_step \w+\("(Dump 3D [^"]*)"\)', exporter_sources() + source('game3d_debug_dump.cpp'))
+        self.assertEqual(set(steps), report.DUMP_HITCH_STEPS)
 
     def test_capture_statuses(self):
         names = enum_names(source('streamline_depth_capture.h'), 'status')
