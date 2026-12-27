@@ -6092,7 +6092,10 @@ Native command observation is scoped to the authenticated COM interface's vtable
 Implementation addresses are not unique method identities: Streamline can share one forwarding
 function between command-list and device methods with incompatible signatures. Discovery validates
 the exact interface and retains module-owned table storage; installation replaces only that slot
-and readiness requires that it still contains our hook. Disabled hooks retain a callable original and pass through for process life.
+and readiness requires that it still contains our hook. A slot that another program replaced is
+not hooked again: a program that puts its own hook back whenever it finds another function there,
+and takes that function for the original, would then call our hook and ours would call it, without
+end. Disabled hooks retain a callable original and pass through for process life.
 A slot whose discovery is refused is remembered: its table or original function lies outside a
 loaded module image (for example another tool's trampoline), or its method already has eight
 slots. Every later object sharing that slot would be refused identically, so the refusal
