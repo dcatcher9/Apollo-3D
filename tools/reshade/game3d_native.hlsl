@@ -1523,8 +1523,9 @@ void SunshineHostCandidateCS(uint3 id : SV_DispatchThreadID)
     SunshineHostCandidateStore[int2(id.xy)] = clamp(parallax, -displayLimit, displayLimit);
 }
 
-// Mechanical ReShade binding translation of depth_coordinate_v2_vertical_limit_cs.hlsl
-// Original SHA256: fbcad9fe485ea5c82904ea3587afaac26b7bc04bdb61d88f115d405c5ffca5bf
+// The vertical limit: Game 3D's own version of the rule in the host's
+// depth_coordinate_v2_vertical_limit_cs.hlsl. A change of the host's does not
+// reach it; the native runtime tests compare its picture with the frozen FX.
 // {forward upper end, forward lower end, backward upper start, backward lower start}
 groupshared int4 V_LocalEndsQ30[8u][8u];
 // {incoming forward upper, incoming forward lower, incoming backward upper, incoming backward lower}
@@ -1796,8 +1797,8 @@ void SunshineHostVerticalLiveCS(
     SunshineHostVertical(group_id, group_thread_id, false);
 }
 
-// Mechanical ReShade binding translation of depth_coordinate_v2_limit_cs.hlsl
-// Original SHA256: 8f9330ea245ef46fa4a7e238355b5a365afe419869fcc2c061e6798cc169a572
+// The horizontal limit: Game 3D's own version of the rule in the host's
+// depth_coordinate_v2_limit_cs.hlsl, tested as the vertical one is.
 // {forward end, backward start}
 groupshared int2 H_LocalEndsQ30[8u][8u];
 // {incoming forward value, incoming backward value}

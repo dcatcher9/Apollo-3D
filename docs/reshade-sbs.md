@@ -321,8 +321,11 @@ are the export ring and the overlay compositor's pipelines on first use.
 
 ### Limit passes and shader capability markers
 
-The vertical and horizontal limit passes are mechanical translations of the host shaders, whose
-tiling is described in [Host SBS pipeline](host-sbs.md). Each group owns eight adjacent columns or
+The vertical, horizontal and eye limit passes are Game 3D's own versions of the host's rules, whose
+tiling is described in [Host SBS pipeline](host-sbs.md); nothing carries a change of the host
+shaders over to them. The native runtime tests guard them: on D3D12 and D3D11 every case's pixels
+against the frozen FX, with the eye limiter off, and on D3D12 both slopes of the eye limiter.
+Each group owns eight adjacent columns or
 rows, so the passes no longer hold whole lines in group memory. UI pinning always runs as its own
 pass (`SunshineApplyUICS`) after the horizontal pass; the adaptive probe observes the unpinned
 field between them, as before. That pass is tiled the same way (`SUNSHINE_UI_PIN_LINE_GROUPS`).
