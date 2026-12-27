@@ -285,7 +285,9 @@ render then created the UI detection and adaptive-probe passes for another 0.26-
 Legacy, Expedition 33, Dead Space and The Witcher 3, `cpu_worst_ms` setup and render). Once the
 bytecode is ready, one pool task now builds the whole renderer, including what its first render
 used to create: the detection, scene-evidence and adaptive-probe passes with their resources and
-the 10-bit PQ export target. The game stays 2D with the same overlay status until the build is
+the 10-bit PQ export target. An HDR10 source exports nothing else, so its FP16 side-by-side image
+(133 MB at 4K) is built only in place of a PQ target that failed, or when an FP16 export asks for
+it. The game stays 2D with the same overlay status until the build is
 ready, and the Present that finds it ready only adopts it (once the renderer it replaces is
 idle). The hooks do not wait for it: each Present polls them first (`hook_host::poll`), so the
 game's early Streamline calls, such as a frame generation On it sets only once, are observed

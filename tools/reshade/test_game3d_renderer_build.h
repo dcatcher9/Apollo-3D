@@ -5,7 +5,8 @@
 // while it runs, the ready call only adopts it, and every lifecycle path ends
 // it exactly once: a configuration change, a toggle back to the current or
 // cached renderer, a runtime reset or park, a destroyed device, a failed
-// step, and the present-thread executor of a single-threaded device.
+// step, and the present-thread executor of a single-threaded device. An HDR10
+// build holds only the PQ side-by-side image its source exports.
 // Requires SUNSHINE_GAME3D_RENDERER_TEST (the build hooks). Its verdicts are
 // behaviour, not real time (owner decision 11-02): a toggle back returns while
 // the build it cancels is still held in its step, and the present-thread
@@ -101,6 +102,36 @@ namespace sunshine_game3d_test {
         "the adopted renderer lacks its first-render objects, or its build stayed registered");
       render_once(r, a);
       r.reset_after_runtime_drain();
+    }
+    if (color == 3) {
+      // An HDR10 source exports PQ to every consumer: the FP16 image comes
+      // only with the FP16 export, or in place of a PQ one that failed.
+      const auto packs = [&](renderer &r, bool pq, unsigned images) {
+        check(r.pq_output() == pq && r.side_by_side_images() == images &&
+            device->get_resource_desc(r.output()).texture.format ==
+              (pq ? api::format::r10g10b10a2_unorm : api::format::r16g16b16a16_float),
+          pq ? "an HDR10 renderer does not start with the PQ image alone" : "an HDR10 renderer has no FP16 image to fall back to");
+        render_once(r, a);
+      };
+      renderer r;
+      until_ready(r, a, space);
+      packs(r, true, 1);
+      check(r.set_pq_output(true), "an HDR10 renderer refused the PQ export");
+      packs(r, true, 1);
+      check(!r.set_pq_output(false), "an HDR10 renderer kept the PQ export");
+      packs(r, false, 2);
+      r.reset_after_runtime_drain();
+      renderer::build_test_hooks no_pq;
+      no_pq.fail_pq_image = true;
+      renderer::set_build_test_hooks(no_pq);
+      until_ready(r, a, space);
+      packs(r, false, 1);
+      check(!r.set_pq_output(true), "an HDR10 renderer exports PQ without its image");
+      packs(r, false, 1);
+      r.reset_after_runtime_drain();
+      hooks(nullptr, 0, false);
+      std::printf("PASS %s background build: an HDR10 renderer holds the PQ side-by-side image alone, and the FP16 one only "
+        "for the FP16 export or a failed PQ image\n", api_name);
     }
     {
       // A configuration change mid-build cancels it and builds the new one;

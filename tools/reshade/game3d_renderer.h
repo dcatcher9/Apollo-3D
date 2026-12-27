@@ -282,12 +282,13 @@ namespace sunshine_game3d {
     static void device_destroyed(reshade::api::device *device);
 #ifdef SUNSHINE_GAME3D_RENDERER_TEST
     // Fixture controls of the background build: a step that fails, a delay
-    // before each step (so that fixtures act mid-build), and the
-    // present-thread executor (a single-threaded D3D11 device's).
+    // before each step (so that fixtures act mid-build), the present-thread
+    // executor (a single-threaded D3D11 device's), and a PQ export target
+    // that cannot be created.
     struct build_test_hooks {
       const char *fail_step = nullptr;
       unsigned step_delay_ms = 0;
-      bool present_thread = false;
+      bool present_thread = false, fail_pq_image = false;
     };
     static void set_build_test_hooks(const build_test_hooks &hooks);
     // Builds started by this process, and those still registered (running,
@@ -299,6 +300,8 @@ namespace sunshine_game3d {
     // probe and (where supported) the PQ export target before its first
     // render.
     bool first_render_prepared() const;
+    // The full-size side-by-side images it holds, one per export transfer.
+    unsigned side_by_side_images() const;
     bool last_detection_used_compact_tiles() const;
     // The configured renderer's eye limiter (SUNSHINE_EYE_LIMITER), on until
     // turned off here, for this renderer only (a configure that builds
@@ -389,7 +392,8 @@ namespace sunshine_game3d {
     // an HDR source as 10-bit PQ code values (Rec.2020, ST 2084, encoded as
     // the host's scRGBTo2100PQ of the FP16 eye) into an R10G10B10A2_UNORM
     // target, output() included; false packs FP16 scRGB. HDR10 and native
-    // scRGB swapchains support it; returns the transfer now in effect.
+    // scRGB swapchains support it; returns the transfer now in effect. An
+    // HDR10 renderer built in the background starts with it.
     bool set_pq_output(bool pq);
     bool pq_output() const;
     bool pq_output_supported() const;
