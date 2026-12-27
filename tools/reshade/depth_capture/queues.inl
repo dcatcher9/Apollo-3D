@@ -467,7 +467,13 @@ namespace sunshine_streamline::depth_capture {
         transitions[0].Transition = {plan.sources[i].p, 0, plan.source_rest[i], D3D12_RESOURCE_STATE_COPY_SOURCE};
         transitions[1].Transition = {plan.destinations[i].p, 0, plan.destination_rest[i], D3D12_RESOURCE_STATE_COPY_DEST};
         list->ResourceBarrier(2, transitions);
-        list->CopyResource(plan.destinations[i].p, plan.sources[i].p);
+        // Subresource 0 alone, the one transitioned (as record_impl's copy): a
+        // packed format's stencil plane stays in its rest state, in which no
+        // copy may touch it, and nothing reads it.
+        D3D12_TEXTURE_COPY_LOCATION source{}, destination{};
+        source.pResource = plan.sources[i].p; source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        destination.pResource = plan.destinations[i].p; destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
         for (auto &transition : transitions) std::swap(transition.Transition.StateBefore, transition.Transition.StateAfter);
         list->ResourceBarrier(2, transitions);
       }

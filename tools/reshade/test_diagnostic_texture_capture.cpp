@@ -788,20 +788,22 @@ namespace {
   // execution's bytes. The source's first copy is copied out too (U-C1b):
   // its list last executed on a queue other than the reader's, so it took
   // copy-out storage at record time (until 10-27 only copies recorded after
-  // a submission elsewhere did).
-  void copy_out_replay(fixture &gpu) {
+  // a submission elsewhere did). Of a format with a stencil plane it copies
+  // the depth plane alone: the debug layer refuses a copy that names the other
+  // plane, which no barrier transitions.
+  void copy_out_replay(fixture &gpu, DXGI_FORMAT format, std::uint64_t epoch, std::uint64_t present) {
     if (gpu.debug_messages) gpu.debug_messages->ClearStoredMessages();
     consumer_fixture consumer(gpu);
-    texture_case depth(gpu, DXGI_FORMAT_R32_FLOAT, 4);
+    texture_case depth(gpu, format, 4);
     gpu.submit(); gpu.wait(); gpu.reset();
     capture::packet packet;
     capture::capture_diagnostic acquired;
     // The independent queue reads depth (acquire's choice).
-    capture::acquire(native(gpu.foreign_queue.Get()), 12000, packet, &acquired);
+    capture::acquire(native(gpu.foreign_queue.Get()), present, packet, &acquired);
     packet = {};
     auto input = depth.input;
     input.provider = sunshine_scene_depth::provider_kind::ngx;
-    input.epoch = 77; input.source_id = 95; input.viewport = 0;
+    input.epoch = epoch; input.source_id = 95; input.viewport = 0;
     input.valid_until = sunshine_scene_depth::lifetime::until_evaluation; input.force_snapshot = false;
     input.source_present_generation = capture::source_present_generation(input.source);
     input.proof = sunshine_scene_depth::state_proof::sdk_contract;
@@ -822,22 +824,22 @@ namespace {
       "copy-out: a source's first copy on a list that last ran on another queue took no copy-out storage");
     gpu.submit(); gpu.wait();
     require(capture::proven_counts().copied_out == made + 1, "copy-out: a source's first copy was not copied out (U-C1b)");
-    require(capture::acquire(native(gpu.foreign_queue.Get()), 12001, packet, &acquired) && packet.pixel_ready &&
+    require(capture::acquire(native(gpu.foreign_queue.Get()), present + 1, packet, &acquired) && packet.pixel_ready &&
         packet.capture_id == first, "copy-out: a source's first copy was unreadable on another queue before its recording's Reset");
     packet = {};
     gpu.reset();
     const auto ticket = nominate(2);
     gpu.submit(); gpu.wait(); // Executed, completed, never Reset.
     require(capture::proven_counts().copied_out == made + 2, "copy-out: the second copy was not copied out");
-    require(capture::acquire(native(gpu.foreign_queue.Get()), 12002, packet, &acquired) && packet.pixel_ready &&
+    require(capture::acquire(native(gpu.foreign_queue.Get()), present + 2, packet, &acquired) && packet.pixel_ready &&
         packet.capture_id == ticket && packet.producer_queue == native(gpu.queue.Get()),
       "copy-out: the completed copy was unreadable on another queue before its recording's Reset");
-    auto target = destination(gpu.device.Get(), DXGI_FORMAT_R32_FLOAT);
+    auto target = destination(gpu.device.Get(), format);
     readback actual(gpu, target.Get());
     require(capture::copy_current(native(consumer.list.Get()), packet, native(target.Get()),
       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE), "copy-out: the consumer copy failed");
     actual.record(consumer.list.Get(), target.Get());
-    capture::complete_frame(packet, 12002);
+    capture::complete_frame(packet, present + 2);
     // The game writes its source anew and executes the same closed recording
     // again, which copies the new pixels into the snapshot's own storage.
     ComPtr<ID3D12CommandAllocator> writer_allocator;
@@ -872,8 +874,8 @@ namespace {
     capture::command_destroyed(native(consumer.list.Get()));
     capture::poll();
     gpu.check_debug_errors();
-    std::printf("PASS copy-out on the producer queue: another queue reads a completed copy before its recording's Reset, "
-      "and a replay of that recording leaves the read bytes unchanged%s\n",
+    std::printf("PASS copy-out on the producer queue (format %u): another queue reads a completed copy before its recording's Reset, "
+      "and a replay of that recording leaves the read bytes unchanged%s\n", unsigned(format),
       gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
   }
 
@@ -4014,7 +4016,8 @@ int main(int argc, char **argv) {
     first_recording_depth_capture(gpu);
     proven_state_end_of_frame(gpu);
     ngx_contract_depth_capture(gpu);
-    copy_out_replay(gpu);
+    copy_out_replay(gpu, DXGI_FORMAT_R32_FLOAT, 77, 12000);
+    copy_out_replay(gpu, DXGI_FORMAT_R32G8X24_TYPELESS, 88, 12010);
     copy_out_lost_race(gpu);
     copy_out_reader_moves(gpu);
     nomination_in_progress(gpu);
