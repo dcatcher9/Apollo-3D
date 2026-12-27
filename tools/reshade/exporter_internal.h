@@ -748,8 +748,7 @@ namespace sunshine_exporter {
         const frame_decision_t &previous_frame, const sunshine_depth::frame_depth &depth, std::uint64_t now);
 
     void prepare_native_depth(api::effect_runtime *runtime) {
-      std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
-      if (!lock.owns_lock()) return;
+      std::lock_guard<std::mutex> lock(mutex_);
       auto &proof = runtimes_[runtime];
       const auto previous_frame = proof.frame;
       proof.frame = {};
@@ -829,10 +828,7 @@ namespace sunshine_exporter {
 
     // Exports this Present's native render (render_present).
     void frame(api::effect_runtime *runtime, api::command_list *commands, api::resource_view native_rtv) {
-      std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
-      if (!lock.owns_lock()) {
-        return;
-      }
+      std::lock_guard<std::mutex> lock(mutex_);
       auto &proof = runtimes_[runtime];
       ring_.release_idle_rings(export_views{*this});
       if (!proof.frame.prepared) {

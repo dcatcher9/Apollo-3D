@@ -7213,7 +7213,7 @@ external writers keep their existing names and namespaces. Each private cache,
 comparison, reset and readiness write keeps its original call point and order.
 
 `depth_output.{h,cpp}` builds one value-only `shown_depth` from the selected
-`frame_depth` within the exporter preparation try-lock. Generic scene identity
+`frame_depth` within the exporter preparation lock. Generic scene identity
 and the fresh-Generic UI identity predicate stay distinct. Scene reuse, the
 partial same-source comparison, renderer content identity, UI observation and
 Generic raw selection read this immutable provenance; readiness, borrowed-view
@@ -7245,7 +7245,7 @@ and types remain in the shell, and the GPU calls keep their original sequence.
 reports and exact-source reuse helpers; `exporter/scene_placement.cpp` defines
 those helpers and the publisher's frame-decision, raw and projection
 calibration, and stereo-reentry members. Their runtime fields stay in the
-exporter's `runtime_t` in their original order. Preparation's try-lock,
+exporter's `runtime_t` in their original order. Preparation's lock,
 clock reads, resource calls and publication remain at their original call sites;
 held scenes keep their source identity and previously resolved calibration.
 

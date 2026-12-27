@@ -1491,6 +1491,34 @@ namespace sunshine_exporter {
       require(!publisher.ring_.shared_->metadata.generation, "reload retained published metadata");
     }
 
+    // A second swapchain's Present holds the publisher for a whole render. This
+    // Present waits for it, as at its other steps: one that prepared or
+    // exported nothing would end the export (present_without_render).
+    static void contended_present() {
+      publisher_t publisher;
+      require(publisher.init(), "mapping creation failed");
+      activate(publisher);
+      const auto contended = [&](const char *message, const auto &call) {
+        std::promise<void> entered;
+        auto started = entered.get_future();
+        std::unique_lock<std::mutex> lock(publisher.mutex_);
+        auto step = std::async(std::launch::async, [&] {
+          entered.set_value();
+          call();
+        });
+        started.wait();
+        const auto status = step.wait_for(std::chrono::milliseconds(25));
+        lock.unlock();
+        step.get();
+        require(status == std::future_status::timeout, message);
+      };
+      contended("a busy publisher skipped this Present's export", [&] { publisher.frame(owner(), nullptr, {}); });
+      // An unprepared frame is the first thing an export refuses.
+      require(!publisher.ring_.shared_->metadata.generation, "the delayed export did not run");
+      contended("a busy publisher skipped this Present's depth preparation", [&] { publisher.prepare_native_depth(owner()); });
+      require(publisher.runtimes_[owner()].frame.prepared, "the delayed depth preparation did not run");
+    }
+
     static void overlay_reload() {
       publisher_t publisher;
       require(publisher.init(), "mapping creation failed");
@@ -2876,6 +2904,7 @@ int main(int argc, char **argv) {
     publisher_tests::window_owner_model();
     publisher_tests::window_owner_native();
     publisher_tests::contended_reload();
+    publisher_tests::contended_present();
     publisher_tests::overlay_reload();
     publisher_tests::disabled_native_reload_lifetime();
     publisher_tests::native_effects_reload_keeps_owner();
