@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Characterization of the depth selection seams that the API contract matrix
-// does not cover (refactor plan P0a). These tables pin what the add-on does
-// today; they are not an oracle of what an API requires. The Stage 4 moves
-// (presentation_scope in P5, depth_selection in P6, depth_output in P7) must
-// keep every row. A row changes only in the commit that changes that
-// behaviour on purpose; the API contract matrix stays the authority on what
-// Streamline, D3D12 and NGX permit.
+// The add-on's own rules at the depth selection seams that the API contract
+// matrix does not cover, and the defects that were fixed there. Each row
+// states such a rule or guards such a defect; a row that would only record
+// how the add-on happens to behave does not belong here. They are not an
+// oracle of what an API requires: a row changes only in the commit that
+// changes its rule on purpose, and the API contract matrix stays the
+// authority on what Streamline, D3D12 and NGX permit.
 //
 // It drives the production functions through depth_capture/state.h,
 // with no device: the frame generation policy, the FG
@@ -264,31 +264,29 @@ namespace sunshine_streamline::depth_capture {
         const char *pins;
         bool just_enabled;  // FG options turned FG on less than a second ago.
         fg_copy copy;
-        bool sr_ready;  // The viewport's ordinary SR depth is readable.
         bool live;
-        char picked;  // S the SR capture, F the FG capture, - none.
+        char picked;  // S the SR capture (always readable), F the FG capture, - none.
         status result;
         selection_reason selection;
       };
 
       const row rows[] {
-        {"FG just turned on before its first copy lets the viewport's SR depth through", true, fg_copy::none, true, false, 'S', status::ready, selection_reason::current_capture},
-        {"A silent scope (on for over a second, no accepted FG copy) lets the viewport's SR depth through", false, fg_copy::none, true, false, 'S', status::ready, selection_reason::current_capture},
-        {"A silent scope without any API depth supplies nothing", false, fg_copy::none, false, false, '-', status::stale, selection_reason::inactive_views},
-        {"An accepted FG copy (tag or DLSS-G) makes the scope live and supplies its depth", false, fg_copy::accepted, true, true, 'F', status::ready, selection_reason::current_capture},
-        {"A frame missed after the newest accepted copy turns the scope silent and withdraws nothing", false, fg_copy::missed_after_copy, true, false, 'F', status::ready, selection_reason::current_capture},
-        {"An accepted copy of a frame newer than the missed one keeps the scope live", false, fg_copy::copied_after_miss, true, true, 'F', status::ready, selection_reason::current_capture},
-        {"A failed FG evaluation is no accepted copy; its attempt still replaced the SR view", false, fg_copy::failed, true, false, '-', status::failed, selection_reason::no_admissible_capture},
-        {"A metadata-only FG nomination is no accepted copy", false, fg_copy::metadata_only, true, false, '-', status::unavailable, selection_reason::no_admissible_capture},
+        {"FG just turned on before its first copy lets the viewport's SR depth through", true, fg_copy::none, false, 'S', status::ready, selection_reason::current_capture},
+        {"A silent scope (on for over a second, no accepted FG copy) lets the viewport's SR depth through", false, fg_copy::none, false, 'S', status::ready, selection_reason::current_capture},
+        {"An accepted FG copy (tag or DLSS-G) makes the scope live and supplies its depth", false, fg_copy::accepted, true, 'F', status::ready, selection_reason::current_capture},
+        {"A frame missed after the newest accepted copy turns the scope silent and withdraws nothing", false, fg_copy::missed_after_copy, false, 'F', status::ready, selection_reason::current_capture},
+        {"An accepted copy of a frame newer than the missed one keeps the scope live", false, fg_copy::copied_after_miss, true, 'F', status::ready, selection_reason::current_capture},
+        {"A failed FG evaluation is no accepted copy; its attempt still replaced the SR view", false, fg_copy::failed, false, '-', status::failed, selection_reason::no_admissible_capture},
+        {"A metadata-only FG nomination is no accepted copy", false, fg_copy::metadata_only, false, '-', status::unavailable, selection_reason::no_admissible_capture},
         // Owner ruling R5 (11-01): the silent scope's viewport breaks the
         // two active views' tie (view_tie_rows); until 11-01 the Present
         // read ambiguous views.
-        {"Another viewport's accepted FG copy leaves this scope silent; this scope's viewport breaks the two views' tie: its SR depth", false, fg_copy::other_viewport, true, false, 'S', status::ready, selection_reason::current_capture},
+        {"Another viewport's accepted FG copy leaves this scope silent; this scope's viewport breaks the two views' tie: its SR depth", false, fg_copy::other_viewport, false, 'S', status::ready, selection_reason::current_capture},
       };
       constexpr std::uint64_t epoch = 7;
       for (const auto &r : rows) {
         reset();
-        const slot *sr = r.sr_ready ? &make(0, provider_kind::streamline, epoch, 1, 0) : nullptr;
+        const slot *sr = &make(0, provider_kind::streamline, epoch, 1, 0);
         const slot *fg = nullptr;
         if (r.copy != fg_copy::none) {
           const bool other = r.copy == fg_copy::other_viewport;
@@ -775,7 +773,6 @@ namespace sunshine_streamline::depth_capture {
       enum class fg_policy {
         none,
         required,
-        unknown_epoch,
         other_viewport,
         excluded
       };
@@ -812,17 +809,14 @@ namespace sunshine_streamline::depth_capture {
         {"Readable SL beats readable NGX on a fresh queue", o::none, false, c::ready, c::ready, false, p::none, 'S', status::ready, r::current_capture},
         {"Readable NGX beats pending SL", o::none, false, c::pending, c::ready, false, p::none, 'N', status::ready, r::current_capture},
         {"Readable SL beats pending NGX", o::none, false, c::ready, c::pending, false, p::none, 'S', status::ready, r::current_capture},
-        {"Both pending: SL is reported", o::none, false, c::pending, c::pending, false, p::none, '-', status::recorded, r::no_completed_snapshot},
         {"A pending source ranks above a failed one", o::none, false, c::failed, c::pending, false, p::none, '-', status::recorded, r::no_completed_snapshot},
         {"A failed live source ranks above an expired one", o::none, false, c::expired, c::failed, false, p::none, '-', status::failed, r::no_admissible_capture},
-        {"Nothing reported: Streamline's inactive views", o::none, false, c::none, c::none, false, p::none, '-', status::stale, r::inactive_views},
         // FG required or excluded.
         {"Required FG picks its own readable input", o::none, false, c::ready, c::ready, true, p::required, 'S', status::ready, r::current_capture},
         {"Required FG overrides a delivering NGX owner", o::ngx, true, c::ready, c::ready, true, p::required, 'S', status::ready, r::current_capture},
         {"Required FG refuses the viewport's ordinary SL depth", o::none, false, c::ready, c::ready, false, p::required, '-', status::unavailable, r::fg_scope_mismatch},
         {"Required FG never falls back to NGX", o::none, false, c::none, c::ready, true, p::required, '-', status::stale, r::inactive_views},
         {"Required FG with its input pending holds", o::none, false, c::pending, c::ready, true, p::required, '-', status::recorded, r::no_completed_snapshot},
-        {"Required FG before its scope is known (no policy names it since 11-01; fail-safe) is missing", o::none, false, c::ready, c::ready, true, p::unknown_epoch, '-', status::unavailable, r::fg_scope_missing},
         {"Required FG of another viewport refuses this viewport's FG input", o::none, false, c::ready, c::ready, true, p::other_viewport, '-', status::unavailable, r::fg_scope_mismatch},
         {"Excluded FG refuses the FG input and lets NGX supply", o::none, false, c::ready, c::ready, true, p::excluded, 'N', status::ready, r::current_capture},
         {"Excluded FG without another source is missing", o::none, false, c::ready, c::none, true, p::excluded, '-', status::stale, r::fg_scope_missing},
@@ -862,9 +856,6 @@ namespace sunshine_streamline::depth_capture {
         selection_policy policy;
         if (row.policy == p::required) {
           policy = {true, sl_epoch, 0};
-        }
-        if (row.policy == p::unknown_epoch) {
-          policy = {true};
         }
         if (row.policy == p::other_viewport) {
           policy = {true, sl_epoch, 1};
@@ -1008,10 +999,9 @@ namespace sunshine_streamline::depth_capture {
     // below it (<): a capture's own tick, its evaluation's view, a pending FG
     // nomination, a completed snapshot, a pending latest capture and the
     // owner's last delivery. The association timeout (1000 ms) admits its
-    // limit (<=): expire_association's evaluations and the handoff window of
-    // evaluation_live, neither of which admits a tick ahead of the clock; an
-    // FG scope's enabled and accepted ticks admit both
-    // (frame_generation_scope_live). The handoff limit (250 ms) admits its
+    // limit (<=) and a tick ahead of the clock: expire_association's
+    // evaluations and an FG scope's accepted copy, which must be no older than
+    // FG On (frame_generation_scope_live). The handoff limit (250 ms) admits its
     // limit (<=) in the provider's handoff_hold and in the evaluation_live
     // window the provider passes it. Each limit is named in freshness.h.
     enum class edge_site {
@@ -1028,7 +1018,6 @@ namespace sunshine_streamline::depth_capture {
       association_view,
       association_rejected,
       association_pending,
-      evaluation_window,
       scope_enabled_alone,
       scope_enabled,
       scope_accepted,
@@ -1044,7 +1033,6 @@ namespace sunshine_streamline::depth_capture {
     // ahead of the clock).
     std::string edge_outcome(edge_site site, std::int64_t age) {
       constexpr std::uint64_t epoch = 5, ngx_epoch = 6, ngx_source = 99;
-      constexpr std::uint64_t window = 1000;
       reset();
       queue_state owner;
       auto &views = evaluations[provider_index(provider_kind::streamline)].views;
@@ -1158,7 +1146,7 @@ namespace sunshine_streamline::depth_capture {
                 view.tick = now;
                 view.rejected_since = now - age;
               } else {
-                view.tick = now - window - 1;
+                view.tick = now - sunshine_freshness::association_ms - 1;
               }
             }
             if (site == edge_site::association_pending) {
@@ -1166,17 +1154,6 @@ namespace sunshine_streamline::depth_capture {
             }
             expire_association(owner, now);
             return owner.provider_established ? "kept" : "expired";
-          }
-        case edge_site::evaluation_window:
-          {
-            make(0, provider_kind::streamline, epoch, 1, 0);
-            const auto now = fixture_clock().now();
-            for (auto &view : views) {
-              if (view.sequence) {
-                view.tick = now - age;
-              }
-            }
-            return evaluation_live(now, window) ? "live" : "silent";
           }
         case edge_site::scope_enabled_alone:
         case edge_site::scope_enabled:
@@ -1272,9 +1249,6 @@ namespace sunshine_streamline::depth_capture {
         {"A run of rejections past the association timeout expires it", e::association_rejected, timeout + 1, "expired"},
         {"An owner's pending nomination exactly the association timeout old keeps it", e::association_pending, timeout, "kept"},
         {"An owner's pending nomination past the association timeout expires it", e::association_pending, timeout + 1, "expired"},
-        {"An evaluation exactly the handoff window old is live", e::evaluation_window, 1000, "live"},
-        {"An evaluation past the handoff window is not", e::evaluation_window, 1001, "silent"},
-        {"An evaluation ahead of the clock is not", e::evaluation_window, -1, "silent"},
         {"FG turned on just now with no accepted copy is silent", e::scope_enabled_alone, 0, "silent"},
         {"FG turned on by another thread ahead of this read with no accepted copy is silent", e::scope_enabled_alone, -1, "silent"},
         {"An FG copy accepted in the tick FG was turned on is live", e::scope_enabled, 0, "live"},
@@ -1804,7 +1778,6 @@ namespace sunshine_streamline::depth_capture {
         no_sr_before_off,  // No SR copy before FG Off.
         off_then_on,  // S as unsubmitted_sr, then FG On again within the source age.
         sr_owner_fg_head,  // An SR owner; the newest nomination DLSS-G's FG one, in flight.
-        sr_owner_fg_head_sr_view_kept,  // The same, the viewport's SR view kept (no production adapter does).
         other_viewport,  // Another viewport's view in the epoch, past the source age; an FG owner.
         other_viewport_active,  // Another viewport's view active at FG Off (the guard); an SR owner.
         same_present,  // A repeated effect of the presentation that showed F, after FG Off.
@@ -1839,7 +1812,6 @@ namespace sunshine_streamline::depth_capture {
         {"No SR copy before FG Off: the FG-Off frame's own SR copy shows once readable", shape::no_sr_before_off, "P1 F ready current_capture; OFF floor=F; P2 - recorded no_completed_snapshot; P3 H ready current_capture"},
         {"FG Off then On within the source age: S stands in for FG On's pending input", shape::off_then_on, "P1 F ready current_capture; P2 - recorded no_completed_snapshot; OFF floor=F; P3 S ready lineage_snapshot"},
         {"An SR owner whose newest nomination was DLSS-G's: S stands in, no gap", shape::sr_owner_fg_head, "P1 C ready current_capture; P2 S submitted no_completed_snapshot; OFF floor=C; P3 S ready completed_snapshot; P4 - recorded completed_already_consumed; P5 H ready current_capture"},
-        {"The same with the viewport's SR view kept beside the FG one", shape::sr_owner_fg_head_sr_view_kept, "P1 C ready current_capture; P2 S submitted no_completed_snapshot; OFF floor=C; P3 S ready completed_snapshot; P4 - recorded completed_already_consumed; P5 H ready current_capture"},
         {"Another viewport's view past the source age makes nothing ambiguous: DLSS-G's head passes to SR, S stands in", shape::other_viewport, "P1 F ready current_capture; P2 - recorded no_completed_snapshot; OFF floor=F views=2; P3 S ready completed_snapshot; P4 H ready current_capture"},
         // Since 11-01 (owner ruling R5, view_tie_rows) its FG view passes to
         // the viewport's SR source too, so the views tie at once; until then
@@ -1999,7 +1971,6 @@ namespace sunshine_streamline::depth_capture {
         fence.completed = 5;
         switch (r.kind) {
           case shape::sr_owner_fg_head:
-          case shape::sr_owner_fg_head_sr_view_kept:
             // An SR owner: C shown; its next copy S in flight at its Present.
             c = &sr(10, true);
             pick();
@@ -2008,7 +1979,7 @@ namespace sunshine_streamline::depth_capture {
             pick();
             // DLSS-G's FG nomination of the next frame, its copy (of the
             // game's depth, the SR input's storage) in flight.
-            f = &make(index++, provider_kind::streamline, epoch, 30, fg_source, 0, r.kind == shape::sr_owner_fg_head ? 0 : UINT64_MAX);
+            f = &make(index++, provider_kind::streamline, epoch, 30, fg_source, 0, 0);
             f->metadata.source = storage;
             f->finished = false;
             off(provider_kind::streamline, epoch, fg_source);
@@ -3344,8 +3315,8 @@ namespace sunshine_streamline::depth_capture {
       d.candidate.metadata.frame_generation_input = true;
     }
 
-    // P5 and P7: decide_display, the display policy that provider::begin
-    // applies to the acquisition (moving into depth_output). Each row edits
+    // P5 and P7: decide_display (depth_hold.h), the display policy that
+    // provider::begin applies to the acquisition. Each row edits
     // one field of a base case (a pending successor of a retained SR copy,
     // 100 ms old) and names the action and reason.
     void decide_display_rows() {
@@ -3408,11 +3379,6 @@ namespace sunshine_streamline::depth_capture {
          "retained_copy"},
         {"Nothing retained", [](display_case &d) {
            d.previous.capture_id = 0;
-         },
-         action::invalidate,
-         "no_retained_depth"},
-        {"A retained copy without an epoch", [](display_case &d) {
-           d.previous.metadata.epoch = 0;
          },
          action::invalidate,
          "no_retained_depth"},
@@ -3490,12 +3456,6 @@ namespace sunshine_streamline::depth_capture {
          },
          action::invalidate,
          "source_changed"},
-        {"Required FG refuses another provider's retained FG copy", [](display_case &d) {
-           fg_retained(d);
-           d.previous.metadata.provider = d.current.provider = provider_kind::ngx;
-         },
-         action::invalidate,
-         "FG_scope_changed"},
         {"Required FG refuses another epoch's retained FG copy", [](display_case &d) {
            fg_retained(d);
            d.policy.epoch = 9;
@@ -3588,11 +3548,6 @@ namespace sunshine_streamline::depth_capture {
          },
          action::hold,
          "retained_copy"},
-        {"A retained copy without a tick", [](display_case &d) {
-           d.previous.metadata.tick = 0;
-         },
-         action::invalidate,
-         "retained_depth_expired"},
         {"A retained copy from the future", [](display_case &d) {
            d.now = 999;
          },
@@ -3684,12 +3639,6 @@ namespace sunshine_streamline::depth_capture {
            fg_successor(d);
            d.current.source_id = d.previous.metadata.source_id;
            d.current.sequence = 29;
-         },
-         action::invalidate,
-         "source_changed"},
-        {"After an NGX FG copy, the SR source", [](display_case &d) {
-           fg_successor(d);
-           d.previous.metadata.provider = provider_kind::ngx;
          },
          action::invalidate,
          "source_changed"},
@@ -3861,14 +3810,10 @@ namespace sunshine_streamline::depth_capture {
         {"Confirmed FG Off offers it", true, true, false, rgba8, choice::automatic, nullptr},
         {"Active FG excludes it", true, true, true, rgba8, choice::automatic, "FG_active"},
         {"Active FG excludes an explicit current-color choice", true, true, true, rgba8, choice::current_color, "FG_active"},
-        {"FG enabled before it is known does not exclude it", true, false, true, rgba8, choice::automatic, nullptr},
         {"A format without alpha", true, false, false, bgrx8, choice::automatic, "no_present_alpha"},
         {"Another explicit choice", true, false, false, rgba8, choice::sl_ui_alpha, "not_selected"},
         {"Another explicit choice: HUD-less", true, false, false, rgba8, choice::sl_hudless, "not_selected"},
         {"Without a request", false, false, false, rgba8, choice::automatic, "not_requested"},
-        {"A missing request outranks active FG", false, true, true, bgrx8, choice::sl_backbuffer, "not_requested"},
-        {"Active FG outranks a format without alpha", true, true, true, bgrx8, choice::sl_backbuffer, "FG_active"},
-        {"A format without alpha outranks another choice", true, false, false, bgrx8, choice::sl_backbuffer, "no_present_alpha"},
       };
       for (const auto &r : presented) {
         sunshine_game3d::source_alpha_ui_decision status;

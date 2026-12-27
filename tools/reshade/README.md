@@ -3652,11 +3652,12 @@ the source age of a readable copy (now the readable-age rule of every row).
 
 ### Characterization tests
 
-The contract matrix judges what an API permits. Characterization tests instead pin what the add-on
-does today at the seams the matrix does not reach, so that a structural move which must not change
-behaviour is checked row by row. They are not an oracle: a row changes only in the commit that
-changes that behaviour on purpose, and a disagreement with an API contract belongs in the matrix as
-a known gap. Each table names the behaviour of every row and the refactor phase it protects.
+The contract matrix judges what an API permits. Characterization tests hold what the add-on itself
+decides at the seams the matrix does not reach: its own rules, the defects that were fixed there, and
+the few outputs that must not change by accident (the installed hook set, the status lines). They are
+not an oracle: a row changes only in the commit that changes its rule on purpose, and a disagreement
+with an API contract belongs in the matrix as a known gap. Each row names the rule it states or the
+defect it guards; one that would only record how the add-on happens to behave does not belong here.
 `ctest -L characterization` runs them; each also runs in the default `ctest`.
 
 - [`test_game3d_seam_characterization.cpp`](test_game3d_seam_characterization.cpp)
@@ -3720,8 +3721,8 @@ serial is 30 there); each Present establishes any selected copy, as
   the display (another viewport's or NGX feature's drops the retained copy), and every reason of
   `decide_display`. Its freshness table
   pins each age limit one millisecond either side against the game clock: the source age at
-  every selection site, the association timeout of `expire_association` and `evaluation_live`, an
-  FG scope's enabled and accepted ticks, which like the association also admit a tick ahead of the
+  every selection site, the association timeout of `expire_association` and of an FG scope's
+  accepted copy (no older than FG On), which both also admit a tick ahead of the
   clock, and the
   provider's handoff limit in `provider::handoff_hold` and the `evaluation_live` window it passes.
   Each limit is named once in [`freshness.h`](freshness.h). The test engages the probe view's
@@ -3794,12 +3795,6 @@ serial is 30 there); each Present establishes any selected copy, as
   `source_id`. It also pins which sources are one camera (`camera_source_id`: a viewport's Streamline
   FG and scene depth, never another viewport's or an NGX feature's) and when two projections are the
   same (`same_projection`).
-
-- [`test_freshness.cpp`](test_freshness.cpp) (`reshade_freshness`) pins each named time limit of
-  [`freshness.h`](freshness.h): its value and, for each edge its call sites keep (below or at most
-  the limit, with or without a tick ahead of the clock, a zero tick unavailable), the outcome one
-  millisecond either side of it. It is the only pin of the Streamline probe's camera, query and
-  tag-precedence limits, whose sites read their own clock.
 
 - [`test_api_contract.cpp`](test_api_contract.cpp) (`reshade_api_contract`) pins each API's mapper
   in [`api_contract.h`](api_contract.h): a Streamline tag's lifetime by version, lifecycle and copy

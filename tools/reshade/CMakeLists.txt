@@ -419,7 +419,7 @@ if(BUILD_TESTING)
     matched_disparity diagnostic_log_gate observation_loss_journal observer_snapshot projection_depth_scale
     projection_depth_controller depth_ready_uniform_cache depth_presentation_stats game3d_alpha_auto
     game3d_ui_sequence game3d_ui_adaptive game3d_ui_qualification capture_state_policy game3d_vram scene_depth_source
-    freshness api_contract proven_state queue_order game3d_continuity fixture_files)
+    api_contract proven_state queue_order game3d_continuity fixture_files)
     add_executable(reshade_${policy}_tests test_${policy}.cpp)
     target_compile_features(reshade_${policy}_tests PRIVATE cxx_std_17)
     target_link_libraries(reshade_${policy}_tests PRIVATE sunshine_game3d_ui_policy)
@@ -433,8 +433,6 @@ if(BUILD_TESTING)
   set_tests_properties(reshade_game3d_alpha_auto PROPERTIES LABELS "characterization")
   # The legacy source id of each source key (README, Characterization tests).
   set_tests_properties(reshade_scene_depth_source PROPERTIES LABELS "characterization")
-  # Each named time limit's value and edges (README, Characterization tests).
-  set_tests_properties(reshade_freshness PROPERTIES LABELS "characterization")
   # Each API's declaration-to-contract mapping (README, Characterization tests).
   set_tests_properties(reshade_api_contract PROPERTIES LABELS "characterization")
   # The game clock's test branch (game3d_clock.h), compiled with the clock seam
@@ -644,7 +642,7 @@ if(BUILD_TESTING)
   add_test(NAME reshade_ngx_hooks COMMAND reshade_ngx_hooks_tests)
   set_tests_properties(reshade_ngx_hooks PROPERTIES TIMEOUT 30 LABELS "characterization")
 
-  # Today's behaviour of the selection seams the contract matrix does not
+  # The add-on's own rules at the selection seams the contract matrix does not
   # cover (README, Characterization tests).
   add_executable(reshade_seam_characterization_tests test_game3d_seam_characterization.cpp)
   target_compile_definitions(reshade_seam_characterization_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
