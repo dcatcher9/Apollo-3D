@@ -136,6 +136,14 @@ $runningGame = Get-CimInstance Win32_Process | Where-Object {
 if ($runningGame -and -not $AllowRunningGame) { throw 'Close the game before installing Sunshine 3D, then run this command again.' }
 $iniPath = Join-Path $gameDirectory 'ReShade.ini'
 if (-not (Test-Path -LiteralPath $iniPath -PathType Leaf)) { throw 'Install ReShade 6.9.1 or later with full add-on support for this game first.' }
+# An older ReShade than this refuses the add-on, which is built for this version's add-on API.
+$oldestReShade = [Version] '6.8.0'
+$installedReShade = @(Get-ChildItem -LiteralPath $gameDirectory -Filter '*.dll' -File | ForEach-Object { $_.VersionInfo } |
+    Where-Object { $_.ProductName -eq 'ReShade' -and $_.FileMajorPart } |
+    ForEach-Object { [Version]::new($_.FileMajorPart, $_.FileMinorPart, $_.FileBuildPart) })
+if ($installedReShade -and -not ($installedReShade | Where-Object { $_ -ge $oldestReShade })) {
+    throw "This folder has ReShade $($installedReShade[0]), which is too old to load the Sunshine 3D add-on. Update it to ReShade 6.9.1 with full add-on support, using ReShade's own setup, then run this command again."
+}
 $iniBefore = [IO.File]::ReadAllText($iniPath)
 Assert-UnambiguousIni $iniBefore $iniPath
 $addonSearch = Get-IniScalarValue $iniBefore 'ADDON' 'AddonPath'

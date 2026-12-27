@@ -5,6 +5,7 @@
 #include "game3d_installation.h"
 #include "game3d_text_hook.h"
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -34,6 +35,8 @@ namespace platf::game3d {
       std::string state;  ///< detail::published_state_name of the outcome shown.
       std::string detail;
       bool reshade_present {};
+      std::string reshade_version;  ///< Of the ReShade in the game's folder; empty when unknown.
+      bool reshade_outdated {};  ///< It is older than the one Sunshine installs.
       std::string install_script;  ///< UTF-8 path of the bundled add-on installer.
       std::string runtime_install_script;  ///< UTF-8 path of the bundled ReShade installer.
       std::optional<std::string> identity;  ///< Only while the card shows an offer to answer.
@@ -170,6 +173,7 @@ namespace platf::game3d {
       ready_to_install,  ///< Waits for the user's confirmation; nothing is written before it.
       declined,  ///< The user chose "never" for this executable.
       installing,  ///< A confirmed installation is running.
+      not_loaded,  ///< The add-on is current, but the running game has not loaded it.
       converting,  ///< Text game: approved and running, so it is converted.
       approved,  ///< Text game: approved; it is converted from its next start.
     };
@@ -187,6 +191,27 @@ namespace platf::game3d {
       bool convert {};
       // Text game: the helper did not come up this time and loading it is worth another try.
       bool retry_load {};
+    };
+
+    // Whether the game in front runs the add-on its folder holds. A ReShade with limited add-on
+    // support, one that has the add-on switched off and one that the game does not load all leave
+    // a game in 2D beside a current add-on. ReShade loads add-ons with the game's first Direct3D
+    // device, which can come well after its window, so a game without the add-on is looked at
+    // again before that is said. Not thread-safe.
+    class addon_load_check {
+    public:
+      static constexpr std::chrono::seconds wait {30};
+
+      // A game is seen for the first time, with what its folder holds. Only an add-on that is
+      // current and was there before the game started can be missing from it.
+      void begin(const detected_game &game, const installation_status &installation, std::chrono::steady_clock::time_point now);
+      // The same game is seen again. Whether the add-on is missing, each time that changes what
+      // the card has to say.
+      [[nodiscard]] std::optional<bool> look(const detected_game &game, std::chrono::steady_clock::time_point now);
+
+    private:
+      std::optional<std::chrono::steady_clock::time_point> since_;  ///< Empty while nothing is missed.
+      bool missing_ {};
     };
 
     // One confirmed detection. Writes only what the folder's state and the user's choice
@@ -227,8 +252,8 @@ namespace platf::game3d {
       bool helper = true
     );
 
-    // The state name the Web UI's Game 3D setup card reads: an installation_state_e name,
-    // "ready_to_install", "declined" or "installing".
+    // The state name the Web UI's Game 3D setup card reads: that of the published_state_e, or of
+    // the installation_state_e it publishes.
     [[nodiscard]] std::string_view published_state_name(const setup_outcome &outcome);
   }  // namespace detail
 }  // namespace platf::game3d

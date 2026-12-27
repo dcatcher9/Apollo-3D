@@ -12,6 +12,7 @@
 #include <iomanip>
 #include <regex>
 #include <sstream>
+#include <tuple>
 #include <vector>
 #include <Windows.h>
 #include <winioctl.h>
@@ -69,6 +70,18 @@ namespace {
     void fake_installers(const std::string &addon_body) {
       write(bundle / "install-runtime.ps1", "param([string] $GameExecutable)\n$directory = Split-Path -Parent $GameExecutable\nCopy-Item -LiteralPath '" + fs::path(SUNSHINE_TEST_RESHADE_DLL).string() + "' -Destination (Join-Path $directory 'dxgi.dll')\n[IO.File]::WriteAllText((Join-Path $directory 'ReShade.ini'), \"[ADDON]`r`nAddonPath=.`r`n\")\n");
       write(bundle / "install.ps1", "param([string] $GameExecutable, [string] $AddonDirectory, [switch] $AllowRunningGame)\n$directory = Split-Path -Parent $GameExecutable\n" + addon_body + "\n");
+    }
+
+    // The fixture's ReShade with another version in its file.
+    void reshade(const WORD major, const WORD minor, const WORD patch) {
+      auto image = read(SUNSHINE_TEST_RESHADE_DLL);
+      const DWORD signature = VS_FFI_SIGNATURE;
+      const auto info = image.find(std::string(reinterpret_cast<const char *>(&signature), sizeof(signature)));
+      ASSERT_NE(info, std::string::npos);
+      const DWORD version[] {MAKELONG(minor, major), MAKELONG(0, patch)};
+      static_assert(offsetof(VS_FIXEDFILEINFO, dwFileVersionLS) == offsetof(VS_FIXEDFILEINFO, dwFileVersionMS) + sizeof(DWORD));
+      image.replace(info + offsetof(VS_FIXEDFILEINFO, dwFileVersionMS), sizeof(version), reinterpret_cast<const char *>(version), sizeof(version));
+      write(game.parent_path() / "dxgi.dll", image);
     }
 
     // Every file below the fixture root, so a test can prove that nothing was written.
@@ -316,6 +329,43 @@ namespace {
     EXPECT_EQ(game3d::inspect_installation(game, bundle).state, state::current);
   }
 
+  TEST_F(Game3DInstallation, AReShadeThatCannotLoadTheAddonGetsNoneAndAnyOlderOneIsNamed) {
+    fake_installers("Copy-Item -LiteralPath (Join-Path $AddonDirectory 'SunshineSBS.addon64') -Destination (Join-Path $directory 'SunshineSBS.addon64') -Force");
+    configure();
+    reshade(6, 7, 1);
+    const auto before = files();
+    auto status = game3d::install_addon_for_next_launch(game, bundle);
+    EXPECT_EQ(status.state, state::unavailable);
+    EXPECT_NE(status.detail.find("ReShade 6.7.1"), std::string::npos) << status.detail;
+    EXPECT_NE(status.detail.find("6.9.1"), std::string::npos) << status.detail;
+    EXPECT_TRUE(status.reshade_present);
+    EXPECT_EQ(files(), before);
+    // An add-on that lies there already would not run either, whichever build it is.
+    write(game.parent_path() / "SunshineSBS.addon64", "old addon");
+    EXPECT_EQ(game3d::update_existing_addon(game, bundle).state, state::unavailable);
+    EXPECT_EQ(read(game.parent_path() / "SunshineSBS.addon64"), "old addon");
+    fs::remove(game.parent_path() / "SunshineSBS.addon64");
+
+    reshade(6, 8, 0);
+    status = game3d::inspect_installation(game, bundle);
+    EXPECT_EQ(status.state, state::missing_addon);
+    EXPECT_EQ(status.reshade_version, "6.8.0");
+    EXPECT_TRUE(status.reshade_outdated);
+    for (const auto &[minor, patch, version] : {std::tuple {9, 1, "6.9.1"}, std::tuple {10, 0, "6.10.0"}}) {
+      reshade(6, minor, patch);
+      status = game3d::inspect_installation(game, bundle);
+      EXPECT_EQ(status.state, state::missing_addon);
+      EXPECT_EQ(status.reshade_version, version);
+      EXPECT_FALSE(status.reshade_outdated);
+    }
+    // A build that names no version is neither refused nor called old.
+    reshade(0, 0, 0);
+    status = game3d::inspect_installation(game, bundle);
+    EXPECT_EQ(status.state, state::missing_addon);
+    EXPECT_TRUE(status.reshade_version.empty());
+    EXPECT_FALSE(status.reshade_outdated);
+  }
+
   // The manual installer repeats the host's refusals on its own, so a folder that one refuses
   // must not be accepted by the other.
   TEST(Game3DInstallerScript, KnowsTheSameDllNamesAndAntiCheatMarkersAsTheHost) {
@@ -344,6 +394,15 @@ namespace {
     EXPECT_EQ(script_list("proxyNames"), host_list(game3d::graphics_proxy_names));
     EXPECT_EQ(script_list("loaderNames"), host_list(game3d::loader_names));
     EXPECT_EQ(script_list("markers"), host_list(game3d::anti_cheat_markers));
+  }
+
+  TEST(Game3DInstallerScript, NamesTheSameReShadeVersionsAsTheHost) {
+    const auto names = [](const char *file, const std::string &assignment, const game3d::reshade_version_t &version) {
+      const auto text = assignment + '\'' + std::to_string(version[0]) + '.' + std::to_string(version[1]) + '.' + std::to_string(version[2]) + '\'';
+      return read(fs::path(SUNSHINE_SOURCE_DIR) / "tools/reshade" / file).find(text) != std::string::npos;
+    };
+    EXPECT_TRUE(names("install-runtime.ps1", "$reshadeVersion = ", game3d::supported_reshade));
+    EXPECT_TRUE(names("install.ps1", "$oldestReShade = [Version] ", game3d::oldest_reshade));
   }
 
   TEST_F(Game3DInstallation, DoesNotInstallMissingAddonAsAnUpdate) {

@@ -91,7 +91,8 @@ If the game does not start with both, delete `dxgi.dll` and `ReShade.ini` from t
 
 **The folder already has ReShade.** Sunshine installs only its add-on. It never creates a proxy
 DLL there. It turns off ReShade's own Generic Depth add-on, turns on Game 3D, and keeps the files
-it changes in a `Sunshine3D-backups` folder in the game folder. It does not update ReShade itself: see
+it changes in a `Sunshine3D-backups` folder in the game folder. A ReShade older than 6.8.0 cannot
+load the add-on, so nothing is installed beside it. Sunshine does not update ReShade itself: see
 [ReShade versions](reshade-sbs.md#reshade-versions). See also
 [Confirmed setup of a folder with ReShade](reshade-sbs.md#confirmed-setup-of-a-folder-with-reshade).
 
@@ -203,15 +204,17 @@ failed confirmed installation is tried again at the game's next launch. The caus
 ### The game is set up but stays 2D
 
 - Restart the game. New files load only at the next launch.
-- Open the ReShade panel. If **Sunshine 3D** is missing under **Add-ons**, this ReShade has no
-  add-on support or is too old to load the add-on. A ReShade runtime in the folder does not prove
-  that add-on support is active.
+- Look at the card while the game runs. **Add-on not loaded** means that ReShade keeps the add-on
+  out or does not run in this game.
+- Open the ReShade panel. If **Sunshine 3D** is listed under **Add-ons** without a check mark, tick
+  it and restart the game. If it is missing there, this ReShade has no full add-on support.
 - Check that **Enable Game 3D** is on and that strength is not zero.
 - Check that the game is fullscreen on the streamed display and uses the same GPU as Sunshine.
 - Alt-Tab, a resolution change or leaving the game shows the desktop in both eyes for a moment.
   3D returns when the game is in front again.
 - Read the **Status** tab. It names the reason when depth or output is not available.
-- A ReShade older than 6.9.1 can keep a game in 2D, and Sunshine does not update it: see
+- A ReShade older than 6.9.1 can keep a game in 2D, and Sunshine does not update it. The card names
+  its version and shows the command that does: see
   [ReShade versions](reshade-sbs.md#reshade-versions).
 
 ### Windows display scaling

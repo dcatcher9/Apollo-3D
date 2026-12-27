@@ -129,13 +129,19 @@ namespace platf::game3d {
 
     using win32::starts_with_name;
 
-    bool is_reshade(const fs::path &file) {
+    // The version resource of a DLL; empty where it has none.
+    std::vector<unsigned char> version_resource(const fs::path &file) {
       const auto size = GetFileVersionInfoSizeW(file.c_str(), nullptr);
-      if (!size || size > 1024 * 1024) {
-        return false;
+      std::vector<unsigned char> version(size <= 1024 * 1024 ? size : 0);
+      if (version.empty() || !GetFileVersionInfoW(file.c_str(), 0, size, version.data())) {
+        return {};
       }
-      std::vector<unsigned char> version(size);
-      if (!GetFileVersionInfoW(file.c_str(), 0, size, version.data())) {
+      return version;
+    }
+
+    bool is_reshade(const fs::path &file) {
+      const auto version = version_resource(file);
+      if (version.empty()) {
         return false;
       }
 
@@ -159,6 +165,21 @@ namespace platf::game3d {
         }
       }
       return false;
+    }
+
+    // The version a ReShade runtime names; nothing where it names none.
+    std::optional<reshade_version_t> reshade_version(const fs::path &runtime) {
+      const auto version = version_resource(runtime);
+      VS_FIXEDFILEINFO *info = nullptr;
+      UINT bytes = 0;
+      if (version.empty() || !VerQueryValueW(version.data(), L"\\", reinterpret_cast<void **>(&info), &bytes) || bytes < sizeof(*info) || !info->dwFileVersionMS) {
+        return std::nullopt;
+      }
+      return reshade_version_t {HIWORD(info->dwFileVersionMS), LOWORD(info->dwFileVersionMS), HIWORD(info->dwFileVersionLS)};
+    }
+
+    std::string text(const reshade_version_t &version) {
+      return std::to_string(version[0]) + '.' + std::to_string(version[1]) + '.' + std::to_string(version[2]);
     }
 
     // The ReShade runtime in a game's folder, whatever name it runs under. Empty without one.
@@ -590,6 +611,13 @@ namespace platf::game3d {
         status.state = installation_state_e::missing_reshade;
         status.detail = "Install ReShade with full add-on support for this game's executable, then install the Sunshine 3D add-on.";
         return status;
+      }
+      if (const auto version = reshade_version(runtime)) {
+        status.reshade_version = text(*version);
+        if (*version < oldest_reshade) {
+          return unavailable(std::move(status), "This folder has ReShade " + text(*version) + ", which is too old to load the Sunshine 3D add-on. Update it to ReShade " + text(supported_reshade) + " with full add-on support, using ReShade's own setup, then launch the game again.");
+        }
+        status.reshade_outdated = *version < supported_reshade;
       }
       const auto addon_directory = configured_addon_directory(ini);
       if (!addon_directory) {

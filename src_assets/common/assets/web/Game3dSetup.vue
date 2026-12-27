@@ -103,8 +103,43 @@
         <p v-if="error" class="game3d-error" role="alert">{{ error }}</p>
       </template>
 
+      <i18n-t
+        v-if="setup?.detected && setup.state === 'not_loaded'"
+        keypath="game3d_setup.not_loaded_hint"
+        tag="p"
+        class="game3d-hint"
+      >
+        <template #link>
+          <a :href="reshadeDownload" target="_blank" rel="noopener noreferrer">{{
+            $t('game3d_setup.manual_reshade_setup_link')
+          }}</a>
+        </template>
+      </i18n-t>
+
+      <template v-if="reshadeOutdated">
+        <p class="game3d-hint">
+          {{ $t('game3d_setup.reshade_outdated_hint', { version: setup.reshade_version }) }}
+        </p>
+        <details class="game3d-instructions">
+          <summary>{{ $t('game3d_setup.reshade_upgrade') }}</summary>
+          <p>{{ $t('game3d_setup.reshade_upgrade_intro') }}</p>
+          <pre><code>{{ runtimeInstallCommand }} -Upgrade</code></pre>
+          <i18n-t keypath="game3d_setup.reshade_upgrade_note" tag="p">
+            <template #link>
+              <a :href="reshadeDownload" target="_blank" rel="noopener noreferrer">{{
+                $t('game3d_setup.manual_reshade_setup_link')
+              }}</a>
+            </template>
+          </i18n-t>
+        </details>
+      </template>
+
       <p
-        v-if="setup?.detected && !isTextGame && !['anti_cheat', 'ready_to_install', 'declined'].includes(setup.state)"
+        v-if="
+          setup?.detected &&
+          !isTextGame &&
+          !['anti_cheat', 'ready_to_install', 'declined', 'not_loaded'].includes(setup.state)
+        "
         class="game3d-hint"
       >
         {{ $t('game3d_setup.running_game_hint') }}
@@ -124,7 +159,18 @@
         <pre v-if="showRuntimeFallback"><code>{{ runtimeInstallCommand }}</code></pre>
         <i18n-t v-if="showRuntimeFallback" keypath="game3d_setup.manual_runtime_note" tag="p">
           <template #link>
-            <a href="https://reshade.me/#download" target="_blank" rel="noopener noreferrer">{{
+            <a :href="reshadeDownload" target="_blank" rel="noopener noreferrer">{{
+              $t('game3d_setup.manual_reshade_setup_link')
+            }}</a>
+          </template>
+        </i18n-t>
+        <i18n-t
+          v-if="setup.state === 'unavailable' && setup.reshade_present"
+          keypath="game3d_setup.manual_reshade_update"
+          tag="p"
+        >
+          <template #link>
+            <a :href="reshadeDownload" target="_blank" rel="noopener noreferrer">{{
               $t('game3d_setup.manual_reshade_setup_link')
             }}</a>
           </template>
@@ -200,6 +246,7 @@ export default {
       reshadeAddonMenu: 'Add-ons → Sunshine 3D',
       reshadeEnableOption: 'Enable Game 3D',
       hostDirPlaceholder: '<hostdir>',
+      reshadeDownload: 'https://reshade.me/#download',
     }
   },
   computed: {
@@ -251,7 +298,16 @@ export default {
       )
     },
     showRuntimeFallback() {
-      return this.setup?.detected && (this.isTextGame || this.needsReShade || this.setup.state === 'unavailable')
+      return (
+        this.setup?.detected &&
+        (this.isTextGame || this.needsReShade || (this.setup.state === 'unavailable' && !this.setup.reshade_present))
+      )
+    },
+    reshadeOutdated() {
+      // An older ReShade works for many games, so this is said beside the state, not in its place.
+      return Boolean(
+        this.setup?.detected && !this.isTextGame && this.setup.reshade_outdated && this.setup.state !== 'declined',
+      )
     },
     gameDirectory() {
       return this.setup?.detected && this.setup.executable ? this.setup.executable.replace(/[\\/][^\\/]+$/, '') : ''
@@ -341,6 +397,11 @@ export default {
           label: $t('game3d_setup.status_current'),
           tone: 'success',
           description: $t('game3d_setup.current_desc'),
+        },
+        not_loaded: {
+          label: $t('game3d_setup.status_not_loaded'),
+          tone: 'warning',
+          description: $t('game3d_setup.not_loaded_desc'),
         },
         update_available: {
           label: $t('game3d_setup.status_update_available'),

@@ -6,11 +6,13 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -327,6 +329,55 @@ namespace {
     EXPECT_FALSE(fs::exists(addon));
     EXPECT_EQ(update(root / "drive" / "uninstalled" / "game.exe"), state::unavailable);
     EXPECT_FALSE(fs::exists(root / "drive" / "uninstalled"));
+  }
+
+  // The folder alone cannot show that ReShade leaves the add-on out or is not loaded at all.
+  TEST_F(Game3DSetup, AnAddonMissingFromTheRunningGameIsReportedAfterASecondLook) {
+    using namespace std::chrono_literals;
+    const auto addon = game.parent_path() / "SunshineSBS.addon64";
+    installed_addon("old addon");
+    WIN32_FILE_ATTRIBUTE_DATA file {};
+    ASSERT_TRUE(GetFileAttributesExW(addon.c_str(), GetFileExInfoStandard, &file));
+    const auto installed = (std::uint64_t {file.ftCreationTime.dwHighDateTime} << 32) | file.ftCreationTime.dwLowDateTime;
+    // An update since then is no new installation: the game could load an add-on when it started.
+    ASSERT_EQ(game3d::update_existing_addon(game, bundle).state, state::updated);
+    const auto current = game3d::inspect_installation(game, bundle);
+    ASSERT_EQ(current.state, state::current);
+
+    game3d::detected_game running;
+    running.creation_time = installed + 1;
+    auto loaded = running;
+    loaded.addon_loaded = true;
+    const auto start = std::chrono::steady_clock::time_point {100s};
+    game3d::detail::addon_load_check check;
+    check.begin(running, current, start);
+    // A game can show its window well before the Direct3D device with which ReShade loads add-ons.
+    EXPECT_FALSE(check.look(running, start + 2s));
+    EXPECT_FALSE(check.look(running, start + 29s));
+    EXPECT_EQ(check.look(running, start + 30s), std::optional(true));
+    // Said once, and taken back when the add-on comes after all.
+    EXPECT_FALSE(check.look(running, start + 60s));
+    EXPECT_EQ(check.look(loaded, start + 62s), std::optional(false));
+    EXPECT_FALSE(check.look(loaded, start + 64s));
+
+    // In time: there is nothing to say.
+    check.begin(running, current, start);
+    EXPECT_FALSE(check.look(loaded, start + 10s));
+    EXPECT_FALSE(check.look(loaded, start + 60s));
+    check.begin(loaded, current, start);
+    EXPECT_FALSE(check.look(loaded, start + 60s));
+    // A game that ran before the add-on was installed loads it when it is started again.
+    auto earlier = running;
+    earlier.creation_time = installed - 1;
+    check.begin(earlier, current, start);
+    EXPECT_FALSE(check.look(earlier, start + 60s));
+    // One whose add-on is still to be updated or is not there says so already.
+    write(addon, "another addon");
+    check.begin(running, game3d::inspect_installation(game, bundle), start);
+    EXPECT_FALSE(check.look(running, start + 60s));
+    fs::remove(addon);
+    check.begin(running, game3d::inspect_installation(game, bundle), start);
+    EXPECT_FALSE(check.look(running, start + 60s));
   }
 
   TEST_F(Game3DSetup, ChoicesPersistAcrossRestartsByPathAndIdentity) {
@@ -657,6 +708,7 @@ namespace {
     EXPECT_EQ(name(published::ready_to_install, state::missing_addon), "ready_to_install");
     EXPECT_EQ(name(published::declined, state::missing_reshade), "declined");
     EXPECT_EQ(name(published::installing, state::current), "installing");
+    EXPECT_EQ(name(published::not_loaded, state::current), "not_loaded");
     // A text game's own states, whatever its installation status holds.
     EXPECT_EQ(name(published::converting, state::unavailable), "converting");
     EXPECT_EQ(name(published::approved, state::unavailable), "approved");

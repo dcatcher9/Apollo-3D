@@ -233,6 +233,8 @@ namespace {
       .state = "ready_to_install",
       .detail = "Confirm this game.",
       .reshade_present = true,
+      .reshade_version = "6.8.0",
+      .reshade_outdated = true,
       .install_script = "C:/Host/tools/reshade/install.ps1",
       .runtime_install_script = "C:/Host/tools/reshade/install-runtime.ps1",
       .identity = "0011",
@@ -257,7 +259,7 @@ TEST(ConfigHttpGame3dSetup, DetectedCardNamesItsFieldsAndAnOfferIdentityOnly) {
   status.card = addon_offer();
   EXPECT_EQ(
     confighttp::game3d_setup_json(status).dump(),
-    R"({"active":false,"choosable":[],"chosen":false,"detail":"Confirm this game.","detected":true,"executable":"C:/Games/Example/game.exe","game_name":"Example","identity":"0011","install_script":"C:/Host/tools/reshade/install.ps1","kind":"addon","native":true,"reshade_present":true,"runtime_install_script":"C:/Host/tools/reshade/install-runtime.ps1","state":"ready_to_install","text_helper":false})"
+    R"({"active":false,"choosable":[],"chosen":false,"detail":"Confirm this game.","detected":true,"executable":"C:/Games/Example/game.exe","game_name":"Example","identity":"0011","install_script":"C:/Host/tools/reshade/install.ps1","kind":"addon","native":true,"reshade_outdated":true,"reshade_present":true,"reshade_version":"6.8.0","runtime_install_script":"C:/Host/tools/reshade/install-runtime.ps1","state":"ready_to_install","text_helper":false})"
   );
 
   // A card that shows no offer has nothing to confirm, so it names no identity.

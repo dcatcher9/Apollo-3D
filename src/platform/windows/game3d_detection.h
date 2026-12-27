@@ -35,6 +35,8 @@ namespace platf::game3d {
     bool chosen {};
     /// 64-bit: the add-on can run in it, whatever the rules took it for.
     bool native {};
+    /// The add-on is among the running process's modules.
+    bool addon_loaded {};
   };
 
   /** The foreground application on the captured display, as the rules read it. */

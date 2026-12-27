@@ -267,6 +267,32 @@ namespace platf::game3d {
       }
     }
 
+    void addon_load_check::begin(const detected_game &game, const installation_status &installation, const std::chrono::steady_clock::time_point now) {
+      since_.reset();
+      missing_ = false;
+      WIN32_FILE_ATTRIBUTE_DATA addon {};
+      if (game.addon_loaded || installation.state != installation_state_e::current || !GetFileAttributesExW(installation.addon.c_str(), GetFileExInfoStandard, &addon)) {
+        return;
+      }
+      // An update keeps the creation time of the add-on it replaces.
+      const auto installed = (std::uint64_t {addon.ftCreationTime.dwHighDateTime} << 32) | addon.ftCreationTime.dwLowDateTime;
+      if (installed < game.creation_time) {
+        since_ = now;
+      }
+    }
+
+    std::optional<bool> addon_load_check::look(const detected_game &game, const std::chrono::steady_clock::time_point now) {
+      if (!since_ || (!game.addon_loaded && (missing_ || now - *since_ < wait))) {
+        return std::nullopt;
+      }
+      if (game.addon_loaded) {
+        since_.reset();
+        return std::exchange(missing_, false) ? std::optional(false) : std::nullopt;
+      }
+      missing_ = true;
+      return true;
+    }
+
     setup_outcome apply_setup(
       const std::filesystem::path &executable,
       setup_decisions &decisions,
@@ -408,6 +434,8 @@ namespace platf::game3d {
           return "declined";
         case published_state_e::installing:
           return "installing";
+        case published_state_e::not_loaded:
+          return "not_loaded";
         case published_state_e::converting:
           return "converting";
         case published_state_e::approved:
@@ -646,6 +674,8 @@ namespace platf::game3d {
             .state = state_name,
             .detail = installation.detail,
             .reshade_present = installation.reshade_present,
+            .reshade_version = installation.reshade_version,
+            .reshade_outdated = installation.reshade_outdated,
             .install_script = utf8(bundled_addon_directory() / "install.ps1"),
             .runtime_install_script = utf8(bundled_addon_directory() / "install-runtime.ps1"),
           };
@@ -807,15 +837,25 @@ namespace platf::game3d {
             choosable_.forget(application->game.executable);
           }
         }
-        const auto game = confirmation_.observe(candidate, *capture_rect, std::chrono::steady_clock::now());
+        const auto seen = std::chrono::steady_clock::now();
+        const auto game = confirmation_.observe(candidate, *capture_rect, seen);
         if (!game) {
           return;
         }
         if (last_game_ && last_game_->process_id == game->process_id && last_game_->creation_time == game->creation_time && last_game_->executable == game->executable) {
+          if (const auto missing = load_check_.look(*game, seen)) {
+            auto outcome = apply(*game, false);
+            if (*missing && outcome.state == published_state_e::installation && outcome.installation.state == installation_state_e::current) {
+              outcome.state = published_state_e::not_loaded;
+              outcome.installation.detail = "The running game has not loaded the installed Sunshine 3D add-on, so it stays 2D. Its ReShade may lack full add-on support or have the add-on switched off.";
+            }
+            publish(*game, outcome);
+          }
           return;
         }
         last_game_ = game;
         const auto outcome = apply(*game, true);
+        load_check_.begin(*game, outcome.installation, seen);
         // Only an existing installation's add-on update is retried automatically. A confirmed
         // fresh installation that failed retries on the game's next launch.
         if (game->kind == game_kind_e::text_hook) {
@@ -891,6 +931,7 @@ namespace platf::game3d {
       std::optional<detected_game> last_game_;
       std::optional<detected_game> converting_;
       detection_confirmation confirmation_;
+      detail::addon_load_check load_check_;
       std::map<std::filesystem::path, pending_update> pending_;
       std::map<std::string, bool> announced_;
     };

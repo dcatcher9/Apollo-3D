@@ -35,6 +35,8 @@ namespace confighttp {
         {"state", card.state},
         {"detail", card.detail},
         {"reshade_present", card.reshade_present},
+        {"reshade_version", card.reshade_version},
+        {"reshade_outdated", card.reshade_outdated},
         {"install_script", card.install_script},
         {"runtime_install_script", card.runtime_install_script},
       };

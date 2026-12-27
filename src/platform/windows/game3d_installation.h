@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -13,6 +14,12 @@ namespace platf::game3d {
   // tools/reshade/install-runtime.ps1.
   inline constexpr std::array<std::wstring_view, 8> graphics_proxy_names {L"dxgi.dll", L"d3d9.dll", L"d3d10.dll", L"d3d10_1.dll", L"d3d11.dll", L"d3d12.dll", L"opengl32.dll", L"d3d8.dll"};
   inline constexpr std::array<std::wstring_view, 4> loader_names {L"dinput8.dll", L"version.dll", L"winmm.dll", L"dsound.dll"};
+
+  // The ReShade a fresh setup installs and the add-on is tested with, and the oldest one that
+  // loads the add-on. Major, minor and patch.
+  using reshade_version_t = std::array<std::uint16_t, 3>;
+  inline constexpr reshade_version_t supported_reshade {6, 9, 1};
+  inline constexpr reshade_version_t oldest_reshade {6, 8, 0};
 
   enum class installation_state_e {
     missing_reshade,
@@ -35,6 +42,9 @@ namespace platf::game3d {
     bool addon_present {};
     // missing_reshade only: the loader DLLs in the folder ("version.dll, winmm.dll").
     std::string other_loaders;
+    // The installed ReShade ("6.8.0"); empty where its file names no version.
+    std::string reshade_version;
+    bool reshade_outdated {};  ///< Older than supported_reshade. It loads the add-on all the same.
   };
 
   // Always resolves beside the host executable, independent of its working directory.
@@ -52,7 +62,8 @@ namespace platf::game3d {
   // Without ReShade, kernel anti-cheat markers in the executable's folder or its parents up to
   // the library (EasyAntiCheat, BattlEye, EA AntiCheat, ...) return anti_cheat, and a folder that
   // cannot be checked returns unavailable, so Sunshine never creates a proxy DLL there. A folder
-  // where ReShade is already installed is the user's own setup: its add-on is not refused.
+  // where ReShade is already installed is the user's own setup: its add-on is not refused, unless
+  // that ReShade is older than oldest_reshade and could not load it (unavailable).
   // A folder that holds ReShade.ini or a graphics proxy DLL without being a recognized ReShade
   // installation (another injector, or a partial ReShade) also returns unavailable: the runtime
   // installer never replaces those files, so a fresh setup is not offered there. A mod or script

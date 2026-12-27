@@ -585,7 +585,7 @@ namespace platf::game3d {
       }
       const bool serves = detail::text_helper_serves(*modules, native, imports);
       return foreground_application {
-        detected_game {*executable, foreground.process_id, creation_time, display_name(*executable), foreground.window, text ? game_kind_e::text_hook : game_kind_e::addon, text && serves, false, native},
+        detected_game {*executable, foreground.process_id, creation_time, display_name(*executable), foreground.window, text ? game_kind_e::text_hook : game_kind_e::addon, text && serves, false, native, addon_loaded},
         text || addon,
         choosable,
         serves,

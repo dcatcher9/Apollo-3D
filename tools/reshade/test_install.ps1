@@ -265,6 +265,28 @@ for ($index = 0; $index -lt $environmentSettings.Count; ++$index) {
 }
 Write-Output 'PASS AllowRunningGame refuses environment-variable ReShade paths before writing anything.'
 
+# A ReShade that refuses the add-on gets none, and nothing beside it is touched. The oldest one
+# that loads it is accepted, also when a leftover of an older one lies beside it.
+function New-ReShade([string] $Directory, [string] $Name, [string] $Version) {
+    Add-Type -OutputAssembly (Join-Path $Directory $Name) -OutputType Library -TypeDefinition (
+        'using System.Reflection; [assembly: AssemblyProduct("ReShade")] [assembly: AssemblyFileVersion("' + $Version + '")] ' +
+        'public class Runtime' + [guid]::NewGuid().ToString('N') + ' {}')
+}
+$oldGame = New-Fixture 'ReShade too old for the add-on' "[GENERAL]`n" '' $false
+New-ReShade $oldGame 'dxgi.dll' '6.7.1.0'
+$oldBefore = File-Hashes $oldGame
+$oldRefusal = $null
+try { & $installer -GameExecutable (Join-Path $oldGame 'Test Game.exe') -AddonDirectory $fixturePackage | Out-Null }
+catch { $oldRefusal = $_.Exception.Message }
+Require ($oldRefusal -like '*ReShade 6.7.1*too old*6.9.1*') ('A ReShade that cannot load the add-on was accepted: ' + $oldRefusal)
+Require-Unchanged $oldBefore
+Require ((File-Hashes $oldGame).Count -eq $oldBefore.Count) 'Setup beside a ReShade that is too old wrote files.'
+Rename-Item -LiteralPath (Join-Path $oldGame 'dxgi.dll') -NewName 'old ReShade.dll'
+New-ReShade $oldGame 'dxgi.dll' '6.8.0.0'
+& $installer -GameExecutable (Join-Path $oldGame 'Test Game.exe') -AddonDirectory $fixturePackage | Out-Null
+Require (Test-Path -LiteralPath (Join-Path $oldGame 'SunshineSBS.addon64') -PathType Leaf) 'The oldest ReShade that loads the add-on was refused.'
+Write-Output 'PASS a ReShade too old for the add-on is refused before anything is written.'
+
 # Windows PowerShell 5.1 initializes $PSScriptRoot after binding -File parameters.
 # Exercise the actual packaged CLI without -AddonDirectory, as documented for users.
 $standalonePackage = Join-Path $OutputDirectory 'Windows PowerShell File package with spaces'

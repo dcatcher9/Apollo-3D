@@ -888,9 +888,16 @@ add-on at start either. An add-on that is already installed, by a confirmed or a
 this host without a new confirmation, as described below; a declined executable is not updated. An
 `AddonPath` or `PresetPath` that uses environment
 variables (`%LOCALAPPDATA%` and similar) needs manual setup, because Sunshine's worker would
-expand it in its own account rather than the game user's. Runtime presence does not prove that
-full add-on support is active; the ReShade panel remains the authority when an installed game
-stays 2D.
+expand it in its own account rather than the game user's.
+
+The files in the folder do not prove that the add-on runs, so the card also looks at the running
+game. Where the add-on is current and was there before the game started, but is still missing from
+the game's modules 30 s after the first look, the card says **Add-on not loaded**, and takes that
+back if the add-on appears later. A ReShade with limited add-on support, one that has the add-on
+switched off, and one that the game does not load all end there. An add-on that ReShade loads and
+then refuses stays among the modules, so the card cannot tell it from one that runs; `ReShade.log`
+names the refusal. Where the add-on runs and the game still stays 2D, its own panel names the
+reason.
 
 ### ReShade versions
 
@@ -898,9 +905,8 @@ The add-on runs in ReShade 6.9.1, the pinned version that new installations get,
 no other one (owner 12-26: 6.8 is no longer needed). A newer one may work.
 
 It is still built for add-on API 20, that of 6.8.0. ReShade refuses an add-on built for a newer API
-than its own: one built for 6.9's API 21 would not load in a game folder that still has 6.8, and the
-host, which installs new add-on builds by itself but does not check the version of an installed
-ReShade, would report its file as current. The add-on needs nothing of API 21, which changed
+than its own, and the host updates add-ons by itself but never a ReShade: one built for 6.9's API 21
+would stop working in every folder that has 6.8. The add-on needs nothing of API 21, which changed
 `dispatch_rays`, the acceleration structure inputs and `get_resource_view_gpu_address` in place, so
 an add-on built for API 20 must not call those three on 6.9 (this one never did), and appended
 `finish_execute_command_list`. The panel uses the Dear ImGui 1.92.5 function table, which 6.9 still
@@ -908,11 +914,16 @@ serves. One event changed its meaning without a new API version: 6.8 names a des
 `copy_texture_region` only when the copy has an offset, 6.9 for every copy with a source box, so
 Generic depth judges a copy whole or partial by the box's extent, not by its presence.
 
-A ReShade older than 6.8 does not load the add-on at all, and 6.8 can keep a game on a recent
-Agility SDK in 2D. It knows `ID3D12GraphicsCommandList` up to version 10 and `ID3D12Device` up to
-15, and hands a game that asks for a newer interface the native object: what the game records
-through it reaches neither ReShade nor the add-on. 6.9.1 wraps command lists up to version 13 and
-devices up to 17. Its FX compiler applies
+The host reads the version of the ReShade in a game's folder. One older than 6.8.0 refuses the
+add-on, so that folder gets none: the card names the version and asks for an update with ReShade's
+own setup, and `install.ps1` stops for the same reason. For any other one older than 6.9.1 the card
+names the version beside the game's state and shows the upgrade command below. A file that names no
+version is taken as it is.
+
+6.8 can keep a game on a recent Agility SDK in 2D. It knows `ID3D12GraphicsCommandList` up to
+version 10 and `ID3D12Device` up to 15, and hands a game that asks for a newer interface the native
+object: what the game records through it reaches neither ReShade nor the add-on. 6.9.1 wraps command
+lists up to version 13 and devices up to 17. Its FX compiler applies
 a vector condition of `?:` per component, so an old copy of `SuperDepth3D.fx` in a game folder,
 which chooses a scalar with one, fails to compile (X3014): ReShade reports that for a few seconds at
 start, and Game 3D, which needs no effect, is not affected.

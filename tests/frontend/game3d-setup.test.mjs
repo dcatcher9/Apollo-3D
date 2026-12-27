@@ -52,3 +52,25 @@ test('a 64-bit text game keeps the commands that make it an add-on game', () => 
   }
   assert.equal(card({ kind: 'text_hook', state: 'anti_cheat', identity: undefined }).showManualSetup, false)
 })
+
+test('an older ReShade is named with the upgrade command beside the state of the game', () => {
+  const old = card({ reshade_version: '6.8.0', reshade_outdated: true })
+  assert.equal(old.reshadeOutdated, true)
+  assert.equal(old.status.label, 'Add-on up to date')
+  assert.equal(
+    `${old.runtimeInstallCommand} -Upgrade`,
+    "& 'C:\\Host\\tools\\reshade\\install-runtime.ps1' -GameExecutable 'D:\\Games\\Example\\Example.exe' -Upgrade",
+  )
+  assert.equal(card({ reshade_version: '6.9.1', reshade_outdated: false }).reshadeOutdated, false)
+  assert.equal(card({ reshade_outdated: true, state: 'declined' }).reshadeOutdated, false)
+  // The command for a fresh folder refuses one that has a ReShade.
+  assert.equal(card({ state: 'unavailable', reshade_present: true }).showRuntimeFallback, false)
+  assert.equal(card({ state: 'unavailable', reshade_present: false }).showRuntimeFallback, true)
+})
+
+test('an add-on that the running game has not loaded is no success', () => {
+  const missing = card({ state: 'not_loaded' })
+  assert.equal(missing.status.label, 'Add-on not loaded')
+  assert.equal(missing.status.tone, 'warning')
+  assert.equal(missing.canDecide, false)
+})
