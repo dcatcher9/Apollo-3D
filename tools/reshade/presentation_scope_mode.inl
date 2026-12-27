@@ -82,9 +82,8 @@
     }
     // A viewport whose camera record a newer viewport's replaced (slot(): the
     // game renders it no longer) loses its FG mode with it, as when the mode
-    // lived in the record: until 11-01, and again since the same day's fix,
-    // a retired viewport's mode never keeps the any-viewport query ambiguous
-    // beside the game's new FG viewport.
+    // lived in the record. One the game left with FG on keeps both until then,
+    // and keeps the any-viewport read ambiguous beside a new viewport's FG.
     void drop_fg_mode(std::uint32_t viewport) {
       AcquireSRWLockExclusive(&fg_mode_lock);
       for (auto &slot : fg_modes) if (slot.used && slot.state.viewport == viewport) slot = {};

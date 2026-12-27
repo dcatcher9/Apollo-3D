@@ -507,9 +507,8 @@ namespace sunshine_ngx {
   // costs that one frame's copy, inside the accepted switch allowance. (Until
   // 11-01 this said FG Off raised the admission watermark past every
   // snapshot, so a copy would have no consumer: true only until 10-28, F97.)
-  // FG Off, an ambiguous FG read, which observes no options (nested NGX's
-  // rule, owns_nested_depth_capture), and a silent scope, which owns nothing,
-  // copy.
+  // FG Off, an ambiguous FG read, which observes no options, and a silent
+  // scope, which owns nothing, copy.
   inline bool frame_generation_owns_depth(bool enabled, std::uint64_t epoch, std::uint32_t viewport, std::uint64_t enabled_tick) {
     return enabled && sunshine_streamline::depth_capture::frame_generation_scope_live(epoch, viewport, enabled_tick);
   }

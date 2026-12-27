@@ -5610,8 +5610,8 @@ from several threads, and each collision dropped depth for about five presents a
 placement, most visibly in its settings menu. Each viewport's feedback revision counts only what
 can hide or end its temporal history: lost constants observations, observation restarts and its
 own resets. Other losses (a busy lock, a failed SDK call) leave scene gain history intact. A Frame
-Generation options call publishes its mode with the same brief retry, since a game may set its
-options only once. The reset feedback discards old scene measurements
+Generation options call cannot lose its write (the FG options store,
+[Presentation scope](#presentation-scope)). The reset feedback discards old scene measurements
 while retaining established gain and zero placement; it does not force a valid current depth frame
 to render mono. The Witcher 3 exercises both cases: another viewport sends reset constants every
 frame, and the depth tag is cleared after each evaluation.

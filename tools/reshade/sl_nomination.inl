@@ -238,8 +238,8 @@ namespace sunshine_streamline {
       if (!source_requested.load(std::memory_order_acquire) || !depth_capture::active()) return false;
       frame_generation_snapshot fg;
       // Confirmed same-viewport FG ownership also suppresses nested SR/RR work.
-      // An ambiguous FG read is never ownership evidence, and neither is a
-      // silent FG scope (frame_generation_route).
+      // The viewport's own options decide: unknown ones are never ownership
+      // evidence, and neither is a silent FG scope (frame_generation_route).
       if (query_frame_generation(snapshot.viewport, fg) && fg.enabled &&
           depth_capture::frame_generation_scope_live(fg.epoch, snapshot.viewport, fg.enabled_tick)) return true;
       // A retained resource or metadata-only nomination is not a depth copy.

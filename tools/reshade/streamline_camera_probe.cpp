@@ -453,8 +453,7 @@ namespace sunshine_streamline {
         const evaluated_depth_tag &tag, bool version_one);
     // A viewport's depth route under FG: none (FG not enabled), owned by its
     // live FG scope, or silent (enabled, but no FG copy accepted within a
-    // second: depth_capture::frame_generation_scope_live). A busy metadata
-    // read keeps an existing publication's FG ownership.
+    // second: depth_capture::frame_generation_scope_live).
     // disabled (optional): the viewport's FG options were observed off in
     // this epoch (a known mode 0 under the current options revision).
     using fg_route = presentation_scope::fg_route;

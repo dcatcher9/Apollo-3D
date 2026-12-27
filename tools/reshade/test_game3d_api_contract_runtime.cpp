@@ -1518,11 +1518,10 @@ namespace {
         }
         const abi_v2::resource_tag untag {{nullptr, tag_guid, 1}, nullptr, 0, 1, {}};
         returned(sl.global_tag(current.view, &untag, 1, nullptr), 0, "the isolating untag");
-        // FG authority is the one viewport whose options the probe holds, and
-        // a viewport turned Off still holds them, so the next case's FG would
-        // be ambiguous (query_frame_generation). The probe keeps the newest
-        // retired_viewports viewports (streamline_camera_probe.cpp slot_count):
-        // one frame's constants on as many scratch viewports retire the case's.
+        // The next case starts without this one's viewport. The probe keeps
+        // the newest retired_viewports viewports (streamline_camera_probe.cpp
+        // slot_count): one frame's constants on as many scratch viewports
+        // retire the case's.
         render_tracked_depth = [this] {
           abi_v2::frame_token *token {};
           const auto frame = ++fg_frame;

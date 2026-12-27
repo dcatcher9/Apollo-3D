@@ -2275,7 +2275,7 @@ alternative), the expectation keeps that copy, judged as at the tag call. A gene
 only as the capture the last real Present showed (a hold). Every SDK call must return the
 interposer's result. Each case has its own viewport and allocation; afterwards FG is turned off,
 the depth untagged, the case's viewport retired (constants on four scratch viewports evict its
-record: a viewport whose FG is Off still counts toward FG authority) and the fixture presents past
+record, so that the next case starts without it) and the fixture presents past
 the source age ([`freshness.h`](freshness.h)) with no SDK call (the depth must be gone) and
 recalibrates; a known-good control, an OnlyValidNow tag at its FG tag call, runs first and after
 every ten cases. Their gaps are the known-gap table's `sl_runtime_rows`, whose cells pair the case
@@ -3616,11 +3616,7 @@ game-execution table (`depth_capture::game_executions_on`) for good: its present
 (fixed by ad1f15a6, the Assassin's Creed Shadows hotfix of 10-26).
 Device removal is not simulated; `release_device` reads a removed device's fences as complete.
 
-Changing the Streamline viewport is outside the lifecycle: in one session, a new viewport's FG scope
-showed no FG depth (`source_handoff`, mono) for a whole timeline while an earlier viewport that used
-FG had not been retired by the timelines' isolation (`retired_viewports`, the probe's four viewport slots, scratch viewports'
-constants), whether or
-not the device was recreated. The lifecycle keeps one viewport, as games do.
+Changing the Streamline viewport is outside the lifecycle, which keeps one viewport, as games do.
 
 `reshade_addon_unload_runtime` runs it with the 2.7.30 interposer in about 32 s, registered like
 `reshade_native_provider_continuity` (200 s timeout). Locally:
