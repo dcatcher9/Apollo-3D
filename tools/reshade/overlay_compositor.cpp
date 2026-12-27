@@ -3,13 +3,11 @@
 
 #include "overlay_shaders.h"
 
-#include "addon_lifetime.h"
 #include "com_ptr.h"
-#include "game3d_pool_submit.h"
 
-#include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <string>
@@ -50,15 +48,12 @@ namespace sunshine::overlay {
     }
 
     // Export modes: 0 SDR, 1 FP16 scRGB, 2 10-bit PQ.
-    enum : int { mode_sdr, mode_scrgb, mode_pq, mode_count };
+    enum : int { mode_sdr, mode_scrgb, mode_pq };
 
-    // Compiled bytecode, shared by every compositor of the process. warm()
-    // fills it on the thread pool when a renderer becomes ready, so the
-    // first overlay frame neither compiles nor waits.
+    // Compiled bytecode, shared by every compositor of the process.
     struct blob_store {
       std::mutex mutex;
       std::map<std::string, com_ptr<ID3DBlob>> blobs;
-      std::array<std::atomic<bool>, mode_count> warming{};
     };
     blob_store &blobs() {
       static auto *value = new blob_store; // Deliberately leaked: pool tasks may outlive teardown.
@@ -92,16 +87,6 @@ namespace sunshine::overlay {
       return false;
     }
 
-    void CALLBACK warm_task(PTP_CALLBACK_INSTANCE, void *context) {
-      const int mode = static_cast<int>(reinterpret_cast<std::intptr_t>(context));
-      if (sunshine_addon_lifetime::stopping()) return;
-      com_ptr<ID3DBlob> code;
-      compile(gui_shader, "gui_vs", "vs_5_0", mode, code);
-      compile(gui_shader, "gui_ps", "ps_5_0", mode, code);
-      compile(composite_shader, "fullscreen_vs", "vs_5_0", mode, code);
-      compile(composite_shader, "composite_ps", "ps_5_0", mode, code);
-    }
-
     D3D12_RENDER_TARGET_BLEND_DESC blend12(bool enabled) {
       D3D12_RENDER_TARGET_BLEND_DESC d {};
       d.BlendEnable = enabled;
@@ -130,6 +115,18 @@ namespace sunshine::overlay {
       b.Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after};
       cmd->ResourceBarrier(1, &b);
     }
+
+    // The D3D12 capture draws inside ReShade's own GUI pass with a copy of that
+    // pass's private root signature and vertex layout, which were compared with
+    // ReShade's source up to 6.9. In a later one it could remove the device.
+    bool native_gui_checked() {
+      const auto module = reshade::internal::get_reshade_module_handle();
+      const auto *version = module ? reinterpret_cast<const char *const *>(GetProcAddress(module, "ReShadeVersion")) : nullptr;
+      unsigned major = 0, minor = 0;
+      if (version && std::sscanf(*version, "%u.%u", &major, &minor) == 2 && (major < 6 || (major == 6 && minor <= 9))) return true;
+      sunshine_log::message(reshade::log::level::warning, "Sunshine SBS: the stereo overlay was not checked with a ReShade newer than 6.9");
+      return false;
+    }
   }  // namespace
 
   struct compositor_t::impl_t {
@@ -140,14 +137,17 @@ namespace sunshine::overlay {
     UINT width = 0, height = 0;
     DXGI_FORMAT native_format = DXGI_FORMAT_UNKNOWN, export_format = DXGI_FORMAT_UNKNOWN;
     int mode = mode_sdr;
-    bool initialized = false, armed = false, appended = false, captured = false;
+    // create()'s result: everything it writes is read only once it is ready.
+    enum class progress : unsigned char { building, ready, failed };
+    std::atomic<progress> state{progress::building};
+    bool armed = false, appended = false, captured = false;
 
     com_ptr<ID3D11Device1> device11;
     com_ptr<ID3D11DeviceContext1> context11;
     com_ptr<ID3DDeviceContextState> state11;
-    com_ptr<ID3D11Texture2D> layer11, source11, destination11;
+    com_ptr<ID3D11Texture2D> layer11, scene11, destination11;
     com_ptr<ID3D11RenderTargetView> native_rtv11, layer_rtv11, destination_rtv11;
-    com_ptr<ID3D11ShaderResourceView> layer_srv11, source_srv11;
+    com_ptr<ID3D11ShaderResourceView> layer_srv11, scene_srv11;
     com_ptr<ID3D11PixelShader> capture_ps11, composite_ps11;
     com_ptr<ID3D11VertexShader> composite_vs11;
     com_ptr<ID3D11BlendState> capture_blend11;
@@ -157,7 +157,7 @@ namespace sunshine::overlay {
     com_ptr<ID3D12Device> device12;
     com_ptr<ID3D12GraphicsCommandList> command12;
     com_ptr<ID3D12GraphicsCommandList4> command4;
-    com_ptr<ID3D12Resource> layer12, source12, destination12, native_target12;
+    com_ptr<ID3D12Resource> layer12, scene12, destination12, native_target12;
     com_ptr<ID3D12DescriptorHeap> rtv_heap12, srv_heap12;
     com_ptr<ID3D12RootSignature> gui_root12, composite_root12;
     com_ptr<ID3D12PipelineState> capture_pso12, composite_pso12;
@@ -172,6 +172,10 @@ namespace sunshine::overlay {
       captured = false;
       runtime = nullptr;
       commands = nullptr;
+      // The swapchain owns the back buffer; a reference to it left here would
+      // fail the game's ResizeBuffers.
+      native_rtv11.reset();
+      native_target12.reset();
     }
 
     bool create11() {
@@ -183,6 +187,11 @@ namespace sunshine::overlay {
       texture.Usage = D3D11_USAGE_DEFAULT;
       texture.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
       if (FAILED(device11->CreateTexture2D(&texture, nullptr, layer11.put())) || FAILED(device11->CreateRenderTargetView(layer11.p, nullptr, layer_rtv11.put())) || FAILED(device11->CreateShaderResourceView(layer11.p, nullptr, layer_srv11.put()))) {
+        return false;
+      }
+      texture.Width = width * 2;
+      texture.Format = export_format;
+      if (FAILED(device11->CreateTexture2D(&texture, nullptr, scene11.put())) || FAILED(device11->CreateShaderResourceView(scene11.p, nullptr, scene_srv11.put()))) {
         return false;
       }
 
@@ -290,6 +299,11 @@ namespace sunshine::overlay {
       if (FAILED(device12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &texture, D3D12_RESOURCE_STATE_RENDER_TARGET, &clear, IID_PPV_ARGS(layer12.put())))) {
         return false;
       }
+      texture.Width = width * 2;
+      texture.Format = export_format;
+      if (FAILED(device12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &texture, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(scene12.put())))) {
+        return false;
+      }
       D3D12_DESCRIPTOR_HEAP_DESC descriptors {};
       descriptors.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
       descriptors.NumDescriptors = 3;
@@ -311,13 +325,9 @@ namespace sunshine::overlay {
       srv_gpu12 = srv_heap12->GetGPUDescriptorHandleForHeapStart();
       srv_stride12 = device12->GetDescriptorHandleIncrementSize(descriptors.Type);
       auto cpu = srv_heap12->GetCPUDescriptorHandleForHeapStart();
+      device12->CreateShaderResourceView(scene12.p, nullptr, cpu);
       cpu.ptr += srv_stride12;
-      D3D12_SHADER_RESOURCE_VIEW_DESC srv {};
-      srv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-      srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-      srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-      srv.Texture2D.MipLevels = 1;
-      device12->CreateShaderResourceView(layer12.p, &srv, cpu);
+      device12->CreateShaderResourceView(layer12.p, nullptr, cpu);
       if (!create_roots12()) {
         return false;
       }
@@ -369,36 +379,24 @@ namespace sunshine::overlay {
       return SUCCEEDED(device12->CreateGraphicsPipelineState(&pipeline, IID_PPV_ARGS(composite_pso12.put())));
     }
 
-    bool bind11(api::resource_view native_rtv, api::resource source, api::resource destination) {
+    bool bind11(api::resource_view native_rtv, api::resource destination) {
       native_rtv11.retain(reinterpret_cast<ID3D11RenderTargetView *>(native_rtv.handle));
-      source11.retain(reinterpret_cast<ID3D11Texture2D *>(source.handle));
       destination11.retain(reinterpret_cast<ID3D11Texture2D *>(destination.handle));
-      D3D11_SHADER_RESOURCE_VIEW_DESC srv {};
-      srv.Format = export_format;
-      srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-      srv.Texture2D.MipLevels = 1;
       D3D11_RENDER_TARGET_VIEW_DESC rtv {};
       rtv.Format = export_format;
       rtv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-      return SUCCEEDED(device11->CreateShaderResourceView(source11.p, &srv, source_srv11.put())) &&
-             SUCCEEDED(device11->CreateRenderTargetView(destination11.p, &rtv, destination_rtv11.put()));
+      return SUCCEEDED(device11->CreateRenderTargetView(destination11.p, &rtv, destination_rtv11.put()));
     }
 
-    bool bind12(api::resource_view native_rtv, api::resource source, api::resource destination) {
-      source12.retain(reinterpret_cast<ID3D12Resource *>(source.handle));
+    // RTV descriptors are consumed when commands are recorded: the next
+    // Present rewrites these without waiting for the GPU.
+    void bind12(api::resource_view native_rtv, api::resource destination) {
       destination12.retain(reinterpret_cast<ID3D12Resource *>(destination.handle));
       device12->CopyDescriptorsSimple(1, rtv12[0], {static_cast<SIZE_T>(native_rtv.handle)}, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
       D3D12_RENDER_TARGET_VIEW_DESC rtv {};
       rtv.Format = export_format;
       rtv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
       device12->CreateRenderTargetView(destination12.p, &rtv, rtv12[2]);
-      D3D12_SHADER_RESOURCE_VIEW_DESC srv {};
-      srv.Format = export_format;
-      srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-      srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-      srv.Texture2D.MipLevels = 1;
-      device12->CreateShaderResourceView(source12.p, &srv, srv_heap12->GetCPUDescriptorHandleForHeapStart());
-      return true;
     }
 
     static void capture(const ImDrawList *, const ImDrawCmd *draw) {
@@ -460,7 +458,7 @@ namespace sunshine::overlay {
       context11->GSSetShader(nullptr, nullptr, 0);
       context11->HSSetShader(nullptr, nullptr, 0);
       context11->DSSetShader(nullptr, nullptr, 0);
-      ID3D11ShaderResourceView *srvs[] = {source_srv11.p, layer_srv11.p};
+      ID3D11ShaderResourceView *srvs[] = {scene_srv11.p, layer_srv11.p};
       context11->PSSetShaderResources(0, 2, srvs);
       context11->Draw(3, 0);
       context11->SwapDeviceContextState(previous.p, nullptr);
@@ -472,6 +470,7 @@ namespace sunshine::overlay {
       // The exporter submits it after finish(), in reshade_present, before it
       // signals the slot's fence. Never flush it here.
       barrier12(command12.p, layer12.p, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+      barrier12(command12.p, scene12.p, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
       barrier12(command12.p, destination12.p, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET);
       command12->OMSetRenderTargets(1, &rtv12[2], FALSE, nullptr);
       command12->SetPipelineState(composite_pso12.p);
@@ -486,113 +485,90 @@ namespace sunshine::overlay {
       command12->DrawInstanced(3, 1, 0, 0);
       command12->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
       barrier12(command12.p, destination12.p, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON);
+      barrier12(command12.p, scene12.p, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
       barrier12(command12.p, layer12.p, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
       return true;
     }
   };
-
-  void warm(api::color_space export_color) {
-    const int mode = export_color == api::color_space::hdr10_pq ? mode_pq : export_color == api::color_space::scrgb ? mode_scrgb : mode_sdr;
-    if (blobs().warming[mode].exchange(true)) return;
-    if (!sunshine_game3d::pool::submit(sunshine_game3d::pool::family::overlay_warm, warm_task, reinterpret_cast<void *>(static_cast<std::intptr_t>(mode))))
-      blobs().warming[mode].store(false); // Compiled on first use instead.
-  }
 
   compositor_t::compositor_t():
       impl_(std::make_unique<impl_t>()) {}
 
   compositor_t::~compositor_t() = default;
 
-  bool compositor_t::prepare(api::effect_runtime *runtime, api::resource_view native_rtv, api::resource source, api::resource destination, std::uint32_t width, std::uint32_t height, api::color_space source_color, api::color_space export_color) {
-    cancel();
+  bool compositor_t::open(api::device_api backend, IUnknown *device, IUnknown *context, std::uint32_t width, std::uint32_t height, DXGI_FORMAT native_format, DXGI_FORMAT export_format, api::color_space source_color, api::color_space export_color) {
     // A PQ export (10-bit Rec.2020 ST 2084 codes) comes only from an HDR
     // source: HDR10, or native scRGB for a consumer that encodes HDR10 PQ.
     // The capture layer is linear scRGB for both (gui_ps), so the composite
     // is the same.
     const bool pq_export = export_color == api::color_space::hdr10_pq &&
       (source_color == api::color_space::hdr10_pq || source_color == api::color_space::scrgb);
-    const bool handle_invalid = !runtime || !native_rtv.handle || !source.handle || !destination.handle || source.handle == destination.handle;
     const bool size_out_of_range = !width || width > 8192 || !height || height > 16384;
     const bool export_color_unsupported = export_color != api::color_space::srgb && export_color != api::color_space::scrgb && !pq_export;
     const bool source_color_unsupported = source_color != api::color_space::srgb && source_color != api::color_space::scrgb && source_color != api::color_space::hdr10_pq;
     const bool sdr_hdr_mismatch = (source_color == api::color_space::srgb) != (export_color == api::color_space::srgb);
-    if (handle_invalid || size_out_of_range || export_color_unsupported || source_color_unsupported || sdr_hdr_mismatch) {
+    if (size_out_of_range || export_color_unsupported || source_color_unsupported || sdr_hdr_mismatch) {
+      return false;
+    }
+    auto &s = *impl_;
+    s.backend = backend;
+    s.width = width;
+    s.height = height;
+    s.native_format = typed(native_format);
+    s.export_format = typed(export_format);
+    s.mode = pq_export ? mode_pq : export_color == api::color_space::scrgb ? mode_scrgb : mode_sdr;
+    if ((s.mode == mode_scrgb && s.export_format != DXGI_FORMAT_R16G16B16A16_FLOAT) || (s.mode == mode_pq && s.export_format != DXGI_FORMAT_R10G10B10A2_UNORM) || (s.mode == mode_sdr && s.export_format != DXGI_FORMAT_R10G10B10A2_UNORM && s.export_format != DXGI_FORMAT_R8G8B8A8_UNORM && s.export_format != DXGI_FORMAT_B8G8R8A8_UNORM)) {
+      return false;
+    }
+    if (backend == api::device_api::d3d11) {
+      return SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(s.device11.put()))) && SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(s.context11.put())));
+    }
+    return backend == api::device_api::d3d12 && native_gui_checked() && SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(s.device12.put())));
+  }
+
+  void compositor_t::create() {
+    auto &s = *impl_;
+    const bool created = s.backend == api::device_api::d3d11 ? s.create11() : s.create12();
+    s.state.store(created ? impl_t::progress::ready : impl_t::progress::failed, std::memory_order_release);
+  }
+
+  bool compositor_t::ready() const {
+    return impl_->state.load(std::memory_order_acquire) == impl_t::progress::ready;
+  }
+
+  bool compositor_t::failed() const {
+    return impl_->state.load(std::memory_order_acquire) == impl_t::progress::failed;
+  }
+
+  api::resource compositor_t::scene() const {
+    if (!ready()) return {};
+    return {reinterpret_cast<std::uint64_t>(impl_->backend == api::device_api::d3d11 ? static_cast<void *>(impl_->scene11.p) : static_cast<void *>(impl_->scene12.p))};
+  }
+
+  bool compositor_t::prepare(api::effect_runtime *runtime, api::resource_view native_rtv, api::resource destination) {
+    cancel();
+    auto &s = *impl_;
+    if (!ready() || !native_rtv.handle || !destination.handle) {
       return false;
     }
     auto *device = runtime->get_device();
-    auto *commands = runtime->get_command_queue()->get_immediate_command_list();
-    const auto backend = device->get_api();
-    if (backend != api::device_api::d3d11 && backend != api::device_api::d3d12) {
-      return false;
-    }
     const auto native_resource = device->get_resource_from_view(native_rtv);
     if (!native_resource.handle) {
       return false;
     }
-    DXGI_FORMAT native_format, export_format;
-    if (backend == api::device_api::d3d11) {
-      D3D11_TEXTURE2D_DESC native {}, input {}, output {};
-      reinterpret_cast<ID3D11Texture2D *>(native_resource.handle)->GetDesc(&native);
-      reinterpret_cast<ID3D11Texture2D *>(source.handle)->GetDesc(&input);
-      reinterpret_cast<ID3D11Texture2D *>(destination.handle)->GetDesc(&output);
-      const bool native_mismatch = native.Width != width || native.Height != height || native.SampleDesc.Count != 1;
-      const bool input_mismatch = input.Width != width * 2 || input.Height != height || input.SampleDesc.Count != 1 || input.ArraySize != 1;
-      const bool output_mismatch = output.Width != width * 2 || output.Height != height || output.SampleDesc.Count != 1 || output.ArraySize != 1;
-      const bool format_mismatch = typed(input.Format) != typed(output.Format);
-      if (native_mismatch || input_mismatch || output_mismatch || format_mismatch) {
-        return false;
-      }
-      native_format = typed(native.Format);
-      export_format = typed(input.Format);
-    } else {
-      const auto native = reinterpret_cast<ID3D12Resource *>(native_resource.handle)->GetDesc();
-      const auto input = reinterpret_cast<ID3D12Resource *>(source.handle)->GetDesc();
-      const auto output = reinterpret_cast<ID3D12Resource *>(destination.handle)->GetDesc();
-      const bool native_mismatch = native.Width != width || native.Height != height || native.SampleDesc.Count != 1;
-      const bool input_mismatch = input.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || input.Width != width * 2 || input.Height != height || input.SampleDesc.Count != 1 || input.DepthOrArraySize != 1;
-      const bool output_mismatch = output.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || output.Width != width * 2 || output.Height != height || output.SampleDesc.Count != 1 || output.DepthOrArraySize != 1;
-      const bool format_mismatch = typed(input.Format) != typed(output.Format);
-      if (native_mismatch || input_mismatch || output_mismatch || format_mismatch) {
-        return false;
-      }
-      native_format = typed(native.Format);
-      export_format = typed(input.Format);
-    }
-    const int mode = pq_export ? mode_pq : export_color == api::color_space::scrgb ? mode_scrgb : mode_sdr;
-    if ((mode == mode_scrgb && export_format != DXGI_FORMAT_R16G16B16A16_FLOAT) || (mode == mode_pq && export_format != DXGI_FORMAT_R10G10B10A2_UNORM) || (mode == mode_sdr && export_format != DXGI_FORMAT_R10G10B10A2_UNORM && export_format != DXGI_FORMAT_R8G8B8A8_UNORM && export_format != DXGI_FORMAT_B8G8R8A8_UNORM)) {
+    const auto native = device->get_resource_desc(native_resource).texture;
+    if (native.width != s.width || native.height != s.height || native.samples != 1 || typed(static_cast<DXGI_FORMAT>(native.format)) != s.native_format) {
       return false;
     }
-    if (!impl_->initialized || impl_->backend != backend || impl_->width != width || impl_->height != height || impl_->native_format != native_format || impl_->export_format != export_format || impl_->mode != mode) {
-      impl_ = std::make_unique<impl_t>();
-      auto &s = *impl_;
-      s.width = width;
-      s.height = height;
-      s.backend = backend;
-      s.native_format = native_format;
-      s.export_format = export_format;
-      s.mode = mode;
-      if (backend == api::device_api::d3d11) {
-        if (FAILED(reinterpret_cast<ID3D11Device *>(device->get_native())->QueryInterface(IID_PPV_ARGS(s.device11.put()))) || FAILED(reinterpret_cast<ID3D11DeviceContext *>(commands->get_native())->QueryInterface(IID_PPV_ARGS(s.context11.put()))) || !s.create11()) {
-          return false;
-        }
-      } else {
-        s.device12.retain(reinterpret_cast<ID3D12Device *>(device->get_native()));
-        if (!s.create12()) {
-          return false;
-        }
-      }
-      s.initialized = true;
-    }
-    auto &s = *impl_;
     s.runtime = runtime;
-    s.commands = commands;
-    if (backend == api::device_api::d3d11) {
-      if (!s.bind11(native_rtv, source, destination)) {
+    s.commands = runtime->get_command_queue()->get_immediate_command_list();
+    if (s.backend == api::device_api::d3d11) {
+      if (!s.bind11(native_rtv, destination)) {
         return false;
       }
     } else {
       s.native_target12.retain(reinterpret_cast<ID3D12Resource *>(native_resource.handle));
-      s.command12.retain(reinterpret_cast<ID3D12GraphicsCommandList *>(commands->get_native()));
+      s.command12.retain(reinterpret_cast<ID3D12GraphicsCommandList *>(s.commands->get_native()));
       s.command4.reset();
       s.native_render_pass = SUCCEEDED(s.command12->QueryInterface(IID_PPV_ARGS(s.command4.put())));
       // Match the pinned runtime's VKD3D exclusion when choosing its pass type.
@@ -601,9 +577,7 @@ namespace sunshine::overlay {
       if (s.command12->QueryInterface(vkd3d_list, reinterpret_cast<void **>(extension.put())) == S_OK) {
         s.native_render_pass = false;
       }
-      if (!s.bind12(native_rtv, source, destination)) {
-        return false;
-      }
+      s.bind12(native_rtv, destination);
     }
     {
       std::lock_guard<std::mutex> lock(s.callback_mutex);

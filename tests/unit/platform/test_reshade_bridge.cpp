@@ -1183,6 +1183,58 @@ TEST_F(ReShadeBridgeGpu, AStoppedExportLeavesNoPendingFrameAndNoOpenRing) {
   expect_pixels(returned->texture);
 }
 
+TEST_F(ReShadeBridgeGpu, ARingThatEndsBeforeItIsOpenedIsNoFailure) {
+  // The receiver asks about a child window between reading the metadata and opening the handles.
+  namespace owner = ::reshade_bridge::window_owner;
+  constexpr std::uint64_t child = 0x2468;
+  const owner::rect_t source {source_rect.left, source_rect.top, source_rect.right, source_rect.bottom};
+  owner::chain_t chain;
+  chain.count = 2;
+  chain.complete = chain.visible = true;
+  chain.links[0] = {child, GetCurrentProcessId(), source, true, false};
+  chain.links[1] = {observed.window, GetCurrentProcessId(), source, true, false};
+  protocol::metadata_t identity;
+  identity.producer_pid = GetCurrentProcessId();
+  identity.producer_creation_time = creation_time;
+  bool export_stops = false;
+  bridge = std::make_unique<receiver::receiver_t>(consumer.Get(), consumer_context.Get(), [this]() {
+    return observed;
+  }, [&](std::uint64_t) {
+    if (export_stops) {
+      // The producer's order: its bare identity first, then the ring's handles close.
+      write_metadata(identity);
+      rings.back().reset();
+    }
+    return chain;
+  });
+  const auto child_generation = [&]() {
+    ASSERT_TRUE(new_generation());
+    auto metadata = state->metadata;
+    metadata.window = child;
+    write_metadata(metadata);
+  };
+  EXPECT_FALSE(poll());
+  const auto nonce = state->consumer_nonce;
+  ASSERT_NE(nonce, 0u);
+  child_generation();
+  export_stops = true;
+  EXPECT_FALSE(poll());
+  export_stops = false;
+  // The request stands, and the next export connects at once instead of after the 2 s pause.
+  EXPECT_EQ(state->consumer_nonce, nonce);
+  child_generation();
+  publish(1);
+  EXPECT_TRUE(await_frame());
+
+  // Handles that cannot be opened while their ring is still the published one do withdraw it.
+  child_generation();
+  auto closed = state->metadata;
+  rings.back().reset();
+  write_metadata(closed);
+  EXPECT_FALSE(poll());
+  EXPECT_EQ(state->consumer_nonce, 0u);
+}
+
 TEST_F(ReShadeBridgeGpu, StatusObservesTheForegroundSourceWithoutAttaching) {
   // A status observer withdraws an earlier consumer connection instead of keeping the ring alive.
   ASSERT_NE(state->consumer_nonce, 0u);

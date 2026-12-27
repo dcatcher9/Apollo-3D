@@ -284,10 +284,8 @@ root signature and textures on the Present froze every live start for 0.6-1.1 s,
 render then created the UI detection and adaptive-probe passes for another 0.26-0.32 s (Hogwarts
 Legacy, Expedition 33, Dead Space and The Witcher 3, `cpu_worst_ms` setup and render). Once the
 bytecode is ready, one pool task now builds the whole renderer, including what its first render
-used to create: the detection, scene-evidence and adaptive-probe passes with their resources and
-the 10-bit PQ export target. An HDR10 source exports nothing else, so its FP16 side-by-side image
-(133 MB at 4K) is built only in place of a PQ target that failed, or when an FP16 export asks for
-it. The game stays 2D with the same overlay status until the build is
+used to create: the detection, scene-evidence and adaptive-probe passes with their resources.
+The game stays 2D with the same overlay status until the build is
 ready, and the Present that finds it ready only adopts it (once the renderer it replaces is
 idle). The hooks do not wait for it: each Present polls them first (`hook_host::poll`), so the
 game's early Streamline calls, such as a frame generation On it sets only once, are observed
@@ -320,8 +318,7 @@ creation: D3DCompile of it took ~57 ms on the Present of the first depth sample 
 (a sample that comes first still compiles it there). Through the exporter (the 4K provider
 fixture) the worst Present of the first timing window went from 749 ms (setup 484, render 262)
 to 36 ms with a cold driver cache, and from 60 ms to 2.4 ms with a warm one. The 36 ms is the
-sampler's pipeline (2 ms warm), which is still created on the Present of its first sample, as
-are the export ring and the overlay compositor's pipelines on first use.
+sampler's pipeline (2 ms warm), which is still created on the Present of its first sample.
 
 ### Limit passes and shader capability markers
 
@@ -601,18 +598,21 @@ omitted, never read unordered ([census ordering](#dump-3d-diagnostics)).
 **Colour toggles and the overlay.** The renderer keeps the working set of the previous colour
 transfer or extent (one cached entry) and makes it current again on a toggle back, without a wait
 or a recompilation; it starts every per-scene decision state as a new renderer would, and an
-entry cached for 60 s is released once its fence completed. The exporter likewise keeps the
-previous finished export ring (one entry, 60 s) and renews it under a new generation when its
-source matches again after 500 ms inactive; the current ring, once it stopped exporting, is
-released after 10 s idle ([GPU handoff contract](#gpu-handoff-contract)). A game toggles by ResizeBuffers, around which ReShade
+entry cached for 60 s is released once its fence completed. An export ring is not kept: each
+transfer or extent gets a new one off the Present ([Generations and slots](#generations-and-slots)).
+A game toggles by ResizeBuffers, around which ReShade
 resets its effect runtime (`destroy_effect_runtime`, `init_effect_runtime`): the renderer is parked
-over the reset (its back-buffer views dropped) and taken back by the reinitialised runtime, and the
-finished export rings stay, without any back-buffer reference (submitted sources and overlay
-compositors are released). Both are released only when ReShade destroys the swapchain itself
-(`destroy_swapchain` without resize) or its device. The overlay compositor's shaders for the current
-export transfer are compiled on the thread pool once a renderer is ready, so opening the overlay
-compiles no shader on the Present. Each slot's first composition still creates that slot's layer,
-root signatures and pipelines there, a hitch of up to 42 ms at 4K.
+over the reset (its back-buffer views dropped) and taken back by the reinitialised runtime. It is
+released only when ReShade destroys the swapchain itself
+(`destroy_swapchain` without resize) or its device. The first export that finds the overlay open has
+a pool job compile the overlay compositor's shaders and create its images, root signatures and
+pipelines (`Sunshine SBS: stereo overlay built off the present thread in <ms>`), so opening the
+overlay does not stall the Present, which took up to 42 ms at 4K. The stereo picture goes on
+without the controls until the compositor is ready. If the overlay cannot be composed, the export
+ends (`overlay_prepare_failed`) and a new ring is tried every 2 s while the overlay stays open. A
+D3D12 game's overlay is not composed in a ReShade newer than 6.9: the capture copies the private
+root signature and vertex layout of ReShade's GUI pass, which were compared up to that version. The
+stream then stays flat as long as the overlay is open.
 
 #### Present-thread bookkeeping
 
@@ -7991,24 +7991,25 @@ When the export stops while the game stays in front, as when Game 3D is switched
 the producer publishes its bare identity, which names no window, and the host closes its references
 to the ring: they neither keep the slots allocated nor leave a skipped frame to convert.
 
-A new generation normally allocates a new ring. When the previous ring has the same source
-(size, format, color, adapter, window), belongs to the same runtime and swapchain, has no
-unfinished producer work and has been inactive for at least 500 ms, it is reused: the generation
-number and slot states are new, and the receiver reopens the same shared texture and fence
-handles. Any read an abandoned receiver left in flight finished long before that, so this only
-removes the allocation from a return to the game or a reconnecting stream. A receiver that
-restarts while the game keeps exporting still gets a fresh ring, as does any size, format or HDR
-change. The finished ring of the previous transfer or extent stays cached (one entry, 60 s) and is
-renewed the same way on a toggle back. A ring that stopped exporting (focus loss, or no consumer,
-as in Game mono) and has no unfinished producer work is released after 10 s idle
-(`export_ring_idle`), so leaving stereo frees its slots: about 530 MB for a 4K FP16 ring and
-265 MB for an RGB10A2 one (four 7680x2160 slots of 133 or 66 MB), plus up to four 66 MB FP16
-overlay layers if the overlay composed into that ring. The cached ring of the other transfer holds
-the same until its 60 s expiry, so a transfer or size toggle briefly holds two four-slot rings. A
-later export allocates a new ring, the present-thread step above.
-Every released ring (idle, cached, or with its runtime or swapchain) first has each renderer drop
+Every generation gets a new ring, for a receiver that asks and never without one. Allocating its
+shared textures took up to 45 ms of a Present, so a pool job builds it from the game's native
+device while the game goes on presenting, and the first Present that finds it ready publishes it:
+the stream stays flat those few Presents longer. A change of size, format, color, adapter, window or
+receiver ends the current ring first, and the next one is built only once the GPU finished with it
+and it is released. A ring being built is dropped when the source changes again, its runtime
+goes or no Present asked for it for 250 ms (`missed_hold`).
+A Present that renders nothing, a focus loss, a runtime reset, a renderer that is not ready or
+switching Game 3D off ends the export at once.
+A ring that stopped exporting (focus loss, or no consumer, as in Game mono) is released at the end
+of the first Present that finds its producer work finished, so leaving stereo frees its slots:
+about 530 MB for a 4K FP16 ring and 265 MB for an RGB10A2 one (four 7680x2160 slots of 133 or
+66 MB), and the overlay compositor's two images if the overlay was open. The
+release is a pool job as well, since freeing that memory takes milliseconds.
+Every released ring first has each renderer drop
 its cached render-target views of the slots: a D3D11 view holds its texture, so the slots would
-otherwise stay allocated until the renderer's next pack.
+otherwise stay allocated until the renderer's next pack. `destroy_device` waits for both kinds of
+job, which hold the native device. On a device created with
+`D3D11_CREATE_DEVICE_SINGLETHREADED` the ring is built and released on the Present itself.
 
 For each exported frame, the producer claims a slot, writes the final stereo image into it,
 writes the frame sequence, QPC timestamp and matching UI displacement, marks the slot ready, then
@@ -8029,9 +8030,10 @@ intermediate and has no full-frame copy. Each half branches on its eye so the co
 pixel-center scale into the warp exactly as the former per-eye pass did; the output is
 byte-identical to the former two passes and to the frozen FX reference. At 4K this drops two FP16
 eye textures (~133 MB) and their write/read-back. While a diagnostic dump is armed the pass
-writes the renderer's own SBS image instead, which is then copied into the slot; reference FX
-exports use that copy too. While the ReShade overlay is visible the pass also writes the
-renderer's own image, and the overlay's composite then writes every slot pixel from it (the image
+writes the renderer's own SBS image instead, which is then copied into the slot. The renderer
+creates that image (one slot's size) only for the first such pack. While the ReShade overlay is
+visible the pass writes the overlay compositor's stereo image, and the
+composite then writes every slot pixel from it (the image
 itself wherever the controls are transparent), so nothing is copied into the slot first.
 Without a consumer, a free slot or an armed dump, no eye is rendered at all. The shader declares
 `SUNSHINE_PACKED_EYES`, which the renderer requires (**Shader capability markers**).
@@ -8077,13 +8079,13 @@ frames/s and a sixth no more: queued writes complete in clumps, and the host tak
 clump. `RemoteEncodeProviderPacingTest.AFourthExportSlotTakesThePresentsAGpuBoundGameDroppedWithThree`
 runs the host's own encode loop on the same pattern (three slots: 34 dropped, 56.2 new frames/s;
 four: 12 and 71.8). The fourth slot costs 66 MB at 7680x2160 RGB10A2 (sRGB or PQ) and 133 MB in
-FP16 scRGB, for the whole time a ring exists. Once the ReShade overlay has composed into a slot,
-that slot also keeps its own back-buffer-sized R16G16B16A16_FLOAT overlay layer (about 66 MB at
-3840x2160) until the overlay was closed for 10 s or the ring is released, so with the overlay open
-the fourth slot costs another 66 MB.
+FP16 scRGB, for the whole time a ring exists. Once the ReShade overlay was open, the ring also
+keeps one overlay compositor for its slots, a back-buffer-sized R16G16B16A16_FLOAT layer (about
+66 MB at 3840x2160) and a stereo image of one slot's size, until the overlay was closed for 10 s or
+the ring is released.
 
-Each slot retains its native source resource and a separate overlay compositor. They cannot be
-replaced while that slot's copy/composition remains in flight. Reload, deactivation and runtime
+Each slot retains its native source resource, and the ring its overlay compositor. They cannot be
+replaced while a copy/composition of theirs remains in flight. Reload, deactivation and runtime
 destruction withdraw publication but retain source, destination, overlay and fence lifetimes
 through GPU retirement; an unfinished callback does not make recorded work safe to destroy.
 The [GPU test](../tools/reshade/README.md#gpu-tests) `reshade_exporter_async-ring` delays GPU
@@ -8128,7 +8130,8 @@ what remains of a host that was terminated while attached; a host that is alive 
 new nonce on its next poll. The host does not request a ring it cannot read: a game that renders
 on another graphics adapter than the stream's encoder is named once per process and its request
 withdrawn, and a ring whose handles cannot be opened is named, withdrawn and requested again after
-2 s instead of on every poll.
+2 s instead of on every poll. A ring that ended before the host opened it is no such failure: the
+producer publishes its next state before the handles close, and the next poll reads that.
 
 The export mapping outlives a publisher while a host holds it open. ReShade unloads add-ons when a
 game destroys its last device, and the pinned module's next publisher then finds its own mapping

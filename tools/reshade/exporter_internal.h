@@ -44,7 +44,8 @@ namespace sunshine_exporter {
     std::uint64_t swapchain = 0;
     std::uint64_t presentation_ordinal = 0;
     std::unique_ptr<sunshine_game3d::renderer> renderer;
-    api::resource native_output{};
+    // The export format of this Present's native render; unknown without one.
+    api::format output_format = api::format::unknown;
     float native_ui_parallax_uv = 0.f;
     api::resource_view borrowed_depth{};
     // Populated only while a one-shot diagnostic is armed, and cleared before
@@ -442,9 +443,6 @@ namespace sunshine_exporter {
         proof.pq_requested = exports_pq(space, read_capabilities(*ring_.shared_, proof.strength_consumer));
         const bool pq = renderer->set_pq_output(proof.pq_requested);
         proof.color = {space, space == api::color_space::srgb ? wire::transfer::srgb : pq ? wire::transfer::pq : wire::transfer::scrgb};
-        // The overlay compositor of this export is compiled off the Present
-        // before the overlay first opens (once per process and transfer).
-        sunshine::overlay::warm(export_space(proof.color.output));
       }
       if (!rtv.handle) {
         if (diagnostic_owner) debug_dump_.unavailable("The foreground Game 3D renderer has no valid backbuffer view.");
@@ -539,7 +537,7 @@ namespace sunshine_exporter {
         ui_input.complete(*renderer, rendered);
         source_alpha = ui_input.status;
         proof.frame.source_alpha = source_alpha;
-        proof.native_output = rendered ? renderer->output() : api::resource{};
+        proof.output_format = rendered ? renderer->output_format() : api::format::unknown;
         proof.native_ui_parallax_uv = rendered ? sunshine_game3d::admitted_ui_parallax_uv(
           renderer->consumed_parameters(), renderer->consumed_ui_plane(), scene.ready && proof.frame.depth_ready,
           renderer->consumed_source_alpha_ui(), proof.width, proof.height) : 0.f;
@@ -624,32 +622,23 @@ namespace sunshine_exporter {
       }
       final_counters.session = clear_automatic_ui(runtime);
       if (ring_.generation_ && ring_.generation_->owner_runtime == runtime) {
-        if (destroy && ring_.generation_->finished() && ring_.generation_->completed() != UINT64_MAX) {
-          // A runtime reset may be a resize: the finished, deactivated ring
-          // stays for a toggle back (the export path caches or renews it) until
-          // the swapchain is destroyed. It holds no back buffer meanwhile.
-          ring_.generation_->release_sources();
-        } else {
-          ring_.generation_->owner_destroyed |= destroy;
-          if (ring_.generation_->finished()) {
-            ring_.release_ring(ring_.generation_, export_views{*this});
-          } else if (destroy) {
-            ring_.retire_destroyed_generation(export_views{*this});
-          }
+        ring_.generation_->owner_destroyed |= destroy;
+        if (ring_.generation_->finished()) {
+          ring_.release_ring(ring_.generation_, export_views{*this});
+        } else if (destroy) {
+          ring_.retire_destroyed_generation(export_views{*this});
         }
       }
       if (destroy) {
+        ring_.cancel_build(runtime);
         colors_.erase(native_swapchain);
         overlays_.erase(runtime);
-        // The cached ring stays across a runtime reset (swapchain_destroyed
-        // releases it with its swapchain); it holds no back buffer meanwhile.
-        if (ring_.cached_ring_ && ring_.cached_ring_->owner_runtime == runtime) ring_.cached_ring_->release_sources();
       }
     }
 
     // ReShade's destroy_swapchain without resize: the swapchain itself is
-    // destroyed. Its parked renderer and its rings are released (a destroyed
-    // owner's ring is never reused; an unfinished one is retired).
+    // destroyed. Its parked renderer is released, and so is a ring retired
+    // with its runtime whose GPU work has finished since.
     void swapchain_destroyed(std::uint64_t native_swapchain) {
       if (!native_swapchain) return;
       std::lock_guard<std::mutex> lock(mutex_);
@@ -659,15 +648,7 @@ namespace sunshine_exporter {
           it = parked_.erase(it);
         } else ++it;
       }
-      if (ring_.generation_ && ring_.generation_->native_swapchain == native_swapchain && !ring_.generation_->runtime) {
-        ring_.generation_->owner_destroyed = true;
-        if (ring_.generation_->finished()) ring_.release_ring(ring_.generation_, export_views{*this});
-        else ring_.retire_destroyed_generation(export_views{*this});
-      }
-      if (ring_.cached_ring_ && ring_.cached_ring_->native_swapchain == native_swapchain) {
-        ring_.cached_ring_->owner_destroyed = true;
-        if (ring_.cached_ring_->finished()) ring_.release_ring(ring_.cached_ring_, export_views{*this});
-      }
+      ring_.retire_destroyed_generation(export_views{*this});
     }
 
     // A destroyed device takes any renderer still parked on it.
@@ -675,13 +656,18 @@ namespace sunshine_exporter {
       // First every background renderer build on it: this may wait for the
       // one device call in progress, so never under mutex_.
       sunshine_game3d::renderer::device_destroyed(device);
-      std::lock_guard<std::mutex> lock(mutex_);
-      for (auto it = parked_.begin(); it != parked_.end();) {
-        if (it->device == device) {
-          it->renderer->reset_after_runtime_drain();
-          it = parked_.erase(it);
-        } else ++it;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = parked_.begin(); it != parked_.end();) {
+          if (it->device == device) {
+            it->renderer->reset_after_runtime_drain();
+            it = parked_.erase(it);
+          } else ++it;
+        }
+        if (ring_.build_ && ring_.build_->device == device) ring_.cancel_build();
       }
+      // Each ring job holds its native device, so these end first too.
+      sunshine_game3d::pool::wait_jobs(ring_jobs());
     }
 
     void set_overlay_open(api::effect_runtime *runtime, bool open) {
@@ -696,7 +682,8 @@ namespace sunshine_exporter {
       std::lock_guard<std::mutex> lock(mutex_);
       const auto found = runtimes_.find(runtime);
       const bool foreground = ring_.published_runtime_ == runtime && owns_foreground_locked(runtime, reinterpret_cast<HWND>(ring_.published_metadata_.window));
-      if (ring_.published_runtime_ == runtime && (!foreground || found == runtimes_.end() || !found->second.rendered_since_present)) {
+      if (ring_.published_runtime_ == runtime && (!foreground || found == runtimes_.end() ||
+          !found->second.rendered_since_present)) {
         // The pause line first, then this stop's one reuse invalidation (see
         // the not_foreground stop in frame()).
         if (ring_.deactivate(runtime, !foreground ? "not_foreground" :
@@ -707,7 +694,7 @@ namespace sunshine_exporter {
       if (ring_.generation_ && ring_.generation_->owner_runtime == runtime && ring_.generation_->pending_slot != wire::slot_count) {
         if (ring_.generation_->pending_overlay) {
           ring_.generation_->pending_overlay = false;
-          if (ring_.generation_->runtime && !ring_.generation_->overlays[ring_.generation_->pending_slot]->finish()) {
+          if (ring_.generation_->runtime && !ring_.generation_->overlay->finish()) {
             ring_.deactivate(runtime, "overlay_capture_failed");
             ring_.retry_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
             log(reshade::log::level::warning, "Sunshine SBS: overlay capture unavailable; showing the captured desktop");
@@ -740,7 +727,7 @@ namespace sunshine_exporter {
     void draw_overlay(api::effect_runtime *runtime) {
       std::lock_guard<std::mutex> lock(mutex_);
       if (ring_.generation_ && ring_.generation_->runtime == runtime && ring_.generation_->pending_overlay) {
-        ring_.generation_->overlays[ring_.generation_->pending_slot]->append_capture_callback();
+        ring_.generation_->overlay->append_capture_callback();
       }
     }
 
@@ -830,7 +817,6 @@ namespace sunshine_exporter {
     void frame(api::effect_runtime *runtime, api::command_list *commands, api::resource_view native_rtv) {
       std::lock_guard<std::mutex> lock(mutex_);
       auto &proof = runtimes_[runtime];
-      ring_.release_idle_rings(export_views{*this});
       if (!proof.frame.prepared) {
         ring_.deactivate(runtime, "frame_not_prepared");
         return;
@@ -861,7 +847,8 @@ namespace sunshine_exporter {
         ring_.deactivate(runtime, "deferred_command_list");
         return;
       }
-      const auto backend = runtime->get_device()->get_api();
+      auto *device = runtime->get_device();
+      const auto backend = device->get_api();
       if (backend != api::device_api::d3d11 && backend != api::device_api::d3d12) {
         ring_.deactivate(runtime, "unsupported_api");
         return;
@@ -869,7 +856,7 @@ namespace sunshine_exporter {
 
       // The compiled input transfer must match the current game swapchain, including PQ to
       // scRGB switches that keep the exported FP16 format and transfer unchanged.
-      if (!proof.native_output.handle || !source_color_matches(runtime, proof, color->second)) {
+      if (proof.output_format == api::format::unknown || !source_color_matches(runtime, proof, color->second)) {
         ring_.deactivate(runtime, "output_unavailable");
         return;
       }
@@ -905,7 +892,7 @@ namespace sunshine_exporter {
       }
       // Never publish a frame scaled for the previous consumer under its replacement's nonce.
       if (proof.strength_consumer != nonce) return;
-      if (!ring_.serve(runtime, source, nonce, backend, export_views{*this})) return;
+      if (!ring_.serve(runtime, source, nonce, backend, device->get_native(), queue->get_native(), export_views{*this})) return;
       if (ring_.generation_->signal_failed) {
         return;
       }
@@ -914,12 +901,9 @@ namespace sunshine_exporter {
         ring_.deactivate(runtime, "device_removed");
         return;
       }
-      // The owed native pack renders straight into the slot. The overlay and
-      // dumps read the internal SBS image, so they pack it there first.
       auto *renderer = proof.renderer.get();
       // The dump mailbox is read once per exported Present.
       const bool dump = proof.diagnostic_armed && debug_dump_.requested();
-      const bool direct = renderer && !overlay_open(runtime) && !dump;
       bool overwrote = false;
       const auto index = ring_.acquire_slot(completed, &overwrote);
       if (index == wire::slot_count) {
@@ -942,46 +926,49 @@ namespace sunshine_exporter {
           store_state(slot, ring_.generation_->id, wire::slot_state::free);
           return;
         }
-        const auto sequence = ring_.generation_->last_submitted + 1;
+        auto &generation = *ring_.generation_;
+        if (overlay_open(runtime) && !ring_.prepare_overlay(runtime, native_rtv, index)) {
+          store_state(slot, generation.id, wire::slot_state::free);
+          ring_.deactivate(runtime, "overlay_prepare_failed");
+          ring_.retry_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+          log(reshade::log::level::warning, "Sunshine SBS: cannot prepare stereo overlay; showing the captured desktop");
+          return;
+        }
+        const auto sequence = generation.last_submitted + 1;
         LARGE_INTEGER timestamp {};
         QueryPerformanceCounter(&timestamp);
         // Mark ownership before recording any work, so reloads and callback failures keep
         // source, ring and overlay resources alive until that work can be fenced.
-        ring_.generation_->pending_slot = index;
-        ring_.generation_->pending_qpc = static_cast<std::uint64_t>(timestamp.QuadPart);
+        generation.pending_slot = index;
+        generation.pending_qpc = static_cast<std::uint64_t>(timestamp.QuadPart);
         // The scalar belongs to this exact packed texture, including retained
         // exports. ReShade's own controls and cursor are at screen disparity.
-        ring_.generation_->pending_ui_parallax_uv = !overlay_open(runtime) ? proof.native_ui_parallax_uv : 0.f;
-        ring_.generation_->pending_output = classify_output(proof.frame);
-        if (direct) ring_.generation_->adopt_rendered(index, sequence);
-        if (direct && renderer->pack(commands, ring_.generation_->texture(index), ring_.generation_->id)) {
-          if (!ring_.generation_->rendered_directly) {
-            ring_.generation_->rendered_directly = true;
-            log(reshade::log::level::info, "Sunshine SBS: rendering stereo directly into export slots (no copy)");
-          }
-        } else {
-          if (renderer) renderer->pack(commands);
-          // With the overlay open its composite writes the whole slot from the
-          // source in reshade_present, so nothing is copied first; a dump or a
-          // failed direct pack copies the source.
-          ring_.generation_->submit(commands, source.resource, index, sequence, !overlay_open(runtime));
+        generation.pending_ui_parallax_uv = !generation.pending_overlay ? proof.native_ui_parallax_uv : 0.f;
+        generation.pending_output = classify_output(proof.frame);
+        generation.adopt_rendered(index, sequence);
+        // The owed native pack renders straight into the slot, or into the
+        // stereo image that the overlay composes into the slot in
+        // reshade_present. A dump reads the renderer's own image, which is
+        // then copied there, as after a failed direct pack.
+        const auto target = generation.pending_overlay ? generation.overlay->scene() : generation.texture(index);
+        const bool direct = !dump && renderer->pack(commands, target, generation.id);
+        if (!direct && !renderer->pack(commands)) {
+          // Nothing was recorded: this Present exports nothing.
+          generation.pending_slot = wire::slot_count;
+          generation.last_submitted = sequence - 1;
+          if (std::exchange(generation.pending_overlay, false)) generation.overlay->cancel();
+          store_state(slot, generation.id, wire::slot_state::free);
+          ++proof.output.dropped;
+          return;
         }
-        if (dump) capture_diagnostic(runtime, proof, commands, ring_.generation_->id, sequence);
-        if (overlay_open(runtime)) {
-          ring_.generation_->composed_sequence = sequence;
-          ring_.generation_->composed_at = std::chrono::steady_clock::now();
-          auto &overlay = ring_.generation_->overlays[index];
-          if (!overlay) {
-            overlay = std::make_unique<sunshine::overlay::compositor_t>();
-          }
-          if (!overlay->prepare(runtime, native_rtv, source.resource, ring_.generation_->texture(index), source.width, source.height, source.color.input, export_space(source.color.output))) {
-            ring_.deactivate(runtime, "overlay_prepare_failed");
-            ring_.retry_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-            log(reshade::log::level::warning, "Sunshine SBS: cannot prepare stereo overlay; showing the captured desktop");
-            return;
-          }
-          ring_.generation_->pending_overlay = true;
+        if (!direct) {
+          generation.submit(commands, renderer->output(), index, sequence, target);
+        } else if (!generation.pending_overlay && !generation.rendered_directly) {
+          generation.rendered_directly = true;
+          log(reshade::log::level::info, "Sunshine SBS: rendering stereo directly into export slots (no copy)");
         }
+        if (dump) capture_diagnostic(runtime, proof, commands, generation.id, sequence);
+        if (generation.pending_overlay) generation.composed_sequence = sequence;
         ring_.next_slot_ = (index + 1) % wire::slot_count;
         return;
       }

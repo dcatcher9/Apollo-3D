@@ -793,6 +793,7 @@ namespace {
       expect_overlay = true;
       require(observation.runtime->open_overlay(true, api::input_source::keyboard), "Native no-FX overlay failed to open");
       wait_pixels(0, generation, last_sequence);
+      require(log_count("stereo overlay built off the present thread", 1) == 1, "A Present built the overlay's compositor itself");
       exercise_production_panel(generation);
       set_gain(.5f);
       wait_pixels(0, generation, last_sequence);
@@ -819,23 +820,6 @@ namespace {
       require_receiver_inactive("Receiver retained native output after focus loss");
       set_test_focus(true);
       generation = wait_pixels(generation);
-      const auto same_ring = [](const wire::metadata_t &a, const wire::metadata_t &b) {
-        return std::equal(std::begin(a.texture_handles), std::end(a.texture_handles), std::begin(b.texture_handles)) &&
-          a.ready_fence_handle == b.ready_fence_handle;
-      };
-      // A consumer that returns at once may still have a read in flight: fresh ring.
-      require(snapshot(*shared, metadata) && metadata.generation == generation && !same_ring(metadata, ring),
-        "An immediate focus return reused the export ring");
-      // After an idle gap the returning consumer is served by the same ring under
-      // a new generation instead of another 2W x H allocation.
-      ring = metadata;
-      set_test_focus(false);
-      const auto idle_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
-      while (std::chrono::steady_clock::now() < idle_until) step();
-      set_test_focus(true);
-      generation = wait_pixels(generation);
-      require(snapshot(*shared, metadata) && metadata.generation == generation && same_ring(metadata, ring),
-        "An idle focus return reallocated the export ring");
       if (receiver_state) {
         const auto previous_nonce = read64(shared->consumer_nonce);
         receiver_destroy(receiver_state);
@@ -844,10 +828,12 @@ namespace {
         wait_pixels(generation);
         require(read64(shared->consumer_nonce) != previous_nonce, "Native receiver restart reused its old nonce");
       }
-      generation = exercise_resize_toggle(generation, same_ring);
+      exercise_resize_toggle(generation);
+      require(log_count("), built off the present thread", 1) && !log_count("built on the present thread"),
+        "A Present built an export ring itself");
       require(observation.presents == observation.finishes && observation.techniques == 0,
         "Native no-FX presentation lifecycle is incomplete");
-      std::printf("PASS native add-on-only D3D12 color=%u: no FX files or techniques; native source/SDR/HDR pixels, controls/config, zero strength, enable/focus recovery, idle ring reuse, actual panel/overlay, reload, ResizeBuffers colour toggle%s\n",
+      std::printf("PASS native add-on-only D3D12 color=%u: no FX files or techniques; native source/SDR/HDR pixels, controls/config, zero strength, enable/focus recovery, pool-built rings, actual panel/overlay, reload, ResizeBuffers colour toggle%s\n",
         expected_color, receiver_state ? ", production receiver restart" : "");
     }
 
@@ -885,32 +871,22 @@ namespace {
     }
 
     // A toggle to the other colour transfer and back through ResizeBuffers
-    // (docs/reshade-sbs.md, colour toggles): the toggle back reuses the first
-    // transfer's renderer and export ring instead of allocating them again.
-    template<class same_ring_t>
-    std::uint64_t exercise_resize_toggle(std::uint64_t generation, const same_ring_t &same_ring) {
+    // (docs/reshade-sbs.md, colour toggles): each gets its own export ring,
+    // and the toggle back reuses the first transfer's renderer.
+    void exercise_resize_toggle(std::uint64_t generation) {
       constexpr const char *renderer_reuse = "reusing the cached add-on GPU renderer of this colour transfer";
       const unsigned original = expected_color, other = original == 1 ? 2 : 1;
-      wire::metadata_t first, second, back;
-      require(snapshot(*shared, first) && first.generation >= generation, "No export before the colour toggle");
-      generation = first.generation;
+      wire::metadata_t metadata;
+      require(snapshot(*shared, metadata) && metadata.generation >= generation, "No export before the colour toggle");
       resize_color(other);
-      generation = wait_pixels(generation);
-      require(snapshot(*shared, second) && second.generation == generation && !same_ring(second, first),
-        "The other colour transfer did not get its own export ring");
-      // The first ring becomes reusable once inactive for the idle reuse delay.
-      const auto idle_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
-      while (std::chrono::steady_clock::now() < idle_until) step();
+      generation = wait_pixels(metadata.generation);
       const auto reuses = log_count(renderer_reuse);
       resize_color(original);
-      generation = wait_pixels(generation);
-      require(snapshot(*shared, back) && back.generation == generation && same_ring(back, first),
-        "The toggle back through ResizeBuffers reallocated the first transfer's export ring");
+      wait_pixels(generation);
       require(log_count(renderer_reuse, reuses + 1) > reuses,
         "The toggle back through ResizeBuffers did not reuse the first transfer's renderer");
-      std::printf("PASS ResizeBuffers colour toggle %u->%u->%u: the toggle back reuses the renderer and export ring\n",
+      std::printf("PASS ResizeBuffers colour toggle %u->%u->%u: the toggle back reuses the renderer\n",
         original, other, original);
-      return generation;
     }
 #endif
 

@@ -283,13 +283,12 @@ namespace sunshine_game3d {
     static void device_destroyed(reshade::api::device *device);
 #ifdef SUNSHINE_GAME3D_RENDERER_TEST
     // Fixture controls of the background build: a step that fails, a delay
-    // before each step (so that fixtures act mid-build), the present-thread
-    // executor (a single-threaded D3D11 device's), and a PQ export target
-    // that cannot be created.
+    // before each step (so that fixtures act mid-build) and the
+    // present-thread executor (a single-threaded D3D11 device's).
     struct build_test_hooks {
       const char *fail_step = nullptr;
       unsigned step_delay_ms = 0;
-      bool present_thread = false, fail_pq_image = false;
+      bool present_thread = false;
     };
     static void set_build_test_hooks(const build_test_hooks &hooks);
     // Builds started by this process, and the jobs still registered: builds
@@ -302,10 +301,10 @@ namespace sunshine_game3d {
     static unsigned long last_release_thread();
     bool building() const { return building_ != nullptr; }
     // The current renderer prepared automatic UI detection, the adaptive
-    // probe and (where supported) the PQ export target before its first
-    // render.
+    // probe and (where supported) the PQ pack before its first render.
     bool first_render_prepared() const;
-    // The full-size side-by-side images it holds, one per export transfer.
+    // The full-size side-by-side images it holds (output()), one per export
+    // transfer.
     unsigned side_by_side_images() const;
     bool last_detection_used_compact_tiles() const;
     // The configured renderer's eye limiter (SUNSHINE_EYE_LIMITER), on until
@@ -336,8 +335,9 @@ namespace sunshine_game3d {
     // is dropped by the next render or begin_present.
     bool render(reshade::api::command_list *commands, const render_frame_input &input, bool defer_pack = false);
     // Records the owed pack. A null target writes output(); an export target
-    // receives the SBS image directly, avoiding a full-frame copy. Views of
-    // export targets are cached for one export generation only.
+    // receives the SBS image directly, avoiding a full-frame copy. False
+    // records nothing. Views of export targets are cached for one export
+    // generation only.
     bool pack(reshade::api::command_list *commands, reshade::api::resource export_target = {},
       std::uint64_t export_generation = 0);
     // Drops the cached view of an export target. A D3D11 view holds its
@@ -392,13 +392,16 @@ namespace sunshine_game3d {
       }
       return ui_candidate_view(slot);
     }
+    // The renderer's own side-by-side image of the current export transfer.
+    // Null until a pack without an export target first needs it.
     reshade::api::resource output() const;
+    // What every pack writes, output() or an export target.
+    reshade::api::format output_format() const;
     // The export transfer (docs/reshade-sbs.md, PQ wire transfer): true packs
     // an HDR source as 10-bit PQ code values (Rec.2020, ST 2084, encoded as
     // the host's scRGBTo2100PQ of the FP16 eye) into an R10G10B10A2_UNORM
     // target, output() included; false packs FP16 scRGB. HDR10 and native
-    // scRGB swapchains support it; returns the transfer now in effect. An
-    // HDR10 renderer built in the background starts with it.
+    // scRGB swapchains support it; returns the transfer now in effect.
     bool set_pq_output(bool pq);
     bool pq_output() const;
     bool pq_output_supported() const;

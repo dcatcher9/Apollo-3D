@@ -7,17 +7,16 @@
 #include <reshade_api.hpp>
 // clang-format on
 #include <cstdint>
+#include <dxgiformat.h>
 #include <memory>
+#include <unknwn.h>
 
 namespace sunshine::overlay {
-  // Compiles the compositor's shaders for this export colour on the thread
-  // pool (once per process), so that opening the overlay later neither
-  // compiles nor stalls the Present. Call when a renderer becomes ready.
-  void warm(reshade::api::color_space export_color);
-
-  // One instance belongs to one exporter ring slot. The caller must retain it
-  // until that slot's GPU fence completes, including after cancel(). No
-  // ReShade wrappers are retained by the destructor: all GPU ownership is COM.
+  // One instance belongs to one export ring and serves its slots in the order
+  // their work is recorded, so one control layer and one stereo image are
+  // enough. The caller must retain it until the ring's fence passed its last
+  // composition, including after cancel(). No ReShade wrappers are retained by
+  // the destructor: all GPU ownership is COM.
   class compositor_t {
   public:
     compositor_t();
@@ -25,16 +24,30 @@ namespace sunshine::overlay {
     compositor_t(const compositor_t &) = delete;
     compositor_t &operator=(const compositor_t &) = delete;
 
-    // Call from the source technique callback, after reserving the slot.
-    // Width is ONE eye. Source and destination are both exactly 2*width x height.
-    // export_color is srgb, scrgb (FP16) or hdr10_pq (10-bit Rec.2020 ST 2084
-    // codes, from an HDR10 or native scRGB source; docs/reshade-sbs.md, PQ
-    // wire transfer). Its composite writes every destination pixel, the
-    // source's own wherever the controls are transparent, so the caller need
-    // not copy the source into the destination first.
-    // Destination enters/leaves COMMON on D3D12; source stays shader-readable.
-    // A new prepare requires completion of this instance's previous GPU work.
-    bool prepare(reshade::api::effect_runtime *runtime, reshade::api::resource_view native_rtv, reshade::api::resource source, reshade::api::resource destination, std::uint32_t width, std::uint32_t height, reshade::api::color_space source_color, reshade::api::color_space export_color);
+    // On the presenting thread: what create() depends on. device and context
+    // are native; D3D12 takes no context. Width is ONE eye. export_color is
+    // srgb, scrgb (FP16) or hdr10_pq (10-bit Rec.2020 ST 2084 codes, from an
+    // HDR10 or native scRGB source; docs/reshade-sbs.md, PQ wire transfer).
+    // False: these formats and colours, or a D3D12 capture in this ReShade
+    // version, have no overlay.
+    bool open(reshade::api::device_api backend, IUnknown *device, IUnknown *context, std::uint32_t width, std::uint32_t height, DXGI_FORMAT native_format, DXGI_FORMAT export_format, reshade::api::color_space source_color, reshade::api::color_space export_color);
+
+    // Creates the images and pipelines, once, on any thread that may call the
+    // device; ready() or failed() from then on.
+    void create();
+    bool ready() const;
+    bool failed() const;
+
+    // The stereo picture to compose over, 2*width x height in the export
+    // format: the caller writes it before finish(). It rests in COMMON on
+    // D3D12. Null until ready().
+    reshade::api::resource scene() const;
+
+    // Arms this Present's composition of the controls ReShade draws into
+    // native_rtv over scene() into destination, which has scene()'s size and
+    // format and enters and leaves COMMON on D3D12. The composite writes every
+    // destination pixel, the scene's own wherever the controls are transparent.
+    bool prepare(reshade::api::effect_runtime *runtime, reshade::api::resource_view native_rtv, reshade::api::resource destination);
 
     // Call from reshade_overlay while the runtime's ImGui context is current.
     // The add-on must register with the pinned ImGui 1.92.5 forwarding table.

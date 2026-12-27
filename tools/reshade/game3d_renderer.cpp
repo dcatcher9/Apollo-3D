@@ -48,7 +48,7 @@ namespace sunshine_game3d {
 #ifdef SUNSHINE_GAME3D_RENDERER_TEST
     std::atomic<const char *> test_fail_step{nullptr};
     std::atomic<unsigned> test_step_delay_ms{0}, test_builds_started{0};
-    std::atomic<bool> test_present_thread{false}, test_fail_pq_image{false};
+    std::atomic<bool> test_present_thread{false};
     std::atomic<unsigned long> test_release_thread{0};
 #endif
   }
@@ -394,15 +394,14 @@ namespace sunshine_game3d {
       if (t.resource.handle) device->destroy_resource(t.resource);
       t = {};
     }
-    // The internal side-by-side image of one export transfer: packed_pq for
-    // the 10-bit PQ export (set_pq_output), packed for the other.
-    bool create_packed(texture_id id) {
+    // The internal side-by-side image of the current export transfer, created
+    // by the first pack without an export target (a dump, replay, fixtures):
+    // a live export renders into its slot, so most renderers never hold one.
+    bool create_packed() {
+      const auto id = packed_texture();
       if (textures[id].resource.handle) return true;
-#ifdef SUNSHINE_GAME3D_RENDERER_TEST
-      if (id == packed_pq && test_fail_pq_image.load()) return false;
-#endif
-      if (texture_create(id, width * 2, height, color == 1 || id == packed_pq ? api::format::r10g10b10a2_unorm :
-          api::format::r16g16b16a16_float, api::resource_usage::render_target | api::resource_usage::copy_source)) return true;
+      if (texture_create(id, width * 2, height, packed_format(), api::resource_usage::render_target | api::resource_usage::copy_source))
+        return true;
       destroy_texture(id);
       return false;
     }
@@ -431,11 +430,9 @@ namespace sunshine_game3d {
     };
     // The setup after begin(), in order. eager adds what the first render
     // would otherwise create (the background build's): automatic UI
-    // detection, the adaptive probe and the PQ export target. Their failure
-    // never fails the setup: it leaves the feature unavailable, as it would
-    // on first use, and nothing retries it. An HDR10 source exports PQ to
-    // every consumer, so its eager setup starts in that transfer and leaves
-    // the FP16 image to a failed PQ target or set_pq_output(false).
+    // detection and the adaptive probe. Their failure never fails the setup:
+    // it leaves the feature unavailable, as it would on first use, and
+    // nothing retries it.
     std::vector<setup_step> setup_steps(bool eager) {
       std::vector<setup_step> steps;
       const auto add = [&](const char *name, std::function<bool()> run) { steps.push_back({name, std::move(run)}); };
@@ -503,7 +500,6 @@ namespace sunshine_game3d {
         add_texture("field texture", field, width, height, api::format::r32_float, api::resource_usage::unordered_access);
         add_texture("eye field texture", eye_field, width, height * 2, api::format::r32_float, api::resource_usage::unordered_access);
       }
-      if (!eager || color != 3) add("packed texture", [this] { return create_packed(packed); });
       add("PostProcessVS", [this] { return compile("PostProcessVS", "vs_5_0", vs_code); });
       const auto add_pipeline = [&](pass id, const char *entry, bool compute) {
         add(entry, [this, id, entry, compute] { return pipeline_create(id, entry, compute); });
@@ -544,12 +540,6 @@ namespace sunshine_game3d {
         add_feature_pipeline(ui_conflict, "SunshineUIConflictCS", adaptive_probe_attempted, adaptive_probe_ready);
         add("adaptive probe resources", [this] { prepare_adaptive_probe(); return true; });
       }
-      // A failed target is created again by set_pq_output, as before.
-      if (color == 2 || color == 3)
-        add("PQ export texture", [this] {
-          pq_output = create_packed(packed_pq) && color == 3;
-          return pq_output || create_packed(packed);
-        });
       return steps;
     }
     // The synchronous setup (replay, fixtures and explicit sources): GPU
@@ -1590,7 +1580,6 @@ namespace sunshine_game3d {
     test_fail_step.store(hooks.fail_step);
     test_step_delay_ms.store(hooks.step_delay_ms);
     test_present_thread.store(hooks.present_thread);
-    test_fail_pq_image.store(hooks.fail_pq_image);
     test_release_thread.store(0);
   }
   unsigned long renderer::last_release_thread() { return test_release_thread.load(); }
@@ -1603,9 +1592,8 @@ namespace sunshine_game3d {
   bool renderer::first_render_prepared() const {
     if (!data_) return false;
     const auto &d = *data_;
-    const bool pq = d.color == 2 || d.color == 3;
     return d.detection_attempted && d.detection_ready && d.adaptive_probe_attempted && d.adaptive_probe_ready &&
-      (!pq || d.textures[impl::packed_pq].resource.handle);
+      pq_output_supported() == (d.color == 2 || d.color == 3);
   }
   unsigned renderer::side_by_side_images() const {
     return data_ ? unsigned(data_->textures[impl::packed].resource.handle != 0) +
@@ -1848,7 +1836,7 @@ namespace sunshine_game3d {
     const auto channel = source_alpha_ui ? ui.channel : ui_mask_channel::alpha;
     if (!data_ || data_->failed || data_->pending) return false;
     auto &d = *data_;
-    if (!d.textures[d.packed_texture()].resource.handle) return false;
+    if (!defer_pack && !d.create_packed()) return false;
     // The previous render's owed conditioning, if its pack never came, is dropped.
     d.conditioning_owed = false;
     const auto request = ui_decision::request(automatic, ui.detection != nullptr);
@@ -2079,7 +2067,7 @@ namespace sunshine_game3d {
   bool renderer::pack(api::command_list *cmd, api::resource export_target, std::uint64_t export_generation) {
     if (!data_ || !data_->pack_owed) return false;
     auto &d = *data_;
-    if (!d.textures[d.packed_texture()].resource.handle) return false;
+    if (!export_target.handle && !d.create_packed()) return false;
     auto target = d.textures[d.packed_texture()].resource;
     auto view = d.textures[d.packed_texture()].rtv;
     auto resting = api::resource_usage::shader_resource;
@@ -2127,13 +2115,11 @@ namespace sunshine_game3d {
     }
   }
   api::resource renderer::output() const { return data_ ? data_->textures[data_->packed_texture()].resource : api::resource{}; }
+  api::format renderer::output_format() const { return data_ ? data_->packed_format() : api::format::unknown; }
   bool renderer::set_pq_output(bool pq) {
     if (!data_) return !pq;
     auto &d = *data_;
     if (pq && !pq_output_supported()) pq = false;
-    // A background build created the target already.
-    if (pq && !d.create_packed(impl::packed_pq)) pq = false;
-    if (!pq) d.create_packed(impl::packed);
     if (d.pq_output != pq && !d.export_views.empty()) {
       // Export views carry the transfer's format; RTV descriptors are consumed
       // at record time, so they go without waiting.

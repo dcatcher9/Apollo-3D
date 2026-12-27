@@ -6,6 +6,7 @@ extern "C" {
   __declspec(dllexport) void AddonUninit(HMODULE addon, HMODULE reshade);
   // ReShade's header-only logging API locates these exports; no ReShade is loaded here.
   __declspec(dllexport) bool ReShadeRegisterAddon(void *, std::uint32_t) { return false; }
+  __declspec(dllexport) const char *ReShadeVersion = "6.9.1";
   __declspec(dllexport) void ReShadeUnregisterAddon(void *) {}
   __declspec(dllexport) void ReShadeLogMessage(void *, int, const char *message) { std::puts(message); }
 }
@@ -1843,7 +1844,7 @@ namespace sunshine_exporter {
       auto &reloaded = publisher.runtimes_.at(&runtime);
       require(reloaded.swapchain == runtime.get_native() && reloaded.renderer.get() == renderer,
         "Disabled reload lost the swapchain mapping or native renderer needed for re-enable");
-      require(!reloaded.addon_native && !reloaded.native_output.handle && !reloaded.frame.prepared,
+      require(!reloaded.addon_native && reloaded.output_format == api::format::unknown && !reloaded.frame.prepared,
         "Disabled reload retained stale native frame state");
       // Mirror the next enabled Present after lookup, without configuring GPU
       // objects. A real no-FX runtime fixture separately exercises rendering.
@@ -1871,7 +1872,7 @@ namespace sunshine_exporter {
       proof.swapchain = 99;
       proof.renderer = std::make_unique<sunshine_game3d::renderer>();
       const auto *renderer = proof.renderer.get();
-      proof.native_output = {777};
+      proof.output_format = api::format::r10g10b10a2_unorm;
       proof.frame.prepared = proof.frame.depth_ready = true;
       proof.frame.scene.ready = true;
       proof.frame.scene.scale = 4.f;
@@ -1883,7 +1884,7 @@ namespace sunshine_exporter {
       publisher.invalidate(owner(), false);
       const auto &reloaded = publisher.runtimes_.at(owner());
       require(reloaded.addon_native && reloaded.swapchain == 99 && reloaded.renderer.get() == renderer &&
-          reloaded.native_output.handle == 777 && reloaded.rendered_since_present,
+          reloaded.output_format == api::format::r10g10b10a2_unorm && reloaded.rendered_since_present,
         "Native effects reload invalidated its runtime, renderer or published output");
       require(reloaded.frame.prepared && reloaded.frame.depth_ready &&
           reloaded.frame.scene.ready && reloaded.frame.scene.scale == 4.f &&
@@ -1901,37 +1902,29 @@ namespace sunshine_exporter {
         "Native runtime destruction retained output, owner or automatic status");
     }
 
-    // destroy_effect_runtime also precedes every ResizeBuffers (an SDR and
-    // HDR toggle): the finished export ring and the cached ring of the other
-    // transfer stay for the toggle back, without back-buffer references,
-    // until destroy_swapchain without resize destroys the swapchain itself.
-    static void runtime_reset_keeps_toggle_rings() {
+    // destroy_effect_runtime also precedes every ResizeBuffers: the ring goes
+    // with its runtime, once its recorded work was fenced.
+    static void runtime_reset_releases_ring() {
       publisher_t publisher;
       require(publisher.init(), "mapping creation failed");
       activate(publisher);
-      const auto ring = [](std::uint64_t native) {
-        auto generation = std::make_unique<generation_t>();
-        generation->backend = api::device_api::d3d12;
-        generation->runtime = generation->owner_runtime = owner();
-        generation->native_swapchain = native;
-        return generation;
-      };
-      publisher.ring_.generation_ = ring(99);
-      publisher.ring_.cached_ring_ = ring(99);
-      publisher.ring_.cached_ring_->runtime = nullptr;
-      const auto *current = publisher.ring_.generation_.get();
-      const auto *cached = publisher.ring_.cached_ring_.get();
-      require(current->finished() && cached->finished(), "fixture rings are not finished");
+      publisher.ring_.generation_ = std::make_unique<generation_t>();
+      publisher.ring_.generation_->runtime = publisher.ring_.generation_->owner_runtime = owner();
       publisher.invalidate(owner(), true, 99);
-      require(publisher.ring_.generation_.get() == current && publisher.ring_.cached_ring_.get() == cached &&
-          !current->owner_destroyed && !cached->owner_destroyed && !current->runtime,
-        "A runtime reset (a resize) discarded the export rings kept for a colour toggle back");
-      publisher.swapchain_destroyed(98);
-      require(publisher.ring_.generation_ && publisher.ring_.cached_ring_, "Another swapchain's destruction released this swapchain's rings");
+      require(!publisher.ring_.generation_ && !publisher.ring_.retired_, "A runtime reset kept its finished ring");
+      activate(publisher);
+      publisher.ring_.generation_ = pending_generation();
+      publisher.invalidate(owner(), true, 99);
+      require(!publisher.ring_.generation_ && publisher.ring_.retired_, "A runtime reset released a ring with an unfenced recording");
       publisher.swapchain_destroyed(99);
-      require(!publisher.ring_.generation_ && !publisher.ring_.cached_ring_ && !publisher.ring_.retired_,
-        "The destroyed swapchain's finished rings were not released");
-      std::puts("PASS runtime reset keeps the toggle rings until its swapchain is destroyed");
+      publisher.ring_.release_idle_rings(publisher_t::export_views{publisher});
+      require(publisher.ring_.retired_ != nullptr, "A retired ring was released before its work was fenced");
+      // No GPU commands exist in this test; mark the synthetic copy discarded.
+      publisher.ring_.retired_->pending_slot = wire::slot_count;
+      publisher.ring_.retired_->last_submitted = 0;
+      publisher.ring_.release_idle_rings(publisher_t::export_views{publisher});
+      require(!publisher.ring_.retired_, "The next Present kept a retired ring whose work finished");
+      std::puts("PASS a runtime reset releases its export ring behind the ring's fence");
     }
 
     // A timing line carries its window's length, so a runtime reset's early,
@@ -2657,43 +2650,212 @@ namespace sunshine_exporter {
       std::printf("PASS %s export published ready in reshade_present, then fenced\n", d3d12 ? "D3D12" : "D3D11");
     }
 
-    // A deactivated, finished ring is released after export_ring_idle (10 s);
-    // an exporting or recently deactivated one stays.
-    static void idle_ring_release() {
+    // A ring that stopped exporting is released once its work was fenced; an
+    // exporting one stays.
+    static void stopped_ring_release() {
       publisher_t publisher;
       require(publisher.init(), "mapping creation failed");
       publisher.ring_.generation_ = std::make_unique<generation_t>();
       auto &generation = *publisher.ring_.generation_;
       generation.runtime = generation.owner_runtime = owner();
-      generation.inactive_since = std::chrono::steady_clock::now() - std::chrono::seconds(30);
       publisher.ring_.release_idle_rings(publisher_t::export_views{publisher});
       require(publisher.ring_.generation_ != nullptr, "an exporting ring was released");
       generation.runtime = nullptr;
-      generation.inactive_since = std::chrono::steady_clock::now() - std::chrono::seconds(9);
-      publisher.ring_.release_idle_rings(publisher_t::export_views{publisher});
-      require(publisher.ring_.generation_ != nullptr, "a ring idle for 9 s was released");
       generation.pending_slot = 0;
-      generation.inactive_since = std::chrono::steady_clock::now() - std::chrono::seconds(11);
       publisher.ring_.release_idle_rings(publisher_t::export_views{publisher});
       require(publisher.ring_.generation_ != nullptr, "a ring with an unfenced recording was released");
       generation.pending_slot = wire::slot_count;
       publisher.ring_.release_idle_rings(publisher_t::export_views{publisher});
-      require(!publisher.ring_.generation_, "a finished ring idle for 11 s was kept");
-      std::puts("PASS idle export ring released after 10 s");
+      require(!publisher.ring_.generation_, "a stopped, finished ring was kept");
+      std::puts("PASS stopped export ring released behind its fence");
     }
 
-    // The compositors of a closed overlay go while the ring keeps exporting,
-    // once idle for 10 s and once the GPU passed their last composition.
+    // Attached to a texture, tells which thread destroyed it.
+    struct release_probe final : IUnknown {
+      std::atomic<DWORD> thread{0};
+      HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **out) override { *out = nullptr; return E_NOINTERFACE; }
+      ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
+      ULONG STDMETHODCALLTYPE Release() override { thread = GetCurrentThreadId(); return 1; }
+      void attach(api::resource texture, bool d3d12 = true) {
+        constexpr GUID id {0x7a1f0c52, 0x3be4, 0x4d0e, {0x9c, 0x61, 0x25, 0xd8, 0x40, 0x7e, 0x13, 0xaf}};
+        thread = 0;
+        require(texture.handle && SUCCEEDED(d3d12 ? reinterpret_cast<ID3D12Resource *>(texture.handle)->SetPrivateDataInterface(id, this) :
+          reinterpret_cast<ID3D11Texture2D *>(texture.handle)->SetPrivateDataInterface(id, this)), "release probe failed");
+      }
+    };
+
+    template<class Condition>
+    static bool eventually(const Condition &condition) {
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      while (!condition()) {
+        if (std::chrono::steady_clock::now() >= deadline) return false;
+        Sleep(1);
+      }
+      return true;
+    }
+
+    // The ring's shared textures are created and released on a pool thread,
+    // never in the Present that needs or drops them. The Present that finds a
+    // ring built publishes it; one for another source, or none for
+    // missed_hold, drops it, and its destroyed device waits until its objects
+    // are gone. Only this thread calls a single-threaded D3D11 device.
+    static void pooled_ring(bool d3d12, bool single_threaded = false) {
+      struct ring_runtime final : runtime_fixture::empty_runtime {
+        uint64_t get_native() const override { return 99; }
+        api::device *get_device() override { return reinterpret_cast<api::device *>(this); } // Only compared.
+      } runtime;
+      static release_probe probe;
+      com_ptr<ID3D11Device> device11;
+      com_ptr<ID3D11DeviceContext> context11;
+      com_ptr<ID3D12Device> device12;
+      com_ptr<ID3D12CommandQueue> queue12;
+      if (d3d12) {
+        D3D12_COMMAND_QUEUE_DESC desc {};
+        require(SUCCEEDED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device12.put()))) &&
+          SUCCEEDED(device12->CreateCommandQueue(&desc, IID_PPV_ARGS(queue12.put()))), "D3D12 device creation failed");
+      } else {
+        require(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, single_threaded ? D3D11_CREATE_DEVICE_SINGLETHREADED : 0,
+          nullptr, 0, D3D11_SDK_VERSION, device11.put(), nullptr, context11.put())), "D3D11 device creation failed");
+      }
+      const auto backend = d3d12 ? api::device_api::d3d12 : api::device_api::d3d11;
+      const auto native = [](auto &d11, auto &d12) { return reinterpret_cast<std::uint64_t>(d11 ? static_cast<void *>(d11.get()) : d12.get()); };
+      const auto device = native(device11, device12), queue = native(context11, queue12);
+      const auto here = GetCurrentThreadId();
+
+      publisher_t publisher;
+      require(publisher.init(), "mapping creation failed");
+      auto &ring = publisher.ring_;
+      const publisher_t::export_views views {publisher};
+      source_t source;
+      source.width = source.height = 32;
+      source.format = DXGI_FORMAT_R10G10B10A2_UNORM;
+      source.color.input = api::color_space::srgb;
+      auto wider = source;
+      wider.width = 64;
+      // One Present's export, then the end of that Present.
+      const auto present = [&](const source_t &asked) {
+        const bool served = ring.serve(&runtime, asked, 42, backend, device, queue, views);
+        ring.release_idle_rings(views);
+        return served;
+      };
+      const auto build = [&](const source_t &asked) {
+        ring.start_build(&runtime, asked, backend, device, queue);
+        ring.build_->asked = std::chrono::steady_clock::now();
+        return ring.build_;
+      };
+
+      const auto first = build(source);
+      require(eventually([&] { return first->done.load(); }) && first->ring, "the ring was not built");
+      require((first->thread == here) == single_threaded, single_threaded ?
+        "a pool thread called a single-threaded device" : "the Present built its ring itself");
+      require(!ring.published_metadata_.generation && present(source) && ring.published_runtime_ == &runtime,
+        "the Present that found the ring ready did not publish it");
+      const auto &published = ring.published_metadata_;
+      require(published.generation == ring.generation_->id && published.accepted_consumer_nonce == 42 &&
+          published.packed_width == 64 && published.packed_height == 32 && published.ready_fence_handle &&
+          std::all_of(std::begin(published.texture_handles), std::end(published.texture_handles), [](auto handle) { return handle != 0; }),
+        "the published ring is not the one that was asked for");
+      require(present(source) && ring.generation_->id == published.generation, "a matching ring was replaced");
+
+      probe.attach(ring.generation_->texture(0), d3d12);
+      ring.deactivate(&runtime);
+      ring.release_idle_rings(views);
+      require(!ring.generation_, "the stopped ring was kept");
+      if (single_threaded) require(!ring_jobs().busy(), "a single-threaded device's ring was released on a pool thread");
+      require(eventually([&] {
+        if (context11) context11->Flush(); // Until then a D3D11 texture may outlive its last reference.
+        return probe.thread != 0;
+      }), "the stopped ring was not released");
+      if (d3d12) require(probe.thread != here, "the Present released the ring's memory itself");
+
+      const auto generation = ring.next_generation_;
+      if (!single_threaded) { // Its ring is ready before any other Present could drop it.
+        auto dropped = build(source);
+        present(wider);
+        require(dropped->cancelled, "a ring being built for another source was kept");
+        require(eventually([&] { return present(wider); }) && published.packed_width == 128 && published.generation == generation + 1,
+          "the changed source got no ring of its own");
+        ring.deactivate(&runtime);
+        dropped = build(source);
+        dropped->asked -= export_ring::missed_hold;
+        ring.release_idle_rings(views);
+        require(dropped->cancelled && !ring.build_, "a ring that no Present asks for any more was kept");
+        dropped = build(source);
+        publisher.device_destroyed(nullptr);
+        require(ring.build_ == dropped, "another device's end dropped the ring being built");
+        publisher.device_destroyed(runtime.get_device());
+        require(!ring.build_ && dropped.use_count() == 1 && !ring_jobs().busy(), "a destroyed device did not wait for the ring being built on it");
+      }
+      std::printf("PASS %s export ring built and released %s\n", d3d12 ? "D3D12" : single_threaded ? "single-threaded D3D11" : "D3D11",
+        single_threaded ? "on the presenting thread" : "on a pool thread, published by a later Present, dropped with its source, its Presents or its device");
+    }
+
+    // ExitProcess ends every other thread, the pool's too, before the DLLs
+    // detach. A game that destroys its device only then (here in a fiber-local
+    // callback, which runs at that point) must not wait for a job that can no
+    // longer end. main runs exit_during_ring_job as that game, in a child.
+    static constexpr char exit_argument[] = "--exit-during-a-ring-job";
+    static constexpr DWORD waited_at_exit = 23;
+    static void exit_during_ring_job() {
+      static std::atomic<bool> running {false};
+      run_ring_job(false, [] {
+        running = true;
+        Sleep(INFINITE);
+      });
+      require(eventually([] { return running.load(); }), "the ring job did not start");
+      const auto at_exit = FlsAlloc([](void *) {
+        sunshine_game3d::pool::wait_jobs(ring_jobs());
+        TerminateProcess(GetCurrentProcess(), waited_at_exit);
+      });
+      require(at_exit != FLS_OUT_OF_INDEXES && FlsSetValue(at_exit, &running), "no callback at process exit");
+      ExitProcess(0);
+    }
+    static void process_exit_during_ring_job() {
+      wchar_t path[32768];
+      const auto length = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+      require(length && length < std::size(path), "the test program has no path");
+      std::wstring command = L"\"" + std::wstring(path) + L"\" ";
+      command.append(std::begin(exit_argument), std::end(exit_argument) - 1);
+      STARTUPINFOW startup {sizeof(startup)};
+      PROCESS_INFORMATION child {};
+      require(CreateProcessW(path, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &child), "cannot start the exiting process");
+      const bool ended = WaitForSingleObject(child.hProcess, 5000) == WAIT_OBJECT_0;
+      DWORD code = 0;
+      if (ended) GetExitCodeProcess(child.hProcess, &code);
+      else TerminateProcess(child.hProcess, 1);
+      CloseHandle(child.hThread);
+      CloseHandle(child.hProcess);
+      require(ended, "a process that ended during a ring job hung");
+      require(code == waited_at_exit, "the exiting process did not reach its wait for the ring job");
+      std::puts("PASS a device destroyed at process exit waits for no pool job");
+    }
+
+    // One compositor serves the ring's slots, with a stereo image in the
+    // export's own size and format. That of a closed overlay goes while the
+    // ring keeps exporting, once idle for 10 s and once the GPU passed its last
+    // composition, on a pool thread.
     static void idle_overlay_release() {
+      static release_probe probe;
       publisher_t publisher;
       require(publisher.init(), "mapping creation failed");
       publisher.ring_.generation_ = std::make_unique<generation_t>();
       auto &generation = *publisher.ring_.generation_;
       generation.runtime = generation.owner_runtime = owner();
-      com_ptr<ID3D12Device> device;
-      require(SUCCEEDED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device.put()))) &&
-        SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(generation.fence12.put()))), "D3D12 fence creation failed");
-      generation.overlays[1] = std::make_unique<sunshine::overlay::compositor_t>();
+      generation.backend = api::device_api::d3d12;
+      generation.source.width = generation.source.height = 32;
+      generation.source.format = DXGI_FORMAT_R10G10B10A2_UNORM;
+      generation.source.color.input = api::color_space::srgb;
+      require(SUCCEEDED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(generation.device12.put()))) &&
+        SUCCEEDED(generation.device12->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(generation.fence12.put()))), "D3D12 fence creation failed");
+      ReShadeVersion = "6.10.0";
+      require(!publisher.ring_.build_overlay(DXGI_FORMAT_R8G8B8A8_UNORM), "the overlay of a ReShade whose GUI was not compared was accepted");
+      ReShadeVersion = "6.9.1";
+      require(publisher.ring_.build_overlay(DXGI_FORMAT_R8G8B8A8_UNORM) && eventually([&] { return generation.overlay->ready(); }),
+        "the overlay's compositor was not built");
+      const auto scene = generation.overlay->scene();
+      const auto desc = reinterpret_cast<ID3D12Resource *>(scene.handle)->GetDesc();
+      require(desc.Width == 64 && desc.Height == 32 && desc.Format == generation.source.format, "the overlay's stereo image is not an export's");
+      probe.attach(scene);
       generation.last_submitted = 6;
       generation.composed_sequence = 5;
       const auto kept = [&](int closed_seconds, std::uint64_t completed) {
@@ -2701,12 +2863,13 @@ namespace sunshine_exporter {
         require(SUCCEEDED(generation.fence12->Signal(completed)), "D3D12 fence signal failed");
         publisher.ring_.release_idle_rings(publisher_t::export_views{publisher});
         require(publisher.ring_.generation_ != nullptr, "an exporting ring was released with its overlay");
-        return generation.overlays[1] != nullptr;
+        return generation.overlay != nullptr;
       };
       require(kept(9, 5), "a compositor idle for 9 s was released");
       require(kept(11, 4), "a compositor was released before the GPU passed its composition");
-      require(!kept(11, 5), "a closed overlay kept its compositors while the ring exported");
-      std::puts("PASS closed overlay's compositors released after 10 s, behind the ring's fence");
+      require(!kept(11, 5), "a closed overlay kept its compositor while the ring exported");
+      require(eventually([&] { return probe.thread != 0; }) && probe.thread != GetCurrentThreadId(), "the Present released the overlay's memory itself");
+      std::puts("PASS closed overlay's compositor released after 10 s, behind the ring's fence, on a pool thread");
     }
 
     static void d3d12_async_ring() {
@@ -2722,8 +2885,8 @@ namespace sunshine_exporter {
       next->source.width = exporter_async_fixture::width / 2;
       next->source.height = exporter_async_fixture::height;
       next->source.format = DXGI_FORMAT_R8G8B8A8_UNORM;
-      require(next->create_native(api::device_api::d3d12, reinterpret_cast<std::uint64_t>(gpu.device.get()),
-        reinterpret_cast<std::uint64_t>(gpu.queue.get())), "Async ring production allocations failed");
+      require(next->open_native(api::device_api::d3d12, reinterpret_cast<std::uint64_t>(gpu.device.get()),
+        reinterpret_cast<std::uint64_t>(gpu.queue.get())) && next->allocate(), "Async ring production allocations failed");
       publisher.ring_.generation_ = std::move(next);
       auto &generation = *publisher.ring_.generation_;
       InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&publisher.ring_.shared_->consumer_nonce), 42);
@@ -2839,10 +3002,10 @@ namespace sunshine_exporter {
         require(SUCCEEDED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(producer12.put()))), "D3D12 producer device failed");
         D3D12_COMMAND_QUEUE_DESC queue_desc {};
         require(SUCCEEDED(producer12->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(queue12.put()))), "D3D12 producer queue failed");
-        require(generation.create_native(api::device_api::d3d12, reinterpret_cast<std::uint64_t>(producer12.get()), reinterpret_cast<std::uint64_t>(queue12.get())), "production D3D12 allocation failed");
+        require(generation.open_native(api::device_api::d3d12, reinterpret_cast<std::uint64_t>(producer12.get()), reinterpret_cast<std::uint64_t>(queue12.get())) && generation.allocate(), "production D3D12 allocation failed");
       } else {
         require(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, producer11.put(), nullptr, context11.put())), "D3D11 producer device failed");
-        require(generation.create_native(api::device_api::d3d11, reinterpret_cast<std::uint64_t>(producer11.get()), reinterpret_cast<std::uint64_t>(context11.get())), "production D3D11 allocation failed");
+        require(generation.open_native(api::device_api::d3d11, reinterpret_cast<std::uint64_t>(producer11.get()), reinterpret_cast<std::uint64_t>(context11.get())) && generation.allocate(), "production D3D11 allocation failed");
       }
 
       for (const auto &handle : generation.texture_handles) {
@@ -2910,6 +3073,10 @@ int main(int argc, char **argv) {
       publisher_tests::d3d12_async_ring();
       return 0;
     }
+    if (argc == 2 && std::strcmp(argv[1], publisher_tests::exit_argument) == 0) {
+      publisher_tests::exit_during_ring_job();
+      return 0;
+    }
     require(argc == 1, "usage: reshade_exporter_tests [--async-ring|--depth-provenance|--scene-strength|--ui-status]");
     publisher_tests::copied_depth_provenance();
     publisher_tests::adaptive_ui_source_provenance();
@@ -2935,7 +3102,7 @@ int main(int argc, char **argv) {
     publisher_tests::overlay_reload();
     publisher_tests::disabled_native_reload_lifetime();
     publisher_tests::native_effects_reload_keeps_owner();
-    publisher_tests::runtime_reset_keeps_toggle_rings();
+    publisher_tests::runtime_reset_releases_ring();
     publisher_tests::timing_window_length();
     publisher_tests::present_gap_measurement();
     publisher_tests::color_contract();
@@ -2950,7 +3117,11 @@ int main(int argc, char **argv) {
     publisher_tests::ring_throughput();
     publisher_tests::present_signal(true);
     publisher_tests::present_signal(false);
-    publisher_tests::idle_ring_release();
+    publisher_tests::stopped_ring_release();
+    publisher_tests::pooled_ring(true);
+    publisher_tests::pooled_ring(false);
+    publisher_tests::pooled_ring(false, true);
+    publisher_tests::process_exit_during_ring_job();
     publisher_tests::idle_overlay_release();
     publisher_tests::native_sharing(false, DXGI_FORMAT_R10G10B10A2_UNORM);
     publisher_tests::native_sharing(true, DXGI_FORMAT_R10G10B10A2_UNORM);

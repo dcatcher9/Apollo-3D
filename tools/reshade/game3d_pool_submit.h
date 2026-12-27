@@ -23,9 +23,9 @@ namespace sunshine_game3d::pool {
     sampler_warm,    // depth_content_sampler.cpp: the content sampler's shader compile
     display_release, // depth_display.inl: provider display textures released off the present thread
     renderer_build,  // game3d_renderer.cpp: a background renderer build, or a retired renderer's release
+    export_ring,     // exporter/export_ring.h: an export ring or its overlay compositor built or released
     shader_prepare,  // game3d_shader_cache.h: one shader entry's compile
     ngx_discover,    // ngx_hooks.cpp: NGX module discovery
-    overlay_warm,    // overlay_compositor.cpp: the overlay's shader compile
     sl_install,      // sl_hooks.inl: Streamline hook installation
     test_held,       // TEST add-on only: SunshineSbsTestHoldPoolWork's held callback
     count
@@ -38,9 +38,9 @@ namespace sunshine_game3d::pool {
       case family::sampler_warm: return "sampler_warm";
       case family::display_release: return "display_release";
       case family::renderer_build: return "renderer_build";
+      case family::export_ring: return "export_ring";
       case family::shader_prepare: return "shader_prepare";
       case family::ngx_discover: return "ngx_discover";
-      case family::overlay_warm: return "overlay_warm";
       case family::sl_install: return "sl_install";
       case family::test_held: return "test_held";
       case family::count: break;
@@ -119,8 +119,8 @@ namespace sunshine_game3d::pool {
   // Teardown's wait until a set of counted pool jobs has none outstanding:
   // Jobs holds a mutex, an idle condition and an outstanding count, which a
   // job decrements under the mutex, notifying idle, once it is done (the
-  // capture owner's storage releases, a runtime's display releases). Returns
-  // at once when none can run.
+  // capture owner's storage releases, a runtime's display releases, the
+  // export rings' builds and releases). Returns at once when none can run.
   template<class Jobs>
   void wait_jobs(Jobs &jobs) {
     if (ended()) return;

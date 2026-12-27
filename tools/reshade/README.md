@@ -694,7 +694,8 @@ invariants from the last counter line (the holds check from every counter line),
   held without a real-frame decision to show (T1) for 2 s or longer, each window listed with its FG
   state, and a failure when at least 90% were for 10 s or longer: UI detection effectively never
   ran (Hogwarts Legacy 10-05 at 4x frame generation, before the HUD-less pairing fix).
-- `UI holds`, `UI no mask` and `UI trust events`: exact totals. Holds are the generated Presents
+- `UI holds`, `UI no mask` and `UI trust events`: exact totals. Holds are the generated Presents,
+  and those that nobody sees between two status samples,
   that showed a real frame's decision or had none, and the real frames that reused the held
   decision (T1: once, or across a HUD-less snapshot's re-offers); frames without a mask also list
   the sampled reasons with the
@@ -1435,7 +1436,8 @@ it is outside this exported texture. The exporter follows the observed swapchain
 color contract rather than inferring an Auto HDR result from the desktop setting. Actual Auto HDR
 integration and per-game hook ordering require a running-game check.
 
-The active renderer must execute in each presented frame. Disable, failed source proof and
+The active renderer must execute in each presented frame; a Present without it ends the export at
+once. Disable, a renderer that is not ready, failed source proof and
 focus loss invalidate metadata immediately; reference FX reload also invalidates its export. A game that stops presenting may retain its
 last valid image; the exporter does not assign a false new timestamp to that retained image.
 
@@ -1469,7 +1471,7 @@ The allocation cap is one retired ring plus one active ring; another unconfirmed
 export and logs that the game must restart. During DLL unload, unresolved native resources are
 preserved until process exit instead of waiting on the game's GPU.
 
-Lifecycle callbacks briefly serialize CPU state changes; render callbacks skip on contention.
+Lifecycle and render callbacks take the same lock for short CPU work and wait for each other.
 Neither callback path waits for a producer or consumer GPU fence. See the
 [versioned host handoff](../../docs/reshade-sbs.md#gpu-handoff-contract) for slot ownership,
 generation replacement and process validation.
@@ -1875,8 +1877,8 @@ test clock.
 
 Every thread-pool callback of the add-on starts through `sunshine_game3d::pool::submit`
 ([`game3d_pool_submit.h`](game3d_pool_submit.h)), named by its family (the log writer, capture
-storage and display releases, the sampler's and overlay's compiles, renderer builds, shader entries,
-NGX discovery and Streamline hook installation). The shipping add-on submits directly. Under
+storage and display releases, the sampler's compile, renderer builds, export rings,
+shader entries, NGX discovery and Streamline hook installation). The shipping add-on submits directly. Under
 `SUNSHINE_GAME3D_TEST_CLOCK` the test add-on counts each family's callbacks from submission until
 they return, and `SunshineGame3DTestQuiesce(bound_ms, missed_families)` waits, at most `bound_ms`
 of real time, until none is out and the log writer's queue is empty with no drain under way (the
@@ -2078,9 +2080,9 @@ Docs: [Depth output](../../docs/reshade-sbs.md#depth-output).
 - [`exporter.cpp`](exporter.cpp): the add-on's entry and its ReShade events: the session, UI aliases, callbacks, `DllMain`, `AddonInit` and `AddonUninit`. Docs: [GPU handoff contract](../../docs/reshade-sbs.md#gpu-handoff-contract).
 - [`exporter_base.h`](exporter_base.h): the declarations every exporter source shares: the exporter's one namespace, `sunshine_exporter` (the same in every view), the session and its UI status entries, logging, foreground observation and the handle owner. Docs: [Exporter test boundary](../../docs/reshade-sbs.md#exporter-test-boundary).
 - [`exporter_internal.h`](exporter_internal.h): the exporter's internal view: the publisher (`publisher_t`, whose per-Present path `render_present` calls the UI observe/request/acquire flow) and its runtime state, on top of `exporter_base.h`, `exporter/export_ring.h` and `exporter/scene_placement.h`, and the declarations of the present diagnostics' free functions. Every exporter translation unit includes it, and so does the lifecycle fixture, which links the runtime test view's exporter objects. Until 11-01 it was `exporter_test_access.h`; until 11-27 the exporter was one translation unit whose parts were `.inl` files in an anonymous namespace, named only in the test view. Docs: [Exporter test boundary](../../docs/reshade-sbs.md#exporter-test-boundary).
-- [`exporter/export_ring.h`](exporter/export_ring.h): the wire helpers (slot states, the consumer's nonce, capabilities and protocol), the transfer and pause-class rules, the export colour and source descriptions, one export ring's slots and GPU resources (`generation_t`), and `export_ring`, the export slot owner and wire producer: the shared state's view, the published metadata, the active, retired and cached rings and their renewal, slot admission (`acquire_slot`), publication and its fence signal, export pauses (`deactivate`) and idle release. Docs: [GPU handoff contract](../../docs/reshade-sbs.md#gpu-handoff-contract).
+- [`exporter/export_ring.h`](exporter/export_ring.h): the wire helpers (slot states, the consumer's nonce, capabilities and protocol), the transfer and pause-class rules, the export colour and source descriptions, one export ring's slots and GPU resources (`generation_t`), and `export_ring`, the export slot owner and wire producer: the shared state's view, the published metadata, the active and retired rings, the overlay's compositor and the pool jobs that build and release them, slot admission (`acquire_slot`), publication and its fence signal, and export pauses (`deactivate`). Docs: [GPU handoff contract](../../docs/reshade-sbs.md#gpu-handoff-contract).
 - [`exporter/scene_placement.h`](exporter/scene_placement.h), [`exporter/scene_placement.cpp`](exporter/scene_placement.cpp): scene/frame values, placement reports and exact-source reuse helpers, and `publisher_t`'s frame decision, calibration controllers and stereo reentry. Runtime fields are in `exporter_internal.h`. Docs: [Scene placement](../../docs/reshade-sbs.md#scene-placement).
-- [`exporter/export_source.cpp`](exporter/export_source.cpp): a Present's export source, the native renderer's packed SBS output (`publisher_t::describe`).
+- [`exporter/export_source.cpp`](exporter/export_source.cpp): a Present's export source, what the native renderer packs (`publisher_t::describe`).
 - [`exporter/present_diagnostics.cpp`](exporter/present_diagnostics.cpp): the present diagnostics: the process's video memory (`query_vram`), a published frame's output sample (`classify_output`), and `publisher_t`'s present timing window, present gaps, VRAM adapter and SBS output line. Docs: [Diagnostics switch and per-Present cost](../../docs/reshade-sbs.md#diagnostics-switch-and-per-present-cost).
 - [`exporter/ui_status.cpp`](exporter/ui_status.cpp): automatic scene status and source-alpha UI publication, queries, UI counter logging and controlled recalibration. Docs: [UI decision framework](../../docs/reshade-sbs.md#ui-decision-framework).
 - [`automatic_scene_transition.h`](automatic_scene_transition.h): the gradual return to stereo after depth was lost. Docs: [Activation and recovery](../../docs/reshade-sbs.md#activation-and-recovery).
@@ -4057,9 +4059,10 @@ restart are checked. Producer and receiver run in one process on independent nat
 these tests do not establish access across a live game's process or host-service boundary.
 
 The D3D11 fixture checks the
-add-on's direct slot export, the overlay's copy path, effects toggle, focus recovery and
-receiver restart with exact SDR/scRGB/PQ pixels, then a colour toggle through ResizeBuffers and back
-that must reuse the first transfer's renderer and export ring; with `SUNSHINE_RUNTIME_CHILD_WINDOW=1`
+add-on's direct slot export, the stereo overlay, effects toggle, focus recovery and
+receiver restart with exact SDR/scRGB/PQ pixels, a colour toggle through ResizeBuffers and back
+that must reuse the first transfer's renderer, and that no Present built an export ring or the
+overlay's compositor itself; with `SUNSHINE_RUNTIME_CHILD_WINDOW=1`
 it presents to a child window and requires the export to be withdrawn while that window covers
 its root only partly. `reshade_game_present_d3d12_test` checks the same on D3D12, and the
 controls and the production panel in a real game Present.

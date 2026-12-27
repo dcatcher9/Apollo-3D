@@ -186,7 +186,7 @@ namespace {
   std::string teardown_name(const sunshine_game3d::test::teardown::event &event) {
     using sunshine_game3d::test::teardown::step;
     static const char *const steps[] {"none", "publisher_begin", "ui_cleared", "identity_published", "preserved", "unmapped", "publisher_end", "generation", "parked_renderer", "runtime_renderer", "debug_dump", "mapping"};
-    static const char *const owners[] {"unowned", "active", "retired", "cached"};
+    static const char *const owners[] {"unowned", "active", "retired"};
     const auto index = unsigned(event.what);
     std::string out = index < std::size(steps) ? steps[index] : "step" + std::to_string(index);
     if (event.what == step::preserved || event.what == step::generation) {

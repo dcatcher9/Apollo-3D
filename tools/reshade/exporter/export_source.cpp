@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The export source of a Present: the native renderer's packed SBS output
+// The export source of a Present: what the native renderer packs
 // (publisher_t::describe).
 #include "../exporter_internal.h"
 
@@ -10,47 +10,27 @@ namespace sunshine_exporter {
     if (width != proof.width || height != proof.height) {
       return false;
     }
-    source.resource = proof.native_output;
-    if (!source.resource.handle) {
-      return false;
-    }
     source.width = width;
     source.height = height;
+    source.format = static_cast<DXGI_FORMAT>(proof.output_format);
     source.color = proof.color;
     source.window = static_cast<HWND>(runtime->get_hwnd());
-    // ReShade's aggregate-return getters are not MSVC/MinGW ABI compatible. The build
-    // adapts only get_resource_from_view; native COM supplies the other descriptions,
-    // including MinGW's explicit aggregate-return wrapper for D3D12 GetDesc.
-    if (runtime->get_device()->get_api() == api::device_api::d3d11) {
-      D3D11_TEXTURE2D_DESC desc {};
-      reinterpret_cast<ID3D11Texture2D *>(source.resource.handle)->GetDesc(&desc);
-      if (desc.Width != width * 2 || desc.Height != height || desc.MipLevels != 1 || desc.ArraySize != 1 || desc.SampleDesc.Count != 1) {
-        return false;
-      }
-      source.format = typed_format(desc.Format);
-      if (!proof.adapter_known) {
-        com_ptr<IDXGIDevice> device;
+    if (!proof.adapter_known) {
+      auto *device = runtime->get_device();
+      if (device->get_api() == api::device_api::d3d11) {
+        com_ptr<IDXGIDevice> dxgi;
         com_ptr<IDXGIAdapter> adapter;
         DXGI_ADAPTER_DESC adapter_desc {};
-        auto *native = reinterpret_cast<ID3D11Device *>(runtime->get_device()->get_native());
-        if (FAILED(native->QueryInterface(IID_PPV_ARGS(device.put()))) || FAILED(device->GetAdapter(adapter.put())) || FAILED(adapter->GetDesc(&adapter_desc))) {
+        auto *native = reinterpret_cast<ID3D11Device *>(device->get_native());
+        if (FAILED(native->QueryInterface(IID_PPV_ARGS(dxgi.put()))) || FAILED(dxgi->GetAdapter(adapter.put())) || FAILED(adapter->GetDesc(&adapter_desc))) {
           return false;
         }
         std::memcpy(&proof.adapter_luid, &adapter_desc.AdapterLuid, sizeof(proof.adapter_luid));
-        proof.adapter_known = true;
-      }
-    } else {
-      const auto desc = reinterpret_cast<ID3D12Resource *>(source.resource.handle)->GetDesc();
-      if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Width != width * 2 || desc.Height != height || desc.MipLevels != 1 || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1) {
-        return false;
-      }
-      source.format = typed_format(desc.Format);
-      if (!proof.adapter_known) {
-        auto *native = reinterpret_cast<ID3D12Device *>(runtime->get_device()->get_native());
-        const LUID luid = native->GetAdapterLuid();
+      } else {
+        const LUID luid = reinterpret_cast<ID3D12Device *>(device->get_native())->GetAdapterLuid();
         std::memcpy(&proof.adapter_luid, &luid, sizeof(proof.adapter_luid));
-        proof.adapter_known = true;
       }
+      proof.adapter_known = true;
     }
     source.adapter = proof.adapter_luid;
     return wire::supported_format(static_cast<std::uint32_t>(source.format), source.color.output);

@@ -536,11 +536,12 @@ namespace {
       observation.runtime->set_effects_state(false);
       wait_pixels(0, generation, last_sequence);
       observation.runtime->set_effects_state(true);
-      // The open overlay composes over the internal SBS image, then copies it.
+      // The open overlay is composed over a stereo image of its own into the slot.
       set_overlay_patch(TRUE);
       expect_overlay = true;
       require(observation.runtime->open_overlay(true, api::input_source::keyboard), "Native D3D11 overlay failed to open");
       wait_pixels(0, generation, last_sequence);
+      require(log_count("stereo overlay built off the present thread", 1) == 1, "A D3D11 Present built the overlay's compositor itself");
       set_overlay_patch(FALSE);
       expect_overlay = false;
       require(observation.runtime->open_overlay(false, api::input_source::keyboard), "Native D3D11 overlay failed to close");
@@ -572,9 +573,11 @@ namespace {
         wait_pixels(generation);
         std::puts("PASS WS_CHILD swapchain window covering a borderless root: exported while exact, withdrawn while partial");
       }
+      require(log_count("), built off the present thread", 1) && !log_count("built on the present thread"),
+        "A D3D11 Present built an export ring itself");
       require(observation.presents == observation.finishes && observation.techniques == 0,
         "Native D3D11 presentation lifecycle is incomplete");
-      std::printf("PASS native add-on-only D3D11 color=%u: direct slot export, overlay copy path, effects toggle, focus recovery, receiver restart, ResizeBuffers colour toggle\n",
+      std::printf("PASS native add-on-only D3D11 color=%u: direct slot export, stereo overlay, effects toggle, focus recovery, receiver restart, ResizeBuffers colour toggle\n",
         expected_color);
     }
 
@@ -613,32 +616,21 @@ namespace {
     }
 
     // A toggle to the other colour transfer and back through ResizeBuffers
-    // (docs/reshade-sbs.md, colour toggles): the toggle back reuses the first
-    // transfer's renderer and export ring instead of allocating them again.
+    // (docs/reshade-sbs.md, colour toggles): each gets its own export ring,
+    // and the toggle back reuses the first transfer's renderer.
     void exercise_resize_toggle() {
       constexpr const char *renderer_reuse = "reusing the cached add-on GPU renderer of this colour transfer";
-      const auto same_ring = [](const wire::metadata_t &a, const wire::metadata_t &b) {
-        return std::equal(std::begin(a.texture_handles), std::end(a.texture_handles), std::begin(b.texture_handles)) &&
-          a.ready_fence_handle == b.ready_fence_handle;
-      };
       const unsigned original = expected_color, other = original == 1 ? 2 : 1;
-      wire::metadata_t first, second, back;
-      require(snapshot(*shared, first) && first.generation, "No D3D11 export before the colour toggle");
+      wire::metadata_t metadata;
+      require(snapshot(*shared, metadata) && metadata.generation, "No D3D11 export before the colour toggle");
       resize_color(other);
-      auto generation = wait_pixels(first.generation);
-      require(snapshot(*shared, second) && second.generation == generation && !same_ring(second, first),
-        "The other D3D11 colour transfer did not get its own export ring");
-      // The first ring becomes reusable once inactive for the idle reuse delay.
-      const auto idle_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
-      while (std::chrono::steady_clock::now() < idle_until) step();
+      const auto generation = wait_pixels(metadata.generation);
       const auto reuses = log_count(renderer_reuse);
       resize_color(original);
-      generation = wait_pixels(generation);
-      require(snapshot(*shared, back) && back.generation == generation && same_ring(back, first),
-        "The D3D11 toggle back through ResizeBuffers reallocated the first transfer's export ring");
+      wait_pixels(generation);
       require(log_count(renderer_reuse, reuses + 1) > reuses,
         "The D3D11 toggle back through ResizeBuffers did not reuse the first transfer's renderer");
-      std::printf("PASS D3D11 ResizeBuffers colour toggle %u->%u->%u: the toggle back reuses the renderer and export ring\n",
+      std::printf("PASS D3D11 ResizeBuffers colour toggle %u->%u->%u: the toggle back reuses the renderer\n",
         original, other, original);
     }
 

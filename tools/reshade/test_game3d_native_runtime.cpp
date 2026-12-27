@@ -2073,8 +2073,8 @@ namespace {
         return fixture.read(reinterpret_cast<ID3D12Resource *>(renderer.output().handle));
       };
       require(renderer.configure(observed.runtime, source, color), "The colour-toggle fixture cannot configure");
-      const auto first_output = renderer.output();
       const auto first = render_once();
+      const auto first_output = renderer.output();
       require(renderer.configure(observed.runtime, source, other) && renderer.output().handle != first_output.handle,
         "The other colour transfer did not get its own renderer");
       render_once();

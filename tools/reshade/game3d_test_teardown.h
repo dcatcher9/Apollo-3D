@@ -39,7 +39,6 @@ namespace sunshine_game3d::test::teardown {
     unowned = 0,
     active = 1,  // generation_
     retired = 2,  // retired_
-    cached = 3,  // cached_ring_
   };
 
   // One record; detail is step's (a ring_owner for preserved and generation).
@@ -63,7 +62,7 @@ namespace sunshine_game3d::test::teardown {
 
     struct state_t {
       event_ring<event, capacity> ring;
-      ring_note rings[3];  // The publisher's rings at its last note_rings.
+      ring_note rings[2];  // The publisher's rings at its last note_rings.
       const void *mapping;  // The publisher's mapping handle, from the end of its destructor's body.
       const void *parked[parked_capacity];  // The renderers parked now.
     };
@@ -88,12 +87,11 @@ namespace sunshine_game3d::test::teardown {
     note(what, static_cast<std::uint8_t>(owner));
   }
 
-  // The publisher's rings now: generation_, retired_ and cached_ring_.
-  inline void note_rings(const void *active, const void *retired, const void *cached) {
+  // The publisher's rings now: generation_ and retired_.
+  inline void note_rings(const void *active, const void *retired) {
     AcquireSRWLockExclusive(&detail::state.ring.lock);
     detail::state.rings[0] = {active, ring_owner::active};
     detail::state.rings[1] = {retired, ring_owner::retired};
-    detail::state.rings[2] = {cached, ring_owner::cached};
     ReleaseSRWLockExclusive(&detail::state.ring.lock);
   }
 

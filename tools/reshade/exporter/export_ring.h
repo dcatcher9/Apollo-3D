@@ -5,7 +5,11 @@
 // export_ring, the slot owner and wire producer that publisher_t holds.
 #pragma once
 #include "../exporter_base.h"
+#include "../game3d_pool_submit.h"
 #include "src/reshade_bridge_strength.h"
+
+#include <condition_variable>
+#include <functional>
 
 namespace sunshine_exporter {
   inline bool exchange_state(wire::slot_t &slot, std::uint64_t generation, wire::slot_state desired, wire::slot_state expected) {
@@ -97,23 +101,6 @@ namespace sunshine_exporter {
       transfer == wire::transfer::pq ? api::color_space::hdr10_pq : api::color_space::scrgb;
   }
 
-  inline DXGI_FORMAT typed_format(DXGI_FORMAT format) {
-    switch (format) {
-      case DXGI_FORMAT_R8G8B8A8_TYPELESS:
-      case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
-        return DXGI_FORMAT_R8G8B8A8_UNORM;
-      case DXGI_FORMAT_B8G8R8A8_TYPELESS:
-      case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
-        return DXGI_FORMAT_B8G8R8A8_UNORM;
-      case DXGI_FORMAT_R10G10B10A2_TYPELESS:
-        return DXGI_FORMAT_R10G10B10A2_UNORM;
-      case DXGI_FORMAT_R16G16B16A16_TYPELESS:
-        return DXGI_FORMAT_R16G16B16A16_FLOAT;
-      default:
-        return format;
-    }
-  }
-
   struct export_color_t {
     api::color_space input = api::color_space::unknown;
     wire::transfer output = wire::transfer::srgb;
@@ -122,7 +109,6 @@ namespace sunshine_exporter {
 
 
   struct source_t {
-    api::resource resource {};
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
@@ -130,8 +116,6 @@ namespace sunshine_exporter {
     std::uint64_t adapter = 0;
     HWND window = nullptr;
   };
-  // A ring idle this long is reused for the next consumer (see generation_t::renew).
-  inline constexpr auto idle_ring_reuse = std::chrono::milliseconds(500);
   // Everything a generation's ring textures depend on, besides the consumer.
   inline bool same_ring(const source_t &a, const source_t &b) {
     return a.width == b.width && a.height == b.height && a.format == b.format && a.adapter == b.adapter &&
@@ -152,6 +136,56 @@ namespace sunshine_exporter {
     bool depth_ready = false, reused_depth = false;
     depth_gap gap = depth_gap::none;
   };
+  // The pool work of the export rings: one being built, those being released.
+  // Counted process-wide, so that a destroyed device waits for it
+  // (publisher_t::device_destroyed).
+  struct ring_jobs_t {
+    std::mutex mutex;
+    std::condition_variable idle;
+    unsigned outstanding = 0;
+
+    bool busy() {
+      std::lock_guard<std::mutex> lock(mutex);
+      return outstanding != 0;
+    }
+
+    void leave() {
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        --outstanding;
+      }
+      idle.notify_all();
+    }
+  };
+  inline ring_jobs_t &ring_jobs() {
+    static auto *value = new ring_jobs_t;  // Deliberately leaked: a job may outlive the publisher.
+    return *value;
+  }
+  inline void CALLBACK ring_job_task(PTP_CALLBACK_INSTANCE, void *context) {
+    std::unique_ptr<std::function<void()>> job(static_cast<std::function<void()> *>(context));
+    (*job)();
+    job.reset();
+    // Last: a waiter may then release the device.
+    ring_jobs().leave();
+  }
+  // Runs work and destroys it, with what it owns, on a pool thread; here when
+  // told to, or without a pool thread.
+  inline void run_ring_job(bool here, std::function<void()> work) {
+    auto job = std::make_unique<std::function<void()>>(std::move(work));
+    if (!here) {
+      {
+        std::lock_guard<std::mutex> lock(ring_jobs().mutex);
+        ++ring_jobs().outstanding;
+      }
+      if (sunshine_game3d::pool::submit(sunshine_game3d::pool::family::export_ring, ring_job_task, job.get())) {
+        job.release();
+        return;
+      }
+      ring_jobs().leave();
+    }
+    (*job)();
+  }
+
   // Own native objects rather than ReShade wrappers, which disappear during runtime teardown.
   struct generation_t {
     api::device_api backend = api::device_api::d3d11;
@@ -168,14 +202,12 @@ namespace sunshine_exporter {
     bool signal_failed = false;
     bool pending_overlay = false;
     bool rendered_directly = false; // Logged once per generation.
-    // When this ring stopped exporting (focus loss, consumer detach). An idle
-    // ring can serve the next consumer under a new generation.
-    std::chrono::steady_clock::time_point inactive_since{};
     // Diagnostic disposition travels with this copy until its slot is actually
     // published. A later effects callback must not relabel an earlier copy.
     std::optional<output_sample> pending_output;
-    std::array<std::unique_ptr<sunshine::overlay::compositor_t>, wire::slot_count> overlays;
-    // The last export the overlay was open for (release_idle_overlays).
+    // The open overlay's compositor (export_ring::prepare_overlay), its last
+    // composition and when an export last found the overlay open.
+    std::shared_ptr<sunshine::overlay::compositor_t> overlay;
     std::uint64_t composed_sequence = 0;
     std::chrono::steady_clock::time_point composed_at{};
     // A D3D12 command list does not retain the resource referenced by a recorded copy.
@@ -230,51 +262,18 @@ namespace sunshine_exporter {
       fence11.release();
       fence12.release();
       for (auto &source : submitted_sources) source.release();
-      for (auto &overlay : overlays) overlay.release();
+      if (overlay) new std::shared_ptr<sunshine::overlay::compositor_t>(std::move(overlay));
       log(reshade::log::level::warning, "Sunshine SBS: preserving one in-flight generation until process exit during add-on unload");
     }
 
-    // A finished ring kept across a runtime reset (a resize) holds no back
-    // buffer, which would fail ResizeBuffers: neither a submitted source nor
-    // an overlay compositor (its target is the back buffer; one is created
-    // again when the overlay next composes).
-    void release_sources() {
-      if (!finished()) return;
-      for (auto &source : submitted_sources) source.reset();
-      for (auto &overlay : overlays) overlay.reset();
+    // Only the game's own thread may call a device made with
+    // D3D11_CREATE_DEVICE_SINGLETHREADED: its ring is built and released there.
+    bool single_threaded() const {
+      return device11.get() && (device11->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED) != 0;
     }
 
-    // The overlay's compositors go once it was closed for `idle` and the GPU
-    // passed their last composition, also while the ring keeps exporting: each
-    // holds a back-buffer-sized FP16 layer. An overlay opened again creates
-    // them again.
-    void release_idle_overlays(std::chrono::steady_clock::time_point now, std::chrono::seconds idle) {
-      if (now - composed_at < idle || completed() < composed_sequence) return;
-      for (auto &overlay : overlays) overlay.reset();
-      composed_sequence = 0;
-    }
-
-    // A finished ring idle for idle_ring_reuse serves a new consumer under a new
-    // generation: slots are reset on publication and the consumer reopens the
-    // same shared handles, instead of allocating another 2W x H ring.
-    void renew(api::effect_runtime *owner, std::uint64_t consumer, std::uint64_t generation_id) {
-      runtime = owner;
-      nonce = consumer;
-      id = generation_id;
-      rendered_directly = false;
-    }
-
-    bool create(api::effect_runtime *owner, const source_t &input, std::uint64_t consumer, std::uint64_t generation_id) {
-      runtime = owner;
-      owner_runtime = owner;
-      source = input;
-      nonce = consumer;
-      id = generation_id;
-      native_swapchain = owner->get_native();
-      return create_native(owner->get_device()->get_api(), owner->get_device()->get_native(), owner->get_command_queue()->get_native());
-    }
-
-    bool create_native(api::device_api renderer, std::uint64_t native_device_handle, std::uint64_t native_queue_handle) {
+    // The interfaces of the game's device and queue, on its presenting thread.
+    bool open_native(api::device_api renderer, std::uint64_t native_device_handle, std::uint64_t native_queue_handle) {
       backend = renderer;
       HRESULT hr = E_FAIL;
       if (backend == api::device_api::d3d11) {
@@ -284,6 +283,24 @@ namespace sunshine_exporter {
           log_hr("D3D11 shared fence interfaces", hr);
           return false;
         }
+      } else if (backend == api::device_api::d3d12) {
+        auto *native_device = reinterpret_cast<ID3D12Device *>(native_device_handle);
+        auto *native_queue = reinterpret_cast<ID3D12CommandQueue *>(native_queue_handle);
+        if (FAILED(hr = native_device->QueryInterface(IID_PPV_ARGS(device12.put()))) || FAILED(hr = native_queue->QueryInterface(IID_PPV_ARGS(queue12.put())))) {
+          log_hr("D3D12 shared fence interfaces", hr);
+          return false;
+        }
+      } else {
+        return false;
+      }
+      return true;
+    }
+
+    // The shared fence and slots, on any thread that may call the device
+    // (single_threaded). cancelled ends it before the next slot.
+    bool allocate(const std::atomic<bool> *cancelled = nullptr) {
+      HRESULT hr = E_FAIL;
+      if (backend == api::device_api::d3d11) {
         if (FAILED(hr = device11->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(fence11.put()))) || FAILED(hr = fence11->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, fence_handle.put()))) {
           log_hr("D3D11 shared fence", hr);
           return false;
@@ -300,6 +317,7 @@ namespace sunshine_exporter {
         // Modern D3D11 NT sharing with a shared fence. No keyed-mutex waits are involved.
         desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
         for (std::uint32_t index = 0; index < wire::slot_count; ++index) {
+          if (cancelled && cancelled->load(std::memory_order_relaxed)) return false;
           com_ptr<IDXGIResource1> shared;
           if (FAILED(hr = device11->CreateTexture2D(&desc, nullptr, textures11[index].put())) || FAILED(hr = textures11[index]->QueryInterface(IID_PPV_ARGS(shared.put()))) || FAILED(hr = shared->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, texture_handles[index].put()))) {
             log_hr("D3D11 shared texture", hr);
@@ -307,9 +325,7 @@ namespace sunshine_exporter {
           }
         }
       } else if (backend == api::device_api::d3d12) {
-        auto *native_device = reinterpret_cast<ID3D12Device *>(native_device_handle);
-        auto *native_queue = reinterpret_cast<ID3D12CommandQueue *>(native_queue_handle);
-        if (FAILED(hr = native_device->QueryInterface(IID_PPV_ARGS(device12.put()))) || FAILED(hr = native_queue->QueryInterface(IID_PPV_ARGS(queue12.put()))) || FAILED(hr = device12->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(fence12.put()))) || FAILED(hr = device12->CreateSharedHandle(fence12.get(), nullptr, GENERIC_ALL, nullptr, fence_handle.put()))) {
+        if (FAILED(hr = device12->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(fence12.put()))) || FAILED(hr = device12->CreateSharedHandle(fence12.get(), nullptr, GENERIC_ALL, nullptr, fence_handle.put()))) {
           log_hr("D3D12 shared fence", hr);
           return false;
         }
@@ -325,6 +341,7 @@ namespace sunshine_exporter {
         desc.SampleDesc.Count = 1;
         desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
         for (std::uint32_t index = 0; index < wire::slot_count; ++index) {
+          if (cancelled && cancelled->load(std::memory_order_relaxed)) return false;
           if (FAILED(hr = device12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_SHARED, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(textures12[index].put()))) || FAILED(hr = device12->CreateSharedHandle(textures12[index].get(), nullptr, GENERIC_ALL, nullptr, texture_handles[index].put()))) {
             log_hr("D3D12 shared texture", hr);
             return false;
@@ -336,28 +353,27 @@ namespace sunshine_exporter {
       return true;
     }
 
-    // The native renderer wrote this slot directly on the same command list;
-    // its inputs are the renderer's own resources, retained by its fence.
+    // The native renderer writes this slot, or the overlay's stereo image for
+    // it, directly on the same command list; its inputs are the renderer's own
+    // resources, retained by its fence. Called before those commands: an
+    // exception cannot make recorded work appear idle.
     void adopt_rendered(std::uint32_t index, std::uint64_t sequence) {
       submitted_sources[index].reset();
       last_submitted = sequence;
     }
 
-    // copy false: the overlay's composite pass, recorded in reshade_present,
-    // writes every pixel of the slot from this same source (composite_ps
-    // returns the source wherever the controls are transparent), so a copy
-    // first would only be overwritten. The source is retained either way.
+    // Copies input to where this slot's picture goes: the slot itself, or the
+    // overlay's stereo image (destination).
     void submit(api::command_list *commands, api::resource input, std::uint32_t index, std::uint64_t sequence,
-        bool copy = true) {
+        api::resource destination = {}) {
       auto &submitted_source = submitted_sources[index];
       submitted_source.reset();
       auto *source_object = reinterpret_cast<IUnknown *>(input.handle);
       source_object->AddRef();
       *submitted_source.put() = source_object;
-      const auto destination = texture(index);
+      if (!destination.handle) destination = texture(index);
       // Set this before appending commands: an exception cannot make recorded work appear idle.
       last_submitted = sequence;
-      if (!copy) return;
       commands->barrier(input, api::resource_usage::shader_resource, api::resource_usage::copy_source);
       if (backend == api::device_api::d3d12) {
         commands->barrier(destination, api::resource_usage::general, api::resource_usage::copy_dest);
@@ -372,14 +388,29 @@ namespace sunshine_exporter {
     }
   };
 
+  // The next ring while a pool job builds it (export_ring::serve). The last of
+  // its two holders, the job and the publisher, releases an unwanted one.
+  struct ring_build_t {
+    api::effect_runtime *runtime = nullptr;
+    api::device *device = nullptr;
+    source_t source;
+    // When a Present last asked for it (export_ring::release_idle_rings).
+    std::chrono::steady_clock::time_point asked{};
+    std::atomic<bool> cancelled{false}, done{false};
+    // The job's until done.
+    std::unique_ptr<generation_t> ring;  // Null after a failure.
+    DWORD thread = 0;
+    double ms = 0;
+  };
+
   // The export ring, the producer side of the wire: it owns the shared state's view, the
-  // published metadata, the active, retired and cached generations, their slots and the ring
-  // counters.
+  // published metadata, the active and retired generations and the one being built, their slots
+  // and the ring counters.
   //
   // publisher_t holds it as ring_, at the former position of the active generation, and calls
   // it only under publisher_t's mutex_. It has no user-declared destructor: the unload steps
   // run from publisher_t's destructor (unload, unmap), and its generations are destroyed with
-  // ring_ (cached, retired, then active), after parked_ and before overlays_, as before.
+  // ring_ (retired, then active), after parked_ and before overlays_, as before.
   // What it needs of the publisher comes as callables: release_views(texture) drops the views
   // renderers cached of a released ring's slot, and count_output(runtime, sample, now) adds a
   // published slot's sample to its runtime's SBS output counters.
@@ -415,12 +446,6 @@ namespace sunshine_exporter {
         teardown::note(teardown::step::preserved, teardown::ring_owner::retired);
 #endif
       }
-      if (cached_ring_) {
-        cached_ring_->preserve_inflight_on_unload();
-#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
-        teardown::note(teardown::step::preserved, teardown::ring_owner::cached);
-#endif
-      }
     }
 
     // The shared state's view ends with the publisher (its destructor); the
@@ -437,12 +462,12 @@ namespace sunshine_exporter {
 
     // The ring part of frame(): gives the consumer `nonce` this runtime's ring
     // for `source`. The current generation serves while it matches; otherwise
-    // (ring_replaced) the idle ring is renewed, the cached ring of this
-    // transfer reused or a new ring created, and its metadata and handles
-    // published. False: this Present exports nothing.
+    // it ends (ring_replaced), a pool job builds the next one, and the Present
+    // that finds that ready publishes its metadata and handles. False: this
+    // Present exports nothing.
     template<class Views>
     bool serve(api::effect_runtime *runtime, const source_t &source, std::uint64_t nonce, api::device_api backend,
-        const Views &release_views) {
+        std::uint64_t native_device, std::uint64_t native_queue, const Views &release_views) {
       const bool replace = !generation_ || generation_->runtime != runtime || generation_->nonce != nonce ||
                            !same_ring(generation_->source, source);
       if (replace) {
@@ -453,6 +478,7 @@ namespace sunshine_exporter {
         if (generation_ && !generation_->finished()) {
           return false;
         }
+        release_ring(generation_, release_views);
         const auto now = std::chrono::steady_clock::now();
         if (now < retry_at_) {
           return false;
@@ -461,48 +487,25 @@ namespace sunshine_exporter {
           deactivate(runtime, "generation_limit");
           return false;
         }
-        // An abandoned consumer read of a reused slot finishes within frames;
-        // a ring idle this long only ever served consumers that are gone. A
-        // consumer that restarts while exporting still gets fresh resources.
-        // finished() is also true for a removed device; such a ring is never reused.
-        const bool reuse = generation_ && !generation_->owner_destroyed && generation_->owner_runtime == runtime &&
-          generation_->completed() != UINT64_MAX &&
-          generation_->native_swapchain == runtime->get_native() && same_ring(generation_->source, source) &&
-          generation_->inactive_since != std::chrono::steady_clock::time_point{} && now - generation_->inactive_since >= idle_ring_reuse;
-        // The cached ring of the other colour transfer (item 6: one entry,
-        // released after cached_ring_idle) serves a toggle back the same way.
-        const bool cached = !reuse && cached_ring_ && !cached_ring_->owner_destroyed && cached_ring_->owner_runtime == runtime &&
-          cached_ring_->completed() != UINT64_MAX && cached_ring_->finished() &&
-          cached_ring_->native_swapchain == runtime->get_native() && same_ring(cached_ring_->source, source) &&
-          now - cached_ring_->inactive_since >= idle_ring_reuse;
-#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
-        note_rings();  // Names a ring the assignments below destroy.
-#endif
-        // A finished ring that is not reused now stays cached for a toggle back.
-        const auto keep_outgoing = [&] {
-          if (generation_ && generation_->finished() && !generation_->owner_destroyed && generation_->completed() != UINT64_MAX) {
-            if (generation_->inactive_since == std::chrono::steady_clock::time_point{}) generation_->inactive_since = now;
-            cached_ring_ = std::move(generation_);
-            cached_ring_since_ = now;
-          }
-        };
-        if (reuse) {
-          generation_->renew(runtime, nonce, ++next_generation_);
-        } else if (cached) {
-          auto previous = std::move(cached_ring_);
-          keep_outgoing();
-          generation_ = std::move(previous);
-          generation_->renew(runtime, nonce, ++next_generation_);
-        } else {
-          auto next = std::make_unique<generation_t>();
-          if (!next->create(runtime, source, nonce, ++next_generation_)) {
-            deactivate(runtime, "ring_creation_failed");
-            retry_at_ = now + std::chrono::seconds(2);
-            return false;
-          }
-          keep_outgoing();
-          generation_ = std::move(next);
+        if (build_ && (build_->runtime != runtime || !same_ring(build_->source, source))) cancel_build();
+        if (!build_) {
+          // An outgoing ring frees its memory before the next one takes its own.
+          if (ring_jobs().busy()) return false;
+          start_build(runtime, source, backend, native_device, native_queue);
         }
+        build_->asked = now;
+        if (!build_->done.load(std::memory_order_acquire)) return false;
+        const auto built = std::move(build_);
+        if (!built->ring) {
+          deactivate(runtime, "ring_creation_failed");
+          retry_at_ = now + std::chrono::seconds(2);
+          return false;
+        }
+        generation_ = std::move(built->ring);
+        generation_->runtime = generation_->owner_runtime = runtime;
+        generation_->native_swapchain = runtime->get_native();
+        generation_->nonce = nonce;
+        generation_->id = ++next_generation_;
         wire::metadata_t metadata = identity_;
         set_source(metadata, source);
         metadata.generation = generation_->id;
@@ -514,7 +517,7 @@ namespace sunshine_exporter {
         publish(metadata, true, runtime);
         char message[256];
         std::snprintf(message, sizeof(message),
-          "Sunshine SBS: generation %llu, %ux%u full SBS, DXGI %u, D3D%u, %s, protocol %u (source color %u)%s",
+          "Sunshine SBS: generation %llu, %ux%u full SBS, DXGI %u, D3D%u, %s, protocol %u (source color %u), built %s the present thread in %.1f ms",
           static_cast<unsigned long long>(metadata.generation),
           metadata.packed_width,
           metadata.packed_height,
@@ -525,10 +528,38 @@ namespace sunshine_exporter {
           "sRGB",
           metadata.protocol_version,
           static_cast<unsigned>(source.color.input),
-          reuse ? ", reusing the idle export ring" : cached ? ", reusing the cached export ring of this transfer" : "");
+          built->thread == GetCurrentThreadId() ? "on" : "off", built->ms);
         log(reshade::log::level::info, message);
       }
       return true;
+    }
+
+    // Builds runtime's next ring for source in a pool job; a device that only
+    // this thread may call builds it here (done on return).
+    void start_build(api::effect_runtime *runtime, const source_t &source, api::device_api backend,
+        std::uint64_t native_device, std::uint64_t native_queue) {
+      build_ = std::make_shared<ring_build_t>();
+      build_->runtime = runtime;
+      build_->device = runtime->get_device();
+      build_->source = source;
+      build_->ring = std::make_unique<generation_t>();
+      build_->ring->source = source;
+      const bool opened = build_->ring->open_native(backend, native_device, native_queue);
+      run_ring_job(!opened || build_->ring->single_threaded(), [build = build_, opened] {
+        const sunshine_game3d::stopwatch watch;
+        if (!opened || !build->ring->allocate(&build->cancelled)) build->ring.reset();
+        build->thread = GetCurrentThreadId();
+        build->ms = watch.ms();
+        build->done.store(true, std::memory_order_release);
+      });
+    }
+
+    // Drops the ring being built (runtime's, or any): its job ends before the
+    // next slot, and what it built is released on a pool thread.
+    void cancel_build(api::effect_runtime *runtime = nullptr) {
+      if (!build_ || (runtime && build_->runtime != runtime)) return;
+      build_->cancelled.store(true, std::memory_order_relaxed);
+      run_ring_job(false, [build = std::move(build_)] {});
     }
 
     // Only a consumer that declared this export protocol is answered
@@ -667,11 +698,45 @@ namespace sunshine_exporter {
         log(reshade::log::level::info, message);
       }
       if (generation_ && generation_->runtime == runtime) {
-        for (auto &overlay : generation_->overlays) if (overlay) overlay->cancel();
+        if (generation_->overlay) generation_->overlay->cancel();
         generation_->runtime = nullptr;
-        generation_->inactive_since = std::chrono::steady_clock::now();
       }
       return stopped;
+    }
+
+    // Arms the overlay's composition for the export into slot index
+    // (pending_overlay). The first export that finds the overlay open has a
+    // pool job make its compositor; until that is ready the picture goes out
+    // without the controls. False: the overlay cannot be composed.
+    bool prepare_overlay(api::effect_runtime *runtime, api::resource_view native_rtv, std::uint32_t index) {
+      auto &g = *generation_;
+      g.composed_at = std::chrono::steady_clock::now();
+      if (!g.overlay) {
+        auto *device = runtime->get_device();
+        if (!build_overlay(static_cast<DXGI_FORMAT>(device->get_resource_desc(device->get_resource_from_view(native_rtv)).texture.format)))
+          return false;
+      }
+      if (!g.overlay->ready()) return !g.overlay->failed();
+      return g.pending_overlay = g.overlay->prepare(runtime, native_rtv, g.texture(index));
+    }
+
+    bool build_overlay(DXGI_FORMAT native_format) {
+      auto &g = *generation_;
+      const bool d3d11 = g.backend == api::device_api::d3d11;
+      g.overlay = std::make_shared<sunshine::overlay::compositor_t>();
+      if (!g.overlay->open(g.backend, d3d11 ? static_cast<IUnknown *>(g.device11.get()) : g.device12.get(), g.context11.get(),
+          g.source.width, g.source.height, native_format, g.source.format, g.source.color.input, export_space(g.source.color.output)))
+        return false;
+      run_ring_job(g.single_threaded(), [overlay = g.overlay, present = GetCurrentThreadId()] {
+        const sunshine_game3d::stopwatch watch;
+        overlay->create();
+        if (!overlay->ready()) return;
+        char message[128];
+        std::snprintf(message, sizeof(message), "Sunshine SBS: stereo overlay built %s the present thread in %.1f ms",
+          GetCurrentThreadId() == present ? "on" : "off", watch.ms());
+        log(reshade::log::level::info, message);
+      });
+      return true;
     }
 
     // Publishes the pending export, then queues its fence signal behind the
@@ -689,12 +754,12 @@ namespace sunshine_exporter {
       auto &g = *generation_;
       const auto index = std::exchange(g.pending_slot, wire::slot_count);
       const bool composed = !std::exchange(g.pending_overlay, false);
-      if (!composed && g.overlays[index]) g.overlays[index]->cancel();
+      if (!composed && g.overlay) g.overlay->cancel();
       const bool publish = composed && g.runtime && published_runtime_ == g.runtime && read_nonce(*shared_) == g.nonce;
       if (publish) complete_slot(index, g.pending_qpc, count_output);
       else if (g.runtime) {
         // An unpublished slot of an active ring returns to it (a deactivated
-        // ring's slots are reset when it is renewed): left `writing`, no later
+        // ring's slots are never used again): left `writing`, no later
         // Present could take it (acquire_slot takes free and ready slots), and
         // four such Presents would stop the generation's exports. Its sequence
         // makes the next writer wait for the work already recorded into it.
@@ -717,32 +782,33 @@ namespace sunshine_exporter {
       deactivate(runtime ? runtime : g.runtime, "fence_signal_failed");
     }
 
-    // A ring that stopped exporting (deactivated: focus loss, no consumer)
-    // and has no unfinished work is released after export_ring_idle, so a
-    // stereo-to-mono switch frees its four 2W x H slots (265-530 MB at 4K); a
-    // later export allocates a new ring. The cached ring of the other colour
-    // transfer keeps its own cached_ring_idle. An exporting ring gives up the
-    // compositors of an overlay closed as long.
+    // At the end of each Present. A ring that stopped exporting (deactivated:
+    // focus loss, no consumer; retired with its runtime) goes once the GPU
+    // finished with it, which frees its four 2W x H slots (265-530 MB at 4K).
+    // A ring being built goes once no Present asked for it for missed_hold.
+    // An exporting ring gives up the compositor of an overlay closed for
+    // overlay_idle, with its two images (133-199 MB at 4K), once the GPU passed
+    // its last composition; an overlay opened again has it built again.
     template<class Views>
     void release_idle_rings(const Views &release_views) {
-      if (generation_ && generation_->composed_sequence)
-        generation_->release_idle_overlays(std::chrono::steady_clock::now(), export_ring_idle);
-      if ((!generation_ || generation_->runtime) && !cached_ring_) return;
+      if (generation_ && !generation_->runtime && generation_->finished()) release_ring(generation_, release_views);
+      if (retired_ && retired_->finished()) release_ring(retired_, release_views);
+      const bool composed = generation_ && generation_->overlay;
+      if (!composed && !build_) return;
       const auto now = std::chrono::steady_clock::now();
-      if (generation_ && !generation_->runtime &&
-          generation_->inactive_since != std::chrono::steady_clock::time_point{} &&
-          now - generation_->inactive_since >= export_ring_idle && generation_->finished()) {
-        log(reshade::log::level::info, "Sunshine SBS: released the idle export ring");
-        release_ring(generation_, release_views);
+      if (composed && now - generation_->composed_at >= overlay_idle && generation_->completed() >= generation_->composed_sequence) {
+        if (const auto scene = generation_->overlay->scene(); scene.handle) release_views(scene);
+        run_ring_job(generation_->single_threaded(), [released = std::move(generation_->overlay)] {});
       }
-      if (cached_ring_ && now - cached_ring_since_ >= cached_ring_idle && cached_ring_->finished())
-        release_ring(cached_ring_, release_views);
+      if (build_ && now - build_->asked >= missed_hold) cancel_build();
     }
 
-    // Releases a ring that no pack follows. Renderers cache render-target
-    // views of the slots they pack into (renderer::pack) and drop them only
-    // at their next pack; a D3D11 view holds its texture, so they are dropped
-    // here first or the slots' VRAM would stay allocated.
+    // Releases a finished ring on a pool thread: its last references free the
+    // slots' memory in the driver, milliseconds of a Present. Renderers cache
+    // render-target views of the textures they pack into (renderer::pack), the
+    // slots and the overlay's stereo image, and drop them only at their next
+    // pack; a D3D11 view holds its texture, so they are dropped here first or
+    // that VRAM would stay allocated.
     template<class Views>
     void release_ring(std::unique_ptr<generation_t> &ring, const Views &release_views) {
       if (!ring) return;
@@ -751,17 +817,20 @@ namespace sunshine_exporter {
         if (!texture.handle) continue;
         release_views(texture);
       }
+      if (ring->overlay)
+        if (const auto scene = ring->overlay->scene(); scene.handle) release_views(scene);
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
       note_rings();
 #endif
-      ring.reset();
+      const bool here = ring->single_threaded();
+      run_ring_job(here, [released = std::shared_ptr<generation_t>(std::move(ring))] {});
     }
 
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
     // SunshineGame3DTestTeardownOrder: the member that holds each ring now,
     // which names the ring when it is destroyed.
     void note_rings() const {
-      sunshine_game3d::test::teardown::note_rings(generation_.get(), retired_.get(), cached_ring_.get());
+      sunshine_game3d::test::teardown::note_rings(generation_.get(), retired_.get());
     }
 #endif
 
@@ -820,12 +889,11 @@ namespace sunshine_exporter {
     // A missing finish_present after runtime destruction must not wedge the next runtime.
     // Bound this fallback to one retired ring plus the active ring; never allocate indefinitely.
     std::unique_ptr<generation_t> retired_;
-    // The finished ring of the previous colour transfer or extent, reused on a
-    // toggle back (item 6) and released once cached this long.
-    std::unique_ptr<generation_t> cached_ring_;
-    std::chrono::steady_clock::time_point cached_ring_since_{};
-    static constexpr auto cached_ring_idle = std::chrono::seconds(60);
-    static constexpr auto export_ring_idle = std::chrono::seconds(10);
+    // The next ring, from the Present that needs it until one adopts it.
+    std::shared_ptr<ring_build_t> build_;
+    // How long no Present may ask for a ring being built before it goes.
+    static constexpr auto missed_hold = std::chrono::milliseconds(250);
+    static constexpr auto overlay_idle = std::chrono::seconds(10);
     bool retirement_limit_logged_ = false;
     std::uint64_t next_generation_ = 0;
     std::uint32_t next_slot_ = 0;

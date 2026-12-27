@@ -395,6 +395,12 @@ namespace platf::reshade_bridge {
       if (metadata.generation != metadata_.generation) {
         reset_resources();
         if (!open_resources(metadata)) {
+          // The producer publishes its next state before it closes a ring's handles: a ring that
+          // ended meanwhile is no failure, and the next poll reads what replaced it.
+          wire::metadata_t current;
+          if (!snapshot(*shared_, current) || current.generation != metadata.generation) {
+            return std::nullopt;
+          }
           // The request is withdrawn so the producer stops packing for a ring this device
           // cannot open, and repeated after a pause instead of on every poll.
           BOOST_LOG(warning) << "ReShade SBS: cannot open the Game 3D export of process " << pid_ << " (generation "
