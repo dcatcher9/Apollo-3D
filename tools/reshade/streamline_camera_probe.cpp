@@ -96,7 +96,6 @@ namespace sunshine_streamline {
     };
     struct viewport_record {
       camera_data camera;
-      camera_key key;
       decode_status decoded{decode_status::short_buffer};
       std::array<tag_record, observed_tag_types.size()> global_tags{}, local_tags{};
       std::array<tag_record, observed_tag_types.size()> active_tags{};
@@ -335,7 +334,7 @@ namespace sunshine_streamline {
     frame_record *frame_slot(metadata_state &state, std::uint32_t viewport, const frame_identity &identity, std::uint64_t serial, bool create);
     const frame_record *find_frame(const metadata_state &state, std::uint32_t viewport, const frame_identity &identity);
     void store_camera(std::uint32_t viewport, const camera_data &camera, decode_status decoded,
-        std::uint64_t frame, bool explicit_frame, std::uintptr_t token, std::uint64_t ticket,
+        bool explicit_frame, std::uintptr_t token, std::uint64_t ticket,
         const frame_identity &identity, std::uint64_t serial, std::uint64_t loss, std::uint64_t entry_tick);
     bool drop_camera(std::uint32_t viewport, const frame_identity &identity, std::uint64_t ticket, std::uint64_t serial);
     void store_tags(batch &values);
@@ -373,7 +372,7 @@ namespace sunshine_streamline {
       const DWORD outgoing = GetLastError();
       loss_context.sdk_result = result ? 1 : 0; loss_context.has_sdk_result = true;
       if (diagnostic.session) dump_metadata::finish_sl_call(diagnostic, result);
-      if (sample && result) store_camera(viewport, camera, decoded, frame, true, 0, ticket, numeric_frame(frame), serial, loss, entry_tick);
+      if (sample && result) store_camera(viewport, camera, decoded, true, 0, ticket, numeric_frame(frame), serial, loss, entry_tick);
       else if (sample && !drop_camera(viewport, numeric_frame(frame), ticket, serial) && current(ticket))
         lose(loss_diagnostics::reason::sdk_failure, __func__, 1743);
       SetLastError(outgoing);
@@ -810,7 +809,7 @@ namespace sunshine_streamline {
         depth_untags.load()};
     }
     void lose_observation() { dropped_observation(loss_diagnostics::reason::test_injected, __func__, 4488, {}); }
-    bool latest(std::uint32_t viewport, std::uint64_t &resource, bool &has_camera, bool &explicit_same_frame, bool &same_token_address) {
+    bool latest(std::uint32_t viewport, std::uint64_t &resource, bool &has_camera, bool &same_token_address) {
       auto pin = read_metadata();
       if (!pin) return false;
       bool found = false;
@@ -822,7 +821,6 @@ namespace sunshine_streamline {
         const auto &tag = chosen ? *chosen : empty;
         resource = tag.value.native_resource;
         has_camera = record.has_camera;
-        explicit_same_frame = tag.present && match(record.key, tag.value) == match_status::exact_frame;
         same_token_address = record.camera_token && record.camera_token == tag.token;
         found = tag.present;
       }

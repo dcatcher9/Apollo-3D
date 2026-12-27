@@ -165,8 +165,6 @@ namespace sunshine_streamline {
     if (camera.viewport != tag.viewport) return match_status::wrong_viewport;
     if (!camera.observation_epoch || camera.observation_epoch != tag.observation_epoch)
       return match_status::stale_epoch;
-    if (camera.explicit_frame && tag.explicit_frame && camera.frame_key != tag.frame_key)
-      return match_status::wrong_frame;
     // Until Present, or a 1.x tag's none (sl_contract::lifecycle_at reads a
     // lifetime that holds at the copy point as ValidUntilPresent).
     if (tag.lifecycle != sl_contract::valid_until_present && tag.lifecycle != sl_contract::no_lifecycle)
@@ -178,7 +176,7 @@ namespace sunshine_streamline {
     const auto &a = tag.area;
     if (!sunshine_api_contract::null_extent(a) && (static_cast<std::uint64_t>(a.left) + a.width > 0xffffffffu ||
         static_cast<std::uint64_t>(a.top) + a.height > 0xffffffffu)) return match_status::invalid_extent;
-    return camera.explicit_frame && tag.explicit_frame ? match_status::exact_frame : match_status::same_epoch_only;
+    return match_status::same_epoch_only;
   }
 
   const char *name(tag_refusal v) {
@@ -220,13 +218,11 @@ namespace sunshine_streamline {
   }
   const char *name(match_status v) {
     switch (v) {
-      case match_status::exact_frame: return "explicit-frame-match";
       case match_status::same_epoch_only: return "same-observation-epoch-frame-unverified";
       case match_status::missing_resource: return "missing-resource";
       case match_status::not_depth: return "not-depth";
       case match_status::wrong_viewport: return "wrong-viewport";
       case match_status::stale_epoch: return "stale-observation-epoch";
-      case match_status::wrong_frame: return "wrong-frame";
       case match_status::invalid_extent: return "invalid-extent";
       case match_status::unsupported_lifecycle: return "not-valid-until-present";
     }

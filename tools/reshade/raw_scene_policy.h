@@ -12,8 +12,7 @@
 // not unknown additive offsets in an undeclared depth encoding.
 // Unknown encoding changes remain a limitation.
 namespace sunshine_raw_scene {
-  // Shared value types/constants only; the raw controller does not invoke the
-  // physical-camera policy or claim its projection/registration proof.
+  // Shared value types/constants only.
   namespace timing = sunshine_camera_scene;
   using source_key = timing::source_key;
   using frame_key = timing::frame_key;

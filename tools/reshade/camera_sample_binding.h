@@ -3,7 +3,6 @@
 
 #include "camera_scene_policy.h"
 #include "depth_moments.h"
-#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -49,10 +48,8 @@ namespace sunshine_camera_binding {
     }
   };
   struct submission {
-    scene::registration camera;
     selection_key selection;
-    std::uint64_t capture_frame{}, capture_ms{};
-    bool projection_associated{}; // Caller observed this camera/source pairing.
+    std::uint64_t capture_ms{};
     // Freeze the requested point layout with the crop. Defaults preserve the
     // historical physical-camera fixture; live requests use tile_grid(crop).
     std::uint32_t grid_width{scene::grid_width}, grid_height{scene::grid_height};
@@ -72,21 +69,9 @@ namespace sunshine_camera_binding {
     std::size_t value_count{};
     bool valid{};
   };
-  struct point_sample {
-    std::uint64_t id{}, capture_ms{};
-    scene::registration metadata;
-    scene::frame_key readback_frame;
-    scene::source_key readback_source;
-    std::uint32_t width{}, height{};
-    std::size_t count{};
-    std::array<float, sunshine_depth_statistics::maximum_tiles> raw{};
-  };
   struct associated_sample {
     submission captured;
-    // Transport is independent of the old fixed-grid numerical policy. These
-    // points remain exact; no truncation, resampling or fake padding is admitted.
-    point_sample sample;
-    bool association_available{}, projection_associated{};
+    std::uint64_t id{};
   };
   enum class status {
     submitted, associated, busy, no_pending, wrong_capture_id, invalid_submission,
@@ -151,16 +136,12 @@ namespace sunshine_camera_binding {
       if (!detail::valid_selection(value.selection) || !value.grid_width || !value.grid_height ||
           value.grid_width > value.selection.crop.width || value.grid_height > value.selection.crop.height ||
           std::uint64_t(value.grid_width) * value.grid_height > sunshine_depth_statistics::maximum_tiles ||
-          value.capture_ms > now_ms ||
-          (value.projection_associated && (!value.camera.unit_epoch || !(value.camera.source == value.selection.original))))
+          value.capture_ms > now_ms)
         return status::invalid_submission;
       if (now_ms - value.capture_ms >= maximum_age_ms) return status::expired;
       const auto id = detail::new_capture_id();
       if (!id) return status::token_unavailable;
       captured_ = value;
-      // This mailbox currently carries a weak observation, never a complete
-      // registration proof, including when an upstream caller passes true.
-      captured_.camera.proof_admitted = false;
       capture_id_ = capture_id = id;
       submit_ms_ = now_ms;
       pending_ = true;
@@ -186,24 +167,13 @@ namespace sunshine_camera_binding {
       if (!value.valid || !value.values || value.value_count != std::size_t(captured_.grid_width) * captured_.grid_height)
         return status::invalid_gpu_result;
       out.captured = captured_;
-      out.sample.id = capture_id_;
-      out.sample.capture_ms = captured_.capture_ms;
-      out.sample.metadata = captured_.camera;
-      out.sample.readback_frame = captured_.camera.frame;
-      out.sample.readback_source = captured_.camera.source;
-      out.sample.width = value.width;
-      out.sample.height = value.height;
-      out.sample.count = value.value_count;
-      for (std::size_t i = 0; i != value.value_count; ++i) out.sample.raw[i] = value.values[i];
-      out.sample.metadata.proof_admitted = false;
-      out.association_available = true;
-      out.projection_associated = captured_.projection_associated;
+      out.id = capture_id_;
       return status::associated;
     }
 
     // Call when selection/runtime/device identity or layout changes. Copy IDs
-    // and latest projection/frame intentionally are NOT part of this check:
-    // completing a correctly submitted older frame must return its old metadata.
+    // intentionally are NOT part of this check: completing a correctly
+    // submitted older frame must return its old metadata.
     status invalidate_if_changed(const selection_key &current) noexcept {
       if (!pending_) return status::no_pending;
       if (current == captured_.selection) return status::unchanged;

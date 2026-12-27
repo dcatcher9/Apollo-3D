@@ -6627,7 +6627,7 @@ registration are still live acceptance work.
 
 The historical fixed-scale CPU policy (`K=1/q_ref` from a central reference patch, then a moving
 screen plane) and its opt-in `SUNSHINE_GAME3D_CAMERA_SCENE_TEST=1` fixture had no production
-consumer and were removed. `tools/reshade/camera_scene_policy.h` keeps only the registration
+consumer and were removed. `tools/reshade/camera_scene_policy.h` keeps only the value
 types and constants shared with the camera sample binding and the production
 `projection_depth_controller.h`, scene gain and raw controllers.
 

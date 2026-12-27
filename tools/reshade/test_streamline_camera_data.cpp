@@ -291,24 +291,16 @@ namespace {
   }
 
   void test_tag_matching() {
-    camera_key camera{5, 9, 77, true};
+    camera_key camera{5, 9};
     depth_tag depth;
     depth.native_resource = 0x1234;
     depth.viewport = 5;
     depth.observation_epoch = 9;
-    depth.frame_key = 77;
-    depth.explicit_frame = true;
     depth.lifecycle = 1;
     depth.area = {4, 8, 1280, 720};
     depth.resource_width = 1920;
     depth.resource_height = 1080;
-    require(match(camera, depth) == match_status::exact_frame, "explicit frame match rejected");
-    depth.explicit_frame = false;
-    require(match(camera, depth) == match_status::same_epoch_only, "opaque identity promoted to proven frame match");
-    depth.explicit_frame = true;
-    depth.frame_key = 78;
-    require(match(camera, depth) == match_status::wrong_frame, "mismatched frame accepted");
-    depth.frame_key = 77;
+    require(match(camera, depth) == match_status::same_epoch_only, "the viewport's depth of the same observation rejected");
     depth.observation_epoch = 8;
     require(match(camera, depth) == match_status::stale_epoch, "stale frame accepted");
     depth.observation_epoch = 9;
@@ -318,26 +310,26 @@ namespace {
     // The declared Resource size is optional and bounds no extent: the
     // capture bounds it by the allocation (S16d).
     depth.area.left = 1000;
-    require(match(camera, depth) == match_status::exact_frame, "an extent past the declared Resource size was refused");
+    require(match(camera, depth) == match_status::same_epoch_only, "an extent past the declared Resource size was refused");
     depth.area = {0, 0xffffffffu, 1, 1};
     require(match(camera, depth) == match_status::invalid_extent, "integer overflow extent accepted");
     depth.area = {};
-    require(match(camera, depth) == match_status::exact_frame, "whole-resource extent rejected");
+    require(match(camera, depth) == match_status::same_epoch_only, "whole-resource extent rejected");
     // A null extent, !(width && height), is the whole resource (S16).
     depth.area = {0, 0, 1280, 0};
-    require(match(camera, depth) == match_status::exact_frame, "a zero-sided extent was not the whole resource");
+    require(match(camera, depth) == match_status::same_epoch_only, "a zero-sided extent was not the whole resource");
     depth.area = {4, 8, 0, 0};
-    require(match(camera, depth) == match_status::exact_frame, "a null extent with a top and left was not the whole resource");
+    require(match(camera, depth) == match_status::same_epoch_only, "a null extent with a top and left was not the whole resource");
     depth.area = {};
     depth.lifecycle = 0;
     require(match(camera, depth) == match_status::unsupported_lifecycle, "valid-now resource claimed safe at present");
     depth.lifecycle = 1;
     depth.type = 49;
-    require(match(camera, depth) == match_status::exact_frame, "linear depth association rejected");
+    require(match(camera, depth) == match_status::same_epoch_only, "linear depth association rejected");
     depth.type = 53;
     require(match(camera, depth) == match_status::not_depth, "color mistaken for depth");
     depth.type = 48;
-    require(match(camera, depth) == match_status::exact_frame, "high resolution depth rejected");
+    require(match(camera, depth) == match_status::same_epoch_only, "high resolution depth rejected");
     depth.native_resource = 0;
     require(match(camera, depth) == match_status::missing_resource, "null native resource accepted");
   }

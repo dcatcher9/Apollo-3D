@@ -104,7 +104,7 @@ namespace sunshine_streamline {
       // or the evaluate it is a local input of (sl_contract::lifecycle_at).
       auto at_evaluation = tag.value;
       at_evaluation.lifecycle = sl_contract::lifecycle_at(tag.value.lifecycle, copy_point(snapshot, tag));
-      const auto status = match({snapshot.viewport, snapshot.epoch, 0, false}, at_evaluation);
+      const auto status = match({snapshot.viewport, snapshot.epoch}, at_evaluation);
       if (status != match_status::same_epoch_only) {
         if (matched) *matched = status;
         return name(status);

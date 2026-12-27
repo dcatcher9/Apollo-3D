@@ -384,7 +384,7 @@ namespace {
 
   struct observed {
     std::uint64_t resource {};
-    bool found {}, camera {}, exact {}, same_token {};
+    bool found {}, camera {}, same_token {};
   };
 
   // The MinHook hooks one family created since a mark, in order: the
@@ -395,7 +395,7 @@ namespace {
 
   observed latest(std::uint32_t id) {
     observed value;
-    value.found = testing::latest(id, value.resource, value.camera, value.exact, value.same_token);
+    value.found = testing::latest(id, value.resource, value.camera, value.same_token);
     return value;
   }
 
@@ -545,10 +545,10 @@ namespace {
     require(view_b.found && !view_b.camera && view_b.resource == reinterpret_cast<std::uintptr_t>(&native_b), "v1 unrelated viewport inherited a camera");
     require(call_v1_tag(&a, 0, 1, nullptr), "v1 first viewport tag failed");
     const auto view_a = latest(1);
-    require(view_a.found && view_a.camera && !view_a.exact && !view_a.same_token && view_a.resource == reinterpret_cast<std::uintptr_t>(&native_a), "v1 unframed tag misreported as exact numeric-frame pairing");
+    require(view_a.found && view_a.camera && !view_a.same_token && view_a.resource == reinterpret_cast<std::uintptr_t>(&native_a), "v1 unframed tag misreported as exact numeric-frame pairing");
     require(call_v1_constants(constants, 202, 2), "v1 second camera failed");
     view_b = latest(2);
-    require(view_b.camera && !view_b.exact, "v1 global tag acquired unsupported exact frame proof");
+    require(view_b.camera, "v1 global tag lost its viewport's camera");
     require(call_v1_tag(nullptr, 0, 1, nullptr), "v1 depth untag failed");
     require(latest(1).found && latest(1).resource == 0, "v1 successful untag retained stale native depth");
     require(latest(2).resource == reinterpret_cast<std::uintptr_t>(&native_b), "v1 untag crossed viewports");
@@ -568,13 +568,10 @@ namespace {
     require(call_v2_constants(constants, token_a.ref(), first) == 0, "v2 first camera failed");
     require(call_v2_framed_tag(token_b.ref(), first, &tag_a, 1, nullptr) == 0, "v2 different-token tag failed");
     auto a = latest(11);
-    require(a.found && a.camera && !a.same_token && !a.exact, "v2 different tokens incorrectly paired");
+    require(a.found && a.camera && !a.same_token, "v2 different tokens incorrectly paired");
     require(call_v2_framed_tag(token_a.ref(), first, &tag_a, 1, nullptr) == 0, "v2 same-token tag failed");
     a = latest(11);
-    require(a.same_token && !a.exact, "v2 opaque token identity promoted to exact frame number");
-    // Reusing storage can mean a later frame. It must never become numeric proof.
-    token_a.identity[1] = 999;
-    require(call_v2_constants(constants, token_a.ref(), first) == 0 && !latest(11).exact, "v2 reused token address promoted to exact frame number");
+    require(a.same_token, "v2 camera and tag of one token not paired");
     require(call_v2_framed_tag(token_b.ref(), second, &tag_b, 1, nullptr) == 0, "v2 second viewport tag failed");
     require(latest(12).found && !latest(12).camera && !latest(12).same_token, "v2 second viewport inherited first camera/token");
     require(call_v2_constants(constants, token_b.ref(), second) == 0 && latest(12).same_token, "v2 second viewport failed to retain its own token pairing");
@@ -582,7 +579,7 @@ namespace {
     const base_structure *inputs[] {&first.base, &tag_local.base};
     require(call_v2_evaluate(0, token_b.ref(), inputs, 2, nullptr) == 0, "v2 evaluation-local tag failed");
     a = latest(11);
-    require(a.resource == reinterpret_cast<std::uintptr_t>(&native_local) && !a.same_token && !a.exact, "v2 local evaluation lost call-specific resource/token identity");
+    require(a.resource == reinterpret_cast<std::uintptr_t>(&native_local) && !a.same_token, "v2 local evaluation lost call-specific resource/token identity");
     require(latest(12).resource == reinterpret_cast<std::uintptr_t>(&native_b), "v2 local tag crossed viewports");
     require(call_v2_constants(constants, token_b.ref(), first) == 0 && latest(11).same_token, "v2 same local token not observable");
     auto untag = tag_local;
@@ -766,7 +763,7 @@ namespace {
     require(call_v2_constants(constants, token.ref(), constants_view) == 0, "v2 chained-input camera failed");
     require(call_v2_evaluate(0, token.ref(), chain, 1, nullptr) == 0, "v2 chained evaluation failed");
     const auto local = latest(local_view.value);
-    require(local.found && local.camera && local.same_token && !local.exact && local.resource == reinterpret_cast<std::uintptr_t>(&native_hires), "v2 legal chained inputs were not associated");
+    require(local.found && local.camera && local.same_token && local.resource == reinterpret_cast<std::uintptr_t>(&native_hires), "v2 legal chained inputs were not associated");
     require(std::memcmp(&local_view, &original_view, sizeof(local_view)) == 0, "v2 observer mutated input-chain links");
     require(evaluate_call.second == chain && evaluate_call.b == 1, "v2 chain array/count changed");
 

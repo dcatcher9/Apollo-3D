@@ -164,15 +164,14 @@ namespace sunshine_streamline {
     std::uint32_t viewport{}, type{}, lifecycle{0xffffffffu};
     extent area;
     std::uint32_t resource_width{}, resource_height{};
-    std::uint64_t observation_epoch{}, frame_key{};
-    bool explicit_frame{}; // v1 numeric frame, or observer-owned numeric frame mapping; never an opaque address.
+    std::uint64_t observation_epoch{};
     // Resource.nativeFormat (a DXGI format) of a typed 2.x Resource, whose
     // every version declares it; 0 for 1.x and a zero-header Resource.
     std::uint32_t native_format{};
     tag_refusal refusal{};
   };
-  struct camera_key { std::uint32_t viewport{}; std::uint64_t observation_epoch{}, frame_key{}; bool explicit_frame{}; };
-  enum class match_status { exact_frame, same_epoch_only, missing_resource, not_depth, wrong_viewport, stale_epoch, wrong_frame, invalid_extent, unsupported_lifecycle };
+  struct camera_key { std::uint32_t viewport{}; std::uint64_t observation_epoch{}; };
+  enum class match_status { same_epoch_only, missing_resource, not_depth, wrong_viewport, stale_epoch, invalid_extent, unsupported_lifecycle };
   match_status match(const camera_key &camera, const depth_tag &tag);
   const char *name(match_status value);
 }

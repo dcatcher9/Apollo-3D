@@ -239,8 +239,7 @@ namespace sunshine_streamline {
     // (streamline_camera_version.h).
     bool install(const versioning::number &version, const targets &functions);
     counters counts();
-    bool latest(std::uint32_t viewport, std::uint64_t &resource, bool &has_camera,
-      bool &explicit_same_frame, bool &same_token_address);
+    bool latest(std::uint32_t viewport, std::uint64_t &resource, bool &has_camera, bool &same_token_address);
     // The nomination tap, on a thread that armed it: nominate_depth_source
     // records the evaluation it received (without its retained sources) and,
     // as the call begins, its gates' answers and the depth they admit; the

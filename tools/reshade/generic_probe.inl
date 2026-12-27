@@ -270,10 +270,9 @@ static void complete_raw_sample(effect_runtime *runtime, generic_depth_data &dat
   // candidates but cannot veto an authenticated full-image measurement here.
   // Deliver a requested but malformed full-image measurement too: the scene
   // policy must invalidate it rather than keep learning from older evidence.
-  data.raw_latest_submission = associated.captured;
   data.raw_latest_sample = {};
-  data.raw_latest_sample.id = associated.sample.id;
-  data.raw_latest_sample.capture_ms = associated.sample.capture_ms;
+  data.raw_latest_sample.id = associated.id;
+  data.raw_latest_sample.capture_ms = associated.captured.capture_ms;
   data.raw_latest_sample.metadata = data.raw_pending_metadata;
   data.raw_latest_sample.readback_frame = data.raw_pending_metadata.frame;
   data.raw_latest_sample.readback_source = data.raw_pending_metadata.source;
@@ -291,7 +290,6 @@ static void complete_raw_sample(effect_runtime *runtime, generic_depth_data &dat
   if (auto *member = raw_member(data, data.raw_pending_metadata.source.lifetime))
   {
     member->sample = data.raw_latest_sample;
-    member->submission = associated.captured;
     member->available = true;
   }
 }
@@ -376,11 +374,6 @@ static void sample_probe_target(effect_runtime *runtime, command_list *cmd_list,
     const auto grid = sunshine_depth_statistics::tile_grid(region.width, region.height);
     binding.grid_width = grid.x;
     binding.grid_height = grid.y;
-    binding.camera.unit_epoch = data.raw_basis_epoch;
-    binding.camera.frame = { captured.record.frame, captured.record.runtime };
-    binding.camera.source = binding.selection.original;
-    binding.projection_associated = false;
-    binding.capture_frame = captured.record.frame;
     binding.capture_ms = now;
     data.raw_sample_binding.cancel(); // Sampler is idle; no valid old slot remains.
     if (data.raw_sample_binding.begin(binding, now, request.capture_id) == sunshine_camera_binding::status::submitted)
@@ -392,7 +385,7 @@ static void sample_probe_target(effect_runtime *runtime, command_list *cmd_list,
       data.raw_pending_metadata.basis_epoch = data.raw_basis_epoch;
       data.raw_pending_metadata.layout_epoch = info.layout_epoch;
       data.raw_pending_metadata.source = binding.selection.original;
-      data.raw_pending_metadata.frame = binding.camera.frame;
+      data.raw_pending_metadata.frame = { captured.record.frame, captured.record.runtime };
       data.raw_pending_metadata.direction = captured.metadata.detected_orientation;
       // Raw geometry and its full-image moments must use the same frozen
       // convention. Unknown direction still permits selector point sampling.

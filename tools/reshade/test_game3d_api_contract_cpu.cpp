@@ -813,9 +813,9 @@ namespace {
     }
     // The tag gate returns these match statuses' names; same_epoch_only admits.
     using sunshine_streamline::match_status;
-    for (auto status = unsigned(match_status::exact_frame); status <= unsigned(match_status::unsupported_lifecycle); ++status) {
+    for (auto status = unsigned(match_status::same_epoch_only); status <= unsigned(match_status::unsupported_lifecycle); ++status) {
       const auto value = match_status(status);
-      require(value == match_status::same_epoch_only || value == match_status::exact_frame || refusal::classify(sunshine_streamline::name(value)) != refusal::reason_class::unclassified, "a match status the tag gate names has no refusal class");
+      require(value == match_status::same_epoch_only || refusal::classify(sunshine_streamline::name(value)) != refusal::reason_class::unclassified, "a match status the tag gate names has no refusal class");
     }
     for (auto stage = unsigned(record_stage::not_attempted); stage <= unsigned(record_stage::retained); ++stage) {
       const auto value = record_stage(stage);

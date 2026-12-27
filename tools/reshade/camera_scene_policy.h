@@ -8,10 +8,7 @@
 #include <limits>
 
 // Value types and constants shared by the camera sample binding, scene gain
-// and raw controllers, NOT an admission path from the passive Streamline
-// observer. A physical-camera caller must independently prove final-color/
-// depth/frame/jitter registration before setting proof_admitted. (The
-// physical-camera CPU policy that lived here had no live consumer.)
+// and raw controllers.
 namespace sunshine_camera_scene {
   // Policy constants, distinct from the host AI scene-camera contract.
   inline constexpr unsigned grid_width = 32, grid_height = 18;
@@ -49,14 +46,5 @@ namespace sunshine_camera_scene {
         width == v.width && height == v.height && left == v.left && top == v.top &&
         extent_width == v.extent_width && extent_height == v.extent_height;
     }
-  };
-  struct registration {
-    std::uint64_t unit_epoch{};
-    frame_key frame;
-    source_key source;
-    // raw = A + B / positive view distance. This is the projection associated
-    // with THIS registered frame, not mutable latest-camera state.
-    double A{}, B{};
-    bool proof_admitted{};
   };
 }

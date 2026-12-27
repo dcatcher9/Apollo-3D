@@ -165,14 +165,12 @@ struct __declspec(uuid("c072221d-786d-4b6d-8f0b-52e0f325903e")) generic_depth_da
     uint64_t raw_basis_epoch = 0, raw_pending_capture_id = 0;
     sunshine_camera_binding::mailbox raw_sample_binding;
     sunshine_raw_scene::selected_frame raw_pending_metadata;
-    sunshine_camera_binding::submission raw_latest_submission;
     sunshine_raw_scene::sample raw_latest_sample;
   struct raw_member_sample
   {
     uint64_t identity = 0, next_tick = 0;
     bool available = false;
     sunshine_raw_scene::sample sample;
-    sunshine_camera_binding::submission submission;
   };
   std::array<raw_member_sample, 4> raw_members {};
   sunshine_depth::raw_source_roster raw_roster;

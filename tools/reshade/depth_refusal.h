@@ -124,7 +124,6 @@ namespace sunshine_depth_refusal {
     {"not-depth", reason_class::not_depth},
     {"wrong-viewport", reason_class::internal},
     {"stale-observation-epoch", reason_class::internal},
-    {"wrong-frame", reason_class::lifetime},
     {"invalid-extent", reason_class::malformed},  // S16c.
     {"not-valid-until-present", reason_class::lifetime},  // An OnlyValidNow tag used after its call (S3).
     // The NGX evaluation adapter (ngx_depth_source.cpp).

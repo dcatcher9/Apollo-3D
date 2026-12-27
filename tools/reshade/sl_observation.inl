@@ -251,7 +251,7 @@ namespace sunshine_streamline {
       return nullptr;
     }
     void store_camera(std::uint32_t viewport, const camera_data &camera, decode_status decoded,
-        std::uint64_t frame, bool explicit_frame, std::uintptr_t token, std::uint64_t ticket,
+        bool explicit_frame, std::uintptr_t token, std::uint64_t ticket,
         const frame_identity &identity, std::uint64_t serial, std::uint64_t loss, std::uint64_t entry_tick) {
       if (!current(ticket)) return;
       const auto checked = validate(camera);
@@ -285,7 +285,6 @@ namespace sunshine_streamline {
         frame_identity{frame_identity_kind::v2_constants_call, serial, 0, token, false} : identity;
       record.camera = camera;
       record.decoded = decoded;
-      record.key = {viewport, state.epoch, frame, explicit_frame};
       record.camera_token = token;
       record.camera_frame = camera_identity;
       record.camera_tick = entry_tick;
@@ -640,9 +639,6 @@ namespace sunshine_streamline {
       if (value.supported && index < 3)
         value.direct_source = depth_capture::retain_source(value.value.native_resource);
       value.source_present_generation = depth_capture::source_present_generation(value.direct_source);
-      // An opaque FrameToken address can be reused. Its identity is diagnostic
-      // only and must never be promoted to an exact numeric frame identifier.
-      value.value.explicit_frame = false;
       report_tag_resource(out, tag, source, value, resource, index, zero_resource_header);
       if (!value.supported && index < 3) {
         static std::atomic<std::uint64_t> next_tag_report{};
@@ -722,7 +718,7 @@ namespace sunshine_streamline {
       loss_context.sdk_result = result; loss_context.has_sdk_result = true;
       if (diagnostic.session) dump_metadata::finish_sl_call(diagnostic, sdk_ok);
       if (sample && sdk_ok && valid_viewport)
-        store_camera(id, camera, decoded, 0, false, reinterpret_cast<std::uintptr_t>(&frame), ticket, identity, serial, loss, entry_tick);
+        store_camera(id, camera, decoded, false, reinterpret_cast<std::uintptr_t>(&frame), ticket, identity, serial, loss, entry_tick);
       else if (sample && (sdk_ok || !valid_viewport || !drop_camera(id, identity, ticket, serial)) && current(ticket))
         lose(!sdk_ok ? loss_diagnostics::reason::sdk_failure : loss_diagnostics::reason::invalid_input, __func__, 2474);
       SetLastError(outgoing);

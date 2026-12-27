@@ -65,7 +65,6 @@ static void clear_raw_sample_request(generic_depth_data &data)
   data.raw_sample_binding.cancel();
   data.raw_pending_metadata = {};
   data.raw_latest_available = false;
-  data.raw_latest_submission = {};
   data.raw_latest_sample = {};
   data.raw_members = {};
 }

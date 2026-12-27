@@ -30,15 +30,7 @@ namespace {
     s.selection.sample_height = 1152;
     s.selection.crop = {64, 36, 1920, 1080};
     s.selection.layout_epoch = 5;
-    s.camera.unit_epoch = 6;
-    s.camera.frame = {80, 800};
-    s.camera.source = s.selection.original;
-    s.camera.A = 0;
-    s.camera.B = 0.1;
-    s.camera.proof_admitted = true; // Transport must refuse to promote this.
-    s.capture_frame = 81; // Independent ReShade capture frame, not SL frame80.
     s.capture_ms = 1000;
-    s.projection_associated = true;
     return s;
   }
   struct completion_fixture {
@@ -67,43 +59,27 @@ namespace {
     return id;
   }
   void clean_rejection(const binding::associated_sample &out) {
-    require(!out.association_available && !out.projection_associated && !out.sample.metadata.proof_admitted &&
-      out.sample.id == 0 && out.sample.capture_ms == 0 && out.sample.raw[0] == 0 &&
-      out.sample.width == 0 && out.sample.height == 0 && out.sample.count == 0,
-      "Failed completion retained a previous association or pixels");
+    require(out.id == 0 && out.captured.capture_ms == 0 && out.captured.selection == binding::selection_key{},
+      "Failed completion retained a previous association");
   }
 
-  void immutable_submission_and_policy_boundary() {
+  void immutable_submission() {
     binding::mailbox m;
     auto s = fixture();
     const auto expected = s;
     const auto id = start(m, s);
     completion_fixture complete(expected, id);
-    // Emulate frames passing and newer camera/projection/copy metadata replacing
-    // the caller's live state before asynchronous GPU readback completes.
-    s.camera.A = 1; s.camera.B = -0.001;
-    s.camera.frame = {90, 900};
-    s.capture_frame = 91;
+    // Emulate frames passing and newer copy metadata replacing the caller's
+    // live state before asynchronous GPU readback completes.
     s.capture_ms = 1100;
-    require(m.invalidate_if_changed(s.selection) == binding::status::unchanged, "Later camera/copy incorrectly canceled same-layout sampling");
+    s.grid_width = s.grid_height = 1;
+    require(m.invalidate_if_changed(s.selection) == binding::status::unchanged, "Later copy incorrectly canceled same-layout sampling");
     binding::associated_sample out;
     require(m.complete(complete.result, 1200, out) == binding::status::associated, "Correct delayed completion was rejected");
-    require(out.association_available && out.projection_associated && !m.busy(), "Completed metadata association was not exposed");
-    require(out.sample.id == id && out.sample.capture_ms == 1000 && out.captured.capture_frame == 81,
-      "Arrival time or latest capture frame replaced submission identity");
-    require(out.sample.metadata.A == expected.camera.A && out.sample.metadata.B == expected.camera.B &&
-      out.sample.metadata.frame == expected.camera.frame && out.sample.readback_frame == expected.camera.frame &&
-      out.sample.readback_source == expected.camera.source, "Completion used the latest mutable camera/source");
-    require(out.captured.selection == expected.selection,
-      "Submission-time copy/scope/layout metadata was mutated");
-    require(!out.captured.camera.proof_admitted && !out.sample.metadata.proof_admitted,
-      "Metadata association promoted final-color/native-coverage proof");
-    for (std::size_t i = 0; i != complete.pixels.size(); ++i)
-      require(out.sample.raw[i] == complete.pixels[i], "Raw sample changed during transport");
-    complete.pixels[0] = 99;
-    require(out.sample.raw[0] != 99, "Mailbox retained borrowed readback storage");
-    require(out.sample.width == scene::grid_width && out.sample.height == scene::grid_height,
-      "Fixture silently changed point layout");
+    require(out.id == id && out.captured.capture_ms == 1000 && !m.busy(),
+      "Arrival time or latest capture replaced submission identity");
+    require(out.captured.selection == expected.selection && out.captured.grid_width == scene::grid_width &&
+      out.captured.grid_height == scene::grid_height, "Submission-time copy/scope/layout metadata was mutated");
     require(m.complete(complete.result, 1201, out) == binding::status::no_pending, "Duplicate completion was accepted");
     clean_rejection(out);
   }
@@ -142,9 +118,7 @@ namespace {
     const auto s = fixture();
     completion_fixture c(s, start(m, s));
     change(c.result);
-    binding::associated_sample out;
-    out.association_available = true;
-    out.sample.raw[0] = 42;
+    binding::associated_sample out {s, 42};
     require(m.complete(c.result, 1100, out) == expected, "Completion mismatch returned the wrong rejection");
     require(!m.busy(), "Matching invalid completion was not terminal");
     clean_rejection(out);
@@ -212,7 +186,7 @@ namespace {
     require(m.begin(s, 2500, id) == binding::status::expired && !id, "Stale submission was admitted at exact age boundary");
     completion_fixture c(s, start(m, s, 2400));
     binding::associated_sample out;
-    require(m.complete(c.result, 2499, out) == binding::status::associated && out.sample.capture_ms == 1000,
+    require(m.complete(c.result, 2499, out) == binding::status::associated && out.captured.capture_ms == 1000,
       "A valid delayed completion reset capture age or expired early");
     c.result.capture_id = start(m, s, 2400);
     require(m.complete(c.result, 2500, out) == binding::status::expired, "Arrival time refreshed an old sample");
@@ -232,30 +206,22 @@ namespace {
     bad = s; bad.selection.crop.width = 0; reject(bad);
     bad = s; bad.selection.crop.x = std::numeric_limits<std::uint32_t>::max(); reject(bad);
     bad = s; bad.selection.crop.width = std::numeric_limits<std::uint32_t>::max(); reject(bad);
-    bad = s; ++bad.camera.source.lifetime; reject(bad);
-    bad = s; ++bad.camera.source.viewport; reject(bad);
-    bad = s; bad.camera.unit_epoch = 0; reject(bad);
     bad = s; bad.grid_width = 0; reject(bad);
     bad = s; bad.grid_height = 0; reject(bad);
     bad = s; bad.grid_width = bad.selection.crop.width + 1; reject(bad);
     bad = s; bad.grid_width = sunshine_depth_statistics::maximum_tiles; bad.grid_height = 2; reject(bad);
   }
 
-  void absent_projection_and_no_numerical_policy() {
-    auto s = fixture();
-    s.projection_associated = false;
-    s.camera = {};
+  void no_numerical_policy() {
+    const auto s = fixture();
     binding::mailbox m;
     completion_fixture c(s, start(m, s));
     // Association is about which readback belongs to which request. It does
-    // not fabricate a camera, filter clear depth, or perform depth statistics.
+    // not filter clear depth or perform depth statistics.
     std::fill(c.pixels.begin(), c.pixels.end(), 0.0f);
     c.pixels[0] = std::numeric_limits<float>::quiet_NaN();
     binding::associated_sample out;
     require(m.complete(c.result, 1100, out) == binding::status::associated, "Metadata transport performed numerical calibration");
-    require(out.association_available && !out.projection_associated && !out.sample.metadata.proof_admitted &&
-      out.sample.metadata.unit_epoch == 0 && std::isnan(out.sample.raw[0]) && out.sample.raw[1] == 0,
-      "Absent projection or raw sample values were fabricated");
   }
 
   binding::submission dynamic_fixture(std::uint32_t width, std::uint32_t height) {
@@ -266,7 +232,6 @@ namespace {
     s.selection.sample_width = width;
     s.selection.sample_height = height;
     s.selection.crop = {0, 0, width, height};
-    s.camera.source = s.selection.original;
     const auto grid = sunshine_depth_statistics::tile_grid(width, height);
     s.grid_width = grid.x;
     s.grid_height = grid.y;
@@ -284,13 +249,8 @@ namespace {
       binding::associated_sample out;
       require(m.complete(c.result, 1100, out) == binding::status::associated,
         "Valid aspect-dependent point grid was rejected");
-      require(out.sample.width == expected_width && out.sample.height == expected_height &&
-        out.sample.count == c.pixels.size() && out.captured.grid_width == expected_width &&
-        out.captured.grid_height == expected_height, "Dynamic grid dimensions were not frozen with the capture");
-      for (std::size_t i = 0; i != c.pixels.size(); ++i)
-        require(out.sample.raw[i] == c.pixels[i], "Dynamic grid was truncated, resampled or reordered");
-      c.pixels.back() = 99;
-      require(out.sample.raw[out.sample.count - 1] != 99, "Dynamic grid retained borrowed storage");
+      require(out.captured.grid_width == expected_width && out.captured.grid_height == expected_height,
+        "Dynamic grid dimensions were not frozen with the capture");
     }
 
     binding::mailbox m;
@@ -342,7 +302,7 @@ namespace {
       moments.tiles_y = submitted.grid_height;
       for (const double value : q) { moments.sum += value; moments.sum_squares += value * value; }
       raw::selected_frame current;
-      current.basis_epoch = submitted.camera.unit_epoch;
+      current.basis_epoch = 6;
       current.layout_epoch = submitted.selection.layout_epoch;
       current.source = submitted.selection.original;
       current.direction = direction;
@@ -356,8 +316,7 @@ namespace {
       for (unsigned capture = 0; capture != 6; ++capture) {
         const auto now = 1000 + capture * 250;
         submitted.capture_ms = now;
-        submitted.camera.frame = {80 + capture, 800};
-        current.frame = submitted.camera.frame;
+        current.frame = {80 + capture, 800};
         completion_fixture completed(submitted, start(mailbox, submitted, now));
         for (unsigned y = 0; y != submitted.grid_height; ++y)
           for (unsigned x = 0; x != submitted.grid_width; ++x) {
@@ -375,8 +334,8 @@ namespace {
         require(mailbox.complete(completed.result, now, associated) == binding::status::associated,
           "Selector classification vetoed authenticated depth transport");
         raw::sample packet;
-        packet.id = associated.sample.id;
-        packet.capture_ms = associated.sample.capture_ms;
+        packet.id = associated.id;
+        packet.capture_ms = associated.captured.capture_ms;
         packet.metadata = current;
         packet.readback_frame = current.frame;
         packet.readback_source = current.source;
@@ -401,15 +360,15 @@ namespace {
 
 int main() {
   try {
-    immutable_submission_and_policy_boundary();
+    immutable_submission();
     busy_cancel_and_recreation();
     sampler_identity_and_layout();
     owner_lifetime_invalidation();
     age_and_invalid_submission();
-    absent_projection_and_no_numerical_policy();
+    no_numerical_policy();
     dynamic_grid_and_crop_are_frozen();
     sparse_selector_points_do_not_veto_full_image_geometry();
-    std::puts("PASS camera sample binding: immutable camera/copy/frame, independent request IDs, scope/layout/lifetimes, cancellation, aging and proof boundary");
+    std::puts("PASS camera sample binding: immutable submission, independent request IDs, scope/layout/lifetimes, cancellation and aging");
     return 0;
   } catch (const std::exception &e) {
     std::fprintf(stderr, "FAIL camera sample binding: %s\n", e.what());
