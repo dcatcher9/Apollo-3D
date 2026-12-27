@@ -20,8 +20,8 @@
  * - the mask of the back buffer, read back when the application presents, is the published
  *   picture.
  *
- * Nothing here knows an engine. What it cannot follow leaves the picture empty, and the host
- * then finds the text in the captured picture as it does for any game without a helper.
+ * Nothing here knows an engine. What it cannot follow leaves the picture empty, and the text
+ * then takes the depth of the scene behind it: the host looks for none in the captured picture.
  *
  * A device context keeps its function table in memory of its own, and Direct3D rewrites the
  * entries of every call that submits work whenever it flushes: once with functions that settle
@@ -99,7 +99,7 @@ namespace sunshine_text_hook::helper::d3d11 {
     constexpr std::uint32_t text_mark_strength = 3u;
     /// Text covers a small part of a picture: a screen full of it covers about a tenth. A mask
     /// that covers more than this has followed something that is not text. Nothing is published
-    /// then, since a wrong picture would take the place of the host's own search for the text.
+    /// then, since a wrong picture would take parts of the scene to the depth of the text.
     constexpr float most_of_picture = 0.15f;
 
     // Private data the helper attaches to the application's textures. Direct3D releases the

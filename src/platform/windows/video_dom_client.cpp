@@ -49,9 +49,9 @@ namespace platf::video_dom {
     constexpr std::size_t protocol_field_count = 11;
     constexpr std::size_t maximum_protocol_line_bytes = 512;
     constexpr auto stale_after = 2500ms;
-    // A normal full traversal is bounded to two seconds and may begin just before the one-second
-    // heartbeat is due. A small scheduling margin avoids killing that valid scan; longer silence
-    // is a potentially hung cross-process COM call, which is why the helper is out-of-process.
+    // The helper reports at least once a second, also from within a full traversal, which may
+    // take 15 seconds. Longer silence than this is a potentially hung cross-process COM call,
+    // which is why the helper is out-of-process.
     constexpr auto watchdog_after = 3500ms;
     constexpr auto restart_delay = 1500ms;
     constexpr auto missing_helper_retry = 5s;

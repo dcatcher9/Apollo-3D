@@ -8533,7 +8533,9 @@ for text where its image is loaded as often as text is. It cannot tell whether a
 plain colour made while a text texture is still bound is taken for text; one that fills the
 picture makes the helper unsure for as long as it lasts. It follows the first four textures of
 a draw and the first render target, ignores depth testing, and does not put back unordered
-access views. Text drawn before the helper was loaded is known from the
+access views. It reads its mask back only while the game presents, so text that first appears in
+a game's last present before a pause, a whole line or the last letters of one, is not protected
+until the game presents again. Text drawn before the helper was loaded is known from the
 next time the game draws it. Text hidden by a clip the helper does not see is reported, and so is
 text the game paints over instead of clearing; whether reported text is on screen is the host's
 finding, from the picture, taken once for all the text reported. A 64-bit 3D game that

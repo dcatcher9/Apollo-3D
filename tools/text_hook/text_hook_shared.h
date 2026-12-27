@@ -34,8 +34,9 @@ namespace sunshine_text_hook {
     /// Text the game composed itself from GDI glyphs, followed from its texture through the
     /// game's Direct3D 11 draws to its back buffer.
     source_direct3d11 = 3u,
-    /// The helper follows something it does not take for text, and reports no text: the host
-    /// is to find the text in the picture.
+    /// The helper follows something it does not take for text, or could not draw the text it
+    /// saw, and reports no text: a wrong picture would take parts of the scene to the text's
+    /// depth, and without one the text only takes the depth of the scene behind it.
     source_unsure = 4u,
   };
 

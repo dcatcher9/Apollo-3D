@@ -4,9 +4,10 @@
  * @brief In-application observer of a game's text drawing for Game 3D: the published picture.
  *
  * Loaded only into an application its owner confirmed. The Direct2D part (text_hook_d2d.cpp) and
- * the GDI part (text_hook_gdi.cpp) watch the application's text calls and forward each one
- * unchanged; this part owns the picture of that text and its publication to the host. The helper
- * keeps no text content and changes nothing the application draws.
+ * the GDI part (text_hook_gdi.cpp) watch the application's text calls, and the Direct3D 11 part
+ * (text_hook_d3d11.cpp) the draws of an application that composes its own text; each forwards
+ * every call unchanged. This part owns the picture of that text and its publication to the host.
+ * The helper keeps no text content and changes nothing the application draws.
  */
 #include "text_hook_core.h"
 
