@@ -29,7 +29,17 @@
  *                line from a part of it: with every frame that shows the text more glyphs are
  *                set down in it and the whole of it is loaded again, until it is fuller than
  *                any text layer. Text shown again begins the cache anew
+ *   d3d11-threads as d3d11-layer, while a second thread copies textures with the same context
+ *                over and over and holds Direct3D's lock for every copy, as a film player does
+ *   d3d11-devices no text, but a device and a swap chain for each of two windows, the second the
+ *                larger one. It waits for a helper to follow the first, presents with the second,
+ *                lets the first go and ends. Its exit code is 0 when the helper has then let the
+ *                first go too, 1 when calls on it still reach the helper, 2 when the helper still
+ *                holds it, 3 when no helper came, 4 when it could not make the devices
  *   d2d          text drawn with Direct2D
+ *   d2d-threads  as d2d, with a multi-threaded factory that a second thread uses too, over and
+ *                over: it draws on a window of its own, and it presents a swap chain while it
+ *                holds the factory's lock, as Direct2D asks of a program that does both
  *   d2d-busy     a full-size picture redrawn as fast as it can be, three lines drawn glyph by
  *                glyph with an outline, as a visual novel draws its dialogue: 810 text draws a
  *                frame. It ends after four seconds; its exit code is the number of frames drawn in
@@ -42,7 +52,9 @@
 #include <windows.h>
 
 #include <d2d1.h>
+#include <d2d1_1.h>
 #include <d3d11.h>
+#include <d3d11_4.h>
 #include <dwrite.h>
 
 namespace {
@@ -65,7 +77,10 @@ namespace {
     d3d11_parts,
     d3d11_cache,
     d3d11_atlas,
+    d3d11_threads,
+    d3d11_devices,
     d2d,
+    d2d_threads,
     d2d_busy,
   };
 
@@ -79,6 +94,16 @@ namespace {
   ID2D1HwndRenderTarget *target = nullptr;
   ID2D1SolidColorBrush *brush = nullptr;
   IDWriteTextFormat *format = nullptr;
+
+  // The second thread of the modes that have one. Its windows belong to the first, which reads
+  // their messages, and are never shown.
+  HANDLE second_thread = nullptr;
+  HWND second_windows[2] {};
+  volatile bool ending = false;
+
+  HWND hidden_window(int width, int height) {
+    return CreateWindowExW(0u, L"STATIC", L"", WS_POPUP, 0, 0, width, height, nullptr, nullptr, nullptr, nullptr);
+  }
 
   void fill(HDC dc, const RECT &rect, COLORREF colour) {
     const HBRUSH solid = CreateSolidBrush(colour);
@@ -245,10 +270,10 @@ namespace {
     return code;
   }
 
-  bool start_d3d11(HWND window) {
+  bool make_swap_chain(HWND window, int width, int height, IDXGISwapChain **swap_chain, ID3D11Device **device, ID3D11DeviceContext **context) {
     DXGI_SWAP_CHAIN_DESC desc {};
-    desc.BufferDesc.Width = static_cast<UINT>(client_width);
-    desc.BufferDesc.Height = static_cast<UINT>(client_height);
+    desc.BufferDesc.Width = static_cast<UINT>(width);
+    desc.BufferDesc.Height = static_cast<UINT>(height);
     desc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1u;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -258,12 +283,46 @@ namespace {
     // A machine without a graphics adapter still has the software one.
     const D3D_DRIVER_TYPE drivers[] {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
     for (const D3D_DRIVER_TYPE driver : drivers) {
-      if (SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr, driver, nullptr, 0u, nullptr, 0u, D3D11_SDK_VERSION, &desc, &chain, &gpu, nullptr, &gpu_context)) && chain) {
-        break;
+      if (SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr, driver, nullptr, 0u, nullptr, 0u, D3D11_SDK_VERSION, &desc, swap_chain, device, nullptr, context)) && *swap_chain) {
+        return *device && *context;
       }
     }
-    if (!chain || !gpu || !gpu_context) {
+    return false;
+  }
+
+  /** The second thread of d3d11-threads. */
+  DWORD WINAPI copy_with_the_lock(void *) {
+    D3D11_TEXTURE2D_DESC image {};
+    image.Width = image.Height = 64u;
+    image.MipLevels = image.ArraySize = 1u;
+    image.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    image.SampleDesc.Count = 1u;
+    ID3D11Texture2D *from = nullptr, *to = nullptr;
+    ID3D11Multithread *lock = nullptr;
+    if (FAILED(gpu->CreateTexture2D(&image, nullptr, &from)) || FAILED(gpu->CreateTexture2D(&image, nullptr, &to)) || FAILED(gpu_context->QueryInterface(__uuidof(ID3D11Multithread), reinterpret_cast<void **>(&lock)))) {
+      ExitProcess(5u);
+    }
+    while (!ending) {
+      lock->Enter();
+      gpu_context->CopyResource(to, from);
+      lock->Leave();
+      SwitchToThread();
+    }
+    return 0u;
+  }
+
+  bool start_d3d11(HWND window) {
+    if (!make_swap_chain(window, client_width, client_height, &chain, &gpu, &gpu_context)) {
       return false;
+    }
+    if (mode == mode_e::d3d11_threads) {
+      ID3D11Multithread *lock = nullptr;
+      if (FAILED(gpu_context->QueryInterface(__uuidof(ID3D11Multithread), reinterpret_cast<void **>(&lock)))) {
+        return false;
+      }
+      lock->SetMultithreadProtected(TRUE);
+      lock->Release();
+      second_thread = CreateThread(nullptr, 0u, copy_with_the_lock, nullptr, 0u, nullptr);
     }
     ID3D11Texture2D *back = nullptr, *scene = nullptr;
     chain->GetBuffer(0u, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&back));
@@ -418,11 +477,104 @@ namespace {
     chain->Present(0u, 0u);
   }
 
+  /** One of the two devices of d3d11-devices, with its window's picture. */
+  struct screen_t {
+    IDXGISwapChain *chain = nullptr;
+    ID3D11Device *device = nullptr;
+    ID3D11DeviceContext *context = nullptr;
+    ID3D11RenderTargetView *target = nullptr;
+
+    bool open(HWND window, int width, int height) {
+      ID3D11Texture2D *back = nullptr;
+      if (!make_swap_chain(window, width, height, &chain, &device, &context) || FAILED(chain->GetBuffer(0u, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&back)))) {
+        return false;
+      }
+      device->CreateRenderTargetView(back, nullptr, &target);
+      back->Release();
+      return target != nullptr;
+    }
+
+    void show() {
+      const float background[4] {24.0f / 255.0f, 32.0f / 255.0f, 64.0f / 255.0f, 1.0f};
+      context->ClearRenderTargetView(target, background);
+      chain->Present(0u, 0u);
+    }
+
+    /** Whether a draw on this context goes to the helper instead of to Direct3D. */
+    bool hooked() const {
+      constexpr unsigned slot_draw = 13u;
+      MEMORY_BASIC_INFORMATION memory {};
+      const void *const draw = (*reinterpret_cast<void ***>(context))[slot_draw];
+      const HMODULE helper = GetModuleHandleW(sizeof(void *) == 8u ? L"SunshineTextHook64.dll" : L"SunshineTextHook32.dll");
+      return helper && VirtualQuery(draw, &memory, sizeof(memory)) != 0u && memory.AllocationBase == helper;
+    }
+
+    /** Whether anyone else holds the device once this program has let it go. */
+    bool close() {
+      target->Release();
+      chain->Release();
+      context->ClearState();
+      context->Flush();
+      context->Release();
+      return device->Release() != 0u;
+    }
+  };
+
+  int show_two_devices(HWND window) {
+    screen_t first, second;
+    if (!first.open(window, client_width, client_height) || !second.open(hidden_window(1280, 720), 1280, 720)) {
+      return 4;
+    }
+    for (const ULONGLONG start = GetTickCount64(); !first.hooked(); Sleep(10u)) {
+      if (GetTickCount64() - start > 20000u) {
+        return 3;
+      }
+      MSG pending {};
+      while (PeekMessageW(&pending, nullptr, 0u, 0u, PM_REMOVE)) {
+        DispatchMessageW(&pending);
+      }
+      first.show();
+    }
+    second.show();
+    const bool still_hooked = first.hooked();
+    for (int frame = 0; frame < 20; ++frame) {
+      first.show();
+      second.show();
+    }
+    const bool still_held = first.close();
+    second.show();
+    return still_hooked ? 1 : still_held ? 2 : 0;
+  }
+
+  /** The second thread of d2d-threads. */
+  DWORD WINAPI present_with_the_lock(void *parameter) {
+    const auto factory = static_cast<ID2D1Factory *>(parameter);
+    const D2D1_HWND_RENDER_TARGET_PROPERTIES on {second_windows[0], {64u, 64u}, D2D1_PRESENT_OPTIONS_IMMEDIATELY};
+    ID2D1Multithread *lock = nullptr;
+    ID2D1HwndRenderTarget *other = nullptr;
+    IDXGISwapChain *swap_chain = nullptr;
+    ID3D11Device *device = nullptr;
+    ID3D11DeviceContext *context = nullptr;
+    if (FAILED(factory->QueryInterface(__uuidof(ID2D1Multithread), reinterpret_cast<void **>(&lock))) || FAILED(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(), on, &other)) || !make_swap_chain(second_windows[1], 64, 64, &swap_chain, &device, &context)) {
+      ExitProcess(5u);
+    }
+    while (!ending) {
+      other->BeginDraw();
+      other->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 1.0f));
+      other->EndDraw();
+      lock->Enter();
+      swap_chain->Present(0u, 0u);
+      lock->Leave();
+      SwitchToThread();
+    }
+    return 0u;
+  }
+
   void paint_d2d(HWND window) {
     if (!target) {
       ID2D1Factory *factory = nullptr;
       IDWriteFactory *dwrite = nullptr;
-      D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void **>(&factory));
+      D2D1CreateFactory(mode == mode_e::d2d_threads ? D2D1_FACTORY_TYPE_MULTI_THREADED : D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void **>(&factory));
       DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown **>(&dwrite));
       if (!factory || !dwrite) {
         return;
@@ -441,6 +593,11 @@ namespace {
       dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 32.0f, L"en-us", &format);
       if (target) {
         target->CreateSolidColorBrush(D2D1::ColorF(240.0f / 255.0f, 232.0f / 255.0f, 224.0f / 255.0f, 1.0f), &brush);
+      }
+      if (mode == mode_e::d2d_threads) {
+        second_windows[0] = hidden_window(64, 64);
+        second_windows[1] = hidden_window(64, 64);
+        second_thread = CreateThread(nullptr, 0u, present_with_the_lock, factory, 0u, nullptr);
       }
     }
     if (target && brush && format) {
@@ -492,10 +649,12 @@ namespace {
       case WM_ERASEBKGND:
         return 1;
       case WM_PAINT:
-        if (mode == mode_e::d3d11_layer || mode == mode_e::d3d11_direct || mode == mode_e::d3d11_own || mode == mode_e::d3d11_parts || mode == mode_e::d3d11_cache || mode == mode_e::d3d11_atlas) {
+        if (mode == mode_e::d3d11_layer || mode == mode_e::d3d11_direct || mode == mode_e::d3d11_own || mode == mode_e::d3d11_parts || mode == mode_e::d3d11_cache || mode == mode_e::d3d11_atlas || mode == mode_e::d3d11_threads) {
           paint_d3d11(window);
-        } else if (mode == mode_e::d2d || mode == mode_e::d2d_busy) {
+        } else if (mode == mode_e::d2d || mode == mode_e::d2d_threads || mode == mode_e::d2d_busy) {
           paint_d2d(window);
+        } else if (mode == mode_e::d3d11_devices) {
+          ValidateRect(window, nullptr);  // presents by itself
         } else {
           paint_gdi(window);
         }
@@ -530,8 +689,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     mode = mode_e::d3d11_cache;
   } else if (std::wcscmp(arguments, L"d3d11-atlas") == 0) {
     mode = mode_e::d3d11_atlas;
+  } else if (std::wcscmp(arguments, L"d3d11-threads") == 0) {
+    mode = mode_e::d3d11_threads;
+  } else if (std::wcscmp(arguments, L"d3d11-devices") == 0) {
+    mode = mode_e::d3d11_devices;
   } else if (std::wcscmp(arguments, L"d2d") == 0) {
     mode = mode_e::d2d;
+  } else if (std::wcscmp(arguments, L"d2d-threads") == 0) {
+    mode = mode_e::d2d_threads;
   } else if (std::wcscmp(arguments, L"d2d-busy") == 0) {
     mode = mode_e::d2d_busy;
     client_width = 1920;
@@ -573,11 +738,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     }
     return frames;
   }
+  if (mode == mode_e::d3d11_devices) {
+    return show_two_devices(window);
+  }
   SetTimer(window, 1u, 100u, nullptr);
   MSG message {};
   while (GetMessageW(&message, nullptr, 0u, 0u) > 0) {
     TranslateMessage(&message);
     DispatchMessageW(&message);
+  }
+  ending = true;
+  if (second_thread) {
+    WaitForSingleObject(second_thread, 2000u);
   }
   return 0;
 }

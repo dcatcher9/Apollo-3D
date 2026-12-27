@@ -380,12 +380,11 @@ namespace sunshine_text_hook::helper::d2d {
     }
 
     /**
-     * Make the published picture the one of this render target. An application may also draw
-     * text on smaller targets of its own, which are not its picture; following each in turn
-     * would rebuild the picture at every draw.
+     * Make the published picture the one of a render target of this size. An application may
+     * also draw text on smaller targets of its own, which are not its picture; following each in
+     * turn would rebuild the picture at every draw.
      */
-    bool bind(ID2D1RenderTarget *target, const std::uint64_t tick) {
-      const D2D1_SIZE_U size = target->GetPixelSize();
+    bool bind(const D2D1_SIZE_U size, const std::uint64_t tick) {
       if (fits(size) && own_target) {
         return true;
       }
@@ -709,13 +708,17 @@ namespace sunshine_text_hook::helper::d2d {
      * Common path of the three hooks. A draw that repeats the kept one in its place is only
      * counted. Any other is repeated on the helper's render target, where it lands is noted,
      * and it is kept for the frames to come.
+     *
+     * Everything the application's own objects have to say is asked without the lock. Those of a
+     * multi-threaded factory wait for the factory's lock, and another thread may hold that one
+     * while it presents its swap chain, as Direct2D asks it to, and wait for the helper's there.
      */
     void observe(ID2D1RenderTarget *target, ID2D1Brush *brush, draw_t &draw) {
-      EnterCriticalSection(&state_lock);
-      const std::uint64_t tick = GetTickCount64();
       if (!seen) {
+        EnterCriticalSection(&state_lock);
         seen = true;
         gdi::retire();
+        LeaveCriticalSection(&state_lock);
       }
       // The brush's alpha is left out of the colour: whether faint text is on screen is the
       // host's finding, from the picture.
@@ -729,63 +732,70 @@ namespace sunshine_text_hook::helper::d2d {
         solid->Release();
       }
       if (alpha < least_visible_alpha) {
-        LeaveCriticalSection(&state_lock);
         return;
       }
       target->GetTransform(&draw.transform);
       target->GetDpi(&draw.dpi_x, &draw.dpi_y);
       draw.antialias = target->GetTextAntialiasMode();
       draw.signature = sign(draw, target);
+      const D2D1_SIZE_U size = target->GetPixelSize();
+
+      EnterCriticalSection(&state_lock);
+      std::uint64_t tick = GetTickCount64();
       ++draws_seen;
-      if (matching) {
-        if (target == text_target && match_index < frame_count && frame[match_index].signature == draw.signature) {
-          ++match_index;
-          ++draws_compared;
-          match_ended = false;
-          last_draw_tick = tick;
-          LeaveCriticalSection(&state_lock);
-          return;
-        }
-        // Text on a target that is not the picture's is no part of the frame, nor its end.
-        if (!takes(target->GetPixelSize(), tick)) {
-          LeaveCriticalSection(&state_lock);
-          return;
-        }
-        settle_match(tick);
+      const bool repeats = matching && target == text_target && match_index < frame_count && frame[match_index].signature == draw.signature;
+      if (repeats) {
+        ++match_index;
+        ++draws_compared;
+        match_ended = false;
+        last_draw_tick = tick;
       }
-      if (!bind(target, tick)) {
-        LeaveCriticalSection(&state_lock);
+      // Text on a target that is not the picture's is no part of the frame, nor its end.
+      const bool wanted = !repeats && takes(size, tick);
+      LeaveCriticalSection(&state_lock);
+      if (!wanted) {
         return;
       }
+      const void *const bitmap = bitmap_of(target);
       draw.have_box = measure(draw, draw.box);
-      last_draw_tick = tick;
-      text_target = target;
-      text_bitmap = bitmap_of(target);
-      enter_call();
-      open_batch(tick);
-      if (draw.have_box) {
-        if (replaces_older(draw.box, tick)) {
-          retire_older();
+
+      EnterCriticalSection(&state_lock);
+      tick = GetTickCount64();
+      if (matching) {
+        settle_match(tick);
+      }
+      bool kept = false;
+      if (bind(size, tick)) {
+        last_draw_tick = tick;
+        text_target = target;
+        text_bitmap = bitmap;
+        enter_call();
+        open_batch(tick);
+        if (draw.have_box) {
+          if (replaces_older(draw.box, tick)) {
+            retire_older();
+          }
+          record(draw.box, tick);
         }
-        record(draw.box, tick);
-      }
-      issue(draw);
-      leave_call();
-      if (!keep(draw) && draw.own_layout) {
-        draw.own_layout->Release();
-      }
-      // The first draws show how the application draws its text; the log is for more than them.
-      static unsigned logged_draws = 0u;
-      if (draw.have_box && logged_draws < 600u) {
-        ++logged_draws;
-        log_line("text %.1f,%.1f-%.1f,%.1f batch %u kind %u", draw.box.left, draw.box.top, draw.box.right, draw.box.bottom, batch, static_cast<unsigned>(draw.kind));
-      }
-      // The application's EndDraw publishes. An application that keeps one drawing open for long
-      // is still published in steps.
-      if (tick - batch_tick >= longest_batch_ms) {
-        flush_batch();
+        issue(draw);
+        leave_call();
+        kept = keep(draw);
+        // The first draws show how the application draws its text; the log is for more than them.
+        static unsigned logged_draws = 0u;
+        if (draw.have_box && logged_draws < 600u) {
+          ++logged_draws;
+          log_line("text %.1f,%.1f-%.1f,%.1f batch %u kind %u", draw.box.left, draw.box.top, draw.box.right, draw.box.bottom, batch, static_cast<unsigned>(draw.kind));
+        }
+        // The application's EndDraw publishes. An application that keeps one drawing open for long
+        // is still published in steps.
+        if (tick - batch_tick >= longest_batch_ms) {
+          flush_batch();
+        }
       }
       LeaveCriticalSection(&state_lock);
+      if (!kept && draw.own_layout) {
+        draw.own_layout->Release();
+      }
     }
 
     void STDMETHODCALLTYPE draw_text_hook(ID2D1RenderTarget *self, const WCHAR *string, UINT32 length, IDWriteTextFormat *format, const D2D1_RECT_F *rect, ID2D1Brush *brush, D2D1_DRAW_TEXT_OPTIONS options, DWRITE_MEASURING_MODE mode) {
@@ -835,11 +845,13 @@ namespace sunshine_text_hook::helper::d2d {
 
     void STDMETHODCALLTYPE clear_hook(ID2D1RenderTarget *self, const D2D1_COLOR_F *colour) {
       const patched_vtable_t *originals = originals_of(self);
-      if (!nested() && seen) {
+      if (!nested() && self == text_target) {
+        const void *const bitmap = bitmap_of(self);
+        const D2D1_SIZE_U size = self->GetPixelSize();
         EnterCriticalSection(&state_lock);
         // The application wiped the surface its text is on: that text is gone, whatever it draws
         // next. This is the only erasure Direct2D names; text painted over is not noticed here.
-        if (self == text_target && own_target && bitmap_of(self) == text_bitmap) {
+        if (self == text_target && own_target && bitmap == text_bitmap) {
           const std::uint64_t tick = GetTickCount64();
           // Wiped again with nothing drawn since the last wipe: still the same wipe, also where
           // the application ended a drawing in between, unless that was long enough ago for the
@@ -850,7 +862,7 @@ namespace sunshine_text_hook::helper::d2d {
           }
           if (same_wipe) {
             // The comparison goes on from where it stands.
-          } else if (frame_exact && frame_count != 0u && fits(self->GetPixelSize())) {
+          } else if (frame_exact && frame_count != 0u && fits(size)) {
             // Most likely the same text follows: compare before wiping anything.
             matching = true;
             match_index = 0u;
@@ -875,10 +887,10 @@ namespace sunshine_text_hook::helper::d2d {
 
     HRESULT STDMETHODCALLTYPE end_draw_hook(ID2D1RenderTarget *self, D2D1_TAG *tag1, D2D1_TAG *tag2) {
       const patched_vtable_t *originals = originals_of(self);
-      if (!nested()) {
+      if (!nested() && self == text_target) {
         EnterCriticalSection(&state_lock);
         // The application finished the drawing its text was part of: publish that text as one.
-        if (seen && self == text_target) {
+        if (self == text_target) {
           if (matching && match_index < frame_count && !match_ended) {
             // It may go on drawing the rest in another step; the idle check tells if it does not.
             match_ended = true;
@@ -934,8 +946,10 @@ namespace sunshine_text_hook::helper::d2d {
           if (!VirtualProtect(vtable, (slot_end_draw + 1u) * sizeof(void *), PAGE_EXECUTE_READWRITE, &old_protection)) {
             continue;
           }
+          // A hook may run as soon as its slot is written, and looks its original up here.
+          patched_vtables[patched_vtable_count] = {vtable, reinterpret_cast<clear_fn>(vtable[slot_clear]), reinterpret_cast<end_draw_fn>(vtable[slot_end_draw])};
+          InterlockedIncrement(reinterpret_cast<volatile LONG *>(&patched_vtable_count));
           // EndDraw first: once a text slot is patched, its batch needs the hook that ends it.
-          patched_vtables[patched_vtable_count++] = {vtable, reinterpret_cast<clear_fn>(vtable[slot_clear]), reinterpret_cast<end_draw_fn>(vtable[slot_end_draw])};
           vtable[slot_end_draw] = reinterpret_cast<void *>(&end_draw_hook);
           vtable[slot_clear] = reinterpret_cast<void *>(&clear_hook);
           vtable[slot_draw_text] = reinterpret_cast<void *>(&draw_text_hook);

@@ -35,6 +35,7 @@
 #include <cstring>
 #include <cwchar>
 #include <d3d11.h>
+#include <d3d11_4.h>
 #include <dxgi.h>
 
 namespace sunshine_text_hook::helper::d3d11 {
@@ -230,6 +231,56 @@ namespace sunshine_text_hook::helper::d3d11 {
         object = nullptr;
       }
     }
+
+    /**
+     * The helper's lock, for work with the application's device. That work can wait for
+     * Direct3D's own lock, and a thread of the application's may hold it across a call that then
+     * waits for the helper's in a hook. So Direct3D's is always taken first.
+     */
+    struct locked_t {
+      ID3D11Multithread *device_lock = nullptr;  ///< None where the device is for one thread only.
+
+      /** @param of The device the work is done with, or its context. May be null. */
+      explicit locked_t(IUnknown *of) {
+        if (of && SUCCEEDED(of->QueryInterface(__uuidof(ID3D11Multithread), reinterpret_cast<void **>(&device_lock))) && device_lock) {
+          device_lock->Enter();
+        }
+        EnterCriticalSection(&state_lock);
+      }
+
+      ~locked_t() {
+        LeaveCriticalSection(&state_lock);
+        if (device_lock) {
+          device_lock->Leave();
+          device_lock->Release();
+        }
+      }
+
+      locked_t(const locked_t &) = delete;
+      locked_t &operator=(const locked_t &) = delete;
+    };
+
+    /**
+     * What the helper held of a device it no longer follows. Released once no lock is held: the
+     * last reference to a device ends its driver, which waits for locks of its own.
+     */
+    struct let_go_t {
+      IUnknown *objects[8] {};
+      unsigned count = 0u;
+
+      template<class T>
+      void take(T *&object) {
+        objects[count] = object;
+        count += object != nullptr;
+        object = nullptr;
+      }
+
+      void release_all() {
+        for (unsigned index = 0u; index < count; ++index) {
+          objects[index]->Release();
+        }
+      }
+    };
 
     bool flagged(ID3D11DeviceChild *object, const GUID &id) {
       std::uint32_t value = 0u;
@@ -659,15 +710,27 @@ namespace sunshine_text_hook::helper::d3d11 {
       release(sampled);
     }
 
+    /**
+     * A call of the application's on the context the helper follows, while Direct2D does not draw
+     * its text. Asked before the lock is waited for, and again once it is held: another thread
+     * may have presented with another device meanwhile.
+     */
+    bool watched(ID3D11DeviceContext *self) {
+      return self == context && !nested() && !d2d::active();
+    }
+
     bool followed(ID3D11DeviceContext *self) {
       counted_all_draws += self == context;
-      return self == context && marked_ever && !nested() && !d2d::active();
+      return marked_ever && watched(self);
     }
 
     /** The application drew; `draw` issues the same draw again. */
     template<class Draw>
     void follow(ID3D11DeviceContext *self, Draw draw) {
-      EnterCriticalSection(&state_lock);
+      const locked_t lock(self);
+      if (!watched(self)) {
+        return;
+      }
       ++counted_draws;
       ID3D11RenderTargetView *target = nullptr;
       self->OMGetRenderTargets(1u, &target, nullptr);
@@ -681,7 +744,6 @@ namespace sunshine_text_hook::helper::d3d11 {
       if (!onto || !((view.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && view.Texture2D.MipSlice == 0u) || view.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2DMS)) {
         release(onto);
         release(target);
-        LeaveCriticalSection(&state_lock);
         return;
       }
       // What it samples: a text texture, or a render target that has text on it.
@@ -735,7 +797,6 @@ namespace sunshine_text_hook::helper::d3d11 {
       onto->Release();
       target->Release();
       keep_hooked(self);
-      LeaveCriticalSection(&state_lock);
     }
 
     void STDMETHODCALLTYPE draw_indexed_hook(ID3D11DeviceContext *self, UINT count, UINT start, INT base) {
@@ -782,15 +843,14 @@ namespace sunshine_text_hook::helper::d3d11 {
       original_clear(self, target, colour);
       keep_hooked(self);
       if (followed(self) && target) {
-        EnterCriticalSection(&state_lock);
+        const locked_t lock(self);
         // Whatever was on this target is gone, and so is its mask's content.
-        if (ID3D11Texture2D *texture = texture_of(target)) {
+        if (ID3D11Texture2D *texture = watched(self) ? texture_of(target) : nullptr) {
           if (flagged(texture, mask_active_id)) {
             flag(texture, mask_active_id, false);
           }
           texture->Release();
         }
-        LeaveCriticalSection(&state_lock);
       }
     }
 
@@ -848,57 +908,68 @@ namespace sunshine_text_hook::helper::d3d11 {
     void STDMETHODCALLTYPE copy_hook(ID3D11DeviceContext *self, ID3D11Resource *to, ID3D11Resource *from) {
       original_copy(self, to, from);
       keep_hooked(self);
-      if (self == context && !nested() && to && from) {
-        EnterCriticalSection(&state_lock);
-        carry(self, to, from, true, 0u, 0u, nullptr);
-        LeaveCriticalSection(&state_lock);
+      if (watched(self) && to && from) {
+        const locked_t lock(self);
+        if (watched(self)) {
+          carry(self, to, from, true, 0u, 0u, nullptr);
+        }
       }
     }
 
     void STDMETHODCALLTYPE copy_region_hook(ID3D11DeviceContext *self, ID3D11Resource *to, UINT to_part, UINT x, UINT y, UINT z, ID3D11Resource *from, UINT from_part, const D3D11_BOX *box) {
       original_copy_region(self, to, to_part, x, y, z, from, from_part, box);
       keep_hooked(self);
-      if (self == context && !nested() && to && from && to_part == 0u && from_part == 0u) {
-        EnterCriticalSection(&state_lock);
-        carry(self, to, from, false, x, y, box);
-        LeaveCriticalSection(&state_lock);
+      if (watched(self) && to && from && to_part == 0u && from_part == 0u) {
+        const locked_t lock(self);
+        if (watched(self)) {
+          carry(self, to, from, false, x, y, box);
+        }
       }
     }
 
     void STDMETHODCALLTYPE resolve_hook(ID3D11DeviceContext *self, ID3D11Resource *to, UINT to_part, ID3D11Resource *from, UINT from_part, DXGI_FORMAT format) {
       original_resolve(self, to, to_part, from, from_part, format);
       keep_hooked(self);
-      if (self == context && !nested() && to && from && to_part == 0u && from_part == 0u) {
-        EnterCriticalSection(&state_lock);
-        carry(self, to, from, true, 0u, 0u, nullptr);
-        LeaveCriticalSection(&state_lock);
+      if (watched(self) && to && from && to_part == 0u && from_part == 0u) {
+        const locked_t lock(self);
+        if (watched(self)) {
+          carry(self, to, from, true, 0u, 0u, nullptr);
+        }
       }
     }
 
     void STDMETHODCALLTYPE update_hook(ID3D11DeviceContext *self, ID3D11Resource *to, UINT part, const D3D11_BOX *box, const void *data, UINT pitch, UINT depth_pitch) {
       original_update(self, to, part, box, data, pitch, depth_pitch);
       keep_hooked(self);
-      if (self == context && !nested() && to && data && part == 0u) {
-        EnterCriticalSection(&state_lock);
-        if (ID3D11Texture2D *texture = texture_of(to)) {
+      ID3D11Texture2D *texture = watched(self) && to && data && part == 0u ? texture_of(to) : nullptr;
+      if (texture) {
+        const locked_t lock(self);
+        if (watched(self)) {
           D3D11_TEXTURE2D_DESC desc {};
           texture->GetDesc(&desc);
           const bool part_only = box && (box->left != 0u || box->top != 0u || box->right < desc.Width || box->bottom < desc.Height);
           const std::uint32_t width = box ? (box->right > box->left ? box->right - box->left : 0u) : desc.Width;
           const std::uint32_t height = box ? (box->bottom > box->top ? box->bottom - box->top : 0u) : desc.Height;
           note_image(texture, data, pitch, width, height, !part_only, false, "update");
-          texture->Release();
         }
-        LeaveCriticalSection(&state_lock);
+        texture->Release();
       }
+    }
+
+    /** Buffers are mapped for nearly every draw, and none of them holds text. */
+    bool is_texture(ID3D11Resource *resource) {
+      D3D11_RESOURCE_DIMENSION kind = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+      if (resource) {
+        resource->GetType(&kind);
+      }
+      return kind == D3D11_RESOURCE_DIMENSION_TEXTURE2D;
     }
 
     HRESULT STDMETHODCALLTYPE map_hook(ID3D11DeviceContext *self, ID3D11Resource *resource, UINT part, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE *result) {
       const HRESULT outcome = original_map(self, resource, part, type, flags, result);
       keep_hooked(self);
-      D3D11_RESOURCE_DIMENSION kind = D3D11_RESOURCE_DIMENSION_UNKNOWN;
-      if (SUCCEEDED(outcome) && self == context && !nested() && resource && result && result->pData && part == 0u && type != D3D11_MAP_READ && (resource->GetType(&kind), kind == D3D11_RESOURCE_DIMENSION_TEXTURE2D)) {
-        EnterCriticalSection(&state_lock);
+      if (SUCCEEDED(outcome) && watched(self) && is_texture(resource) && result && result->pData && part == 0u && type != D3D11_MAP_READ) {
+        const locked_t lock(self);
         mapped_t *free_entry = nullptr;
         for (auto &entry : mapped) {
           if (entry.resource == resource) {
@@ -909,17 +980,17 @@ namespace sunshine_text_hook::helper::d3d11 {
             free_entry = &entry;
           }
         }
-        if (free_entry) {
+        if (free_entry && watched(self)) {
           *free_entry = {resource, result->pData, result->RowPitch};
         }
-        LeaveCriticalSection(&state_lock);
       }
       return outcome;
     }
 
     void STDMETHODCALLTYPE unmap_hook(ID3D11DeviceContext *self, ID3D11Resource *resource, UINT part) {
-      if (self == context && !nested() && resource && part == 0u) {
-        EnterCriticalSection(&state_lock);
+      if (watched(self) && is_texture(resource) && part == 0u) {
+        const locked_t lock(self);
+        // Empty when the helper follows another device by now.
         for (auto &entry : mapped) {
           if (entry.resource != resource) {
             continue;
@@ -934,7 +1005,6 @@ namespace sunshine_text_hook::helper::d3d11 {
           entry = {};
           break;
         }
-        LeaveCriticalSection(&state_lock);
       }
       original_unmap(self, resource, part);
       keep_hooked(self);
@@ -1093,35 +1163,54 @@ namespace sunshine_text_hook::helper::d3d11 {
       }
     }
 
+    /** Give the followed context its own functions back, wherever its table still has a hook. */
+    void unhook_context() {
+      void **table = *reinterpret_cast<void ***>(context);
+      for (const auto &entry : entries) {
+        // Another thread may be drawing with it, and Direct3D rewriting the entry just now.
+        InterlockedCompareExchangePointer(&table[entry.slot], *entry.original, entry.hook);
+      }
+    }
+
     void keep_hooked(ID3D11DeviceContext *self) {
       // Direct3D rewrites all of its entries together, so one of them tells for all.
-      if (context && self == context && (*reinterpret_cast<void ***>(self))[slot_draw] != reinterpret_cast<void *>(&draw_hook)) {
+      if (!self || self != context || (*reinterpret_cast<void ***>(self))[slot_draw] == reinterpret_cast<void *>(&draw_hook) || d2d::active()) {
+        return;
+      }
+      EnterCriticalSection(&state_lock);
+      if (self == context) {
         hook_context();
       }
+      LeaveCriticalSection(&state_lock);
     }
 
     HRESULT STDMETHODCALLTYPE create_texture_hook(ID3D11Device *self, const D3D11_TEXTURE2D_DESC *desc, const D3D11_SUBRESOURCE_DATA *initial, ID3D11Texture2D **texture) {
       const HRESULT outcome = original_create_texture(self, desc, initial, texture);
-      if (SUCCEEDED(outcome) && self == device && !nested() && desc && initial && initial->pSysMem && texture && *texture) {
-        EnterCriticalSection(&state_lock);
-        note_image(*texture, initial->pSysMem, initial->SysMemPitch, desc->Width, desc->Height, true, false, "creation");
-        LeaveCriticalSection(&state_lock);
+      if (SUCCEEDED(outcome) && self == device && !nested() && !d2d::active() && desc && initial && initial->pSysMem && texture && *texture) {
+        const locked_t lock(self);
+        if (self == device) {
+          note_image(*texture, initial->pSysMem, initial->SysMemPitch, desc->Width, desc->Height, true, false, "creation");
+        }
       }
       return outcome;
     }
 
     // --- the published picture ------------------------------------------------------------------
 
-    void release_own() {
-      release(staging);
+    void release_own(let_go_t &gone) {
+      if (context) {
+        // The hooks' originals are about to be another context's.
+        unhook_context();
+      }
+      gone.take(staging);
       staging_width = staging_height = 0u;
       copy_pending = false;
-      release(blend_add);
-      release(blend_add_premultiplied);
-      release(blend_erase);
-      release(blend_erase_all);
-      release(context);
-      release(device);
+      gone.take(blend_add);
+      gone.take(blend_add_premultiplied);
+      gone.take(blend_erase);
+      gone.take(blend_erase_all);
+      gone.take(context);
+      gone.take(device);
       std::memset(mapped, 0, sizeof(mapped));
     }
 
@@ -1167,18 +1256,17 @@ namespace sunshine_text_hook::helper::d3d11 {
       return true;
     }
 
-    /** Follow the device this swap chain presents with. False where it is not Direct3D 11. */
-    bool adopt(IDXGISwapChain *chain) {
-      ID3D11Device *presenting = nullptr;
-      if (FAILED(chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void **>(&presenting))) || !presenting) {
+    /** Follow the device a swap chain presents with. False where it is not Direct3D 11. */
+    bool adopt(ID3D11Device *presenting, let_go_t &gone) {
+      if (!presenting) {
         return false;
       }
       if (presenting == device) {
-        presenting->Release();
         return context != nullptr;
       }
-      release_own();
+      release_own(gone);
       device = presenting;
+      device->AddRef();
       device->GetImmediateContext(&context);
       const bool hooked = context && hook_device();
       enter_call();
@@ -1193,6 +1281,9 @@ namespace sunshine_text_hook::helper::d3d11 {
       if (!ready) {
         // The device is remembered, so that this is not tried again at every frame; without a
         // context no hook takes any call for the followed one.
+        if (hooked) {
+          unhook_context();
+        }
         release(context);
       }
       return ready;
@@ -1270,12 +1361,7 @@ namespace sunshine_text_hook::helper::d3d11 {
       published_bottom = bottom;
     }
 
-    void presented(IDXGISwapChain *chain) {
-      // Text the application draws with Direct2D is that part's to publish.
-      DXGI_SWAP_CHAIN_DESC chain_desc {};
-      if (d2d::active() || FAILED(chain->GetDesc(&chain_desc))) {
-        return;
-      }
+    void presented(IDXGISwapChain *chain, const DXGI_SWAP_CHAIN_DESC &chain_desc, ID3D11Device *presenting, let_go_t &gone) {
       // One swap chain is followed: the application's picture. Another one, of a film's window,
       // a launcher or a library that presents for itself, takes its place only when its picture
       // is larger or the followed one has stopped presenting. Following each in turn would undo
@@ -1288,7 +1374,7 @@ namespace sunshine_text_hook::helper::d3d11 {
       followed_chain = chain;
       followed_tick = tick;
       followed_texels = texels;
-      if (!adopt(chain)) {
+      if (!adopt(presenting, gone)) {
         return;
       }
       ++frame;
@@ -1365,34 +1451,49 @@ namespace sunshine_text_hook::helper::d3d11 {
       back->Release();
     }
 
-    HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain *self, UINT interval, UINT flags) {
-      if (!nested() && (flags & DXGI_PRESENT_TEST) == 0u) {
-        EnterCriticalSection(&state_lock);
-        presented(self);
-        LeaveCriticalSection(&state_lock);
+    /** The application is about to present: read what is on its picture. */
+    void before_present(IDXGISwapChain *chain, const UINT flags) {
+      // Text the application draws with Direct2D is that part's to publish.
+      DXGI_SWAP_CHAIN_DESC desc {};
+      if (nested() || d2d::active() || (flags & DXGI_PRESENT_TEST) != 0u || FAILED(chain->GetDesc(&desc))) {
+        return;
       }
-      enter_call();
-      const HRESULT outcome = original_present(self, interval, flags);
-      leave_call();
-      // Presenting flushes.
+      ID3D11Device *presenting = nullptr;
+      chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void **>(&presenting));
+      let_go_t gone;
+      {
+        const locked_t lock(presenting);
+        presented(chain, desc, presenting, gone);
+      }
+      release(presenting);
+      gone.release_all();
+    }
+
+    /** Presenting flushes. */
+    void after_present() {
+      if (d2d::active()) {
+        return;
+      }
       EnterCriticalSection(&state_lock);
       keep_hooked(context);
       LeaveCriticalSection(&state_lock);
+    }
+
+    HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain *self, UINT interval, UINT flags) {
+      before_present(self, flags);
+      enter_call();
+      const HRESULT outcome = original_present(self, interval, flags);
+      leave_call();
+      after_present();
       return outcome;
     }
 
     HRESULT STDMETHODCALLTYPE present_1_hook(IDXGISwapChain *self, UINT interval, UINT flags, const void *parameters) {
-      if (!nested() && (flags & DXGI_PRESENT_TEST) == 0u) {
-        EnterCriticalSection(&state_lock);
-        presented(self);
-        LeaveCriticalSection(&state_lock);
-      }
+      before_present(self, flags);
       enter_call();
       const HRESULT outcome = original_present_1(self, interval, flags, parameters);
       leave_call();
-      EnterCriticalSection(&state_lock);
-      keep_hooked(context);
-      LeaveCriticalSection(&state_lock);
+      after_present();
       return outcome;
     }
 

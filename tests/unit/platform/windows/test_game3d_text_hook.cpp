@@ -648,6 +648,68 @@ namespace {
     testing::Values(sample_case_t {32u, "d2d", 76u, 98u, false}, sample_case_t {64u, "d2d", 76u, 98u, false})
   );
 
+  // A program may draw with two threads, and one of them may hold Direct2D's or Direct3D's own
+  // lock while it copies or presents. Both go through the helper, which must never leave them
+  // waiting for each other.
+  class Game3DTextHookThreadsSample: public Game3DTextHookSample {};
+
+  TEST_P(Game3DTextHookThreadsSample, TwoThreadsOfAProgramNeverWaitForEachOtherInTheHelper) {
+    const auto sample = GetParam();
+    if (!start(sample)) {
+      GTEST_SKIP() << "the text helper sample for this bitness is not built, or no window can be shown";
+    }
+    const auto loaded = hook::load(process_.dwProcessId, created_, fs::path {SUNSHINE_TEST_TEXT_HOOK_DIR});
+    ASSERT_EQ(loaded.state, hook::load_state_e::loaded) << loaded.detail;
+    hook::text_t text;
+    // A thread that waits for ever no longer changes its text.
+    for (const auto end = std::chrono::steady_clock::now() + 4s; std::chrono::steady_clock::now() < end;) {
+      show_text(false);
+      std::this_thread::sleep_for(250ms);
+      ASSERT_TRUE(wait_until([&] {
+        return read(text) && text.bottom <= text.top;
+      }));
+      show_text(true);
+      ASSERT_TRUE(wait_until([&] {
+        return read(text) && text.bottom > text.top;
+      }));
+    }
+  }
+
+  INSTANTIATE_TEST_SUITE_P(
+    Sources,
+    Game3DTextHookThreadsSample,
+    testing::Values(
+      sample_case_t {32u, "d2d-threads", 76u, 98u, false},
+      sample_case_t {32u, "d3d11-threads", 76u, 98u, true},
+      sample_case_t {64u, "d2d-threads", 76u, 98u, false},
+      sample_case_t {64u, "d3d11-threads", 76u, 98u, true}
+    )
+  );
+
+  // A program that goes on presenting with another device is followed there. The helper leaves
+  // nothing behind on the first one: no hook in its context's table, since the functions behind
+  // the hooks are the other context's now, and no reference that would keep it alive.
+  class Game3DTextHookDevicesSample: public Game3DTextHookSample {};
+
+  TEST_P(Game3DTextHookDevicesSample, LeavesADeviceAsItWasWhenAnotherOnePresents) {
+    const auto sample = GetParam();
+    if (!start(sample)) {
+      GTEST_SKIP() << "the text helper sample for this bitness is not built, or no window can be shown";
+    }
+    const auto loaded = hook::load(process_.dwProcessId, created_, fs::path {SUNSHINE_TEST_TEXT_HOOK_DIR});
+    // The sample looks for itself and ends.
+    ASSERT_EQ(WaitForSingleObject(process_.hProcess, 40000u), static_cast<DWORD>(WAIT_OBJECT_0)) << loaded.detail;
+    DWORD code = 0xffffffffu;
+    EXPECT_TRUE(GetExitCodeProcess(process_.hProcess, &code));
+    EXPECT_EQ(code, 0u) << "see the sample's list of modes; " << loaded.detail;
+  }
+
+  INSTANTIATE_TEST_SUITE_P(
+    Sources,
+    Game3DTextHookDevicesSample,
+    testing::Values(sample_case_t {32u, "d3d11-devices", 0u, 0u, false}, sample_case_t {64u, "d3d11-devices", 0u, 0u, false})
+  );
+
   TEST(Game3DTextHookSampleImports, AnExecutablesOwnImportsTellHowItDrawsText) {
     for (const unsigned bits : {32u, 64u}) {
       const auto executable = fs::path {SUNSHINE_TEST_TEXT_HOOK_SAMPLE_DIR} / ("sunshine-text-hook-sample" + std::to_string(bits) + ".exe");

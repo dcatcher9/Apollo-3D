@@ -28,7 +28,9 @@ namespace sunshine_text_hook::helper {
     return a > b ? a : b;
   }
 
-  /// Guards everything below and all state of the Direct2D and GDI parts. Recursive.
+  /// Guards everything below and the state of all three parts. Recursive. Whoever holds it calls
+  /// nothing that may wait for a lock of the application's or of the module loader: another
+  /// thread may hold that one and wait for this in a hook.
   extern CRITICAL_SECTION state_lock;
 
   /** One line into the diagnostic log, which exists only where its owner asked for it. */

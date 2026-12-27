@@ -183,7 +183,7 @@ namespace sunshine_text_hook::helper {
       FILETIME created {}, exited {}, kernel {}, user {};
       GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
 
-      EnterCriticalSection(&state_lock);
+      // Nothing is hooked yet: this thread is alone with the helper's state.
       nesting_slot = TlsAlloc();
       // A section of this name may be one the host still holds from an earlier process. One
       // that ended in the middle of a publication left the sequence odd, and it would stay
@@ -194,15 +194,14 @@ namespace sunshine_text_hook::helper {
       begin_publication();
       shared->process_created = (static_cast<std::uint64_t>(created.dwHighDateTime) << 32u) | created.dwLowDateTime;
       end_publication(source_none, 0u, 0u, nullptr);
+      // Each looks through the loaded modules or creates objects of its own, which load libraries:
+      // not under the lock that the application's threads wait for inside the helper's hooks.
       bool direct2d = d2d::install();
       gdi::install();
       // Only now is this a helper the host can rely on.
       shared->version = version;
       shared->magic = magic;
-      LeaveCriticalSection(&state_lock);
       log_line("helper started, Direct2D %s", direct2d ? "hooked" : "not loaded yet");
-      // Learned from a window and a device of the helper's own, which load libraries: not under
-      // the lock that the application's threads wait for inside the helper's hooks.
       bool direct3d = d3d11::install();
 
       // The application's own end of drawing normally publishes its text. Text that no such call
@@ -215,15 +214,12 @@ namespace sunshine_text_hook::helper {
         const std::uint64_t tick = GetTickCount64();
         d2d::idle(tick);
         gdi::idle(tick);
+        LeaveCriticalSection(&state_lock);
         if (step % 40u == 0u) {
           if (!direct2d && (direct2d = d2d::install())) {
             log_line("Direct2D hooked");
           }
-
           gdi::install();
-        }
-        LeaveCriticalSection(&state_lock);
-        if (step % 40u == 0u) {
           direct3d = direct3d || d3d11::install();
         }
       }
