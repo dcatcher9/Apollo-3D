@@ -99,10 +99,13 @@ From the repository root with the existing MSYS2 UCRT64 toolchain:
 
 ```powershell
 $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
-cmake -S tools/reshade -B cmake-build-reshade -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake -S tools/reshade -B cmake-build-reshade -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSUNSHINE_SBS_RUNTIME_TESTS=ON
 cmake --build cmake-build-reshade
-ctest --test-dir cmake-build-reshade --output-on-failure
+ctest --test-dir cmake-build-reshade -LE gpu --output-on-failure
 ```
+
+`SUNSHINE_SBS_RUNTIME_TESTS` adds the test add-on and the tests that need it or a GPU; the shipping
+add-on is the same without it. `-LE gpu` leaves out the [GPU tests](#gpu-tests), which run alone.
 
 The add-on output is `cmake-build-reshade/SunshineSBS.addon64`, with `install.ps1` and
 `SunshineSBS-LICENSES.txt`. Game 3D GPU programs and depth selection are included in that DLL.
@@ -2379,7 +2382,7 @@ so a family that ran no case fails the run (11-01; until then only the families 
 checked, and a family whose gap table holds no expected-failure row could vanish unseen). `summary.json` names the commit the run started from and lists under
 `uncommitted` the tracked files that differed from it (the console says how many), so results from
 a merge in progress or a local edit do not pass as evidence for that commit: run it after the commit.
-`-SkipGpu` leaves out the device and runtime layers; run them only with no game running. A contract
+`-SkipGpu` leaves out the device and runtime layers; run the runtime layer only with no game running. A contract
 test that ctest reports as skipped (the device layer without a hardware adapter or the D3D12 debug
 layer) is listed as `skipped` in `summary.json` and fails the run unless `-AllowSkip` is given.
 Without the official `ReShade64.dll` (`-ReShadeRuntime`) the runtime layer's tests are listed as

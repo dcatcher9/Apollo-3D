@@ -10,10 +10,8 @@ param(
   [string] $SbsbenchPython = 'E:\ApolloDev\modelopt-py312\Scripts\python.exe',
   [string] $JavaHome = $env:JAVA_HOME,
   [switch] $SkipBuild,
-  # Also run the Game 3D API contract matrix's pure and hook layers
-  # (tools/reshade/README.md, API contract matrix) in their own add-on build.
-  [switch] $Game3DContract,
-  [string] $Game3DContractBuildDirectory = 'cmake-build-reshade'
+  # The Game 3D add-on's own build (tools/reshade/README.md, Build). Its tests run where it exists.
+  [string] $Game3DBuildDirectory = 'cmake-build-reshade'
 )
 
 Set-StrictMode -Version Latest
@@ -26,6 +24,9 @@ if (-not [IO.Path]::IsPathRooted($BuildDirectory)) {
   $BuildDirectory = Join-Path $HostRoot $BuildDirectory
 }
 $BuildDirectory = (Resolve-Path -LiteralPath $BuildDirectory).Path
+if (-not [IO.Path]::IsPathRooted($Game3DBuildDirectory)) {
+  $Game3DBuildDirectory = Join-Path $HostRoot $Game3DBuildDirectory
+}
 $cache = Get-Content -LiteralPath (Join-Path $BuildDirectory 'CMakeCache.txt')
 function Read-CacheValue([string] $Name) {
   $line = $cache | Where-Object { $_ -match ('^' + [regex]::Escape($Name) + ':[^=]+=') } | Select-Object -First 1
@@ -33,12 +34,14 @@ function Read-CacheValue([string] $Name) {
   return $line.Substring($line.IndexOf('=') + 1)
 }
 $ninja = Read-CacheValue 'CMAKE_MAKE_PROGRAM'
+$cmake = Read-CacheValue 'CMAKE_COMMAND'
+$ctest = Read-CacheValue 'CMAKE_CTEST_COMMAND'
 $compiler = Read-CacheValue 'CMAKE_CXX_COMPILER'
 $cCompiler = Read-CacheValue 'CMAKE_C_COMPILER'
 $tensorRt = Read-CacheValue 'TENSORRT_DIR'
 $testExecutable = Join-Path $BuildDirectory 'tests/test_sunshine.exe'
 $gradle = Join-Path $ClientRoot 'gradlew.bat'
-foreach ($required in @($ninja, $compiler, $cCompiler, $SbsbenchPython, $gradle)) {
+foreach ($required in @($ninja, $cmake, $ctest, $compiler, $cCompiler, $SbsbenchPython, $gradle)) {
   if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Required runtime not found: $required" }
 }
 $resultsDirectory = Join-Path $BuildDirectory ('joint-workflow-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
@@ -100,12 +103,22 @@ try {
   Invoke-GateStage 'host' $testExecutable @("--gtest_filter=$nativeFilter", "--gtest_output=xml:$nativeXml") $BuildDirectory
   [xml] $nativeResult = Get-Content -LiteralPath $nativeXml -Raw
   if ([int] $nativeResult.testsuites.tests -eq 0) { throw 'The native gate selected no tests.' }
-  if ($Game3DContract) {
-    # Its device and runtime layers open GPU windows: run them alone, not here.
-    Invoke-GateStage 'game3d-contract' 'powershell.exe' @(
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $HostRoot 'tools/reshade/Invoke-Game3DContractMatrix.ps1'),
-      '-BuildDirectory', $Game3DContractBuildDirectory, '-SkipGpu'
+  if (Test-Path -LiteralPath (Join-Path $Game3DBuildDirectory 'CMakeCache.txt') -PathType Leaf) {
+    if (-not $SkipBuild) {
+      Invoke-GateStage 'game3d-configure' $cmake @(
+        '-S', (Join-Path $HostRoot 'tools/reshade'), '-B', $Game3DBuildDirectory, '-DSUNSHINE_SBS_RUNTIME_TESTS=ON'
+      ) $HostRoot
+      Invoke-GateStage 'game3d-build' $cmake @('--build', $Game3DBuildDirectory) $HostRoot
+    }
+    # The add-on's GPU tests need the graphics card to themselves: run them alone, not here.
+    Invoke-GateStage 'game3d' $ctest @(
+      '--test-dir', $Game3DBuildDirectory, '-LE', 'gpu', '--no-tests=error', '--output-on-failure'
     ) $HostRoot
+    # A run with skipped tests passes in CTest. They prove nothing, so name them.
+    Select-String -LiteralPath (Join-Path $resultsDirectory 'game3d.log') -Pattern '^\s+\d+ - (\S+) \(Skipped\)' |
+      ForEach-Object { Write-Host "Skipped, so not tested: $($_.Matches[0].Groups[1].Value)" }
+  } else {
+    Write-Host "Skipping the Game 3D add-on's tests: no build in $Game3DBuildDirectory (tools/reshade/README.md, Build)."
   }
   Invoke-GateStage 'evaluator' $SbsbenchPython @(
     '-m', 'unittest', 'test_adaptive_state_contract', 'test_host_sbs_shader_manifest',

@@ -19,8 +19,9 @@ may only meet the oracle, fail as a recorded gap or sit in a pending row, and ea
 row of a family that ran whole must be the only row of some failing case.
 
 The runtime layer runs with the official ReShade64.dll that -ReShadeRuntime names (or that the
-build is already configured with); without it ctest lists its tests as disabled. It and the device
-layer open GPU work in a hidden window: run them alone, with no game running, or pass -SkipGpu.
+build is already configured with); without it ctest lists its tests as disabled. It opens GPU work
+in a hidden window: run it alone, with no game running. -SkipGpu leaves out that layer and the device
+layer, which uses the graphics card too but may run beside other programs.
 
 -StrictContinuity sets SUNSHINE_GAME3D_CONTINUITY_STRICT=1 for ctest: the session tests then fail
 the violations of the continuity invariant's found defects (README.md, "Found defects"), which a

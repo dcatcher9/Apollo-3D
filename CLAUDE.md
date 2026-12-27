@@ -61,6 +61,13 @@ Run a focused group with the standard GoogleTest filter:
 cmake-build-relwithdebinfo/tests/test_sunshine.exe --gtest_filter=SuiteName.TestName
 ```
 
+The Game 3D add-on has its [own build](tools/reshade/README.md#build) and tests; the GPU tests run alone:
+
+```bash
+ctest --test-dir cmake-build-reshade -LE gpu --output-on-failure
+ctest --test-dir cmake-build-reshade -L gpu --output-on-failure
+```
+
 Unit tests are under `tests/unit`, integration tests under `tests/integration`, and shared fixtures
 under `tests/fixtures`. The [joint workflow gate](docs/joint-workflow-tests.md) runs focused native,
 evaluator, client packet/FEC and JVM boundary tests from both checkouts. It also documents the GPU/device

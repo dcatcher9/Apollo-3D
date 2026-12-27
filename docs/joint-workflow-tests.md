@@ -1,6 +1,6 @@
 # Joint workflow tests
 
-The local gate runs Sunshine 3D native workflow tests, evaluator contract/provenance tests,
+The local gate runs Sunshine 3D native workflow tests, the Game 3D add-on's tests, evaluator contract/provenance tests,
 Moonlight 3D native packet/FEC, control, depth pad, and stream-gamma tests, and JVM tests in sequence.
 It checks connection ownership, permissions, mode transitions,
 offline job/transport bounds, and capture/presentation timing without opening the host or using a
@@ -53,10 +53,13 @@ and producer replacement. `ReShadeBridgeGpu` uses hardware D3D11 and D3D12 share
 These functional checks do not require closing Sunshine or games; keep GPU tests that share
 resources or fixtures serial. Performance measurements require an otherwise idle GPU. Unsupported
 hardware or interfaces produce explicit skips in `host.xml`, not proof that those paths passed.
-`-Game3DContract` adds a stage that runs the ReShade add-on's
-[API contract matrix](../tools/reshade/README.md#api-contract-matrix) runner with `-SkipGpu` in
-its own add-on build (`-Game3DContractBuildDirectory`, by default `cmake-build-reshade`): the pure
-and hook layers only, since its device and runtime layers open GPU windows and run alone.
+Where the ReShade add-on's [own build](../tools/reshade/README.md#build) exists
+(`-Game3DBuildDirectory`, by default `cmake-build-reshade`), the gate builds it with
+`SUNSHINE_SBS_RUNTIME_TESTS=ON` and its `game3d` stage runs `ctest -LE gpu` there: every test of the
+add-on except its [GPU tests](../tools/reshade/README.md#gpu-tests), which need the graphics card to
+themselves and are run by hand. Without that build the gate says that it ran none of them. It also
+names each test that CTest skipped because something is missing on this computer, for example the
+ReShade setup that the installer's test needs: a skipped test proves nothing.
 The existing chroma tests still use software WARP. The JVM gate also includes Game transport reconnect
 policy, authored Movie/Game presentation, and Game provider mode/readiness integration.
 
