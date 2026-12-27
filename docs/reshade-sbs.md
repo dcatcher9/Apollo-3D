@@ -7903,6 +7903,9 @@ its generation and ownership state, so an old consumer cannot unlock a replaceme
 Sunshine detaches whenever the game stops being the covering foreground window and then clears
 its own nonce (compare-exchange, so a replacement receiver's nonce survives). Returning to the
 game therefore publishes one generation, for the reattached receiver's new nonce.
+When the export stops while the game stays in front, as when Game 3D is switched off in the panel,
+the producer publishes its bare identity, which names no window, and the host closes its references
+to the ring: they neither keep the slots allocated nor leave a skipped frame to convert.
 
 A new generation normally allocates a new ring. When the previous ring has the same source
 (size, format, color, adapter, window), belongs to the same runtime and swapchain, has no

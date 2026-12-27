@@ -323,6 +323,10 @@ namespace platf::reshade_bridge {
         // overlapped) withdraws the request, so the producer stops packing stereo for it.
         if (identity == identity_e::refused_child) {
           withdraw();
+        } else if (metadata.window == 0) {
+          // The bare identity: the producer stopped exporting, and its next export opens a new
+          // generation. The ring goes, with any frame in it that was never claimed.
+          reset_resources();
         } else {
           cached_.reset();
         }

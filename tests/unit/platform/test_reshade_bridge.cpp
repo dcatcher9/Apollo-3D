@@ -1147,6 +1147,42 @@ TEST_F(ReShadeBridgeGpu, WakesWhenTheExportFenceCompletesAndRetiresWithoutAnothe
   EXPECT_TRUE(bridge->frame_pending());  // Not a leftover signal of the released fence.
 }
 
+TEST_F(ReShadeBridgeGpu, AStoppedExportLeavesNoPendingFrameAndNoOpenRing) {
+  // The game renders faster than the stream converts: the fence passes both frames at once, the
+  // receiver takes the newer one and the older one stays ready in its slot.
+  publish(1, false);
+  const int skipped_slot = last_slot;
+  publish(2);
+  auto frame = await_frame();
+  ASSERT_TRUE(frame);
+  EXPECT_EQ(frame->sequence, 2u);
+  EXPECT_EQ(protocol::control_state(state->slots[skipped_slot].control), protocol::slot_state::ready);
+  const ComPtr<ID3D11Texture2D> texture = frame->texture;
+  frame.reset();
+
+  // The bare identity, which a producer publishes when it stops exporting.
+  protocol::metadata_t identity;
+  identity.producer_pid = GetCurrentProcessId();
+  identity.producer_creation_time = creation_time;
+  write_metadata(identity);
+  EXPECT_TRUE(bridge->frame_pending());
+  EXPECT_FALSE(poll());
+  EXPECT_FALSE(bridge->frame_held());
+  // The skipped frame is no reason to convert, and the reference taken above is the last one.
+  EXPECT_FALSE(bridge->frame_pending());
+  texture->AddRef();
+  EXPECT_EQ(texture->Release(), 1u);
+
+  // The request stays, and the export that answers it next is a new generation.
+  ASSERT_TRUE(new_generation());
+  EXPECT_TRUE(bridge->frame_pending());
+  publish(1);
+  const auto returned = await_frame();
+  ASSERT_TRUE(returned);
+  EXPECT_EQ(returned->sequence, 1u);
+  expect_pixels(returned->texture);
+}
+
 TEST_F(ReShadeBridgeGpu, StatusObservesTheForegroundSourceWithoutAttaching) {
   // A status observer withdraws an earlier consumer connection instead of keeping the ring alive.
   ASSERT_NE(state->consumer_nonce, 0u);
