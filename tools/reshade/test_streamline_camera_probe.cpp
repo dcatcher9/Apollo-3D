@@ -1272,6 +1272,13 @@ namespace {
     // A reset ends temporal history, not the still-tagged depth of this frame.
     query(evidence_status::camera_reset, "reset camera revoked its still-tagged depth");
     constants.reset = 0; call_v1_constants(constants, 5, 7); call_v1_tag(&resource, 0, 7, nullptr); call_v1_evaluate(nullptr, 0, 5, 7);
+    // Only a set notRenderingGameFrames says that the call shows no game frame;
+    // the SDK's invalid Boolean, a flag the game never set, does not.
+    constants.not_rendering_game_frames = 2; call_v1_constants(constants, 5, 7); call_v1_evaluate(nullptr, 0, 5, 7);
+    require(nominated_source(7, 0, normalized) && !normalized.projection.supplied, "unset notRenderingGameFrames withheld the tagged depth or supplied a metric scale");
+    constants.not_rendering_game_frames = 1; call_v1_constants(constants, 5, 7); call_v1_evaluate(nullptr, 0, 5, 7);
+    require(!nominated_source(7, 0, normalized), "constants that show no game frame named a depth source");
+    constants.not_rendering_game_frames = 0;
     resource.native = &other;
     call_v1_constants(constants, 5, 8); call_v1_tag(&resource, 0, 8, nullptr); call_v1_evaluate(nullptr, 0, 5, 8);
     source_setting = "0"; initialize(nullptr);

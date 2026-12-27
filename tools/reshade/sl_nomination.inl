@@ -40,9 +40,10 @@ namespace sunshine_streamline {
       if (snapshot.loss_revision != loss_revision.load(std::memory_order_acquire)) return "observation_lost";
       // The camera is optional for depth: a camera cut or an unusable camera
       // leaves the frame its depth (store_camera starts the new history). Only
-      // 1.x constants can say that the call shows no game frame.
+      // 1.x constants can say that the call shows no game frame, and a flag the
+      // game never set (the SDK's invalid 2) does not.
       if (snapshot.frame_correlated && snapshot.decoded == decode_status::ok &&
-          snapshot.frame.kind == frame_identity_kind::v1_numeric && snapshot.camera.not_rendering_game_frames != 0)
+          snapshot.frame.kind == frame_identity_kind::v1_numeric && snapshot.camera.not_rendering_game_frames == 1)
         return "not_rendering_game_frames";
       auto pin = read_metadata();
       if (!pin && metadata.has_publication()) return "metadata_busy";
