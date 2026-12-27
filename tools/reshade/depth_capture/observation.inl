@@ -820,8 +820,7 @@ namespace sunshine_streamline::depth_capture {
     return true;
   }
 #ifdef SUNSHINE_STREAMLINE_PROBE_TEST
-  // Test view only (streamline_depth_capture_test_access.h); no shipping
-  // code reads it.
+  // Test view only (depth_capture/state.h); no shipping code reads it.
   bool last_proven_state(std::uint64_t resource, std::uint64_t queue, proven_state &out) {
     out = {};
     com_ptr<ID3D12Resource> checked;

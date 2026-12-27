@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // White-box regressions of streamline_depth_capture.cpp's capture owner, run
 // by the probe and diagnostic-texture tests (streamline_depth_capture.h
-// testing::). They reach its internals through its test-access header.
+// testing::). They reach its internals through depth_capture/state.h.
 #ifndef SUNSHINE_STREAMLINE_PROBE_TEST
 #error "Built only into the Streamline probe tests' view of the production sources"
 #endif
-#include "streamline_depth_capture_test_access.h"
+#include "depth_capture/state.h"
 #include "test_streamline_depth_capture_fixture.h"
 #include "streamline_depth_capture.h"
 #include "capture_state_policy.h"

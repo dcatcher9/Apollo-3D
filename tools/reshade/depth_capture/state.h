@@ -3,21 +3,19 @@
 // streamline_depth_capture.cpp's internal types, constants and the templates
 // its white-box regressions (test_streamline_depth_capture.cpp) instantiate,
 // and in a test build the declarations of the other internals they reach.
-// Only the capture file, those regressions and the seam characterization
-// (test_game3d_seam_characterization.cpp) include this header.
 //
 // The shipping build keeps all of them internal, in anonymous namespaces. A
 // SUNSHINE_STREAMLINE_PROBE_TEST build gives the same definitions external
 // linkage in an inline namespace, so that the regressions can run in their own
 // translation unit; lookup inside the capture file is unchanged.
-#include "streamline_depth_capture.h"
-#include "capture_lock_stats.h"
-#include "com_ptr.h"
-#include "capture_state_policy.h"
-#include "freshness.h"
-#include "native_command_storage.h"
-#include "native_resource_identity.h"
-#include "streamline_native_observer.h"
+#include "../streamline_depth_capture.h"
+#include "../capture_lock_stats.h"
+#include "../com_ptr.h"
+#include "../capture_state_policy.h"
+#include "../freshness.h"
+#include "../native_command_storage.h"
+#include "../native_resource_identity.h"
+#include "../streamline_native_observer.h"
 #include <d3d12.h>
 #include <array>
 #include <atomic>

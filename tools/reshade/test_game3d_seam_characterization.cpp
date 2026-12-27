@@ -7,8 +7,8 @@
 // behaviour on purpose; the API contract matrix stays the authority on what
 // Streamline, D3D12 and NGX permit.
 //
-// It drives the production functions through the capture owner's
-// test-access header, with no device: the frame generation policy, the FG
+// It drives the production functions through depth_capture/state.h,
+// with no device: the frame generation policy, the FG
 // scope's liveness and the selection the provider derives from it, NGX's
 // copy rule under frame generation, the frames an FG scope owns, DLSS-G's
 // depth precedence for its frame's FG tag, the Present a deferred copy waits
@@ -36,7 +36,7 @@
 #include "ngx_depth_source.h"
 #include "streamline_camera_probe.h"
 #include "streamline_depth_capture.h"
-#include "streamline_depth_capture_test_access.h"
+#include "depth_capture/state.h"
 #include "streamline_depth_provider.h"
 #include "test_game3d_clock.h"
 #include "test_streamline_depth_capture_fixture.h"

@@ -3,20 +3,20 @@
 // The capture owner's slot and evaluation fixtures, shared by its white-box
 // regressions (test_streamline_depth_capture.cpp) and the seam
 // characterization (test_game3d_seam_characterization.cpp). They write the
-// owner's globals through its test-access header, with no device. Their
-// stamps are game time: the probe view's test clock once a fixture engaged
-// it (test_game3d_clock.h), else the real tick.
+// owner's globals through depth_capture/state.h, with no device. Their stamps
+// are game time: the probe view's test clock once a fixture engaged it
+// (test_game3d_clock.h), else the real tick.
 #ifndef SUNSHINE_STREAMLINE_PROBE_TEST
   #error "Built only into the Streamline probe tests' view of the production sources"
 #endif
-#include "streamline_depth_capture_test_access.h"
+#include "depth_capture/state.h"
 #include "test_game3d_clock.h"
 
 #include <cstdint>
 
 namespace sunshine_streamline::depth_capture::fixture {
   // No capture slots, no API evaluations and an empty presentation scope.
-  // Each owner's state is cleared by its reset in the test-access header.
+  // Each owner's state is cleared by its reset in depth_capture/state.h.
   inline void clear_captures() {
     reset_pool();
     reset_evaluations();

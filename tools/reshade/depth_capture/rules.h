@@ -2,7 +2,7 @@
 #pragma once
 // Pure field predicates shared by capture selection. Source identity, liveness,
 // ownership, producer-fence queries and queue admission remain at their callers.
-#include "../streamline_depth_capture_test_access.h"
+#include "state.h"
 
 namespace sunshine_streamline::depth_capture {
   SUNSHINE_CAPTURE_INTERNAL {

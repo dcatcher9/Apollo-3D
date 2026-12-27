@@ -1820,7 +1820,8 @@ every file of a binary sees the same declarations; a binary links one view.
 | `sunshine_game3d_core_renderer_test` | `SUNSHINE_GAME3D_RENDERER_TEST` (also the renderer's eye-limiter switch, `renderer::set_eye_limiter`, on unless a native runtime test turns it off for its frozen-FX parity render) | the native runtime tests |
 
 Production files hold no tests. A white-box test reaches a file's internals through that file's
-`*_test_access.h`: the capture owner's regressions are in
+`*_test_access.h`, or the capture owner's [`depth_capture/state.h`](depth_capture/state.h): the
+capture owner's regressions are in
 [`test_streamline_depth_capture.cpp`](test_streamline_depth_capture.cpp), and the test add-on's
 exports of the depth add-on and the Streamline probe are in
 [`test_depth_addon_exports.cpp`](test_depth_addon_exports.cpp) and
@@ -1984,7 +1985,7 @@ unit. The contracts live in [docs/reshade-sbs.md](../../docs/reshade-sbs.md), no
 
 - [`streamline_depth_capture.cpp`](streamline_depth_capture.cpp): the capture owner's shell: every global in its original order, the part declarations, the public API that is not yet in a part. Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
 - [`streamline_depth_capture.h`](streamline_depth_capture.h): the capture owner's public API (inputs, packets, nomination, record, consume, reports). Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
-- [`streamline_depth_capture_test_access.h`](streamline_depth_capture_test_access.h): the capture owner's internal types and templates, the linkage switch, and the test views' declarations of its internals. Docs: [Test builds](#test-builds).
+- [`depth_capture/state.h`](depth_capture/state.h): the capture owner's internal types and templates, the linkage switch, and the test views' declarations of its internals. Docs: [Test builds](#test-builds).
 - [`capture_lock_stats.h`](capture_lock_stats.h), [`depth_capture/lock_stats.inl`](depth_capture/lock_stats.inl) (part of `streamline_depth_capture.cpp`, included first among the parts at its end): the capture owner's mutex (`capture_mutex`, a counted `std::mutex`), its per-role wait counters and holder sites, the bounded `Sunshine depth capture lock:` line (`capture_lock_report`, from the provider's `depth list coverage report` step) and the test add-on's `SunshineDepthTestCaptureLockStats` (11-01, lane P; the PD design's section 8); CPU rows in [`test_capture_lock.cpp`](test_capture_lock.cpp). Docs: [Capture lock waits](../../docs/reshade-sbs.md#diagnostics-switch-and-per-present-cost).
 - [`capture_state_policy.h`](capture_state_policy.h): how an injected copy chooses its source's pre-copy state. Docs: [API contract matrix](#api-contract-matrix).
 - [`proven_state.h`](proven_state.h): the per-resource last-proven state the capture owner feeds from executed recordings. Docs: [API contract matrix](#api-contract-matrix).
@@ -2002,7 +2003,7 @@ unit. The contracts live in [docs/reshade-sbs.md](../../docs/reshade-sbs.md), no
 - [`depth_capture/report.inl`](depth_capture/report.inl): part of `streamline_depth_capture.cpp` (end of the shell): capture diagnostics and report text. Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
 - [`depth_capture/runtime_test_exports.inl`](depth_capture/runtime_test_exports.inl): runtime and probe-test exports included at their original position inside the capture shell, after the part declarations. Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
 - The private `queue_state` and `slot` use named member groups for native places, consumer ownership, diagnostic choice, storage, producer, consumer leases, selection and reservation. Member order and initializers stay unchanged; the documented cross-section reads keep `reader` distinct from `chosen`.
-- Capture pool, queue-place and observation owner types live in the private `streamline_depth_capture_test_access.h`; their sole objects stay at the original shell anchors. `storage_jobs` remains separate, and non-trivial destruction order is preserved by member order.
+- Capture pool, queue-place and observation owner types live in the private `depth_capture/state.h`; their sole objects stay at the original shell anchors. `storage_jobs` remains separate, and non-trivial destruction order is preserved by member order.
 - [`depth_capture/rules.h`](depth_capture/rules.h): pure completed-pixel and pending-snapshot field predicates shared by capture selection; liveness, source identity, ownership and fence reads stay at their call sites. Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
 - [`depth_capture/selection.inl`](depth_capture/selection.inl): part of `streamline_depth_capture.cpp` (end of the shell): capture and provider selection. Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
 - [`depth_capture/scope.inl`](depth_capture/scope.inl): part of `streamline_depth_capture.cpp` (end of the shell): present ordinals and frame-generation scope. Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).

@@ -10,8 +10,8 @@
 #include "game3d_slow_step.h"
 #include "addon_lifetime.h"
 #include "game3d_pool_submit.h"
-#include "streamline_depth_capture_test_access.h"
 #include "capture_lock_stats.h"
+#include "depth_capture/state.h"
 #include "depth_capture/rules.h"
 #include "../../src/game3d_debug_formats.h"
 #include <d3d12.h>
@@ -524,8 +524,7 @@ namespace sunshine_streamline::depth_capture {
   SUNSHINE_CAPTURE_INTERNAL {
     // frame_generation_scope_live's clock. The seam characterization's
     // --wall-clock mode fixes it to pin the scope's exact edges on the real
-    // tick (streamline_depth_capture_test_access.h); on the game clock it
-    // stays 0.
+    // tick (depth_capture/state.h); on the game clock it stays 0.
 #ifdef SUNSHINE_STREAMLINE_PROBE_TEST
     std::atomic<std::uint64_t> scope_clock{};
 #endif
