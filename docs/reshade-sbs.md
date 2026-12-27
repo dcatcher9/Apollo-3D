@@ -863,8 +863,8 @@ names the loader, since one that hooks the game's picture itself may not run bes
 `dxgi.dll` and `ReShade.ini` the game starts as before.
 If the add-on step then fails, also when its timeout
 or host shutdown stops it before its own restore, setup removes what it created unless changed
-since: the `dxgi.dll` and `ReShade.ini` as the runtime step wrote them, the add-on, its license and
-a new preset, which only the add-on step writes (a stopped copy can be partial), and that step's
+since: the `dxgi.dll` and `ReShade.ini` as the runtime step wrote them, the add-on, its license, a
+new preset and log, which only the add-on step writes (a stopped copy can be partial), and its own
 folder under `Sunshine3D-backups`. No bare ReShade runtime is left, and the folder is fresh for the
 retry. A file that changed since, such as a `ReShade.ini` the stopped step already rewrote, is kept
 with the backups and named in the setup message; the retry then stops until it is removed or
@@ -889,6 +889,12 @@ this host without a new confirmation, as described below; a declined executable 
 `AddonPath` or `PresetPath` that uses environment
 variables (`%LOCALAPPDATA%` and similar) needs manual setup, because Sunshine's worker would
 expand it in its own account rather than the game user's.
+
+ReShade writes `ReShade.ini`, `ReShade.log` and the preset as the player, who may only read a folder
+such as one under Program Files, while Sunshine sets it up with its own rights. The add-on installer
+therefore gives the INTERACTIVE group Modify on these three files in the game folder, and creates
+the log empty when it is missing. The folder, the DLLs and a preset in another folder keep the
+permissions they have.
 
 The files in the folder do not prove that the add-on runs, so the card also looks at the running
 game. Where the add-on is current and was there before the game started, but is still missing from

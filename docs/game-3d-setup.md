@@ -293,10 +293,10 @@ neither offered, written nor updated.
 
 **Remove the files.** The specification describes no uninstall command for a game folder. What setup wrote is
 described in the specification: the ReShade runtime and `ReShade.ini` (only in a folder that had
-no ReShade), the add-on with its license, a preset, and the `Sunshine3D-backups` folder with the
-files it replaced. After you remove ReShade or the add-on from a game folder, Sunshine does not
-reinstall it by itself. The game is offered on the card again, and you can answer **Never for
-this game**.
+no ReShade), the add-on with its license, a preset, `ReShade.log`, and the `Sunshine3D-backups`
+folder with the files it replaced. After you remove ReShade or the add-on from a game folder,
+Sunshine does not reinstall it by itself. The game is offered on the card again, and you can answer
+**Never for this game**.
 
 ## Where to read more
 

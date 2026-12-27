@@ -785,14 +785,17 @@ namespace platf::game3d {
     const auto created_proxy = proxy_existed ? std::string {} : file_identity(proxy);
     const auto created_configuration = configuration_existed ? std::nullopt : read_file(configuration);
     // What the add-on step writes besides: the add-on and its license in the folder the new
-    // ReShade.ini names, the preset (the new ReShade.ini names none) and a backup folder.
+    // ReShade.ini names, the preset (the new ReShade.ini names none), an empty log for the player
+    // to write and a backup folder.
     const auto addon = status.addon;
     const auto license = addon.empty() ? fs::path {} : addon.parent_path() / "SunshineSBS-LICENSES.txt";
     const auto preset = directory / "ReShadePreset.ini";
+    const auto log = directory / "ReShade.log";
     const auto backups = directory / "Sunshine3D-backups";
     const bool addon_existed = addon.empty() || path_exists(addon);
     const bool license_existed = license.empty() || path_exists(license);
     const bool preset_existed = path_exists(preset);
+    const bool log_existed = path_exists(log);
     const auto preset_before = preset_existed ? read_file(preset) : std::nullopt;
     const bool backups_existed = path_exists(backups);
     const auto backups_before = folder_entries(backups);
@@ -804,8 +807,8 @@ namespace platf::game3d {
     // A bare runtime would show ReShade's own overlay in the game without Game 3D. Remove the
     // files this call created and nobody changed since, proxy first. An add-on step stopped by
     // its timeout or host shutdown skips install.ps1's own restore, so the files only that step
-    // writes (the add-on, its license and a new preset, possibly partly written) are removed
-    // here whatever their content.
+    // writes (the add-on, its license, a new preset and a new log, possibly partly written) are
+    // removed here whatever their content.
     std::string kept;
     const auto keep = [&kept](const fs::path &path) {
       kept += (kept.empty() ? "" : ", ") + utf8(path);
@@ -816,7 +819,7 @@ namespace platf::game3d {
     if (!configuration_existed && path_exists(configuration) && (!created_configuration || read_file(configuration) != created_configuration || !DeleteFileW(configuration.c_str()))) {
       keep(configuration);
     }
-    for (const auto &[path, existed] : {std::pair {addon, addon_existed}, std::pair {license, license_existed}, std::pair {preset, preset_existed}}) {
+    for (const auto &[path, existed] : {std::pair {addon, addon_existed}, std::pair {license, license_existed}, std::pair {preset, preset_existed}, std::pair {log, log_existed}}) {
       if (!existed && path_exists(path) && !DeleteFileW(path.c_str())) {
         keep(path);
       }

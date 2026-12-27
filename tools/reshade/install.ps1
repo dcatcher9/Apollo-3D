@@ -246,6 +246,19 @@ try {
     }
     throw $installationFailure
 }
+# ReShade writes its settings, its log and the preset as the player, who may only read here when a
+# service or an elevated shell did the setup. Its official setup opens the same files, and nothing
+# else, to the user who runs it. A preset in another folder keeps the permissions it has there.
+# Where the right cannot be given it is not missed: the file system has no permissions, or the file
+# belongs to someone else who already lets this user write it.
+$icacls = Join-Path ([Environment]::SystemDirectory) 'icacls.exe'
+foreach ($path in @($iniPath, (Join-Path $gameDirectory 'ReShade.log'), $presetPath)) {
+    if ((Split-Path -Parent $path) -ine $gameDirectory) { continue }
+    try {
+        if (-not (Test-Path -LiteralPath $path)) { [IO.File]::WriteAllText($path, '') }
+        & $icacls $path /grant '*S-1-5-4:(M)' /l 2>$null | Out-Null
+    } catch { }
+}
 Write-Output "Installed Sunshine 3D for $([IO.Path]::GetFileName($gameExe)) using native Game 3D."
 if ($runningGame) { Write-Output 'Installation is ready for the next game launch; the current game has not loaded the new add-on.' }
 Write-Output 'On the next game launch, open ReShade > Add-ons > Sunshine 3D, then choose Game 3D in Moonlight.'

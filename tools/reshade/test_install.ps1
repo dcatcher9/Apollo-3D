@@ -265,6 +265,20 @@ for ($index = 0; $index -lt $environmentSettings.Count; ++$index) {
 }
 Write-Output 'PASS AllowRunningGame refuses environment-variable ReShade paths before writing anything.'
 
+# In a folder where the player may only read, the player's ReShade can still write its settings,
+# its log and the preset, and nothing else.
+$readOnlyGame = New-Fixture 'folder the player may only read' "[GENERAL]`n" '' $false
+$account = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$icacls = Join-Path ([Environment]::SystemDirectory) 'icacls.exe'
+& $icacls $readOnlyGame /inheritance:r /grant "*${account}:(OI)(CI)F" '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+Require ($LASTEXITCODE -eq 0) 'The fixture folder could not be made read-only for users.'
+& $installer -GameExecutable (Join-Path $readOnlyGame 'Test Game.exe') -AddonDirectory $fixturePackage | Out-Null
+$opened = @(Get-Item -LiteralPath $readOnlyGame; Get-ChildItem -LiteralPath $readOnlyGame -Recurse) | Where-Object {
+    $_.GetAccessControl('Access').GetSecurityDescriptorSddlForm('Access') -match '\(A;[^)]*;0x1301bf;;;IU\)'
+} | ForEach-Object { $_.Name } | Sort-Object
+Require (($opened -join ', ') -ceq 'ReShade.ini, ReShade.log, ReShadePreset.ini') ('The player got write access to: ' + ($opened -join ', '))
+Write-Output 'PASS the player may write the settings, the log and the preset of a folder that is read-only for users.'
+
 # A ReShade that refuses the add-on gets none, and nothing beside it is touched. The oldest one
 # that loads it is accepted, also when a leftover of an older one lies beside it.
 function New-ReShade([string] $Directory, [string] $Name, [string] $Version) {

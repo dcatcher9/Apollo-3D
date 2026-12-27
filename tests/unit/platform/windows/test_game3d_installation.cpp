@@ -219,7 +219,8 @@ namespace {
     fs::create_directories(backups / "earlier");
     write(backups / "earlier" / "manifest.json", "[]");
     // An add-on step stopped by its timeout or host shutdown never runs install.ps1's own
-    // restore: its backup folder, a partly copied add-on, the license and a new preset remain.
+    // restore: its backup folder, a partly copied add-on, the license, a new preset and the log
+    // it creates for the player remain.
     fake_installers(
       "$backup = Join-Path (Join-Path $directory 'Sunshine3D-backups') 'stopped'\n"
       "New-Item -ItemType Directory -Path $backup | Out-Null\n"
@@ -227,6 +228,7 @@ namespace {
       "[IO.File]::WriteAllText((Join-Path $directory 'SunshineSBS.addon64'), 'partly copied')\n"
       "Copy-Item -LiteralPath (Join-Path $AddonDirectory 'SunshineSBS-LICENSES.txt') -Destination $directory\n"
       "[IO.File]::WriteAllText((Join-Path $directory 'ReShadePreset.ini'), 'Techniques=')\n"
+      "[IO.File]::WriteAllText((Join-Path $directory 'ReShade.log'), '')\n"
       "exit 1"
     );
     const auto status = game3d::install_reshade_and_addon_for_next_launch(game, bundle);
