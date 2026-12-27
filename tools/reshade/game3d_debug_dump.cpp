@@ -152,7 +152,8 @@ namespace sunshine_game3d {
         {"parameter_abi", "sunshine_game3d.render_parameters.v2"},
         {"parameter_bytes", sizeof(render_parameters)},
         {"parameter_hex", parameter_hex(f.parameters)},
-        {"parameter_encoding", "little-endian; IEEE754 float32 and 32-bit integers; exact b0 bytes; depth_ready is 1 | volume_percent << 8, 0 without depth"},
+        {"parameter_encoding", "little-endian; IEEE754 float32 and 32-bit integers; exact b0 bytes; depth_ready is 1 | volume_percent << 8, 0 without depth; "
+          "camera_ready is 1 | view_bars[0] << 8 | view_bars[1] << 20, 0 without placement"},
         {"parameter_layout",
           json::array({layout("strength", offsetof(render_parameters, strength), 1, "float32"),
             layout("depth_view", offsetof(render_parameters, depth_view), 1, "int32"),
@@ -519,6 +520,7 @@ namespace sunshine_game3d {
             {"depth_ready", p.depth_ready},
             {"volume_percent", p.depth_ready >> 8},
             {"camera_ready", p.camera_ready},
+            {"view_bars", {p.camera_ready >> 8 & 4095, p.camera_ready >> 20}},
             {"coordinate_basis", p.coordinate_basis},
             {"depth_scale", p.depth_scale},
             {"strength_blend", p.strength_blend},

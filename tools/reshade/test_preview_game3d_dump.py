@@ -25,13 +25,12 @@ class PreviewCliTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def package(self):
-        color = bytes([8, 127, 244, 255, 1, 2, 3, 255])
-        depth = struct.pack("<2f", 0.25, 0.75)
+    def package(self, width=2, height=1, depth=(0.25, 0.75), **render_parameters):
+        color = bytes([8, 127, 244, 255, 1, 2, 3, 255]) * (width * height // 2)
         descriptions = [
-            ("source_color", 2, 1, 28, color),
-            ("raw_depth", 2, 1, 41, depth),
-            ("sbs", 4, 1, 28, color + color),
+            ("source_color", width, height, 28, color),
+            ("raw_depth", width, len(depth) // width, 41, struct.pack(f"<{len(depth)}f", *depth)),
+            ("sbs", width * 2, height, 28, color + color),
         ]
         self.native = {}
         artifacts = []
@@ -46,7 +45,7 @@ class PreviewCliTests(unittest.TestCase):
             "capture_id": 73, "artifacts": artifacts,
             "producer_metadata": {
                 "color_space": 1, "replay": {"exact_fixture_parameter": 123},
-                "render_parameters": {"depth_rect": [0, 0, 1, 1], "jitter_uv": [0, 0]},
+                "render_parameters": {"depth_rect": [0, 0, 1, 1], "jitter_uv": [0, 0], **render_parameters},
             },
         }
         self.manifest = self.root / "manifest.json"
@@ -65,8 +64,8 @@ class PreviewCliTests(unittest.TestCase):
         self.assertEqual(updated, self.original)
         for name, data in self.native.items():
             self.assertEqual((self.root / name).read_bytes(), data)
-        for name, expected_dimensions in (("color.png", (2, 1)), ("raw_depth.png", (2, 1)),
-                                          ("final_sbs.png", (4, 1))):
+        for name, expected_dimensions in (("color.png", (2, 1)), ("raw_depth.png", (2, 1)), ("depth.png", (2, 1)),
+                                          ("depth_alignment.png", (2, 1)), ("final_sbs.png", (4, 1))):
             png = (self.root / name).read_bytes()
             self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
             self.assertEqual(struct.unpack(">II", png[16:24]), expected_dimensions)
@@ -75,6 +74,16 @@ class PreviewCliTests(unittest.TestCase):
         # Re-running must also replace existing preview files and manifest safely.
         result = self.run_cli()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_depth_is_aligned_inside_the_bars_around_its_picture(self):
+        # Four rows of depth in the middle four of eight rows; the bars repeat the nearest row.
+        self.package(2, 8, [value / 8 for value in range(8)], view_bars=[0, 2])
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        from PIL import Image
+        with Image.open(self.root / "raw_depth.png") as raw, Image.open(self.root / "depth.png") as aligned:
+            self.assertEqual([[aligned.getpixel((x, y)) for x in range(2)] for y in range(8)],
+                             [[raw.getpixel((x, y)) for x in range(2)] for y in (0, 0, 0, 1, 2, 3, 3, 3)])
 
     def test_consumed_ui_source_is_preserved_and_cannot_be_silently_skipped(self):
         self.package()

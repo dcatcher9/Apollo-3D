@@ -29,6 +29,8 @@ namespace sunshine_ngx {
   struct creation {
     std::uint64_t epoch{};
     std::uint32_t feature{}, width{}, height{};
+    // Of the picture the feature writes; zero when the map does not state it.
+    float picture_aspect{};
     int flags{};
     bool valid{};
     sunshine_scene_depth::depth_encoding encoding{sunshine_scene_depth::depth_encoding::device};

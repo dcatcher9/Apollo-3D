@@ -22,7 +22,10 @@ namespace sunshine_game3d {
     float strength = 50.f;
     std::int32_t depth_view = 0;
     // bit 0 indicates depth. Bits 8..23 hold the consumer Volume percentage.
-    std::uint32_t depth_ready = 0, camera_ready = 0;
+    std::uint32_t depth_ready = 0;
+    // bit 0 indicates a placement. Bits 8..19 and 20..31 hold the bar columns
+    // and rows around the depth's picture (sunshine_scene_depth::view_bars).
+    std::uint32_t camera_ready = 0;
     std::int32_t coordinate_basis = 0;
     float depth_scale = 0.f, strength_blend = 0.f;
     float disparity_limit_uv = default_disparity_limit_uv;

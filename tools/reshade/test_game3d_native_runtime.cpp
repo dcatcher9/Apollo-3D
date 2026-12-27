@@ -1773,6 +1773,124 @@ namespace {
     }
   }
 
+  // Bars around the depth's picture (sunshine_scene_depth::view_bars). A depth of the picture alone,
+  // at half its resolution inside a larger texture, must give the fields and the eyes that a depth of
+  // the whole frame gives with the same values in the picture and the screen plane's in the bars.
+  // Without bars, every parity case keeps the bytes of a shader that has none.
+  void check_view_bars_d3d12(fixture_t &fixture, const std::vector<native_case> &cases, std::ostream &report) {
+    using namespace sunshine_game3d;
+    auto *queue = observed.runtime->get_command_queue();
+    const auto color = static_cast<api::color_space>(fixture.color);
+    // Candidate, scene field, eye fields and packed eyes.
+    using frame_bytes = std::array<std::vector<std::uint8_t>, 4>;
+    const auto render = [&](renderer &target, api::resource source, const render_parameters &p) {
+      require(sunshine_game3d::test::render_frame(target, queue->get_immediate_command_list(), source,
+        p.depth_ready ? fixture.depth_view : api::resource_view{}, p), "A view-bar frame was rejected");
+      queue->flush_immediate_command_list();
+      target.finish_present();
+      queue->wait_idle();
+      const auto textures = target.diagnostics();
+      frame_bytes out;
+      const std::array<api::resource, 4> order{textures.candidate, textures.final_field, textures.eye_field, target.output()};
+      for (size_t i = 0; i != order.size(); ++i) out[i] = fixture.read(reinterpret_cast<ID3D12Resource *>(order[i].handle));
+      return out;
+    };
+    // By value: the zero of a bar and the zero computed at the screen plane may differ in sign.
+    const auto values = [](const std::vector<std::uint8_t> &bytes) {
+      std::vector<float> out(bytes.size() / sizeof(float));
+      std::memcpy(out.data(), bytes.data(), bytes.size());
+      return out;
+    };
+    {
+      std::string without_bars(renderer::shader_source());
+      const std::string_view bars = "uint2(Sunshine_CameraDepthReady >> 8 & 4095u, Sunshine_CameraDepthReady >> 20)";
+      const auto at = without_bars.find(bars);
+      require(at != std::string::npos, "The view-bar check no longer finds the shader's bars");
+      without_bars.replace(at, bars.size(), "0");
+      auto *backbuffer = fixture.backbuffers[fixture.swapchain->GetCurrentBackBufferIndex()].p;
+      write_native_source(fixture, backbuffer);
+      const api::resource source{reinterpret_cast<std::uint64_t>(backbuffer)};
+      renderer shipped, plain;
+      require(shipped.configure(observed.runtime, source, color) && plain.configure(observed.runtime, source, color, without_bars),
+        "The view-bar check cannot configure its renderers");
+      for (const auto &value : cases) {
+        prepare_depth(fixture, value);
+        require(render(shipped, source, value.parameters) == render(plain, source, value.parameters),
+          "A frame without bars lost its bytes: " + value.name);
+      }
+      shipped.reset_after_runtime_drain(); plain.reset_after_runtime_drain();
+    }
+    struct shape { unsigned width, height, picture_width, picture_height; };
+    for (const auto &[w, h, picture_w, picture_h] : {shape{640, 360, 640, 268}, shape{860, 360, 640, 360}}) {
+      sunshine_scene_depth::frame named;
+      named.picture_aspect = float(picture_w) / picture_h;
+      const auto bars = sunshine_scene_depth::view_bars(named, {24, 10, picture_w / 2, picture_h / 2}, w, h);
+      require(picture_w + 2 * bars[0] == w && picture_h + 2 * bars[1] == h, "The view-bar fixture's picture does not fit its frame");
+      const unsigned bytes = bytes_per_pixel(fixture.source_format);
+      std::vector<std::uint8_t> pixels(size_t(w) * h * bytes);
+      for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x)
+        std::memcpy(pixels.data() + (size_t(y) * w + x) * bytes,
+          fixture.source_bytes.data() + (size_t(y % height) * width + x % width) * bytes, bytes);
+      com_ptr<ID3D12Resource> frame, upload;
+      fixture.texture(frame, fixture.source_format, D3D12_RESOURCE_STATE_COPY_DEST, w, h);
+      D3D12_TEXTURE_COPY_LOCATION from {}, to {};
+      fixture.fill_upload(upload, frame->GetDesc(), pixels.data(), from.PlacedFootprint);
+      from.pResource = upload.p; from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+      to.pResource = frame.p; to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+      fixture.begin_commands();
+      fixture.commands->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+      transition(fixture.commands.p, frame.p, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
+      fixture.submit();
+      // A wall across the picture's top edge on curved ground; the texture around the picture is nearer than both.
+      auto p = cases.front().parameters;
+      p.strength = 100;
+      const unsigned depth_w = picture_w / 2, depth_h = picture_h / 2, texture_w = depth_w + 64, texture_h = depth_h + 32;
+      std::vector<float> part(size_t(texture_w) * texture_h, .5f), whole(size_t(w) * h, p.convergence[1]);
+      for (unsigned y = 0; y < picture_h; ++y) for (unsigned x = 0; x < picture_w; ++x) {
+        const unsigned column = x / 2, row = y / 2;
+        const float raw = column > depth_w / 3 && column < depth_w / 2 && row < depth_h / 2 ? .085f :
+          .009f + .004f * std::sin(column * .09f) * std::cos(row * .07f);
+        part[size_t(row + 10) * texture_w + column + 24] = whole[size_t(y + bars[1]) * w + x + bars[0]] = raw;
+      }
+      const std::array<float, 4> part_rect{24.f / texture_w, 10.f / texture_h, float(depth_w) / texture_w, float(depth_h) / texture_h};
+      const api::resource source{reinterpret_cast<std::uint64_t>(frame.p)};
+      renderer target;
+      require(target.configure(observed.runtime, source, color), "The view-bar check cannot configure its renderer");
+      const auto barred = [&](std::uint32_t depth_ready) {
+        p.depth_ready = depth_ready; p.camera_ready = 1u | bars[0] << 8 | bars[1] << 20; p.depth_rect = part_rect;
+        return render(target, source, p);
+      };
+      fixture.replace_depth(w, h); fixture.upload_depth(whole);
+      std::array<frame_bytes, 2> reference;
+      for (const int view : {0, 1}) { p.depth_view = view * 2; reference[view] = render(target, source, p); }
+      fixture.replace_depth(texture_w, texture_h); fixture.upload_depth(part);
+      for (const int view : {0, 1}) {
+        p.depth_view = view * 2;
+        const auto actual = barred(1);
+        for (unsigned i = 0; i != 3; ++i)
+          require(view || values(actual[i]) == values(reference[0][i]), "A depth between bars gave other fields than the whole frame's");
+        require(actual[3] == reference[view][3], view ? "The depth view shows another place for a depth between bars" :
+          "A depth between bars gave other eyes than the whole frame's");
+      }
+      // Volume bends the scene's surface, but neither a bar nor the picture's edge.
+      p.depth_view = 0;
+      const auto flat = values(barred(1)[0]), bent = values(barred(1u | 100u << 8)[0]);
+      const unsigned edge = h / 20;
+      size_t moved = 0;
+      for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) {
+        const bool inside = std::min(x, w - 1 - x) >= bars[0] + edge && std::min(y, h - 1 - y) >= bars[1] + edge;
+        const bool same = bent[size_t(y) * w + x] == flat[size_t(y) * w + x];
+        require(same || inside, "Volume bent a bar or the picture's edge");
+        moved += !same;
+      }
+      require(moved, "The view-bar fixture's ground has no relief for Volume");
+      target.reset_after_runtime_drain();
+      report << "view-bars " << w << 'x' << h << " columns=" << bars[0] << " rows=" << bars[1] << " relief_pixels=" << moved << '\n';
+      std::printf("PASS view bars D3D12: a %ux%u picture in %ux%u has %u columns and %u rows beside it at the screen plane\n",
+        picture_w, picture_h, w, h, bars[0], bars[1]);
+    }
+  }
+
   void check_native_parity(fixture_t &fixture, const fs::path &directory) {
     fixture.discover();
     const auto tests = native_cases();
@@ -2388,6 +2506,7 @@ namespace {
     check_typed_ui_masks_d3d12(fixture, renderer, dump, report, directory);
     check_ui_pin_band_d3d12(fixture, renderer, report);
     check_pre_ui_proof_d3d12(fixture, renderer, report);
+    check_view_bars_d3d12(fixture, tests, report);
     require(observed.renders == effect_renders, "An FX technique ran during native parity");
     // A UI layer reader's claimed completion value (ui_layer::bound) is
     // signalled by its Present's finish_present though nothing rendered, and

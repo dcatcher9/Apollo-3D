@@ -442,6 +442,9 @@ namespace sunshine_ngx {
       value.valid = success(api.integer(const_cast<void *>(parameters), "DLSS.Feature.Create.Flags", &value.flags)) &&
         get_uint(api, parameters, "Width", value.width) && get_uint(api, parameters, "Height", value.height) &&
         valid_dimension(value.width) && valid_dimension(value.height);
+      unsigned output_width{}, output_height{};
+      if (read_pair(api, parameters, "OutWidth", "OutHeight", output_width, output_height, 0, 0) && output_height)
+        value.picture_aspect = float(output_width) / output_height;
       return value;
     }
     // NGX's create helpers write Width/Height/Create.Flags (and RR's explicit
@@ -636,6 +639,7 @@ namespace sunshine_ngx {
     value.projection.reversed = value.projection.encoding == sunshine_scene_depth::depth_encoding::device &&
       (selected.parameters.flags & inverted_depth) != 0;
     value.projection.direction_supplied = true;
+    value.picture_aspect = selected.parameters.picture_aspect;
     // NGX names the resource but no per-call state. Super Resolution's SDK
     // contract fixes the input state at this boundary (api_contract.h); a
     // state observed on the same recording still takes precedence in the

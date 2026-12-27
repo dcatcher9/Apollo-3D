@@ -1789,6 +1789,7 @@ namespace {
       "source normalization upgraded invalid camera evidence");
     require(nominated_source(view.value, 0, normalized) && normalized.resource.native == address &&
         !normalized.projection.supplied && normalized.projection.depth_offset == 0.0 && normalized.projection.depth_scale == 0.0 &&
+        !normalized.picture_aspect &&
         normalized.projection.direction_supplied && normalized.projection.reversed && normalized.jitter.supplied &&
         normalized.jitter.x == .25f && normalized.jitter.y == -.375f,
       "valid depth source was rejected with its invalid projection, or lost the independent decoded direction");
@@ -1809,10 +1810,10 @@ namespace {
       auto valid = modern_camera(); valid.common.jitter_offset[0] = .25f;
       mint(token, nullptr); call_v2_constants(valid, token.ref(), view); call_v2_tag(view, &tag, 1, nullptr); evaluate();
       sunshine_scene_depth::frame framed;
-      require(nominated_source(view.value, 0, framed) && framed.projection.supplied &&
+      require(nominated_source(view.value, 0, framed) && framed.projection.supplied && framed.picture_aspect == 1.f &&
           framed.projection.direction_supplied && framed.jitter.supplied, "valid camera did not calibrate its own frame");
       mint(token, nullptr); call_v2_tag(view, &tag, 1, nullptr); evaluate();
-      require(nominated_source(view.value, 0, normalized) && !normalized.projection.supplied &&
+      require(nominated_source(view.value, 0, normalized) && !normalized.projection.supplied && !normalized.picture_aspect &&
           normalized.projection.direction_supplied && normalized.projection.reversed == framed.projection.reversed &&
           !normalized.jitter.supplied,
         "a camera-less frame lost the viewport's direction or borrowed an unsteady projection or jitter");
@@ -1828,7 +1829,7 @@ namespace {
       mint(token, nullptr); call_v2_tag(view, &tag, 1, nullptr); evaluate();
       require(nominated_source(view.value, 0, normalized) && normalized.projection.supplied &&
           normalized.projection.depth_offset == framed.projection.depth_offset &&
-          normalized.projection.depth_scale == framed.projection.depth_scale &&
+          normalized.projection.depth_scale == framed.projection.depth_scale && normalized.picture_aspect == 1.f &&
           normalized.projection.direction_supplied && !normalized.jitter.supplied,
         "a camera-less frame did not take the viewport's steady projection, or borrowed jitter");
       // A changed camera restarts the count.

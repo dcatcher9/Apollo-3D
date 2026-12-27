@@ -451,6 +451,21 @@ class GameDumpReaderTest(unittest.TestCase):
         wide, = reader.scene_evidence(steps, [np.zeros_like(steps)])
         self.assertEqual((wide["n"], wide["valid"]), (0, False))
 
+    def test_scene_parallax_places_a_depth_between_the_bars_around_its_picture(self):
+        # As a depth of the whole frame that holds the same values in the picture and the screen plane's in the bars.
+        height, width = self.SCENE_SIZE
+        raw, _ = self.scene_inputs()
+        for columns, rows in ((0, 36), (64, 0)):
+            with self.subTest(columns=columns, rows=rows):
+                view = raw[64:64 + height // 2 - rows, 64:64 + width // 2 - columns]
+                whole = np.pad(view.repeat(2, 0).repeat(2, 1), ((rows, rows), (columns, columns)),
+                               constant_values=np.float32(.03))
+                barred = self.scene_parameters(camera_ready=1 | columns << 8 | rows << 20)
+                between = reader.scene_parallax(view, barred, width, height)
+                self.assertTrue(between.any())
+                np.testing.assert_array_equal(
+                    between, reader.scene_parallax(whole, self.scene_parameters(), width, height))
+
     def test_scene_cells_map_pixels_by_floor_and_round_means_half_away_from_zero(self):
         # 300 pixels over 256 columns: cell c holds pixels floor(c * 300 / 256) up to the next cell's first pixel.
         values = np.tile(np.arange(300, dtype=np.float32), (144, 1)) / 4096

@@ -105,8 +105,8 @@ namespace sunshine_streamline {
       std::uint64_t frame_key{}, frame_serial{};
       // Observed camera resets of this viewport; each starts a new temporal history.
       std::uint64_t history{};
-      // The newest valid camera's depth coefficients and how many consecutive
-      // valid cameras of this viewport repeated them exactly.
+      // The newest valid camera, and how many consecutive valid cameras of
+      // this viewport repeated its depth coefficients.
       camera_validation steady_projection;
       std::uint32_t steady_frames{};
       std::uint32_t viewport{};

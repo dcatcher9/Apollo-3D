@@ -3856,6 +3856,25 @@ namespace {
           transition(list, backbuffer.p, read, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
         }
       };
+      // Two frames of a camera 4/3 as wide as the window. A depth of the
+      // window's shape covers the whole image and has no bars; one of the
+      // camera's shape lies between bars an eighth of the height.
+      const auto letterboxed = [&](const char *message) {
+        const auto last_render = reinterpret_cast<BOOL (*)(api::effect_runtime *, sunshine_game3d::test::last_render *)>(
+          GetProcAddress(GetModuleHandleW(L"SunshineSBSTest.addon64"), "SunshineGame3DTestLastRender"));
+        const auto own = camera;
+        const auto whole = active_area;
+        camera.aspect *= 4.f / 3; camera.projection.m[0][0] *= .75f; camera.inverse_projection.m[0][0] /= .75f;
+        for (const unsigned rows : {0u, height / 8}) {
+          if (rows) active_area.height = whole.height * 3 / 4;
+          present_frame();
+          sunshine_game3d::test::last_render render;
+          require(last_render && last_render(observed.runtime, &render) && render.rendered &&
+            render.parameters.camera_ready == (1u | rows << 20), message);
+        }
+        camera = own;
+        active_area = whole;
+      };
       std::uint64_t before_dlssg{};
       run_script({"dlssg-evaluation", 160000,
         [&] {
@@ -3869,6 +3888,7 @@ namespace {
             require(active(s) && !s.source.reused_depth && !s.source.frame_generation_input,
               "DLSS-G depth without an observed state changed the viewport's SR depth");
           }
+          letterboxed("The bars of a letterboxed camera do not follow the shape of its SR depth");
           {
             // DLSS-G's evaluation is each frame's last call: its refusal is the newest.
             namespace refusal = sunshine_depth_refusal;
@@ -3907,6 +3927,7 @@ namespace {
               "A generated Present did not hold its real frame's DLSS-G depth");
           }
           render_tracked_depth = dlssg_frame;
+          letterboxed("The bars of a letterboxed camera do not follow the shape of DLSS-G's own depth");
           require(reshade_log_number_above("Sunshine NGX depth:", "dlssg_depth={copied=", 0),
             "Accepted DLSS-G depth copies were not counted");
           // When the same frame untags the game's own UI tags, their deferred

@@ -233,10 +233,12 @@ namespace sunshine_exporter {
     proof.provided_raw_policy.configure(budget);
     sunshine_depth::set_raw_scene_request(runtime, proof.raw_basis_epoch, !provided);
     using phase = sunshine_game3d::automatic_phase;
-    // The render constants always carry the active rectangle.
+    // The render constants always carry the active rectangle and the bars around its picture.
     if (depth.ready && depth.width && depth.height) {
       scene.rect = {float(depth.x) / depth.width, float(depth.y) / depth.height,
         float(depth.active_width) / depth.width, float(depth.active_height) / depth.height};
+      scene.bars = sunshine_scene_depth::view_bars(depth.provided, {depth.x, depth.y, depth.active_width, depth.active_height},
+        proof.width, proof.height);
     }
     if (projection_provided) {
       // A raw encoding returning from here must see a fresh target first.

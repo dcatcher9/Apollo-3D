@@ -25,6 +25,7 @@ namespace {
     ngx_fixture::parameters parameters;
     void *feature{};
     unsigned active_width{},active_height{},left{},top{};
+    unsigned picture_height{}; // Of the picture the next feature writes; the window's when zero.
     bool armed{},reversed=true,invalid_extent{},use_depth_stencil_crop{},auto_create=true,evaluate_without_source_state{};
     // Whether each evaluation sets its Depth parameter.
     bool provide_depth=true;
@@ -199,6 +200,7 @@ RWTexture2D<float> depth : register(u0);
     // no DLSS.Use.HW.Depth: SR's documented input is device depth.
     void create_feature() {
       parameters.set_ui("Width",active_width);parameters.set_ui("Height",active_height);
+      parameters.set_ui("OutWidth",width);parameters.set_ui("OutHeight",picture_height ? picture_height : height);
       parameters.set_i("DLSS.Feature.Create.Flags",reversed ? 8 : 0);
       parameters.set_i("Reset",0);
       require(call_create(reinterpret_cast<void *>(game_native_command),1,&parameters,&feature)==ngx_fixture::success,
@@ -937,7 +939,7 @@ RWTexture2D<float> depth : register(u0);
       require(!released.depth_ready || (released.source_resource!=native(*selected) && released.provider!="ngx"),
         "Released NGX feature still supplied historical depth as current");
       std::puts("PASS explicit NGX feature release returns source ownership to Generic; temporary missing frames remain a distinct held state");
-      auto_create=true;reversed=false;selected->pattern=0;center_raw=.015625f;
+      auto_create=true;reversed=false;selected->pattern=0;center_raw=.015625f;picture_height=height*3/4;
       const auto before_new=unready_presents;
       const auto renewed=ngx_settle("normal-depth-new-feature");verify_ngx_depth(renewed);
       std::printf("MEASURE NGX normal-depth feature H=%.9g t0=%.9g orientation=%u\n",renewed.depth_scale,renewed.convergence[1],renewed.detected_orientation);
@@ -945,9 +947,18 @@ RWTexture2D<float> depth : register(u0);
         "New NGX feature with a different depth convention inherited the old source calibration");
       require(renewed.depth_scale==established.depth_scale && renewed.convergence==established.convergence,
         "Normal-depth NGX scene did not reproduce the reversed-depth reference for the same nearness");
-      require(ngx_fixture::created==2 && ngx_fixture::released==1 && ngx_fixture::evaluated==sequence,
-        "NGX production interception changed native call counts");
       std::puts("PASS NGX feature recreation carries a new logical domain and supports normal depth without camera projection");
+      // Both features so far had a depth of the window's shape, which covers
+      // the whole image. The next one's has the shape of its wider picture.
+      require(call_release(feature)==ngx_fixture::success,"NGX feature release failed");
+      feature=nullptr;active_height=active_height*3/4;
+      const auto letterboxed=ngx_settle("letterboxed-new-feature");verify_ngx_depth(letterboxed);
+      using sides=std::array<unsigned,2>;
+      require(established.view_bars==sides{} && renewed.view_bars==sides{} && letterboxed.view_bars==sides{0,height/8},
+        "The bars around an NGX feature's depth do not follow its picture's size and its own shape");
+      require(ngx_fixture::created==3 && ngx_fixture::released==2 && ngx_fixture::evaluated==sequence,
+        "NGX production interception changed native call counts");
+      std::puts("PASS NGX features place their depth between bars only where it has the shape of their wider picture");
       finish();
       std::puts("PASS production NGX SDK discovery, native copy/submission, adaptive scale, current source UI and native HDR rendering; no FX");
     }

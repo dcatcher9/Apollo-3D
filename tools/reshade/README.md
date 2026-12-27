@@ -1355,7 +1355,8 @@ constants through rotation, recreation and a packed D32S8 crop with unchanged st
 Failed, missing and silent frames hold the newest completed copy until its source age bound,
 then render current-color mono. Screen-plane refinement keeps readiness. Recalibration twice
 gives an identical fresh reference, and 0/50/100 strength is proportional. A released feature
-returns ownership to Generic; a normal-depth feature gets a new logical source.
+returns ownership to Generic; a normal-depth feature gets a new logical source. A feature whose
+picture is wider than the window gets bars around a depth of that shape, not around one of the window's.
 `ngx-depth-trajectory.csv` records every present and `native-renders.jsonl` every captured render.
 
 Set `SUNSHINE_NGX_CROSS_QUEUE_TEST=1` and `SUNSHINE_NGX_CROSS_QUEUE_COMPLETED_TEST=1`
@@ -3795,8 +3796,9 @@ serial is 30 there); each Present establishes any selected copy, as
   `fg_depth_key`, Streamline scene depth 0 and NGX its feature generation. Through its own inverse
   it checks the round trip and that no two keys a frame carries share a provider, viewport and
   `source_id`. It also pins which sources are one camera (`camera_source_id`: a viewport's Streamline
-  FG and scene depth, never another viewport's or an NGX feature's) and when two projections are the
-  same (`same_projection`).
+  FG and scene depth, never another viewport's or an NGX feature's), when two projections are the
+  same (`same_projection`) and the bars around a picture of another shape than the swapchain's
+  (`view_bars`).
 
 - [`test_api_contract.cpp`](test_api_contract.cpp) (`reshade_api_contract`) pins each API's mapper
   in [`api_contract.h`](api_contract.h): a Streamline tag's lifetime by version, lifecycle and copy

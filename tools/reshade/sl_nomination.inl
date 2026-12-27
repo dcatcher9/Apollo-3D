@@ -209,6 +209,7 @@ namespace sunshine_streamline {
         value.projection.reversed = tag.precision_scale < 0;
       }
       value.jitter = depth_frame_jitter(snapshot, tag);
+      if (valid || steady) value.picture_aspect = coefficients.picture_aspect;
       value.resource = {tag.value.native_resource, tag.value.resource_width, tag.value.resource_height,
         {tag.value.area.left, tag.value.area.top, tag.value.area.width, tag.value.area.height},
         tag.value.type == buffers::high_resolution_depth ? sunshine_scene_depth::resource_kind::display_depth :

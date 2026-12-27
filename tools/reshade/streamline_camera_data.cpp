@@ -148,6 +148,7 @@ namespace sunshine_streamline {
     }
     result.fov_from_matrix = 2 * std::atan(std::abs(h / p[1][1]));
     result.aspect_from_matrix = std::abs(static_cast<double>(p[1][1]) / p[0][0]);
+    if (std::abs(v.aspect / result.aspect_from_matrix - 1) <= 0.01) result.picture_aspect = float(result.aspect_from_matrix);
     // cameraFOV does not specify a horizontal/vertical convention in the
     // pinned SL headers. Rendering uses the matrix, so disagreement with this
     // scalar, or an unset/zero one, must not discard an otherwise checked

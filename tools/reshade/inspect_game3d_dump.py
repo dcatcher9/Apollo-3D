@@ -280,12 +280,14 @@ def scene_code_luma(color, transfer):
 def scene_parallax(raw, parameters, width, height):
     """Strength-1 parallax in output pixels at every output pixel: the depth texel SunshineCameraDepthCoordinates
     picks, decoded as SunshineHostCandidateCS decodes it at strength and blend one, without the Volume relief that pass
-    adds, and clamped at the disparity limit (zero where depth does not decode), in float32."""
+    adds, and clamped at the disparity limit (zero where depth does not decode and on the view's bars), in float32."""
     f32 = np.float32
     words, integers = np.frombuffer(parameters, "<f4", 20), np.frombuffer(parameters, "<i4", 20)
     basis, scale, limit_uv = int(integers[4]), words[5], words[7]
     a, inverse_b, zpd, zero = words[8], words[9], words[12], words[13]
     jitter, rect = words[14:16], words[16:20]
+    # The bars around the depth's picture, packed in camera_ready: columns on each side, rows above and below.
+    bars = int(integers[3]) >> 8 & 4095, int(integers[3]) >> 20 & 4095
     raw = np.asarray(raw, dtype=f32)
     with np.errstate(all="ignore"):
         q = (raw - a) * inverse_b
@@ -305,13 +307,16 @@ def scene_parallax(raw, parameters, width, height):
         texel = np.clip(-np.clip(displacement, f32(-1.5), f32(2.5)) * f32(height / 2160.0 * 100.0), -limit, limit)
         texel = np.where(ok, texel, f32(0)).astype(f32)
         rows, columns = raw.shape
-        u = rect[0] + (np.arange(width, dtype=f32) + f32(0.5)) / f32(width) * rect[2] + jitter[0]
-        v = rect[1] + (np.arange(height, dtype=f32) + f32(0.5)) / f32(height) * rect[3] + jitter[1]
+        x, y = np.arange(bars[0], width - bars[0], dtype=f32), np.arange(bars[1], height - bars[1], dtype=f32)
+        bar = np.array(bars, dtype=f32) / np.array((width, height), dtype=f32)
+        span = rect[2:] / (f32(1) - f32(2) * bar)
+        u = rect[0] - bar[0] * span[0] + (x + f32(0.5)) / f32(width) * span[0] + jitter[0]
+        v = rect[1] - bar[1] * span[1] + (y + f32(0.5)) / f32(height) * span[1] + jitter[1]
         u = np.clip(u, rect[0] + f32(0.5) / f32(columns), rect[0] + rect[2] - f32(0.5) / f32(columns))
         v = np.clip(v, rect[1] + f32(0.5) / f32(rows), rect[1] + rect[3] - f32(0.5) / f32(rows))
     tx = np.clip(np.floor(u * f32(columns)).astype(np.int64), 0, columns - 1)
     ty = np.clip(np.floor(v * f32(rows)).astype(np.int64), 0, rows - 1)
-    return texel[ty[:, None], tx[None, :]]
+    return np.pad(texel[ty[:, None], tx[None, :]], ((bars[1], bars[1]), (bars[0], bars[0])))
 
 
 def scene_cell_means(values, scale):

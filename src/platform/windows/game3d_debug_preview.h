@@ -26,7 +26,7 @@ namespace platf::game3d_debug::preview {
     rgb display_color(std::array<float, 4> value, unsigned color_space);
     rgb scalar_color(float value, float low, float high);
     rgb signed_color(float value, float limit);
-    std::array<std::uint32_t, 2> aligned_depth_pixel(std::uint32_t x, std::uint32_t y, std::uint32_t color_width, std::uint32_t color_height, std::uint32_t depth_width, std::uint32_t depth_height, const std::array<float, 4> &rect, const std::array<float, 2> &jitter);
+    std::array<std::uint32_t, 2> aligned_depth_pixel(std::uint32_t x, std::uint32_t y, std::uint32_t color_width, std::uint32_t color_height, std::uint32_t depth_width, std::uint32_t depth_height, const std::array<float, 4> &rect, const std::array<float, 2> &jitter, const std::array<std::uint32_t, 2> &bars = {});
     bool safe_artifact_filename(const std::string &name);
   }  // namespace detail
 }  // namespace platf::game3d_debug::preview

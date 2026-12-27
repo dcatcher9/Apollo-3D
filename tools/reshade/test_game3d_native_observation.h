@@ -290,6 +290,7 @@ namespace {
     int coordinate_basis{};
     std::array<float, 2> convergence{}, projection{};
     std::array<float, 4> depth_rect{};
+    std::array<unsigned, 2> view_bars{}; // Columns on each side, rows above and below.
     // Full consumed R32F allocation when depth was ready; packed SBS on request.
     std::vector<std::uint8_t> raw_depth, sbs;
     float depth(unsigned column, unsigned row) const {
@@ -560,6 +561,7 @@ namespace {
       frame.convergence = {parameters.at("convergence").at(0), parameters.at("convergence").at(1)};
       frame.projection = {parameters.at("projection").at(0), parameters.at("projection").at(1)};
       for (unsigned i = 0; i < 4; ++i) frame.depth_rect[i] = parameters.at("depth_rect").at(i);
+      frame.view_bars = parameters.at("view_bars");
       require((parameters.at("depth_ready").get<unsigned>() != 0) == frame.depth_ready, "Native constants disagree with the consumed depth");
       for (unsigned i = 0; i < response.texture_count; ++i) {
         const auto &item = response.textures[i];

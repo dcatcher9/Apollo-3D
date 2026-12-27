@@ -21,6 +21,7 @@ namespace sunshine_exporter {
     float admitted_strength = sunshine_game3d::default_strength;
     std::array<float, 2> projection{}, zero{}, raw_range{0.f, 1.f};
     std::array<float, 4> rect{0.f, 0.f, 1.f, 1.f};
+    std::array<std::uint32_t, 2> bars{}; // sunshine_scene_depth::view_bars.
     // Temporary scene unavailability suspends this live policy; it must not
     // masquerade as an explicit switch to a different placement mode.
     sunshine_game3d::ui_plane_parameters ui_plane{sunshine_game3d::ui_plane_mode::display_fraction, 0.f};

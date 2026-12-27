@@ -167,8 +167,9 @@ namespace sunshine_streamline {
     // supplies direction. Its depth coefficients (near/far; not FOV, jitter or
     // pose) are camera constants: once the viewport's camera repeated them in
     // steady_projection_frames consecutive valid frames they supply this
-    // depth's projection too. Jitter and any per-frame claim still require the
-    // frame's own camera.
+    // depth's projection too, and the newest camera the shape of its view
+    // (picture_aspect), which at a cut can be another frame's. Jitter and any
+    // other per-frame claim still require the frame's own camera.
     bool viewport_direction{}, viewport_projection_ready{};
     std::uint32_t viewport_inverted{};
     camera_validation viewport_projection;

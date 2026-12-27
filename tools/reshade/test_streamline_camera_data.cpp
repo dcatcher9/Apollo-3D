@@ -84,6 +84,7 @@ namespace {
           close(r.depth_scale / (d1 - r.depth_offset), 3, 1e-10, "inverse depth coefficients fail reconstruction");
           close(r.fov_from_matrix, v.fov, 1e-6, "FOV mismatch");
           close(r.aspect_from_matrix, v.aspect, 1e-6, "aspect mismatch");
+          close(r.picture_aspect, v.aspect, 1e-6, "the picture's shape was lost");
         }
     auto off_axis = perspective(true, false);
     off_axis.projection.m[2][0] = .12f;
@@ -147,7 +148,8 @@ namespace {
     v = perspective(false, false);
     v.aspect *= 2;
     require(validate(v).status == validation_status::valid_matrix_scalar_mismatch &&
-        !validate(v).scalar_fov_aspect_match, "aspect disagreement discarded the checked matrix or went unreported");
+        !validate(v).scalar_fov_aspect_match && !validate(v).picture_aspect,
+      "aspect disagreement discarded the checked matrix, went unreported or stated a picture's shape");
     v = perspective(false, false);
     v.inverse_projection.m[1][2] = std::numeric_limits<float>::max();
     require(validate(v).status == validation_status::non_finite, "unset matrix sentinel accepted");
@@ -170,6 +172,7 @@ namespace {
     require(checked.valid() && checked.status == validation_status::valid_matrix_scalar_mismatch &&
         !checked.scalar_planes_match && !checked.scalar_fov_aspect_match,
       "FG matrix discarded because of conflicting scalar conventions");
+    close(checked.picture_aspect, 16. / 9, 1e-5, "the render size's rounding hid the picture's shape");
     close(checked.depth_offset, 0, 0, "scalar metadata changed FG offset");
     close(checked.depth_scale, 1, 0, "scalar near plane changed FG depth units");
     close(checked.near_from_matrix, 1, 0, "FG matrix near was replaced by scalar near");

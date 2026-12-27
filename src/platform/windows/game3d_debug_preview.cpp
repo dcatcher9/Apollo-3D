@@ -285,13 +285,13 @@ namespace platf::game3d_debug::preview {
       return result;
     }
 
-    std::array<unsigned, 2> aligned_depth_pixel(unsigned x, unsigned y, unsigned color_width, unsigned color_height, unsigned depth_width, unsigned depth_height, const std::array<float, 4> &rect, const std::array<float, 2> &jitter) {
+    std::array<unsigned, 2> aligned_depth_pixel(unsigned x, unsigned y, unsigned color_width, unsigned color_height, unsigned depth_width, unsigned depth_height, const std::array<float, 4> &rect, const std::array<float, 2> &jitter, const std::array<unsigned, 2> &bars) {
       std::array<unsigned, 2> out;
       for (unsigned axis = 0; axis < 2; ++axis) {
         const unsigned input = axis ? y : x, size = axis ? depth_height : depth_width, color_size = axis ? color_height : color_width;
         const float first = rect[axis] + 0.5f / size;
         const float last = rect[axis] + rect[axis + 2] - 0.5f / size;
-        const float uv = std::clamp(rect[axis] + ((input + 0.5f) / color_size) * rect[axis + 2] + jitter[axis], first, std::max(first, last));
+        const float uv = std::clamp(rect[axis] + ((input + 0.5f - bars[axis]) / (color_size - 2 * bars[axis])) * rect[axis + 2] + jitter[axis], first, std::max(first, last));
         out[axis] = static_cast<unsigned>(std::clamp(std::floor(uv * size), 0.0f, float(size - 1)));
       }
       return out;
@@ -507,22 +507,23 @@ namespace platf::game3d_debug::preview {
     if (color && depth && parameters.contains("depth_rect") && parameters.contains("jitter_uv")) {
       const auto rect = parameters.at("depth_rect").get<std::array<float, 4>>();
       const auto jitter = parameters.at("jitter_uv").get<std::array<float, 2>>();
+      const auto bars = parameters.value("view_bars", std::array<unsigned, 2> {});
       const bool valid = std::all_of(rect.begin(), rect.end(), [](float v) {
                            return std::isfinite(v);
                          }) &&
                          std::all_of(jitter.begin(), jitter.end(), [](float v) {
                            return std::isfinite(v);
                          }) &&
-                         rect[0] >= 0 && rect[1] >= 0 && rect[2] > 0 && rect[3] > 0 && rect[0] + rect[2] <= 1.00001f && rect[1] + rect[3] <= 1.00001f;
+                         rect[0] >= 0 && rect[1] >= 0 && rect[2] > 0 && rect[3] > 0 && rect[0] + rect[2] <= 1.00001f && rect[1] + rect[3] <= 1.00001f && 2 * bars[0] < color->width && 2 * bars[1] < color->height;
       if (valid) {
         auto aligned = [&](unsigned x, unsigned y) {
-          const auto p = detail::aligned_depth_pixel(x, y, color->width, color->height, depth->width, depth->height, rect, jitter);
+          const auto p = detail::aligned_depth_pixel(x, y, color->width, color->height, depth->width, depth->height, rect, jitter, bars);
           return detail::sample(*depth, p[0], p[1])[0];
         };
-        add("depth.png", "Depth aligned to color", color->width, color->height, "Same point-sampling UV transform as the captured renderer: source UV * depth_rect extent + offset + jitter, clamped to active pixel centers. Same raw range as raw_depth.png; allocation padding is excluded. White means higher raw value, not necessarily farther away.", [&](unsigned x, unsigned y) {
+        add("depth.png", "Depth aligned to color", color->width, color->height, "Same point-sampling UV transform as the captured renderer: source UV inside view_bars * depth_rect extent + offset + jitter, clamped to active pixel centers. Same raw range as raw_depth.png; allocation padding is excluded. White means higher raw value, not necessarily farther away.", [&](unsigned x, unsigned y) {
           return detail::scalar_color(aligned(x, y), depth_range.low, depth_range.high);
         },
-            {{"depth_rect", rect}, {"jitter_uv", jitter}});
+            {{"depth_rect", rect}, {"jitter_uv", jitter}, {"view_bars", bars}});
         add("depth_alignment.png", "Depth contours over color", color->width, color->height, "Cyan = a raw-depth contour crossing (16 full-range bands) or a neighbor jump > 2% of full finite raw range. Cyan should follow visible object boundaries; nonlinear raw-depth spacing makes distant contours sparse. Magenta = nonfinite depth. This diagnostic is not a temporal alignment guarantee.", [&](unsigned x, unsigned y) {
           const float value = aligned(x, y);
           if (!std::isfinite(value)) {

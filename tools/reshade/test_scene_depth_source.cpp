@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "scene_depth_source.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -97,6 +98,31 @@ int main() {
       !same_projection(offset, scale, 0, scale) && !same_projection(offset, scale, -offset, scale) &&
       !same_projection(offset, scale, offset, -scale),
     "Another camera's projection was the same");
+  // The bars around a picture of another shape than the swapchain's, whatever
+  // size it has. The shapes agree within one percent, and a picture whose shape
+  // no API states has none, whatever part of a texture its depth fills.
+  using sides = std::array<std::uint32_t, 2>; // Columns on each side, rows above and below.
+  const auto bars = [](std::uint32_t picture_width, std::uint32_t picture_height, std::uint32_t width, std::uint32_t height,
+      const extent &active = {0, 0, 1280, 1080}) {
+    frame value;
+    if (picture_height) value.picture_aspect = float(picture_width) / picture_height;
+    return view_bars(value, active, width, height);
+  };
+  require(bars(2560, 1072, 2560, 1440) == sides{0, 184} && bars(1280, 536, 2560, 1440) == sides{0, 184} &&
+      bars(3840, 2076, 3840, 2160) == sides{0, 42}, "A wide picture has no bars above and below");
+  require(bars(2560, 1440, 3440, 1440) == sides{440, 0} && bars(3384, 1440, 3440, 1440) == sides{28, 0} &&
+      bars(1440, 1080, 1920, 1080) == sides{240, 0}, "A narrow picture has no bars at its sides");
+  require(bars(3840, 2160, 3840, 2160) == sides{} && bars(1707, 960, 2560, 1440) == sides{} &&
+      bars(1920, 1088, 1920, 1080) == sides{} && bars(3440, 1440, 3456, 1440) == sides{},
+    "Rounding gave a picture bars");
+  require(bars(0, 0, 2560, 1440) == sides{} && bars(0, 1072, 2560, 1440) == sides{} && bars(2560, 1072, 0, 0) == sides{},
+    "A shape that is not stated gave a picture bars");
+  // A depth of the swapchain's shape covers the whole image, so whatever the
+  // camera states, the bars around its view are in that depth already.
+  require(bars(2560, 1072, 2560, 1440, {0, 0, 1707, 960}) == sides{} && bars(2160, 2160, 3840, 2160, {8, 4, 2228, 1256}) == sides{} &&
+      bars(2560, 1440, 3440, 1440, {0, 0, 1720, 720}) == sides{}, "A depth of the whole image was placed between bars");
+  require(bars(2560, 1072, 2560, 1440, {0, 0, 1707, 715}) == sides{0, 184} &&
+      bars(2560, 1440, 3440, 1440, {0, 0, 1280, 720}) == sides{440, 0}, "A depth of the picture alone has no bars around it");
   // Decoding is exact: any value re-encodes to itself, and only the frame's
   // own viewport's FG id from Streamline is FG depth.
   for (const auto provider : {provider_kind::streamline, provider_kind::ngx})
@@ -110,5 +136,6 @@ int main() {
           "A source_id decoded as FG depth outside its own viewport or Streamline");
       }
     }
-  std::puts("PASS source keys: legacy encoding, round trip, uniqueness per role, API and viewport, exact decoding");
+  std::puts("PASS source keys: legacy encoding, round trip, uniqueness per role, API and viewport, exact decoding; bars around a "
+    "picture of another shape");
 }

@@ -140,6 +140,9 @@ namespace sunshine_streamline {
     // raw_depth = depth_offset + depth_scale / positive_view_distance. Units remain game units.
     double depth_offset{}, depth_scale{}, near_from_matrix{}, far_from_matrix{};
     double inverse_error{}, fov_from_matrix{}, aspect_from_matrix{};
+    // Width over height of the camera's view, where the matrix and the declared
+    // aspect ratio agree within one percent.
+    float picture_aspect{};
     bool infinite_far{}, reversed{}, right_handed{};
     // The checked matrix pair owns depth reconstruction. Redundant scalar
     // camera metadata may use another unit/FOV convention; disagreement is

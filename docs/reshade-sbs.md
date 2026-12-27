@@ -5202,8 +5202,9 @@ the evaluation, and a later frame without an FG tag of its own is the evaluation
 
 The
 depth carries the viewport's own camera evidence as an unframed FG tag does: its history revision,
-the recent camera's depth direction where `DLSSG.DepthInverted` is absent, and the camera's steady
-depth coefficients when both directions agree; `DLSSG.CameraNear`/`CameraFar` are not used, and no
+the recent camera's depth direction where `DLSSG.DepthInverted` is absent, and, when both directions
+agree, the camera's steady depth coefficients and the shape of the newest camera's view, which at a
+cut can be another frame's; `DLSSG.CameraNear`/`CameraFar` are not used, and no
 jitter or frame correlation is claimed. Busy or lost metadata refuses it (`scope_changed`). A read of
 that camera evidence which failed on every attempt (the published metadata changed under it, or
 the slot's pin count changed between its load and its pin: another reader, the present thread or a
@@ -5720,7 +5721,9 @@ frame, and the depth tag is cleared after each evaluation.
 Depth direction is a fixed convention of a viewport, unlike its matrices. When a capture has no
 frame-correlated camera (The Witcher 3's FG depth arrives this way while its camera is valid), a
 valid camera of the same viewport seen within the source age still supplies the
-direction. Projection, metric scale and jitter continue to require the frame's own camera; an
+direction. Once that viewport's camera repeated its depth coefficients in eight consecutive valid
+frames, they supply the projection too, and the newest camera the shape of its view, which at a cut
+can be another frame's. Jitter always requires the frame's own camera, and an
 invalid or older camera supplies nothing. Without any direction, relative calibration waits for
 clear-value evidence and Game 3D stays mono.
 A capture without its own camera between captures that have one does not switch placement to
@@ -7085,7 +7088,7 @@ claims exhaustive native-write or final-color proof.
 #### Assumptions and invariance
 
 This raw integration uses the baseline's standard aligned-view assumption: the captured
-rectangle is taken for the whole current image. It accepts a rectangle (`raw_alignment_assumed`)
+rectangle is taken for the whole current image. Generic accepts a rectangle (`raw_alignment_assumed`)
 that starts at the texture's top-left corner, has the image's shape (`aspect_tolerance`) and a
 quarter to twice its size on each axis (`check_aspect_ratio`), and shares the texture with no other
 view ([capture layout](#capture-sets-and-the-end-of-frame-copy)).
@@ -7095,6 +7098,20 @@ mono with the status `alignment_unavailable`; the [limits](#scene-depth-selectio
 views this rule cannot tell from the whole image. The obsolete per-game coordinate,
 weapon, perspective and scene-strength branches are removed. The current Sunshine conditioner
 and inverse consume the resulting coordinates; HDR processing remains separate.
+
+The rectangle an API names is accepted whatever its shape. Where the API also states the
+shape of the picture that depth belongs to, that shape places it (`view_bars` in
+[`scene_depth_source.h`](../tools/reshade/scene_depth_source.h)): NGX states it by the feature's
+`OutWidth` and `OutHeight`, Streamline by its camera, whose checked projection matrix and
+`cameraAspectRatio` must agree within one percent. A picture whose shape differs from the swapchain's
+by more than one percent is taken to come from a camera with a fixed aspect ratio, which leaves bars:
+its depth covers the largest centred rectangle of that shape, and the bars lie at the screen plane
+(`view_bars` in a Dump 3D's `render_parameters`). In every other case the depth covers the whole image.
+A depth rectangle of the swapchain's shape, within the same percent, always does: a camera of another
+shape then drew into a part of the full target, whose depth has the bars in it, or is not the
+picture's. The rectangle's shape never asks for bars, as a game may render at a lower resolution on
+one axis only.
+
 In the historical controlled raw mode, saved incompatible transforms retained the original path. It required
 `Auto_Scaler_Adjust=0` for ordinary aspect ratios and `Disable_CO=true` at 16:10; external depth
 auto-fit and nonidentity letterbox/side scaling were not admitted. Those legacy settings and test
@@ -7810,6 +7827,14 @@ consequences:
   a strip of up to about 5% of the image (a bar below it), which is within the shape's tolerance. Of
   a viewport array only the first viewport is seen, and what a D3D12 bundle draws is not (nor what
   its caller draws after it, until it sets a viewport again).
+
+- **A picture of another shape than the image.** Where no API states that shape, the depth an API
+  names covers the whole image ([assumptions](#assumptions-and-invariance)), so in a cutscene whose
+  bars lie outside the game's view the depth edges do not line up with the picture's. A Streamline
+  game whose projection matrix fails the check is such a case. Where an API states it, the picture is
+  taken to lie centred between bars, so the depth does not line up either in a game that stretches the
+  picture over the whole screen or shows it as an inset. Bars that the game draws over a full view are
+  part of the picture and need nothing.
 
 - **Depth a render pass discards at its end.** A D3D12 game whose scene pass ends with its depth
   `DISCARD`ed on every frame (its later work never reads that depth) has no Generic depth: no

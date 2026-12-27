@@ -938,6 +938,19 @@ namespace sunshine_exporter {
       };
       for (unsigned i = 0; i != 4; ++i) measure(.25f, 1000 + i * 250);
       const auto scene = publisher.resolve_raw_scene(&runtime, proof, depth, sunshine_game3d::depth_output::describe(depth), true, 1750);
+      if (native_cropped) {
+        // A picture of 2.39:1 in this 16:9 swapchain leaves bars around a depth of its shape, but not around one
+        // of the swapchain's shape, which covers them. The calibration is unchanged.
+        using sides = std::array<std::uint32_t, 2>;
+        auto wide = depth;
+        wide.provided.picture_aspect = 2.39f;
+        const auto whole = publisher.resolve_raw_scene(&runtime, proof, wide, sunshine_game3d::depth_output::describe(wide), true, 1750);
+        wide.active_height = 932;
+        const auto barred = publisher.resolve_raw_scene(&runtime, proof, wide, sunshine_game3d::depth_output::describe(wide), true, 1750);
+        require(scene.bars == sides{} && whole.bars == sides{} && barred.bars == sides{0, 138} && barred.ready &&
+            barred.rect[3] == 932.f / 1256.f && barred.scale == scene.scale && barred.zero == scene.zero,
+          "The scene's bars do not follow the picture's shape in the swapchain and the depth's own");
+      }
       const double initial_L = sunshine_scene_gain::render_limits(37.f, 1920, 1080).normalization;
       require(scene.ready && scene.basis == 1 && std::abs(scene.scale - initial_L / .375) < 1e-5 && std::isfinite(scene.zero[1]) &&
           scene.admitted_strength == 37.f,

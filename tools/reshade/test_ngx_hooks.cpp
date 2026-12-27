@@ -71,6 +71,7 @@ namespace {
   struct fixture_parameters {
     int flags{8};
     unsigned width{1920}, height{1080}, render_width{1280}, render_height{720}, x{3}, y{2};
+    unsigned output_width{}, output_height{}; // Zero: the map does not state it.
     void *depth{reinterpret_cast<void *>(0xface0000)};
     void *ui_hint{};
     bool ui_hint_available{};
@@ -231,6 +232,8 @@ extern "C" __declspec(dllexport) FIXTURE_NOINLINE result __cdecl NVSDK_NGX_Param
   }
   if (std::strcmp(key, "Width") == 0) *output = value.width;
   else if (std::strcmp(key, "Height") == 0) *output = value.height;
+  else if (std::strcmp(key, "OutWidth") == 0 && value.output_width) *output = value.output_width;
+  else if (std::strcmp(key, "OutHeight") == 0 && value.output_height) *output = value.output_height;
   else if (std::strcmp(key, "DLSS.Render.Subrect.Dimensions.Width") == 0 && !value.missing_render) *output = value.render_width;
   else if (std::strcmp(key, "DLSS.Render.Subrect.Dimensions.Height") == 0 && !value.missing_render) *output = value.render_height;
   else if (std::strcmp(key, "DLSS.Input.Depth.Subrect.Base.X") == 0) *output = value.x;
@@ -561,11 +564,14 @@ namespace {
     create_feature(11);
     evaluate_feature();
     require(captures == 3, "frame generation feature was treated as DLSS depth");
+    require(!captured_frame.picture_aspect, "a picture's shape that no map states was reported");
     parameters.flags = 0;
+    parameters.output_width = 2560; parameters.output_height = 1071;
     create_feature();
     evaluate_feature();
     require(captures == 4 && !captured_frame.projection.reversed && captured_frame.source_id != first_id,
       "feature replacement did not update orientation/identity");
+    require(captured_frame.picture_aspect == 2560.f / 1071, "the nominated depth lost the shape of the picture its feature writes");
     release_in_original = true;
     evaluate_feature();
     release_in_original = false;

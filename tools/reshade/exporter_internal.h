@@ -511,7 +511,7 @@ namespace sunshine_exporter {
         p.strength = std::min(settings.strength * proof.strength_scale, scene.admitted_strength); p.depth_view = settings.depth_view;
         // Keep zero for missing depth and the unmodified value one for legacy consumers.
         p.depth_ready = proof.frame.depth_ready ? 1u | (proof.volume_percent << 8) : 0u;
-        p.camera_ready = scene.ready;
+        p.camera_ready = scene.ready ? 1u | scene.bars[0] << 8 | scene.bars[1] << 20 : 0u;
         p.coordinate_basis = scene.basis; p.depth_scale = scene.scale; p.strength_blend = scene.blend;
         p.projection = scene.projection; p.raw_depth_range = scene.raw_range;
         p.convergence = scene.zero; p.jitter = proof.frame.jitter.offset; p.depth_rect = scene.rect;

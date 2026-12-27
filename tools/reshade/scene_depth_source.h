@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include "scene_feedback.h"
@@ -162,5 +163,21 @@ namespace sunshine_scene_depth {
     // the provider's status lines report it.
     std::uint64_t observation_revision{};
     sunshine_scene_feedback::sample feedback;
+    // Width over height of the picture this depth belongs to, as the API states
+    // it: the upscaler's output, or the camera's view. Zero where it does not.
+    float picture_aspect{};
   };
+  // The bars around the picture of a frame's depth in a width x height
+  // swapchain, in pixels: {columns on each side, rows above and below}. A
+  // camera with a fixed aspect ratio draws the largest centred rectangle of
+  // its shape. Sizes are rounded, so within one percent two shapes agree. The
+  // depth's active rectangle never asks for bars, as a game may scale only one
+  // axis; one of the swapchain's shape covers the whole image, bars included.
+  inline std::array<std::uint32_t, 2> view_bars(const frame &value, const extent &active, std::uint32_t width, std::uint32_t height) {
+    const auto agree = [](float ratio) { return std::abs(ratio - 1.f) <= .01f; };
+    const float wider = value.picture_aspect * height / width; // Than the swapchain.
+    if (!(wider > 0.f) || agree(wider) || agree(float(active.width) * height / active.height / width)) return {};
+    if (wider > 1.f) return {0, std::uint32_t(height * (1.f - 1.f / wider) / 2.f + .5f)};
+    return {std::uint32_t(width * (1.f - wider) / 2.f + .5f), 0};
+  }
 }

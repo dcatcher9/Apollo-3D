@@ -1035,14 +1035,35 @@ bool SunshineCameraActive()
         SunshineCameraFinite(gain * (zeroInverseDistance - largestInverseDistance));
 }
 
+// The bars around the picture that the depth belongs to, which
+// render_parameters::camera_ready packs: columns on each side, rows above and below.
+uint2 SunshineViewBars()
+{
+    return uint2(Sunshine_CameraDepthReady >> 8 & 4095u, Sunshine_CameraDepthReady >> 20);
+}
+
+// A bar shows no scene, so its parallax is the screen plane's.
+bool SunshineOnViewBar(uint2 pixel)
+{
+    return any(min(pixel, uint2(BUFFER_WIDTH, BUFFER_HEIGHT) - 1u - pixel) < SunshineViewBars());
+}
+
 float2 SunshineCameraDepthCoordinates(float2 coordinate, float2 allocationSize)
 {
+    float4 frame = Sunshine_CameraDepthRect;
+    float2 bars = SunshineViewBars() / float2(BUFFER_WIDTH, BUFFER_HEIGHT);
+    // The rectangle fills the picture between the bars, so the frame's is larger.
+    if (any(bars > 0.0))
+    {
+        frame.zw /= 1.0 - 2.0 * bars;
+        frame.xy -= bars * frame.zw;
+    }
     float2 halfTexel = 0.5 / allocationSize;
     float2 first = Sunshine_CameraDepthRect.xy + halfTexel;
     float2 last = Sunshine_CameraDepthRect.xy + Sunshine_CameraDepthRect.zw - halfTexel;
     // Point sampling must not cross into neighboring allocation padding through
     // floating-point rounding at the last active pixel.
-    return clamp(Sunshine_CameraDepthRect.xy + coordinate * Sunshine_CameraDepthRect.zw + Sunshine_DepthJitter, first, last);
+    return clamp(frame.xy + coordinate * frame.zw + Sunshine_DepthJitter, first, last);
 }
 
 float SunshineAutomaticStrengthBlend()
@@ -1153,7 +1174,7 @@ int SunshineSceneParallax(uint2 xy)
         float gain = Sunshine_CameraConvergence.x * Sunshine_CameraDepthScale;
         displacement = gain > 0.0 ? clamp(Sunshine_CameraConvergence.y - q, -1.5 / gain, 2.5 / gain) * gain : 0.0;
     }
-    if (!validDepth || !SunshineCameraFinite(displacement)) return 0;
+    if (!validDepth || !SunshineCameraFinite(displacement) || SunshineOnViewBar(xy)) return 0;
     float limit = Sunshine_DisparityLimitUv * BUFFER_WIDTH;
     float parallax = clamp(-clamp(displacement, -1.5, 2.5) * (BUFFER_HEIGHT / 2160.0 * 100.0), -limit, limit);
     return int(floor(parallax * SUNSHINE_UI_SCENE_PARALLAX_SCALE + 0.5));
@@ -1455,7 +1476,8 @@ float GameSurfaceRelief(float2 coordinate, float q, uint percent)
 {
     float2 size = SunshineDepthAllocationSize();
     float2 radius = (float(BUFFER_HEIGHT) * 0.05) / float2(BUFFER_WIDTH, BUFFER_HEIGHT);
-    if (any(coordinate <= radius) || any(coordinate >= 1.0 - radius)) return 0.0;
+    float2 bars = SunshineViewBars() / float2(BUFFER_WIDTH, BUFFER_HEIGHT);
+    if (any(coordinate <= bars + radius) || any(coordinate >= 1.0 - bars - radius)) return 0.0;
     float scale = Sunshine_CameraConvergence.x * Sunshine_CameraDepthScale *
         (float(BUFFER_HEIGHT) * rcp(2160.0) * 100.0) / BUFFER_WIDTH;
     float4 delta;
@@ -1477,8 +1499,8 @@ float GameSurfaceRelief(float2 coordinate, float q, uint percent)
     float excursion = max(peaks.x, peaks.y);
     float bend = 0.25 * ((delta.x + delta.y) * StereoVolumeChordSupport(delta.x, delta.y, excursion) +
                          (delta.z + delta.w) * StereoVolumeChordSupport(delta.z, delta.w, excursion));
-    float border = min(min(coordinate.x, 1.0 - coordinate.x) / radius.x,
-                       min(coordinate.y, 1.0 - coordinate.y) / radius.y);
+    float border = min((min(coordinate.x, 1.0 - coordinate.x) - bars.x) / radius.x,
+                       (min(coordinate.y, 1.0 - coordinate.y) - bars.y) / radius.y);
     float support = smoothstep(1.0, 1.5, border);
     return support * SunshineAutomaticStrengthBlend() * StereoVolumeCorrection(1.62 * bend, 0.002, percent);
 }
@@ -1509,7 +1531,7 @@ void SunshineHostCandidateCS(uint3 id : SV_DispatchThreadID)
             // decoded q or overflow before the final display-parallax clamp.
             displacement = gain > 0.0 ? clamp(delta, -1.5 / gain, 2.5 / gain) * gain : 0.0;
         }
-        if (validDepth && SunshineCameraFinite(displacement)) {
+        if (validDepth && SunshineCameraFinite(displacement) && !SunshineOnViewBar(id.xy)) {
             parallax = -clamp(displacement, -1.5, 2.5) * (float(BUFFER_HEIGHT) * rcp(2160.0) * 100.0) / BUFFER_WIDTH;
             uint percent = Sunshine_DepthReady >> 8;
             [branch] if (percent > 0u && percent <= 350u && (Sunshine_DepthReady & 255u) == 1u)
@@ -2633,6 +2655,7 @@ float4 SunshineRenderEye(float2 eyeUV, bool rightEye)
     if (Depth_Map_View == 2) {
         float2 uv = SunshineCameraDepthCoordinates(eyeUV, SunshineDepthAllocationSize());
         float depth = SunshineCameraDepth(DepthBuffer.SampleLevel(SunshinePointBorder, (float4(uv, 0, 0)).xy, (float4(uv, 0, 0)).w).x);
+        if (SunshineOnViewBar(uint2(eyeUV * float2(BUFFER_WIDTH, BUFFER_HEIGHT)))) depth = rcp(1.0 + Sunshine_CameraDepthScale * Sunshine_CameraConvergence.y);
         depth = SunshineCameraFinite(depth) ? saturate(depth) : 0.0;
         return float4(depth.xxx, 1.0);
     }

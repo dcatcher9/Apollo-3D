@@ -556,10 +556,10 @@ namespace sunshine_streamline {
       }
       // The viewport's own camera evidence, exactly as for an unframed FG tag
       // (normalize_depth_frame): its history revision, its recent camera's
-      // depth direction and its steady depth coefficients. No frame
-      // correlation, jitter or reset pulse is claimed. Busy or lost metadata
-      // refuses, as a tag boundary does, after a read that failed on every
-      // attempt (read_metadata, which retries it briefly first).
+      // depth direction, its steady depth coefficients and its newest view's
+      // shape. No frame correlation, jitter or reset pulse is claimed. Busy or
+      // lost metadata refuses, as a tag boundary does, after a read that failed
+      // on every attempt (read_metadata, which retries it briefly first).
       else if (const auto viewport = capture_evaluation(fg.viewport, 1000, frame_identity{},
                  reinterpret_cast<void *>(value.command), ticket, serial, loss, nullptr, nullptr, false);
                viewport.status == evidence_status::busy || viewport.status == evidence_status::inactive ||
@@ -594,6 +594,7 @@ namespace sunshine_streamline {
         if (agree && viewport.viewport_direction && viewport.viewport_projection_ready) {
           input.projection.depth_offset = viewport.viewport_projection.depth_offset;
           input.projection.depth_scale = viewport.viewport_projection.depth_scale;
+          input.picture_aspect = viewport.viewport_projection.picture_aspect;
           input.projection.supplied = true;
         }
         input.resource.native = value.depth.native;
