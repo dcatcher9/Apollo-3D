@@ -437,7 +437,7 @@
     "running_game_hint": "設定中も実行中のゲームは閉じません。新しいコンポーネントや更新されたコンポーネントは、次回ゲームを起動したときに有効になります。",
     "manual_setup": "手動セットアップ",
     "manual_close_game": "既存のアドオンを手動で修復または更新する前に、ゲームを閉じてください。",
-    "manual_runtime_intro": "ReShade や他のプロキシ DLL がない新しいゲーム フォルダーでは、まず PowerShell から ReShade ランタイムをインストールしてください:",
+    "manual_runtime_intro": "ReShade や他のグラフィックス プロキシ DLL がない新しいゲーム フォルダーでは、まず PowerShell から ReShade ランタイムをインストールしてください:",
     "manual_runtime_note": "このランタイム インストーラーは既存のファイルを保持し、競合やアンチチートがあると停止します。既存の ReShade インストールには {link} を使用してください。報告されたプロキシの競合は、既存のプロキシ DLL を保持したまま解決してください。",
     "manual_reshade_setup_link": "アドオンを完全にサポートする ReShade セットアップ",
     "manual_addon_intro": "アドオンを完全にサポートする ReShade をインストールしたら、PowerShell から同梱の Sunshine 3D アドオンをインストールしてください:",

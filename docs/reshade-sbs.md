@@ -856,7 +856,11 @@ profile when Sunshine runs as its Windows service). A missing or damaged cached 
 downloaded again and verified before use. Existing graphics proxies, linked installation paths,
 ambiguous configuration and incompatible official ReShade compatibility entries stop runtime
 installation and leave a setup message, and so does a `SunshineSBS.addon64` left in the folder
-without ReShade, before anything is written. If the add-on step then fails, also when its timeout
+without ReShade, before anything is written. A mod or script loader (`version.dll`, `winmm.dll`,
+`dsound.dll` or `dinput8.dll`) does not stop it, because setup writes none of these files. The offer
+names the loader, since one that hooks the game's picture itself may not run beside ReShade; without
+`dxgi.dll` and `ReShade.ini` the game starts as before.
+If the add-on step then fails, also when its timeout
 or host shutdown stops it before its own restore, setup removes what it created unless changed
 since: the `dxgi.dll` and `ReShade.ini` as the runtime step wrote them, the add-on, its license and
 a new preset, which only the add-on step writes (a stopped copy can be partial), and that step's

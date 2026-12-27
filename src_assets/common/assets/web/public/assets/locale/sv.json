@@ -437,7 +437,7 @@
     "running_game_hint": "Konfigurationen låter ditt spel vara igång. Nya eller uppdaterade komponenter börjar gälla nästa gång du startar spelet.",
     "manual_setup": "Manuell konfiguration",
     "manual_close_game": "Stäng spelet innan du manuellt reparerar eller uppdaterar ett befintligt tillägg.",
-    "manual_runtime_intro": "För en ny spelmapp utan ReShade eller annan proxy-DLL installerar du först ReShade-körmiljön från PowerShell:",
+    "manual_runtime_intro": "För en ny spelmapp utan ReShade eller annan grafikproxy-DLL installerar du först ReShade-körmiljön från PowerShell:",
     "manual_runtime_note": "Det här installationsprogrammet för körmiljön bevarar befintliga filer och avbryter vid konflikter eller anti-fusk. För en befintlig ReShade-installation använder du {link}. Lös eventuella rapporterade proxykonflikter och behåll de befintliga proxy-DLL:erna.",
     "manual_reshade_setup_link": "ReShade-installationen med fullt tilläggsstöd",
     "manual_addon_intro": "När ReShade med fullt tilläggsstöd är installerat installerar du det medföljande Sunshine 3D-tillägget från PowerShell:",

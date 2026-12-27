@@ -84,7 +84,9 @@ What happens after **Install for this game** depends on the game folder.
 its runtime and the Sunshine add-on beside the game executable. The download is cached and reused
 for other games. If a step fails, Sunshine removes what it created, so no bare ReShade is left
 behind. Some folders stop setup before anything is written, for example a folder that already has
-another graphics proxy DLL. The card then shows a message. See
+another graphics proxy DLL. The card then shows a message. A mod or script loader such as
+`version.dll` or `winmm.dll` does not stop setup: the file stays as it is, and the offer names it.
+If the game does not start with both, delete `dxgi.dll` and `ReShade.ini` from the folder. See
 [Confirmed setup of a folder without ReShade](reshade-sbs.md#confirmed-setup-of-a-folder-without-reshade).
 
 **The folder already has ReShade.** Sunshine installs only its add-on. It never creates a proxy

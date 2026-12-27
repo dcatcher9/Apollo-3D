@@ -437,7 +437,7 @@
     "running_game_hint": "Kurulum, çalışan oyununuzu açık bırakır. Yeni veya güncellenmiş bileşenler, oyunu bir sonraki başlatışınızda geçerli olur.",
     "manual_setup": "El ile kurulum",
     "manual_close_game": "Mevcut bir eklentiyi el ile onarmadan veya güncellemeden önce oyunu kapatın.",
-    "manual_runtime_intro": "ReShade veya başka bir proxy DLL'i olmayan yeni bir oyun klasörü için önce PowerShell'den ReShade çalışma zamanını yükleyin:",
+    "manual_runtime_intro": "ReShade veya başka bir grafik proxy DLL'i olmayan yeni bir oyun klasörü için önce PowerShell'den ReShade çalışma zamanını yükleyin:",
     "manual_runtime_note": "Bu çalışma zamanı yükleyicisi mevcut dosyaları korur ve çakışmalarda veya hile önleyicide durur. Mevcut bir ReShade kurulumu için {link} kullanın. Bildirilen proxy çakışmalarını mevcut proxy DLL'lerini koruyarak giderin.",
     "manual_reshade_setup_link": "tam eklenti desteğine sahip ReShade kurulumunu",
     "manual_addon_intro": "Tam eklenti desteğine sahip ReShade kurulduktan sonra, birlikte gelen Sunshine 3D eklentisini PowerShell'den yükleyin:",

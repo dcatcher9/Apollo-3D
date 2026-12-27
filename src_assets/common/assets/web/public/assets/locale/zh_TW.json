@@ -439,7 +439,7 @@
     "running_game_hint": "設定不會關閉正在執行的遊戲。新的或已更新的元件會在下次啟動遊戲時生效。",
     "manual_setup": "手動設定",
     "manual_close_game": "手動修復或更新現有附加元件前，請先關閉遊戲。",
-    "manual_runtime_intro": "若是沒有 ReShade 或其他 Proxy DLL 的全新遊戲資料夾，請先從 PowerShell 安裝 ReShade 執行階段：",
+    "manual_runtime_intro": "若是沒有 ReShade 或其他圖形 Proxy DLL 的全新遊戲資料夾，請先從 PowerShell 安裝 ReShade 執行階段：",
     "manual_runtime_note": "此執行階段安裝程式會保留現有檔案，並在遇到衝突或反作弊時停止。若已安裝 ReShade，請使用{link}。請在保留現有 Proxy DLL 的情況下解決回報的 Proxy 衝突。",
     "manual_reshade_setup_link": "完整支援附加元件的 ReShade 安裝程式",
     "manual_addon_intro": "安裝完整支援附加元件的 ReShade 後，請從 PowerShell 安裝隨附的 Sunshine 3D 附加元件：",

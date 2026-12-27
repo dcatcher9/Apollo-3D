@@ -266,8 +266,13 @@ namespace platf::game3d {
         const bool fresh = status.state == installation_state_e::missing_reshade;
         if (decision != setup_decision_e::install) {
           outcome.state = published_state_e::ready_to_install;
-          status.detail = fresh ? "Sunshine 3D can install ReShade with full add-on support and its Game 3D add-on beside this executable. Nothing is written until you confirm this game." :
-                                  "ReShade is installed for this executable. Sunshine 3D can add its Game 3D add-on, which also disables ReShade's Generic Depth add-on and enables Game 3D in ReShade.ini. Nothing is written until you confirm this game.";
+          status.detail = fresh ? "Sunshine 3D can install ReShade with full add-on support and its Game 3D add-on beside this executable." :
+                                  "ReShade is installed for this executable. Sunshine 3D can add its Game 3D add-on, which also disables ReShade's Generic Depth add-on and enables Game 3D in ReShade.ini.";
+          if (!status.other_loaders.empty()) {
+            // Such a loader can hook the game's picture itself, so not every game runs with both.
+            status.detail += " Other software in this folder (" + status.other_loaders + ") stays as it is. If the game does not start with both, delete dxgi.dll and ReShade.ini from the folder.";
+          }
+          status.detail += " Nothing is written until you confirm this game.";
           return outcome;
         }
         progress(fresh ? "Installing ReShade with full add-on support and the Sunshine 3D add-on beside the game executable. Keep playing; setup takes effect on the next launch." : "Installing the Sunshine 3D add-on for the next launch. Your current game can stay open.");

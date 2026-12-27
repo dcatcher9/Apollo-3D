@@ -437,7 +437,7 @@
     "running_game_hint": "설정은 실행 중인 게임을 닫지 않습니다. 새로 설치되거나 업데이트된 구성 요소는 다음에 게임을 실행할 때 적용됩니다.",
     "manual_setup": "수동 설정",
     "manual_close_game": "기존 애드온을 수동으로 복구하거나 업데이트하기 전에 게임을 닫으세요.",
-    "manual_runtime_intro": "ReShade나 다른 프록시 DLL이 없는 새 게임 폴더라면 먼저 PowerShell에서 ReShade 런타임을 설치하세요:",
+    "manual_runtime_intro": "ReShade나 다른 그래픽 프록시 DLL이 없는 새 게임 폴더라면 먼저 PowerShell에서 ReShade 런타임을 설치하세요:",
     "manual_runtime_note": "이 런타임 설치 프로그램은 기존 파일을 보존하며 충돌이나 안티치트가 있으면 중지합니다. 기존 ReShade 설치에는 {link}을(를) 사용하세요. 보고된 프록시 충돌은 기존 프록시 DLL을 보존하면서 해결하세요.",
     "manual_reshade_setup_link": "애드온을 완전히 지원하는 ReShade 설치 프로그램",
     "manual_addon_intro": "애드온을 완전히 지원하는 ReShade를 설치한 후 PowerShell에서 포함된 Sunshine 3D 애드온을 설치하세요:",

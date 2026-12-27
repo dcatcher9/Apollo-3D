@@ -2,6 +2,7 @@
 #include "game3d_win32_util.h"
 #include "game3d_anti_cheat.h"
 
+#include <algorithm>
 #include <string_view>
 
 #include <Windows.h>
@@ -12,24 +13,18 @@ namespace platf::game3d {
   namespace {
     namespace fs = std::filesystem;
 
-    using win32::ends_with_name;
-    using win32::starts_with_name;
     using win32::utf8;
 
-    // Files and folders that kernel-level anti-cheat systems install inside a game's folder.
-    // tools/reshade/install-runtime.ps1 applies the same markers and walk independently.
     bool anti_cheat_marker(std::wstring_view name) {
-      for (const std::wstring_view prefix : {L"EasyAntiCheat", L"BattlEye", L"EAAntiCheat", L"XIGNCODE", L"AntiCheatExpert", L"HoYoKProtect", L"mhyprot"}) {
-        if (starts_with_name(name, prefix)) {
-          return true;
+      return std::any_of(anti_cheat_markers.begin(), anti_cheat_markers.end(), [name](std::wstring_view marker) {
+        if (marker.ends_with(L'*')) {
+          return win32::starts_with_name(name, marker.substr(0, marker.size() - 1));
         }
-      }
-      for (const std::wstring_view exact : {L"start_protected_game.exe", L"GameGuard", L"randgrid.sys"}) {
-        if (name.size() == exact.size() && starts_with_name(name, exact)) {
-          return true;
+        if (marker.starts_with(L'*')) {
+          return win32::ends_with_name(name, marker.substr(1));
         }
-      }
-      return ends_with_name(name, L"_BE.exe");
+        return win32::same_name(name, marker);
+      });
     }
 
     // Program Files and the Windows directory hold the anti-cheat services' own system-wide

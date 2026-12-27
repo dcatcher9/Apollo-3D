@@ -437,7 +437,7 @@
     "running_game_hint": "La configurazione lascia aperto il gioco in esecuzione. I componenti nuovi o aggiornati hanno effetto al prossimo avvio del gioco.",
     "manual_setup": "Configurazione manuale",
     "manual_close_game": "Chiudi il gioco prima di riparare o aggiornare manualmente un add-on esistente.",
-    "manual_runtime_intro": "Per una nuova cartella di gioco senza ReShade né altre DLL proxy, installa prima il runtime di ReShade da PowerShell:",
+    "manual_runtime_intro": "Per una nuova cartella di gioco senza ReShade né altre DLL proxy grafiche, installa prima il runtime di ReShade da PowerShell:",
     "manual_runtime_note": "Questo programma di installazione del runtime conserva i file esistenti e si interrompe in caso di conflitti o anti-cheat. Per un'installazione di ReShade esistente, usa {link}. Risolvi eventuali conflitti di proxy segnalati mantenendo le DLL proxy esistenti.",
     "manual_reshade_setup_link": "il setup di ReShade con supporto completo agli add-on",
     "manual_addon_intro": "Una volta installato ReShade con supporto completo agli add-on, installa l'add-on di Sunshine 3D incluso da PowerShell:",

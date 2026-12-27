@@ -437,7 +437,7 @@
     "running_game_hint": "Nastavení ponechá spuštěnou hru otevřenou. Nové nebo aktualizované součásti se projeví při příštím spuštění hry.",
     "manual_setup": "Ruční nastavení",
     "manual_close_game": "Před ruční opravou nebo aktualizací existujícího doplňku hru zavřete.",
-    "manual_runtime_intro": "Pro novou složku hry bez ReShade nebo jiné proxy DLL nejprve nainstalujte běhové prostředí ReShade z PowerShellu:",
+    "manual_runtime_intro": "Pro novou složku hry bez ReShade nebo jiné grafické proxy DLL nejprve nainstalujte běhové prostředí ReShade z PowerShellu:",
     "manual_runtime_note": "Tento instalátor běhového prostředí zachovává existující soubory a zastaví se při konfliktech nebo anti-cheatu. Pro existující instalaci ReShade použijte {link}. Vyřešte všechny nahlášené konflikty proxy a zachovejte přitom existující proxy DLL.",
     "manual_reshade_setup_link": "instalátor ReShade s plnou podporou doplňků",
     "manual_addon_intro": "Jakmile je ReShade s plnou podporou doplňků nainstalován, nainstalujte přibalený doplněk Sunshine 3D z PowerShellu:",

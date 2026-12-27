@@ -147,7 +147,7 @@ Describe 'Fresh ReShade runtime installation' {
 
     It 'preserves every existing proxy and configuration without downloading' {
         Mock Invoke-WebRequest { throw 'No download is allowed for an existing installation.' }
-        foreach ($name in @('dxgi.dll','d3d11.dll','d3d12.dll','d3d10.dll','d3d10_1.dll','d3d9.dll','opengl32.dll','dinput8.dll','version.dll','ReShade.ini')) {
+        foreach ($name in @('dxgi.dll','d3d11.dll','d3d12.dll','d3d10.dll','d3d10_1.dll','d3d9.dll','opengl32.dll','d3d8.dll','ReShade.ini')) {
             $fixture = New-RuntimeFixture
             $existing = Join-Path $fixture.Root $name
             [IO.File]::WriteAllText($existing, 'EXISTING USER CONTENT')
@@ -156,6 +156,25 @@ Describe 'Fresh ReShade runtime installation' {
             @(Get-ChildItem -LiteralPath $fixture.Root -File).Count | Should Be 2
         }
         Assert-MockCalled Invoke-WebRequest -Times 0 -Exactly -Scope It
+    }
+
+    It 'installs beside a loader of other software, leaves it as it is and names it' {
+        $fixture = New-RuntimeFixture
+        $loaders = @('dinput8.dll','version.dll','winmm.dll','dsound.dll')
+        foreach ($name in $loaders) { [IO.File]::WriteAllText((Join-Path $fixture.Root $name), "LOADER $name") }
+        $output = & $script:runtimeInstaller -GameExecutable $fixture.Game -SetupArchive $script:officialArchive -CacheDirectory $fixture.Cache
+        (Get-FileHash -LiteralPath (Join-Path $fixture.Root 'dxgi.dll')).Hash | Should Be $script:pinnedRuntimeHash
+        foreach ($name in $loaders) { [IO.File]::ReadAllText((Join-Path $fixture.Root $name)) | Should Be "LOADER $name" }
+        ($output -join ' ') | Should Match 'dinput8\.dll, version\.dll, winmm\.dll, dsound\.dll'
+    }
+
+    It 'refuses a second ReShade beside one that runs under a loader name' {
+        $source = New-RuntimeFixture
+        & $script:runtimeInstaller -GameExecutable $source.Game -SetupArchive $script:officialArchive -CacheDirectory $source.Cache
+        $fixture = New-RuntimeFixture
+        Copy-Item -LiteralPath (Join-Path $source.Root 'dxgi.dll') -Destination (Join-Path $fixture.Root 'dinput8.dll')
+        { & $script:runtimeInstaller -GameExecutable $fixture.Game -SetupArchive $script:officialArchive -CacheDirectory $fixture.Cache } | Should Throw 'dinput8.dll'
+        @(Get-ChildItem -LiteralPath $fixture.Root -File).Count | Should Be 2
     }
 
     It 'installs beside an orphan preset without changing it or existing shaders' {

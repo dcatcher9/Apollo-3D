@@ -437,7 +437,7 @@
     "running_game_hint": "A beállítás nyitva hagyja a futó játékot. Az új vagy frissített összetevők a játék következő indításakor lépnek érvénybe.",
     "manual_setup": "Kézi beállítás",
     "manual_close_game": "Zárja be a játékot, mielőtt kézzel javít vagy frissít egy meglévő bővítményt.",
-    "manual_runtime_intro": "ReShade vagy más proxy DLL nélküli új játékmappa esetén először telepítse a ReShade futtatókörnyezetet a PowerShellből:",
+    "manual_runtime_intro": "ReShade vagy más grafikus proxy DLL nélküli új játékmappa esetén először telepítse a ReShade futtatókörnyezetet a PowerShellből:",
     "manual_runtime_note": "Ez a futtatókörnyezet-telepítő megőrzi a meglévő fájlokat, és ütközés vagy csalásgátló esetén leáll. Meglévő ReShade-telepítéshez használja ezt: {link}. Oldja fel a jelentett proxyütközéseket a meglévő proxy DLL-ek megőrzésével.",
     "manual_reshade_setup_link": "ReShade-telepítő teljes bővítménytámogatással",
     "manual_addon_intro": "Miután a teljes bővítménytámogatású ReShade telepítve van, telepítse a mellékelt Sunshine 3D bővítményt a PowerShellből:",

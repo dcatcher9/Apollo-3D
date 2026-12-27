@@ -127,39 +127,48 @@ namespace platf::game3d {
 
     using win32::starts_with_name;
 
-    bool reshade_runtime_present(const fs::path &directory) {
-      for (const auto *name : {L"dxgi.dll", L"d3d11.dll", L"d3d12.dll", L"d3d10.dll", L"d3d10_1.dll", L"d3d9.dll", L"opengl32.dll", L"dinput8.dll"}) {
-        const auto candidate = directory / name;
-        const auto size = GetFileVersionInfoSizeW(candidate.c_str(), nullptr);
-        if (!size || size > 1024 * 1024) {
-          continue;
-        }
-        std::vector<unsigned char> version(size);
-        if (!GetFileVersionInfoW(candidate.c_str(), 0, size, version.data())) {
-          continue;
-        }
+    bool is_reshade(const fs::path &file) {
+      const auto size = GetFileVersionInfoSizeW(file.c_str(), nullptr);
+      if (!size || size > 1024 * 1024) {
+        return false;
+      }
+      std::vector<unsigned char> version(size);
+      if (!GetFileVersionInfoW(file.c_str(), 0, size, version.data())) {
+        return false;
+      }
 
-        struct translation_t {
-          WORD language;
-          WORD codepage;
-        };
+      struct translation_t {
+        WORD language;
+        WORD codepage;
+      };
 
-        translation_t *translations = nullptr;
-        UINT bytes = 0;
-        if (!VerQueryValueW(version.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void **>(&translations), &bytes)) {
-          continue;
-        }
-        for (std::size_t i = 0; i < bytes / sizeof(translation_t); ++i) {
-          std::array<wchar_t, 96> key {};
-          swprintf(key.data(), key.size(), L"\\StringFileInfo\\%04x%04x\\ProductName", translations[i].language, translations[i].codepage);
-          wchar_t *product = nullptr;
-          UINT characters = 0;
-          if (VerQueryValueW(version.data(), key.data(), reinterpret_cast<void **>(&product), &characters) && characters == 8 && win32::same_name({product, 7}, L"ReShade")) {
-            return true;
-          }
+      translation_t *translations = nullptr;
+      UINT bytes = 0;
+      if (!VerQueryValueW(version.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void **>(&translations), &bytes)) {
+        return false;
+      }
+      for (std::size_t i = 0; i < bytes / sizeof(translation_t); ++i) {
+        std::array<wchar_t, 96> key {};
+        swprintf(key.data(), key.size(), L"\\StringFileInfo\\%04x%04x\\ProductName", translations[i].language, translations[i].codepage);
+        wchar_t *product = nullptr;
+        UINT characters = 0;
+        if (VerQueryValueW(version.data(), key.data(), reinterpret_cast<void **>(&product), &characters) && characters == 8 && win32::same_name({product, 7}, L"ReShade")) {
+          return true;
         }
       }
       return false;
+    }
+
+    // The ReShade runtime in a game's folder, whatever name it runs under. Empty without one.
+    fs::path reshade_runtime(const fs::path &directory) {
+      for (const auto names : {std::span<const std::wstring_view> {graphics_proxy_names}, std::span<const std::wstring_view> {loader_names}}) {
+        for (const auto name : names) {
+          if (is_reshade(directory / name)) {
+            return directory / name;
+          }
+        }
+      }
+      return {};
     }
 
     // Unknown process identity is treated like a running game. Inaccessible
@@ -520,8 +529,10 @@ namespace platf::game3d {
       if (error || !regular_file(status.executable) || !same_path(status.executable.extension(), L".exe")) {
         return unavailable(std::move(status), "The game executable is unavailable.");
       }
-      const auto ini = status.executable.parent_path() / "ReShade.ini";
-      status.reshade_present = regular_file(ini) && reshade_runtime_present(status.executable.parent_path());
+      const auto directory = status.executable.parent_path();
+      const auto ini = directory / "ReShade.ini";
+      const auto runtime = reshade_runtime(directory);
+      status.reshade_present = regular_file(ini) && !runtime.empty();
       if (!status.reshade_present) {
         // Anti-cheat refuses only the proxy DLL Sunshine itself would create. A folder where the
         // user already installed ReShade keeps its add-on installs and updates.
@@ -536,14 +547,23 @@ namespace platf::game3d {
           case anti_cheat_e::absent:
             break;
         }
-        // The bundled runtime installer never replaces an existing proxy DLL or ReShade.ini
-        // (Assert-FreshTarget in tools/reshade/install-runtime.ps1; keep the names in step).
-        // Offering a setup that it will refuse would retry and fail on every launch, so say
-        // why here instead: another injector such as an upscaler mod owns the folder.
-        for (const auto *name : {L"ReShade.ini", L"dxgi.dll", L"d3d9.dll", L"d3d10.dll", L"d3d10_1.dll", L"d3d11.dll", L"d3d12.dll", L"opengl32.dll", L"d3d8.dll", L"dinput8.dll", L"version.dll", L"winmm.dll", L"dsound.dll"}) {
-          const auto existing = status.executable.parent_path() / name;
-          if (path_exists(existing)) {
-            return unavailable(std::move(status), "This folder already contains " + utf8(existing.filename()) + ", which is not a ReShade runtime Sunshine 3D recognizes. Existing files are never replaced, so automatic setup is not offered; install ReShade with full add-on support manually for this game.");
+        // The bundled runtime installer refuses the same files (Assert-FreshTarget in
+        // tools/reshade/install-runtime.ps1): ReShade.ini, a graphics proxy DLL of another
+        // injector such as an upscaler mod, and a ReShade under any name, because a second one
+        // in the same game refuses to load. Offering a setup that it will refuse would retry and
+        // fail on every launch, so say why here instead.
+        auto conflict = path_exists(ini) ? ini : runtime;
+        for (const auto name : graphics_proxy_names) {
+          if (conflict.empty() && path_exists(directory / name)) {
+            conflict = directory / name;
+          }
+        }
+        if (!conflict.empty()) {
+          return unavailable(std::move(status), "This folder already contains " + utf8(conflict.filename()) + ", which is not a ReShade runtime Sunshine 3D recognizes. Existing files are never replaced, so automatic setup is not offered; install ReShade with full add-on support manually for this game.");
+        }
+        for (const auto name : loader_names) {
+          if (path_exists(directory / name)) {
+            status.other_loaders += (status.other_loaders.empty() ? "" : ", ") + utf8(name);
           }
         }
         status.state = installation_state_e::missing_reshade;

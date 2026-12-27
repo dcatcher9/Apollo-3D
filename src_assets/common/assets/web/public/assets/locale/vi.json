@@ -437,7 +437,7 @@
     "running_game_hint": "Quá trình thiết lập giữ nguyên trò chơi đang chạy. Các thành phần mới hoặc đã cập nhật có hiệu lực vào lần tới bạn khởi chạy trò chơi.",
     "manual_setup": "Thiết lập thủ công",
     "manual_close_game": "Đóng trò chơi trước khi sửa chữa hoặc cập nhật thủ công một add-on hiện có.",
-    "manual_runtime_intro": "Với thư mục trò chơi mới chưa có ReShade hay DLL proxy khác, trước tiên hãy cài runtime ReShade từ PowerShell:",
+    "manual_runtime_intro": "Với thư mục trò chơi mới chưa có ReShade hay DLL proxy đồ họa khác, trước tiên hãy cài runtime ReShade từ PowerShell:",
     "manual_runtime_note": "Trình cài đặt runtime này giữ nguyên các tệp hiện có và dừng lại khi có xung đột hoặc chống gian lận. Với bản cài ReShade hiện có, hãy dùng {link}. Giải quyết mọi xung đột proxy được báo cáo trong khi vẫn giữ các DLL proxy hiện có.",
     "manual_reshade_setup_link": "trình cài đặt ReShade có hỗ trợ đầy đủ add-on",
     "manual_addon_intro": "Sau khi cài ReShade có hỗ trợ đầy đủ add-on, hãy cài add-on Sunshine 3D đi kèm từ PowerShell:",

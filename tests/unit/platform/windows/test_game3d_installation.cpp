@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "src/platform/windows/game3d_anti_cheat.h"
 #include "src/platform/windows/game3d_installation.h"
 
 #include <algorithm>
@@ -6,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <regex>
 #include <sstream>
 #include <vector>
 #include <Windows.h>
@@ -270,13 +272,75 @@ namespace {
     EXPECT_FALSE(status.reshade_present);
     fs::remove(game.parent_path() / "dxgi.dll");
     fs::remove(game.parent_path() / "ReShade.ini");
-    write(game.parent_path() / "version.dll", "some other injector");
-    status = game3d::inspect_installation(game, bundle);
-    EXPECT_EQ(status.state, state::unavailable);
-    EXPECT_NE(status.detail.find("version.dll"), std::string::npos) << status.detail;
+    for (const auto name : game3d::graphics_proxy_names) {
+      const auto proxy = game.parent_path() / name;
+      SCOPED_TRACE(proxy.filename().string());
+      write(proxy, "some other graphics proxy");
+      status = game3d::inspect_installation(game, bundle);
+      EXPECT_EQ(status.state, state::unavailable);
+      EXPECT_NE(status.detail.find(proxy.filename().string()), std::string::npos) << status.detail;
+      fs::remove(proxy);
+    }
     // Only a folder the installer accepts is offered a fresh setup.
-    fs::remove(game.parent_path() / "version.dll");
-    EXPECT_EQ(game3d::inspect_installation(game, bundle).state, state::missing_reshade);
+    status = game3d::inspect_installation(game, bundle);
+    EXPECT_EQ(status.state, state::missing_reshade);
+    EXPECT_TRUE(status.other_loaders.empty());
+  }
+
+  TEST_F(Game3DInstallation, AFreshSetupLeavesAModLoaderInPlaceAndNamesIt) {
+    const auto directory = game.parent_path();
+    fs::remove(directory / "dxgi.dll");
+    fake_installers("Copy-Item -LiteralPath (Join-Path $AddonDirectory 'SunshineSBS.addon64') -Destination (Join-Path $directory 'SunshineSBS.addon64')");
+    for (const auto name : game3d::loader_names) {
+      const auto loader = directory / name;
+      SCOPED_TRACE(loader.filename().string());
+      write(loader, "a mod loader");
+      const auto status = game3d::inspect_installation(game, bundle);
+      EXPECT_EQ(status.state, state::missing_reshade) << status.detail;
+      EXPECT_EQ(status.other_loaders, loader.filename().string());
+      // ReShade runs under such a name too, and a second one in the same game refuses to load.
+      fs::copy_file(SUNSHINE_TEST_RESHADE_DLL, loader, fs::copy_options::overwrite_existing);
+      EXPECT_EQ(game3d::inspect_installation(game, bundle).state, state::unavailable);
+      fs::remove(loader);
+    }
+    write(directory / "version.dll", "a mod loader");
+    write(directory / "winmm.dll", "another one");
+    EXPECT_EQ(game3d::inspect_installation(game, bundle).other_loaders, "version.dll, winmm.dll");
+    const auto status = game3d::install_reshade_and_addon_for_next_launch(game, bundle);
+    EXPECT_EQ(status.state, state::installed) << status.detail;
+    EXPECT_EQ(read(directory / "version.dll"), "a mod loader");
+    EXPECT_EQ(read(directory / "winmm.dll"), "another one");
+    EXPECT_EQ(game3d::inspect_installation(game, bundle).state, state::current);
+  }
+
+  // The manual installer repeats the host's refusals on its own, so a folder that one refuses
+  // must not be accepted by the other.
+  TEST(Game3DInstallerScript, KnowsTheSameDllNamesAndAntiCheatMarkersAsTheHost) {
+    const auto script = read(fs::path(SUNSHINE_SOURCE_DIR) / "tools/reshade/install-runtime.ps1");
+    // The strings of the array that `$name = @(...)` assigns.
+    const auto script_list = [&script](const std::string &name) {
+      std::vector<std::string> result;
+      const auto begin = script.find('$' + name + " = @(");
+      EXPECT_NE(begin, std::string::npos) << name;
+      const auto list = script.substr(std::min(begin, script.size()), script.find(')', std::min(begin, script.size())) - begin);
+      const std::regex quoted("'([^']+)'");
+      for (std::sregex_iterator match(list.begin(), list.end(), quoted), end; match != end; ++match) {
+        result.push_back((*match)[1]);
+      }
+      std::sort(result.begin(), result.end());
+      return result;
+    };
+    const auto host_list = [](const auto &names) {
+      std::vector<std::string> result;
+      for (const auto name : names) {
+        result.push_back(fs::path(name).string());
+      }
+      std::sort(result.begin(), result.end());
+      return result;
+    };
+    EXPECT_EQ(script_list("proxyNames"), host_list(game3d::graphics_proxy_names));
+    EXPECT_EQ(script_list("loaderNames"), host_list(game3d::loader_names));
+    EXPECT_EQ(script_list("markers"), host_list(game3d::anti_cheat_markers));
   }
 
   TEST_F(Game3DInstallation, DoesNotInstallMissingAddonAsAnUpdate) {

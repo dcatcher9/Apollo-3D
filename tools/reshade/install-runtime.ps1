@@ -21,8 +21,11 @@ $setupHash = 'BBC176D567B1C4F68B91F1362FB24F3F607104A494F431D99427C2D819551F5A'
 # The ReShade64.dll of that setup, and those of the setups pinned before it (6.8.0).
 $runtimeHash = 'DF86E94E6ED75C8CC19866A33064CA6467E6122F8BCDB595F8D234241540852B'
 $earlierRuntimeHashes = @('0CEE63F9C9F13F3AC909C5B4903F4DBB4B719A7AB3B4F13B0DEAF83C814B94F7')
-$proxyNames = @('dxgi.dll','d3d9.dll','d3d10.dll','d3d10_1.dll','d3d11.dll','d3d12.dll',
-    'opengl32.dll','d3d8.dll','dinput8.dll','version.dll','winmm.dll','dsound.dll')
+# DLL names that a game loads from its own folder. Beside a graphics DLL there is no fresh setup:
+# another injector owns the game's picture. The others belong to mod and script loaders, which stay
+# as they are. The host has the same two lists (src/platform/windows/game3d_installation.h).
+$proxyNames = @('dxgi.dll','d3d9.dll','d3d10.dll','d3d10_1.dll','d3d11.dll','d3d12.dll','opengl32.dll','d3d8.dll')
+$loaderNames = @('dinput8.dll','version.dll','winmm.dll','dsound.dll')
 
 function Assert-Native64Pe([string] $Path, [bool] $RequireDll) {
     $stream = [IO.File]::OpenRead($Path)
@@ -74,8 +77,16 @@ function Assert-NoAntiCheat([string] $Directory) {
     }
 }
 
+function Get-OtherLoader([string] $Directory) {
+    @($loaderNames | Where-Object { Test-Path -LiteralPath (Join-Path $Directory $_) -PathType Leaf })
+}
+
 function Assert-FreshTarget([string] $Directory) {
-    foreach ($name in (@('ReShade.ini') + $proxyNames)) {
+    # ReShade can run as dinput8.dll too, and a second ReShade in one game refuses to load.
+    $reshade = @(Get-OtherLoader $Directory | Where-Object {
+        [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $Directory $_)).ProductName -ieq 'ReShade'
+    })
+    foreach ($name in (@('ReShade.ini') + $proxyNames + $reshade)) {
         $existing = Join-Path $Directory $name
         if (Test-Path -LiteralPath $existing) {
             throw "Existing ReShade configuration or proxy prevents automatic runtime installation: $existing. Existing files are never replaced; use ReShade setup manually for this game."
@@ -325,3 +336,6 @@ try {
 }
 Write-Output "Installed official ReShade $reshadeVersion with full add-on support for $($game.Name)."
 Write-Output 'ReShade will load on the next game launch. Install the Sunshine 3D add-on before restarting the game.'
+if ($loaders = Get-OtherLoader $gameDirectory) {
+    Write-Output "Other software in this folder ($($loaders -join ', ')) stays as it is. If the game does not start with both, delete dxgi.dll and ReShade.ini from the folder."
+}

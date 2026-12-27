@@ -439,7 +439,7 @@
     "running_game_hint": "设置不会关闭正在运行的游戏。新的或已更新的组件将在下次启动游戏时生效。",
     "manual_setup": "手动设置",
     "manual_close_game": "手动修复或更新现有插件前，请先关闭游戏。",
-    "manual_runtime_intro": "对于没有 ReShade 或其他代理 DLL 的全新游戏文件夹，请先在 PowerShell 中安装 ReShade 运行时：",
+    "manual_runtime_intro": "对于没有 ReShade 或其他图形代理 DLL 的全新游戏文件夹，请先在 PowerShell 中安装 ReShade 运行时：",
     "manual_runtime_note": "此运行时安装程序会保留现有文件，遇到冲突或反作弊时会停止。对于已有的 ReShade 安装，请使用{link}。请在保留现有代理 DLL 的前提下解决报告的代理冲突。",
     "manual_reshade_setup_link": "完整支持插件的 ReShade 安装程序",
     "manual_addon_intro": "安装完整支持插件的 ReShade 后，请在 PowerShell 中安装随附的 Sunshine 3D 插件：",

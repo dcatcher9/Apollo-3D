@@ -124,6 +124,18 @@ namespace {
     EXPECT_EQ(game_files(), before);
   }
 
+  TEST_F(Game3DSetup, TheOfferNamesAModLoaderThatStaysInTheFolder) {
+    game3d::detail::setup_decisions decisions {choices};
+    EXPECT_EQ(apply(decisions).installation.detail.find("Other software"), std::string::npos);
+    write(game.parent_path() / "winmm.dll", "a mod loader");
+    const auto before = game_files();
+    const auto outcome = apply(decisions);
+    EXPECT_EQ(outcome.state, published::ready_to_install);
+    EXPECT_NE(outcome.installation.detail.find("(winmm.dll) stays as it is"), std::string::npos) << outcome.installation.detail;
+    EXPECT_NE(outcome.installation.detail.find("delete dxgi.dll and ReShade.ini"), std::string::npos) << outcome.installation.detail;
+    EXPECT_EQ(game_files(), before);
+  }
+
   TEST_F(Game3DSetup, DeclinedExecutableIsNeverWrittenEvenWhereReShadeExists) {
     game3d::detail::setup_decisions decisions {choices};
     ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::never));
