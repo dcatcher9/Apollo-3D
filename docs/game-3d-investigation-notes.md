@@ -2,12 +2,13 @@
 
 This file holds the dated history of Game 3D: superseded behaviour ("Until <date> ..."), per-game
 investigations and measurement logs that were moved out of the
-[ReShade stereo input](reshade-sbs.md) specification. Nothing here is a present contract; the
+[ReShade stereo input](reshade-sbs.md) specification and the add-on's README. Nothing here is a present contract; the
 specification owns the current rules, and the [setup guide](game-3d-setup.md) is the end-user
 guide. Dates without a year are 2026 (month-day).
 
-The passages are grouped by the specification heading they came from and keep its order. Each
-group links to that heading, and a passage that needs it names the sentence it followed there.
+The passages are grouped by the heading they came from: one of the specification's or, for the
+closed defects of the continuity tests, the [add-on README](../tools/reshade/README.md#found-defects)'s.
+Each group links to that heading, and a passage that needs it names the sentence it followed there.
 
 Some dated history could not be separated from a present rule without rewording (a parenthesis
 inside a rule's sentence, or a measurement that states the reason for a current number). That
@@ -875,3 +876,288 @@ producer's SDR/scRGB/PQ receiver/overlay tests passed. The installer preserved t
 game values and installed the new effect into both test games with backups.
 
 The local evidence is `cmake-build-relwithdebinfo/game3d-milestone-20260913/review.md`.
+
+## Closed defects of the continuity tests
+
+*Present text: [Found defects](../tools/reshade/README.md#found-defects).*
+
+C3, a command queue created mid-session (10-25, T1), is closed (10-26): installing the native
+observer's hook for the new queue is an observation loss that refuses the next Present's fresh copy
+(`consumer=recording_invalid loss=global_observation_loss`), and a failed fresh copy dropped the
+retained display copy, so that Present was mono while a copy younger than the source age was
+retained. A failed fresh copy now holds the retained copy as a pending successor does
+([Streamline depth selection](reshade-sbs.md#streamline-depth-selection)); the provider fixture judges the frame after its first
+queue created mid-session (the UI hook's second queue) as any, and the seam characterization pins
+`decide_failed_copy`.
+
+C4, an FG scope that outlived the copy it can show (10-25, T2), is closed (10-26): a scope stayed
+live for `fg_silent_ms` after its newest accepted copy unless an FG call marked a miss, and kept the
+viewport's SR/RR evaluations out meanwhile, while the provider holds that copy only for the source
+age. A frame with no FG call marked none, nor did a frame whose FG tag left it without a copy within
+`fg_silent_ms` of DLSS-G's own last copy (the miss was left to a DLSS-G evaluation that need not
+come), so after a single FG copy the Presents were mono from about 250 ms to a second although each
+frame's SR input was copyable. Any frame that records no FG copy now misses the scope: each frame of
+the viewport begins with its Streamline constants, a live scope expects the frame to record an FG
+copy (in flight or accepted), and when the next frame begins with none recorded since, the scope
+turns silent, so the viewport's SR/RR evaluations supply it, ready when the held FG copy expires
+(`depth_capture::frame_generation_frame`). A frame whose only FG input is DLSS-G's compute copy
+still supplies the scope: the SR input it keeps out while that copy is in flight was C1's, which
+Step 4's fence observation makes readable at its Present; since C1 closed (10-27) the timelines
+judge that SR input as the scope's (`supply::owned`). That held
+for the frame after it too, whose SR input the still-live scope keeps out while its Present can
+show only the scope's newest readable copy, three DLSS-G evaluations old: the first frame without a
+compute copy loses depth when that copy expires before its Present (real frames of about a quarter
+of the source age or longer), which the round 3 review found (soak seed `76a7d0a6922d20ea`, frame
+104; `20*sr=local; fg=on,sr=local,dlssg=compute,generated=3; 11*sr=local,dlssg=compute,generated=3;
+10*sr=local,generated=3` loses frame 32). With fence observation that compute copy is readable at
+its own Present, so the timelines tagged that SR input with C1 as well until C1 closed (the
+regression timeline `C4-compute-copy-stops` keeps the shape, now judged as any). The
+timelines also model the precedence itself: the SR input of a frame after one that supplied an FG
+copy is the scope's (`continuity::supply::owned`), so that frame's Present is judged as any but its
+SR input leaves no readable copy for later Presents. And C8's frames (until it closed) included FG Off after an FG copy
+that met a limitation (DLSS-G's compute copy, or until C6 closed one inside its window) with no readable source
+since, which the display may hold as well. The witness became the regression timelines
+`C4-no-fg-call` and `C4-cancelled-fg-tags`, the seam characterization pins the rule, and C6's
+witness, whose SR evaluation now supplied, became a frame shape with DLSS-G's compute copy and no SR;
+C6 then also recorded, as a dropped hold, the SR copies that compute copy supersedes, until it closed.
+
+C6, DLSS-G deferring to an earlier frame's FG tag copy (10-25, T2), is closed (10-26): DLSS-G's
+evaluation added no depth copy while any FG tag copy of its scope was younger than the source age
+(`tag_copy_recent`), a precedence meant for the same frame's tag, so a frame without an FG tag of
+its own had DLSS-G's fresher depth copied only once that copy's hold expired, and on DLSS-G's compute
+list (then readable three evaluations later) those Presents were mono. The precedence now belongs to
+the frame DLSS-G evaluates, the viewport's newest, begun by its Streamline constants: a tag call is
+that frame's when both name the same frame (its token), or, where either names none, when it came
+after those constants (its call sequence). DLSS-G stands aside when that frame's tag copy was
+recorded, or waits for the frame's Present (R2), while the scope's newest tag copy is younger than
+the source age (`frame_generation::depth_tag_precedence`); without the viewport's constants the
+source-age rule applies as before. The witness became the regression timeline
+`C6-dlssg-after-tag-copy`, which is lossless: any loss a known gap records fails it
+too. The seam characterization pins the rule. C6's tagging (a frame without an FG tag, with
+DLSS-G's evaluation, within the source age of an FG tag copy) also covered losses of DLSS-G's
+compute copy that keying the precedence does not change, which the add-on loses the same way on
+the build before this fix and which no row records now, so their soak seeds fail as the other
+unrowed ones do until the owner decides them: a silent FG scope's first compute copy, made as the
+FG copy that the display holds over the viewport's SR copies (`frame_generation_holds`) expires,
+supersedes those SR copies before it is readable (soak seed `8227e2e85dc62560`, frame 123; no
+fixed-set seed loses depth that way), and FG turned on with DLSS-G's compute copy its only FG input
+drops a held copy younger than the source age (seed `f44999a9be60c936`, frame 70, which fails at
+frame 115 anyway). `b76037565ceead51`, failing before, loses the same way at frame 40.
+
+C7, an FG tag copy deferred to its frame's Present that waited for DLSS-G (10-25, T2), is closed
+(10-26): under FG such a copy (R2) was made at the first Present after DLSS-G evaluated a frame
+following the tag whenever DLSS-G had evaluated anything in its scope within the source age, refused
+evaluations included. When DLSS-G stopped evaluating while the game kept tagging (generation paused,
+its evaluations dropped, or DLSS-G evaluating some frames only), each frame's copy lapsed unmade
+until that age passed while the held copy aged out first, so those Presents were mono although each
+frame's tag was copyable at its Present. A deferral now waits for DLSS-G only while DLSS-G evaluates
+every frame: an evaluation in its scope within the source age, and one since the viewport's previous
+deferred frame's newest tag call, which is that frame's own (with no earlier deferred frame of the
+viewport in the epoch it waits as before). Otherwise its frame's Present is the first after a game
+list executed on the presenting queue since the tag call, the rule without DLSS-G's evaluations, or
+the first after an evaluation that followed the tag call (`frame_generation::deferral_evaluations`).
+So the frame after DLSS-G's last evaluation still waits, the held copy standing in for it, and each
+later frame is copied at its own Present; when DLSS-G evaluates every other frame, a frame it
+evaluates is copied after that evaluation and the next one waits. Counting from the previous frame's
+Present instead would end the wait at an earlier frame's Present that DLSS-G makes after a frame's
+tag call and before its evaluation, which the provider fixture's command-less FG tag case pins. The
+session timelines model the one frame that still waits: a frame with a deferred FG tag copy and no
+DLSS-G evaluation of its own, after DLSS-G evaluated a frame since the previous frame whose tag copy
+was deferred (or with none before it), within the source age of that evaluation, supplies that copy
+as permitted only, since its Present holds the earlier copy and leaves no readable copy for a later
+frame's loss. The witness became the regression timeline `C7-dlssg-stops`, and the seam
+characterization pins the rule. Two soak seeds that lost depth at frames C7's tagging covered, within
+the source age of a readable copy (`3ff9ab504ef2c9f2` at frame 51, `e1bfe1504e0dd344` at frame 59),
+now pass; `3962e7a36baf19cf`, named with the row, fails at frame 71 by a dropped hold that the
+build with the old rule shows too.
+
+C8, FG turned off while the display held an FG copy (10-25, T4), is closed (10-26): with the
+viewport's SR depth on another queue (C1), FG Off dropped the FG copy as a changed source
+(`source_changed`, the SR snapshot pending), so the Presents until that SR copy was readable were
+mono although the display held a copy younger than the source age; 88b45edf's hold
+(`frame_generation_holds`) kept an FG copy over a pending SR copy only while FG was on. In
+Assassin's Creed Shadows each FG Off would lose depth until SR is readable (110-235 ms). The owner
+chose holding: across FG Off the FG copy is held within the source age, as any source's missing
+frame is. Two rules make it so. FG Off retires the FG source, which released the queue's API
+association at once, so a color-only Present after it dropped the copy (`source_not_associated`);
+the queue now stays the API's while the display holds an FG copy younger than the source age and FG
+is not revoked (`depth_capture::frame_generation_retained`; since 11-01 also any Streamline copy of
+the viewport whose FG role FG Off retired, as the silent scope's SR copy the display showed before
+the Off), and only then may it hand over to Generic. And the viewport's ordinary source that follows an FG copy (the same viewport's SR/RR
+source of the copy's epoch, once FG is off or its scope silent) is no changed source until its first
+readable frame: `decide_display` holds the FG copy meanwhile (`FG_successor_pending`, or
+`retained_after_failed_copy` after a failed copy of that source; the display lineage,
+`sunshine_game3d::depth_output::detail::lineage_successor`, since 10-27 one rule for both directions), and that source's storage and encoding, which
+compare frames of one source, do not end the hold. A readable frame of any source replaces the copy,
+and another viewport's, epoch's or provider's source still drops it. A copy of the lineage published
+before the held copy never replaces it (`retained_newer_copy`, owner ruling 10-30 Q3, since 10-31;
+the regression timeline `fg-off-sr-successor-older-than-held`). A silent scope selects as
+without FG, so FG turned on again within the hold keeps the copy until the scope supplies, while
+`frame_generation_holds` alone keeps a copy made since FG On over a readable SR copy. The provider
+fixture's `fg-off` script now holds the finished copy at a color-only Present after FG Off and is
+mono once the seed's source age passed, and `mode-off-on` holds it through FG Off and On and revives
+nothing past that age (both required the copy dropped at FG Off, as the row's decision noted). The
+row, its limitation, its tagging, its witness and the dropped-hold exception (`drops_hold`, C8's
+alone since C6 closed) are removed. The witness became the regression timeline
+`C8-fg-off-sr-other-queue`, extended to FG on again within the hold, and `C8-fg-off-color-only`
+puts frames that supply nothing between FG Off and the SR copies. With the fix reverted the fixed
+set (then 35 timelines) fails at 5, each a gap at FG Off (`source_changed`) within the source age of
+the FG copy: the regression at frame 21 and the four seeds the strict run failed (shrinking to
+`fg=on,sr=other_queue; tag=present_bare,sr=other_queue; fg=off,tag=present_bare,sr=other_queue`).
+With the successor rule alone, soak seeds `357bb706de968043`, `ecae326826f15f93` and
+`cc3476634cec651f` (C8's tagging had excused them) failed: color-only Presents after FG Off dropped
+the copy and Generic's decoy view took the queue, so the SR copy on another queue that followed
+within the copy's source age found nothing to hold; `C8-fg-off-color-only` then fails at frame 32
+(it needs Generic ready before the SR copies, so a much faster run may not reach that loss). Soaks
+over seeds 24 to 311 also no longer fail where FG Off dropped a copy that C5's frames would have held
+(`8796b81ac6f85eb1`, `df5b8bef81f93ab5`, `9b04fb316a7df676`, `b71fd435cfcf4171`: `source_handoff`
+at FG Off). The seam characterization pins the successor rule (twelve rows), the display cache
+test `frame_generation_retained`, and the capture owner's `fg_off_retained_lineage_regression` (run
+by the Streamline probe test) its retired-role case. The fixed set's seed `30618337c4062c47` meets the unrowed pattern
+C6's note names (frame 56 or 57) whenever its frames 36 to 54 take less than the source age: the FG
+copy that `frame_generation_holds` keeps over the viewport's readable SR copies then expires only as
+DLSS-G's compute copy supersedes them. That depends on the run's pace alone (both builds take the same
+decisions there); it failed 4 of 29 runs during this fix, each when the machine ran fast, and none of
+12 runs of either build once those frames took 297 ms. Since the round 3 review (10-27) the timelines
+model that hold: while a silent scope's display holds its own FG copy made since FG On, younger than
+the source age, the viewport's SR inputs are the scope's (`supply::owned`), as `frame_generation_holds`
+keeps them off-screen, so they leave no readable copy for later Presents, and the loss when
+DLSS-G's compute copy supersedes them is C1's (that copy was readable only frames later; since
+Step 4 it is readable at the next Present ordered after it). Whether `frame_generation_holds` should keep an FG
+copy over a readable SR copy at all (it spares the flat moment at a switch, which since 12-26 is left
+only where a copy has no projection or the two differ in projection or encoding, and costs these
+losses until Step 4) awaits the owner.
+
+FG Off retires only the FG role of the viewport's display lineage (10-28; [Streamline depth
+selection](reshade-sbs.md#streamline-depth-selection) owns the rule): at an Off the call
+observed, the FG copies published after the copy the lineage's display last showed
+(`queue_state::shown_capture`) become the viewport's ordinary source until FG On
+(`slot::retired_fg_copy`, dropped by `frame_generation_restored`) and the others are invalidated
+(since 10-31; until then all were, as at a failed options call still), the
+queue's association ends as before (C8's hold above, Generic after it), but the lineage's owner (on
+the FG role or already on the ordinary source) is floored at that shown copy (until 10-31 the FG
+role's owner at its last selected copy, which a pending FG copy could be) instead of the newest
+capture, it keeps its consumed frame and its presentation tuple, and an FG nomination that was the
+namespace's newest passes to the viewport's ordinary source as a missing frame of the lineage,
+unless another viewport's view in that epoch is active. So the SR copies recorded since the shown
+FG copy, the lineage's legal successor, stand in at once; until 10-28 FG Off revoked them. An FG
+owner meets such a copy only when the game's options call comes after the frame's evaluations and
+before its Present (a late Off; a Present otherwise selects the SR copy as the source, ready or
+not) or the SR list is executed after its Present, and an SR owner when DLSS-G's nomination is the
+newest at the Off and a Present comes before the next SR evaluation. The session timelines' event
+language gained both (`fg=off_late`, `sr_gpu=after_present`; see
+[Session-level tests](../tools/reshade/README.md#session-level-tests)). With the rule reverted,
+`fg-off-late-sr-after-fg-copy` holds the FG copy beside the readable SR copy (stale_shown at frame
+28, judged by the lineage since the same change) and `fg-off-late-dlssg-head-sr-owner` releases the
+queue to Generic at the Off (a gap at frame 24, then mono at frame 25), five of five runs each, and
+the seam characterization's FG Off table fails 10 of its 17 rows; each part of the rule (the floor,
+the passed head, the kept tuple, the consumed frame in the lineage stand-in, the handover floor
+after an NGX copy took the queue) fails rows of its own when reverted alone. The first session
+fixed-set run also found the head guard too strict (it tripped on an earlier viewport's stopped
+view, so the SR-owner regression lost the queue to Generic inside the set while it passed alone):
+only an active view keeps the old removal. Open after 10-28: in Unreal titles with NGX SR on one
+viewport and Streamline FG on another (Clair Obscur: Expedition 33, Stellar Blade, Hogwarts Legacy)
+the NGX copy is no member of the FG input's lineage, so FG Off and On still drop it until the other
+source's first readable copy (31-234 ms per toggle in the 10-22 logs, unmeasured on today's build;
+copies of one retained source resource would prove one lineage, which awaits the owner's ruling);
+the placement calibration at an FG switch to another provider's depth, to depth without a projection
+or to another projection (about 1 s flat per toggle in the 10-22 logs) is by design (owner 10-28,
+reviewed 10-31; since 12-26 a viewport's FG and SR depth with one projection share it), listed per
+switch by the readiness report; an API owner held while
+every attempt is refused before its slot exists (Battlefield 6, 10-22) is queued with its log
+signature.
+
+C5, the API contract matrix's `S1-evaluate` row over frames (the runtime layer found the row on
+10-23, the session timelines carried it from 10-25), is closed (10-26): an `OnlyValidNow` global or
+frame tag outside FG scope is copied at its call (S1), and the same frame's SR evaluation of that
+tag refuses it for its lifetime (S3, `not-valid-until-present`). That refusal began a new evaluation
+of the viewport with no copy (`withdraw_invalid_attempt`), which superseded the tag call's, so each
+such frame's Present was mono once the depth before aged out. The evaluate now keeps its tag call's
+outcome when every depth tag it refuses is an `OnlyValidNow` tag of the frame it was set for,
+refused for its lifetime ([`api_contract.h`](../tools/reshade/api_contract.h) `keeps_tag_call_copy`; the frame is the
+evaluate's when it names the tag's frame or no Present came since the tag call, as the capture
+judges a later use of a tag). The evaluate still records its refusal. A tag of an earlier frame and
+a tag refused for anything else still withdraw. The matrix's row, the continuity row, its
+limitation, its tagging and its witness are removed. The runtime family's gap seeds `now-evaluate`
+and `frame-now-evaluate` keep the row's cell (through `slSetTag` and, from 2.7.30,
+`slSetTagForFrame`) in every release, and `test_api_contract.cpp` pins the rule. The witness became
+the regression timelines `C5-frame-tag-then-evaluate` (the witness itself) and
+`C5-global-tag-then-evaluate`. With the fix reverted both fail at frame 35 (a gap,
+`provider_associated`), and so do the row's four `sl27` cells and `frame-now-evaluate`. The round 3
+review's soak then found the same loss where the frame's untag ends the tag between its call and the
+evaluate (seed `089154be9db5f403`, frame 113): the evaluate reads no depth tag (`missing-depth`), a
+source refusal that withdrew before the rule was asked. It now judges the tag call the untag ended
+in the untag's place (the viewport keeps its newest tag call per depth kind for that). The regression
+timelines `C5-frame-untag-then-evaluate` and `C5-global-untag-then-evaluate` fail at frame 35 on the
+build before (a gap, `provider_associated`, shown 35 of 50 frames).
+
+FG On before the scope's first FG copy is readable, the most common failure of the round 3
+review's soak (10-26, seeds 400 to 599: 13 of 20 failures, none rowed), is fixed (10-27): a live FG
+scope dropped every copy but its own, so a generated Present between FG On and its first readable FG
+copy (inside the SR evaluation, inside the recording, or before DLSS-G's compute copy is readable)
+was mono although the real Present before showed an SR copy younger than the source age
+(`dropped_hold`, `FG_scope_required` with `fg=refused/no_completed_snapshot`; shrunk to
+`2*defaults; sr=local; fg=on,tag=now_list,sr=local,generated=1,at=evaluate`), once per FG On
+(Assassin's Creed Shadows toggled FG 27 times in its 10-25 session). The owner's C8 ruling (hold
+within the source age, as for any source's missing frame) now holds in both directions: a
+viewport's Streamline FG input and its ordinary SR/RR source of one epoch are one display lineage
+(`decide_display`, `sunshine_game3d::depth_output::detail::lineage_successor`), whose newcomer takes the viewport at
+its first readable frame while the predecessor's copy is held. That one rule replaced
+`frame_generation_successor` (FG to SR) and `frame_generation_pending` (SR to FG in a silent scope
+only); `frame_generation_holds` still keeps a silent scope's FG copy over a readable SR copy (its
+loss with DLSS-G's compute copy, in C6's note above, awaits the owner). The regression timeline
+`fg-on-holds-sr-copy` toggles FG three times so; with the live scope's old drop restored it fails
+at each FG On (frames 20, 37 and 54, `dropped_hold`). The seam characterization pins the lineage
+(eight rows), and the display cache test the SR-to-FG direction under a silent and a live scope.
+
+The same soak's gaps at a frame-generation tag of lifecycle `ValidUntilEvaluate` (seeds
+`bf06bc26f9b88f1c`, frame 153, and `6b3b06cd02a48739`, frame 140, which the review counted with the
+FG On holds) are a different defect, fixed with them (10-27): such a tag whose list records no state
+of it is refused at its call (S11c, `missing_state`), and the frame's SR evaluate of the tag, the use
+its declaration names, copies it. The probe ended a `ValidUntilEvaluate` tag's lifetime at the
+return of any frame-generation tag call (`finish_evaluation`, a rule from before S11c that ordinary
+tag calls were already exempt from), so that evaluate read the tag unsupported (`missing-depth`) and
+every such frame was mono once the depth before aged out. A tag call now ends no `ValidUntilEvaluate`
+tag. The regression timelines `S11c-fg-until-evaluate-tag-then-evaluate` (through
+`slSetTagForFrame`) and `S11c-fg-global-until-evaluate-tag-then-evaluate` (through `slSetTag`) fail
+on the build before (gap at frame 34, and at frame 16 of the shorter form without the warm-up).
+
+### What the tests were proven against
+
+These tests were proven against the Assassin's Creed Shadows fixes (10-25): the test add-on built
+from batch A (18e5d922, before the hotfix) and from master with each fix's production change
+reverted (5148a6da reverts cleanly; the others by hand, as later commits changed their lines) fails
+them, while master's passes. The timelines' first failing seed shrinks to:
+
+- 5148a6da, AddonInit's pin: `reshade_addon_unload_runtime` at the startup device ("unmapped the
+  add-on; AddonInit must pin the module"); batch A also crashed there in the pool work it held.
+- 9146a468, FG owning its viewport only for the frames it supplied: continuity gaps,
+  `defaults; fg=on,sr=local` (mono, `FG_scope_required`).
+- 88b45edf, FG's copy held over SR: continuity gaps,
+  `fg=on,tag=present_bare; tag=present_bare,untag=after_frame,sr=other_queue` (`source_changed`).
+- 64d6d06c, an evaluation's local input current through other Presents: the oracle at the SR
+  input's copy (`source_lifetime`),
+  `fg=on,sr=local; sr=local,state=unprovable,generated=3,at=evaluate`.
+- 46a4510e (with S22, which also copies on compute lists), DLSS-G's compute-list copies: the oracle
+  at DLSS-G's input (`command_type`), `fg=on; dlssg=compute_unobserved`.
+- ad66b1c8, a compute-list copy taking its viewport only once readable: continuity gaps,
+  `tag=now_list; fg=on; dlssg=compute`.
+
+The proof found three blind spots, closed in the tests: the NGX stand-in's hook pinned the add-on
+before the startup device's unload, so the lifecycle passed without 5148a6da (now the discovery
+gate); no timeline put a Present inside an SR evaluation's copy (now `at=evaluate`); and C1 excused
+any loss of a frame tagged with it, which hid 88b45edf's and ad66b1c8's (now only once no readable
+copy is younger than the source age, which also found C8). Each fix also has its regression
+timeline, since a change of the event language moves which seeds meet it.
+
+A review of these tests (10-25) mutated the add-on and found three more, closed the same way. With
+`decide_display` holding nothing at a repeated frame, every generated Present was mono and one seed
+of 24 failed, by chance: a generated Present carried no obligation and disarmed the judge, and a
+disarmed judge gave legal sources 2 s, longer than most timelines (now the generated Presents' hold,
+a source age outside warm-ups, and `repeated-frame-hold`; 23 seeds and the regression fail it,
+shrinking to `defaults; fg=on; dlssg=direct,generated=2`). With an untag that never cancels its
+frame's deferred copy (R7), one seed failed through a stale symptom: R7's outcome is a HOLD, which no
+decision check judged, and the refusals it displaced counted as preempted (now the deferral check,
+and no preemption outside the FG scope; 11 seeds and `88b45edf-stray-fg-copy` fail it, shrinking to
+`fg=on,tag=present_bare,entry=global,untag=after_global`). And rows C4 to C7 excused losses within
+the source age of a readable copy (now the readable-age rule of every row).

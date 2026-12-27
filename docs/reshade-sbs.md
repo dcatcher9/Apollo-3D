@@ -77,7 +77,7 @@ instead of a wrong one:
    remembered state need a contradiction that every game can produce, not only games with a
    particular buffer.
 
-The hidden-scene check of UI protection (**Hidden-scene evidence** under Setup) follows rules 2
+The hidden-scene check of UI protection ([Hidden-scene evidence](#hidden-scene-evidence)) follows rules 2
 to 4: its evidence needs only the presented colour, the consumed depth and, when the game offers
 one, a pre-UI scene image (a HUD-less image or a cleared target holding the scene); an informative
 full claim, not a source-specific route, gates it; without fresh evidence its bounded hold lapses
@@ -1088,7 +1088,7 @@ shows that camera data is still unavailable.
 The hint is not shown during the initial unknown-depth state. An ambiguous FG observation
 does not produce a suggestion to enable a mode that may already be enabled.
 
-### UI protection
+## UI protection
 
 **UI protection** offers **On / Off / Auto**, saved per game in ReShade.ini as
 `SourceAlphaUIMode` (0 Auto, 1 On, 2 Off). All runtimes in the game share this choice and its
@@ -1115,7 +1115,7 @@ the inferred candidates (the layer, Backbuffer and current alpha) out even while
 itself. If none passes, UI protection is off for that frame; it can recover automatically on a later
 frame.
 
-#### Unprotected-frame warning
+### Unprotected-frame warning
 
 The Status tab warns, in amber under the UI protection line, when Auto has rendered without a UI
 mask for at least 2 s (`alpha_trust_span_ms`, the span over which detection earns or loses
@@ -1160,7 +1160,7 @@ covers every pixel and its same-frame HUD-less differs from the final frame on a
 along edges and rain, so no mask is possible. Its full-screen SDR menus with FG on also stay 3D
 when the Backbuffer alpha covers nearly the whole frame (below).
 
-#### UI mask source selector
+### UI mask source selector
 
 The **Troubleshooting → UI mask source** selector offers automatic discovery and explicit source overrides,
 including HUD-less difference. It is useful for diagnosis; normal use needs no source choice.
@@ -1178,7 +1178,7 @@ capture's own epoch, revision and viewport.
 Off always disables protection. Neither manual mode overrides GPU capture ordering,
 source lifetime, scope, format or pairing requirements, and changing mode does not recalibrate depth.
 
-#### Source acceptance
+### Source acceptance
 
 Automatic selection separates two questions. Whether a source carries UI coverage at all is a
 property of the game, so it is learned once and remembered for that game (acceptance, A1). How much
@@ -1253,7 +1253,7 @@ Blade in HDR offers both with FG on. When the layer and the opaque tag shared on
 bit, turning FG on handed the layer's trust to the tag, which flattened the whole frame for 15 s
 until a contradiction revoked it under the full-claim rule of that time.
 
-#### Remembered acceptance
+### Remembered acceptance
 
 Acceptance is remembered per game. Each change is written to `TrustedUISources` under
 `[SUNSHINE_GAME3D]` in that game's `ReShade.ini`, as a ReShade array of signature keys `<kind>:<DXGI
@@ -1277,7 +1277,7 @@ with their earning runs and contradiction windows, pre-UI proofs included) and i
 counts `trust.forgotten`, and touches no hold or hidden-scene guard state. Each source is then accepted
 again by its own evidence. Deleting the key forgets it for later sessions.
 
-#### Revocation
+### Revocation
 
 Acceptance is revoked only by evidence of stronger provenance in the same sample (A2), whatever
 the drawing rank. There are two judges: a valid exact change set (an exact HUD-less pair whose
@@ -1358,7 +1358,7 @@ source is cleared only by Forget or by the provisional lapse below; that is an o
 [framework](#ui-decision-framework). An offscreen UI layer, which no judge reads in any context, is
 set aside while it fails V1 (next section).
 
-#### A failing layer is set aside
+### A failing layer is set aside
 
 An accepted offscreen UI layer whose latest three committed samples (`alpha_trust_samples`) all
 failed V1 is set aside (since 12-26): it is not accepted for a frame (`alpha_auto_policy::accepted`,
@@ -1392,7 +1392,7 @@ its UI until three samples in a row pass. And a right layer that was set aside s
 its colour without coverage outnumbers its opaque pixels, as a lasting additive glow beside a small
 HUD can cause; no log shows such a HUD.
 
-#### Provisional remembered acceptance
+### Provisional remembered acceptance
 
 Acceptance remembered from an earlier session protects from the first frame but is provisional
 (A3): unless the session earns it again within 60 s (`alpha_trust_reconfirm_ms`) of testable
@@ -1420,7 +1420,7 @@ the game's source after a minute, and the HUD would come back unprotected until 
 acceptance again. A source that stays empty beside one that shows UI still lapses, since while it is
 accepted it decides that there is no UI.
 
-#### Selection among accepted candidates
+### Selection among accepted candidates
 
 An accepted alpha candidate that is valid in the frame decides by itself (S1). While an accepted
 UIAlpha or UI color tag is offered, inferred alpha never decides (the declared-alpha block): when the
@@ -1428,7 +1428,7 @@ declared alpha is invalid, the frame has no decision of its own rather than fall
 that may cover the scene, and the temporal hold (T1, below) reuses the previous real frame's decision
 for that one frame.
 
-#### Offscreen UI layer
+### Offscreen UI layer
 
 Some games expose no UI buffer through any vendor API but draw UI into their own offscreen layer.
 Frostbite's HDR pipeline draws UI into an RGBA8 target at backbuffer resolution with premultiplied
@@ -1715,7 +1715,7 @@ play, after which a sign wheel that dims the whole scene or a full-screen menu c
 stays flat. That holds for any uniform dim at or above 1/8; a fainter dim flattens the scene only in
 proportion. Games that draw UI straight onto the back buffer have no layer and are unchanged.
 
-#### Streamline UI tags and HUD-less pairing
+### Streamline UI tags and HUD-less pairing
 
 The D3D12 adapter captures Streamline UIAlpha (69, red), UIColorAndAlpha (23, alpha),
 Backbuffer (53, alpha) and HUDLessColor (2, RGB) independently of FG being enabled. A fresh
@@ -1801,7 +1801,7 @@ copy rechecks this admission and binds one queue and destination. Another queue 
 wait is inserted, and all producer/consumer fence and recording leases remain required before
 storage can be reused. Unsubmitted, failed or replay-invalidated captures remain unavailable.
 
-#### Temporal hold
+### Temporal hold
 
 **Temporal hold (T1).** A Present without its own fresh decision uses the last real decision,
 and a real frame without a decision of its own reuses the previous real frame's decision once;
@@ -1925,7 +1925,7 @@ removed (selection revision 9). A generated Present that re-offers the last comp
 detects from it as a real Present: its own pair is compared with its own color (above), and when
 that pair is mispaired the re-offer bit keeps the held decision.
 
-#### Pixel comparison
+### Pixel comparison
 
 The GPU compares native RGB in matching color space. A changed pixel exceeds 4/1023 for
 R10 color or 2/255 for other SDR/PQ color; floating-point scRGB uses 0.005 times the larger
@@ -1953,7 +1953,7 @@ frame hidden and that image visible (**Hidden-scene evidence**, below). HUD-less
 UI whose color matches the underlying scene. Local motion or other postprocessing differences
 can still resemble UI; live game/headset validation remains necessary.
 
-#### Hidden-scene evidence
+### Hidden-scene evidence
 
 **Hidden-scene evidence.** Some full-screen UI hides a 3D scene that the game keeps rendering and
 whose depth it keeps tagging, without any input the rules above accept as full-frame UI. Stellar
@@ -2033,7 +2033,7 @@ frames at least 0.193, except Dead Space's dimmed pause cropped to 4:3 (0.112): 
 the same crop reads 0.111, so the crop removed its scene rather than the cells' shape changing the
 verdict. Real output in other aspect ratios is unvalidated.
 
-#### Informative full claims and H1
+### Informative full claims and H1
 
 **Informative full claims.** The detection reduce computes from each frame's own counts which valid
 candidates claim the whole frame. Opaque-full means alpha of at least 254/255 on at least 99% of
@@ -2095,7 +2095,7 @@ pre-UI claim alone the HUD-less image when offered, else the layer. A pre-UI ima
 pre-UI hold does not act, so Stellar Blade's SDR gameplay keeps `layer_aside`, and an inexact
 HUD-less image that changed nearly everywhere reads `difference_failed`.
 
-#### The hidden-scene guard
+### The hidden-scene guard
 
 **The hidden-scene guard.** The CPU half of H1 (M5) is `tools/reshade/game3d_scene_guard.h`, a pure
 header that reads only decision words and signatures, never acceptance, slots, layer flags or the
@@ -2115,7 +2115,7 @@ as an argument on every frame; the guard keeps no proof. It holds two verdicts o
   only while the offer's pre-UI image is the HUD-less image or a proven layer of the offered
   signature.
 
-#### The layer's pre-UI proof
+### The layer's pre-UI proof
 
 **The layer's pre-UI proof.** Since fix 1 an offscreen layer is proven the pre-UI scene image by
 its pixels, and the proof is a ledger entry, not guard state: the acceptance ledger
@@ -2185,7 +2185,7 @@ Selection revisions 9 and 10 wrote texel
 counts; the UI log line kept `presented_lit=0` and `presented_lit_differs=0` in place through
 be7788bf.
 
-#### Guard refutation, clearing and evidence cost
+### Guard refutation, clearing and evidence cost
 
 A visible sample also refutes the signature (`<kind>:<format>:<colour space>`, as for acceptance) of
 every candidate whose full claim it carried, since the presented frame then shows the depth's edges
@@ -2244,7 +2244,7 @@ stays true after its menu closes, so up to one sample interval plus the readback
 (the sequence replay bounds it at 132 ms) is shown flat before the first gameplay sample releases
 the verdict; a per-frame pre-UI difference would close that window and belongs to S5.
 
-#### Removed hidden-scene rules
+### Removed hidden-scene rules
 
 **The first-run shadow: removed.**
 It was removed
@@ -2287,7 +2287,7 @@ section (fix 1's texel 11 proof by 22 gameplay frames, then the Equipment, setti
 loading pages flat by the accepted presented alpha, under the D3D12 debug layer when
 `d3d12SDKLayers` is installed).
 
-#### Detection passes, status sample and log line
+### Detection passes, status sample and log line
 
 The native path uses GPU statistics, reduction/selection and mask passes. Each of the 16x16
 statistics tiles is one 256-thread group, the reduction sums the 256 tiles in parallel, and the
@@ -2376,7 +2376,7 @@ Sampled source 10 is the offscreen UI layer, 8 full-frame UI over a hidden scene
 records 7, logs and dumps before S2b record 9 for the HUD-less route that H1 replaced, and those of
 fix 2 to selection revision 8 may record 11 for H2's still screen.
 
-#### UI detection flags and decision texels
+### UI detection flags and decision texels
 
 **UI detection flags and decision texels.** `tools/reshade/game3d_ui_detection_contract.h` names
 these values and the decision words for the renderer, Dump 3D and the replay tools;
@@ -2568,7 +2568,7 @@ that shares the register. It needs no initial clear: every chain's first detecti
 read what it wrote. The offline replay binds
 nothing there, so its reduce reads state none and never reuses a decision.
 
-#### UI counters
+### UI counters
 
 **UI counters.** Each `Sunshine UI protection` line describes the latest 100 ms status sample;
 the UI counters count every frame. `tools/reshade/game3d_ui_counters.h` owns their names, the GPU
@@ -2625,7 +2625,7 @@ the order of the table above, and a group is written `key={key=value ...}`. The 
 cumulative, so the last line holds the session's totals. Counter lines of add-ons through 10-07 had
 other fields and ranges (until 11-25 listed here and read by the log report).
 
-#### Readiness-report invariants
+### Readiness-report invariants
 
 **Readiness-report invariants.** When a log has counter lines,
 `tools/reshade/game3d_log_report.py` reads the last one instead of the sampled lines; the holds
@@ -2687,7 +2687,7 @@ Stage (S0-S6) and rule IDs (E1, E2, V1, V2, A1-A3, S1, S2, H1, H2, P1, T1, F1) i
 replay labels and sequence cases are those of the [UI decision framework](#ui-decision-framework). Each stage that changes a decision
 updates the affected replay labels and sequence cases.
 
-#### Offline detection replay
+### Offline detection replay
 
 Detection rule changes are checked offline before a live test. `ui_detection_replay` (built with
 the add-on) compiles the three detection passes and the three scene-evidence passes from a shader
@@ -2817,7 +2817,7 @@ PASS|FAIL UI detection replay: N passed, X xfailed, Y xpassed, F failed, S skipp
 
 It fails on any FAIL and when no case ran. `--strict` also fails on an XPASS.
 
-#### Temporal sequence replay
+### Temporal sequence replay
 
 Temporal rules are checked by `reshade_game3d_ui_sequence`, a ctest executable. The renderer's hold
 arbiter, scope clears, sample decode and counter commit are pure functions in
@@ -2915,7 +2915,7 @@ observations, and live FSR and XeSS UI adapters are not
 implemented. Current presented alpha is excluded while the retained FG mode is known enabled;
 an initial unknown mode alone does not establish that the presented color is generated.
 
-#### Capture state policy for UI inputs
+### Capture state policy for UI inputs
 
 Live `record_local_texture` and dump `record_diagnostic_texture` captures use the same
 `auxiliary_state_policy` and preserve the declared SL v2 lifetime. `OnlyValidNow` inputs use
@@ -2995,7 +2995,7 @@ evidence (a layout set on an earlier list included, and a depth or UI declaratio
 with each state its recording can name), plus deliberately illegal rows; the cells where the table falls short of the contract are
 rows of its known-gap table. Its device layer records the same copies on real D3D12 lists.
 
-#### Adaptive UI placement
+### Adaptive UI placement
 
 The FG decision is independent of depth-provider selection, Generic depth included. The last
 confirmed mode survives transient observation loss and effects reloads; a new confirmed mode or
@@ -3084,7 +3084,7 @@ do not establish headset comfort or a measured frame-time improvement.
 The switch can disable automatic protection because arbitrary
 game backbuffer alpha is not universally a UI mask and selective coverage can still be a false positive.
 
-#### Shared UI protection shader inputs
+### Shared UI protection shader inputs
 
 All candidate paths feed the same UI protection shader. Displayed RGB still comes from current
 color, never retained input RGB. Captures share the existing depth transport's producer/consumer
@@ -3104,7 +3104,7 @@ copy identity; failed replacement copies never authorize stale pixels.
 Live adaptive placement uses conflict counts, not a nearest-covered-depth maximum (the
 nearest-covered-depth mode 2 and its reduction passes were removed on 11-25).
 
-#### Eye-specific horizontal limiter
+### Eye-specific horizontal limiter
 
 **Eye-specific horizontal limiter.** `SunshineHostEyeLimitCS` (marker `SUNSHINE_EYE_LIMITER`)
 builds one horizontal field per eye directly from the vertical field, as [Host SBS](host-sbs.md#eye-specific-horizontal-limiter) does: on the side of a
@@ -3135,7 +3135,7 @@ The UI pin scan and arithmetic have one [shared shader owner](../src_assets/wind
 The embedded `game3d_native.hlsl` carries a generated copy so its compiler remains self-contained.
 `tools/reshade/generate_ui_pin_band.py` updates that copy; CMake rejects drift before embedding it.
 
-#### UI pin band
+### UI pin band
 
 **UI pin band.** After the existing horizontal conditioning, `SunshineApplyUICS` pins the
 conditioned field `h` toward the UI plane `pUI`. A texel `u` with finite positive mask alpha `a`
@@ -3283,7 +3283,7 @@ tagged resource's format, resolved as its snapshot would be stored, cannot be re
 snapshots like any invalid tag); `begin_last` names the request's latest. `no_reader` and `format`
 are new in WP1b: before it such tags were copied and then never read or never usable.
 
-#### UI tag formats and the capture gate
+### UI tag formats and the capture gate
 
 One classifier decides the UI tag formats (`ui_selection::detail::classify`, typed DXGI formats
 with a `has_alpha` bit); the capture gate and pair comparability both use it. A HUD-less image
@@ -3323,132 +3323,6 @@ Capture diagnostics preserve the raw declared hint and independent observed stat
 and whether state selection used observed recording evidence (including the shared UI capture policy).
 A declared-state selection reports `copy_state_known=true` and `used_observed_state=false`;
 "known" here identifies the selected copy state, not independent validation of the provider hint.
-
-### Panel controls and calibration display
-
-The panel controls native `Strength`, `DepthView`, `Enabled` and `SourceAlphaUIMode` settings in ReShade.ini,
-and provides the optional UI source selector and automatic-detection status described above.
-Opening the panel does not rewrite values. Edits apply immediately and are saved automatically,
-independently of shader preset Auto Save. Each reset changes only its own parameter.
-While the settings ask for 3D and the game shows none, the **Status** tab says what Sunshine does
-with [a game without 3D of its own](#a-game-without-3d-of-its-own).
-These controls remain independent of shader enablement, Performance Mode and preset transitions.
-Source-owned camera/raw inputs determine depth decoding, coordinate transforms and screen plane;
-no `SUNSHINE_GAME3D_AUTOMATIC`, `SUNSHINE_GAME3D_CAMERA_DEPTH` or
-`SUNSHINE_GAME3D_GENERIC_CONFIG` mode definitions are needed. The installer removes those
-obsolete definitions while preserving unrelated definitions.
-
-The **Calibration** tab displays the
-current zero plane and independent gain, or the last applied values while paused, in a labeled table.
-**Conversion scale** and **Conversion offset** identify validated camera decoding;
-**relative depth (assumed infinite far plane)** identifies the normal raw-depth fallback.
-The gain's Target column shows `L/Q`, where Q is the largest decoded inverse depth in the active
-depth region and L is the normalization for the output shape and parallax limit. The panel also
-shows that limit at the current strength. A status message identifies gain below its target while
-adapting; it does not imply missing depth. Gain adapts automatically in either direction;
-the panel has no recenter or manual gain control. The zero has independent current and target values.
-The numeric reference uses game units for projection depth and relative units for raw
-fallback, so numbers from different representations must not be compared directly. A depth gap
-shows the last applied gain and plane as paused. FG depth reuse preserves those controls with
-the sampled real depth frame; user strength reductions apply immediately, while increases wait
-for fresh real depth.
-
-Native Game 3D has one renderer: the current Sunshine Host V2 vertical/horizontal displacement
-conditioner and inverse, implemented in the embedded `tools/reshade/game3d_native.hlsl`.
-It consumes native game depth with the existing source-owned camera/raw scale, screen plane,
-strength, capture crop and jitter correction. It does not run AI depth estimation or the removed
-SuperDepth3D ray search, reconstruction, depth-history and per-game geometry branches.
-The host's canonical [warp contract](host-sbs.md) owns the conditioning and inverse algorithm;
-Game3D supplies its own native-depth-to-displacement adapter.
-The [Game3D pipeline comparison](game3d-pipeline-comparison.md) records the stage/constant audit
-and measured differences from the retired renderer.
-
-The renderer preserves full source resolution through 3840×2160 (also portrait), HDR conversion,
-export, overlay and mono fallback. Both source dimensions must be even and at most
-3840; larger sources show an explicit unsupported-resolution message and export duplicate mono
-eyes, and odd ones get no 3D from the add-on, under a message of their own.
-There is no hidden alternative warp. Per-eye displacement is bounded to 4% of source width
-before conditioning. Conditioning can shorten stretched mixed-color strips, but can bend outlines
-and flatten nearby background depth; it cannot recover unseen background or repair unaligned depth.
-The September 18 live test reported reduced halos. That report does not establish artifact-free
-output in every game or quantify latency; compare actual GPU timing separately.
-
-The installer disables competing stereo techniques and leaves the shader values in the preset as
-they are; a new installation starts at the add-on's own strength and view.
-Native Game 3D requires no user preprocessor definitions and has no Home-tab shader
-entry. Original SuperDepth3D files, profiles and settings remain in their separate
-installation.
-
-The component-removal results of the previous ray renderer are in the
-[investigation notes](game-3d-investigation-notes.md).
-
-### Depth view, overlay and logging
-
-Use the **Normal depth** view to check that the selected buffer contains recognizable scene depth.
-The exported diagnostic shows prepared scene depth before artistic stereo controls;
-it is not a calibrated measurement in meters. Missing depth returns duplicate source eyes.
-The integrated output preserves the normal mono game image while exporting a separate stereo texture.
-
-Opening ReShade's overlay keeps the game stereoscopic. The add-on captures the actual controls,
-tooltips and cursor and composes the same panel at the same coordinates in both eyes. The panel
-has no stereo disparity; the game behind transparent controls retains its own depth. Changes to
-add-on settings are visible on subsequent frames, so depth can be adjusted while watching 3D.
-Closing the overlay removes the panel without changing the source generation or stream size.
-The frame prepared just before the close has no controls to capture; it is composed under an
-empty panel and published. It previously withdrew the export, and the host showed the captured
-desktop for two seconds.
-Unrelated shader recompilation and the global effects toggle do not disable native Game 3D.
-Disabling Game 3D itself uses the flat desktop fallback. If overlay capture cannot be prepared, the add-on selects that fallback
-instead of exporting invisible controls.
-
-The add-on logs concise depth-selection, readiness and export events. The temporary shader-control
-polling, per-sample traces and GPU control-echo probe are removed. Histogram sampling continues as
-part of automatic depth selection. Readiness means a binding is available; it does not prove that
-the buffer contains the game's scene depth.
-
-### Source resolution and aspect fit
-
-The source desktop stays at the normal game resolution, including its mouse-coordinate space.
-Do not select Raw SBS or manually double the game display width for this setup. The separate
-texture already contains the full-resolution left and right eyes.
-If the game renders its eyes at another size with the same aspect ratio as the stream (within
-0.5%), the host resamples both eyes to the stream before YUV conversion and logs once per
-generation `ReShade SBS: game eyes WxH are scaled to the stream's W'xH' eyes`. Each output eye
-samples only its own source half, so linear filtering never mixes the eyes, and the exact-texel
-chroma conversion always reads an output-sized raster. Running the game at the stream resolution
-avoids that extra pass and its softening.
-
-Eyes with a different aspect ratio are fitted, never stretched (stretching would distort
-disparity). `reshade_bridge::place_output()` scales each eye by
-`min(stream eye width / W, stream height / H)`, rounds the other side to the nearest even size,
-and centres the rectangle in its half on even coordinates, so no 2x2 chroma block of the 4:2:0
-output straddles picture and bar; both eyes use the same rectangle. The host clears its FP16
-intermediate to black (zero is black for the sRGB code values and the linear scRGB it holds; a PQ
-export is decoded to scRGB per tap) and draws each eye through its own viewport, twice the fitted
-width and placed so that the eye's source half lands exactly on its rectangle, with the rectangle
-as scissor. The cursor patch re-runs the same eye viewport over its output region clamped to that
-scissor. The cursor and its UI-parallax plane are composed in source-eye coordinates before the
-resample, so they scale and move with the eye, and Local AR presents the fitted intermediate
-unchanged. The host logs once per generation and stream size `ReShade SBS: game eyes WxH are
-fitted into the stream's W'xH' eyes at FWxFH+X+Y (pillarboxed|letterboxed, different aspect
-ratio)`. Eyes whose fitted rectangle would cover less than half of a stream eye on either axis are
-refused, and so is a stream eye of odd width or height (it cannot hold even rectangles) or one so
-small that the even rounding would change the eye's aspect by more than 0.5%: the host keeps the
-stream in 2D and logs a warning naming both sizes. The receiver places the export for the
-converter's own packed raster (Game SBS: the stream; Local AR: its presentation target), so it
-never hands the converter a placement the resample could not draw.
-
-The host decides the fit from the producer's published source, with or without a consumer, before
-it requests a ring: it writes no consumer nonce for refused eyes, and withdraws its own nonce from a
-live generation that stops fitting (the producer then deactivates with `no_consumer` and frees
-its idle ring), so the game neither allocates the shared ring nor packs stereo for a stream that
-stays 2D. A fitting size requests a fresh ring under a new nonce.
-
-Installation uses the GPU renderer embedded in the add-on: it is the only producer. With Game 3D
-disabled in the add-on panel nothing is exported and the stream shows the game in 2D; the panel
-says "2D: Game 3D is disabled". The exporter no longer accepts a ReShade effect's export texture
-(the former SuperDepth3D and SunshineDepth3D reference exports and the installer's
-`-ShaderDirectory` were removed).
 
 ### UI decision framework
 
@@ -3576,6 +3450,226 @@ that its full claim acts only through H1 (c), under a held hidden verdict.
 | S4 | Same-frame cleared target: the offscreen UI layer at its write end (D3D12) or at Present (D3D11), replacing the one-frame-late copy; one slot per cleared-target signature with a budgeted census rotation (E1, moved from S3). | No one-frame tear on moving HUD; Present-interval A/B. |
 | S5 | Back-buffer pre-UI snapshot, evidence-gated. | Census and shadow logs per affected title; bounded added cost. |
 | S6 | Evidence sweep, no code: every game in each colour mode and FG mode, scRGB, non-16:9, FMV and a first boot into a menu. | Every cell has a labelled dump and a report without FAIL counters. |
+
+### UI source discovery and snapshot qualification
+
+`ui_evidence.h` owns the pure pairing, Present-counting, snapshot-identity and current-color eligibility rules. The capture owner and input adapter call those definitions; the capture header retains aliases for its existing public names.
+
+The inspector's `ui_discovery` report separates interface observation, native capture,
+pixel content, optional offline review and the input actually consumed by the renderer. It reads the
+production catalog from `producer_metadata.latest_observations.ui_resources`; older flat
+catalogs remain readable. An empty current catalog never inherits a stale flat catalog.
+The catalog supplies resource semantics; this report does not infer SDK tag meanings from
+numeric IDs or load a game's middleware.
+
+Live discovery follows the automatic order above. For troubleshooting a new game, the offline
+inspector investigates these sources without changing live protection:
+
+| Priority | Candidate | Current observed interfaces |
+| --- | --- | --- |
+| 1 | Explicit UI opacity | Streamline UIAlpha; NGX DLSSG.UIAlpha |
+| 2 | Explicit UI color with alpha | Streamline UIColorAndAlpha; NGX DLSSG.UI |
+| 3 | Game color alpha | Streamline/NGX pre-FG Backbuffer; presented source alpha |
+| 4 | HUDless/final-color comparison for a derived mask | Streamline HUDLessColor; NGX DLSSG.HUDLess |
+| Diagnostic only | No-warp, transparency, particle and other hints | Catalogued SL/NGX inputs |
+
+The offline order applies to captured snapshots, not merely nonnull pointers. AMD FSR and
+Intel XeSS UI adapters are not implemented by this workflow. An unobserved interface, an
+explicit null, a failed getter, a rejected copy, a pending copy and a missing/unreadable artifact
+remain distinct outcomes. Depth-owned NGX observations explicitly explain why pixels were not
+copied. Optional snapshots retain their own provenance and never replace the required consumed
+UI artifact. Neither matching dimensions nor nearby sequence numbers establish correspondence
+with the presented color.
+
+When dedicated masks and color alpha are unsuitable, compare native HUDless RGB with final
+RGB as the next candidate investigation. Decode both with the same transfer and color-space
+handling; independently rendered preview PNGs can create a false scene-wide difference.
+Inspect scene residuals, camera motion and HUD alignment before choosing a noise threshold.
+A selective difference can locate changed HUD pixels, but does not recover exact compositing
+opacity or identify HUD pixels whose color happens to match the scene. Live use additionally
+needs a paired capture/presentation identity and checks for scene-wide mismatch. The live
+Streamline provider now supplies this guarded difference fallback automatically. Offline
+comparison remains useful for investigating its acceptance or rejection.
+
+When automatic discovery fails in a new game, start with the
+[readiness report](../tools/reshade/README.md#first-run-of-a-new-game).
+The producer translates each raw Streamline tag through the hooked interposer's
+[buffer contract](#streamline-buffer-type-contract) before cataloguing it, so catalog rows and
+`tag_type` fields use canonical 2.12+ numbers (UIAlpha is 69 even when a 2.11.x game sent 68).
+Dump tag rows keep the raw SDK value as `type` beside `canonical_type`. Explicitly
+ambiguous/unsupported catalog bindings cannot be qualified.
+
+Capture ordinary gameplay with visible UI, camera movement, hidden UI when available, a menu,
+and a return to gameplay. Use the validated evaluation interpreter selected by the repository's
+runtime procedure to inspect each existing Dump 3D package:
+
+```powershell
+& $SbsbenchPython tools/reshade/inspect_game3d_dump.py '<dump-directory>' --previews `
+  --ui-report '<new-report.md>' --write-ui-review '<new-review.json>'
+```
+
+The report and review paths must be new files; the inspector never overwrites an existing review.
+Without `--previews`, numeric channel facts and discovery still run. The generated review is
+intentionally incomplete. Review the fixed-range mask alongside the game image and record
+scene context, mask alignment, exclusion of scene content, an explicit verdict and explanatory
+notes before supplying it with `--ui-review`:
+
+```powershell
+& $SbsbenchPython tools/reshade/inspect_game3d_dump.py '<dump-directory>' `
+  --ui-review '<review.json>' --ui-report '<new-reviewed-report.md>'
+```
+
+Review binds the manifest, candidate native bytes and source-color evidence by SHA-256.
+Changed evidence, missing required channels, failed captures, nonfinite/out-of-range opacity
+or contradictory review context prevent qualification. Numeric coverage alone never establishes
+UI meaning: empty coverage can be correct without visible UI, and full positive coverage can be
+correct for a full-screen menu or can incorrectly cover a 3D scene. All-positive gray values
+also cover the entire frame under the protection predicate. A selective pattern is only a
+candidate, not a semantic verdict. HUDless color and generic hints cannot become opacity masks
+through this review mechanism.
+
+`human_reviewed_snapshot` qualifies only the specific artifact and observed scene. The report's
+`selected_snapshot` is an offline recommendation; it neither changes live protection nor proves
+frame pairing, continuous availability, moving-UI alignment or generated-frame correctness.
+The required consumed artifact and recorded enable state remain separate render facts. Reviewing
+several game states can explain automatic decisions and remaining failure cases. Loading or
+editing this JSON does not affect live behavior; no review file or in-game approval is required.
+
+The add-on build's CTest runs the inspector/qualification regression tests, without a game or GPU,
+when the Python interpreter that CMake found has numpy and Pillow; otherwise it reports them as
+skipped:
+
+```powershell
+ctest --test-dir cmake-build-reshade -R "game3d_ui_discovery|inspect_game3d_dump" --output-on-failure
+```
+
+## Panel, picture size and Dump 3D
+
+### Panel controls and calibration display
+
+The panel controls native `Strength`, `DepthView`, `Enabled` and `SourceAlphaUIMode` settings in ReShade.ini,
+and provides the optional UI source selector and automatic-detection status described above.
+Opening the panel does not rewrite values. Edits apply immediately and are saved automatically,
+independently of shader preset Auto Save. Each reset changes only its own parameter.
+While the settings ask for 3D and the game shows none, the **Status** tab says what Sunshine does
+with [a game without 3D of its own](#a-game-without-3d-of-its-own).
+These controls remain independent of shader enablement, Performance Mode and preset transitions.
+Source-owned camera/raw inputs determine depth decoding, coordinate transforms and screen plane;
+no `SUNSHINE_GAME3D_AUTOMATIC`, `SUNSHINE_GAME3D_CAMERA_DEPTH` or
+`SUNSHINE_GAME3D_GENERIC_CONFIG` mode definitions are needed. The installer removes those
+obsolete definitions while preserving unrelated definitions.
+
+The **Calibration** tab displays the
+current zero plane and independent gain, or the last applied values while paused, in a labeled table.
+**Conversion scale** and **Conversion offset** identify validated camera decoding;
+**relative depth (assumed infinite far plane)** identifies the normal raw-depth fallback.
+The gain's Target column shows `L/Q`, where Q is the largest decoded inverse depth in the active
+depth region and L is the normalization for the output shape and parallax limit. The panel also
+shows that limit at the current strength. A status message identifies gain below its target while
+adapting; it does not imply missing depth. Gain adapts automatically in either direction;
+the panel has no recenter or manual gain control. The zero has independent current and target values.
+The numeric reference uses game units for projection depth and relative units for raw
+fallback, so numbers from different representations must not be compared directly. A depth gap
+shows the last applied gain and plane as paused. FG depth reuse preserves those controls with
+the sampled real depth frame; user strength reductions apply immediately, while increases wait
+for fresh real depth.
+
+Native Game 3D has one renderer: the current Sunshine Host V2 vertical/horizontal displacement
+conditioner and inverse, implemented in the embedded `tools/reshade/game3d_native.hlsl`.
+It consumes native game depth with the existing source-owned camera/raw scale, screen plane,
+strength, capture crop and jitter correction. It does not run AI depth estimation or the removed
+SuperDepth3D ray search, reconstruction, depth-history and per-game geometry branches.
+The host's canonical [warp contract](host-sbs.md) owns the conditioning and inverse algorithm;
+Game3D supplies its own native-depth-to-displacement adapter.
+The [Game3D pipeline comparison](game3d-pipeline-comparison.md) records the stage/constant audit
+and measured differences from the retired renderer.
+
+The renderer preserves full source resolution through 3840×2160 (also portrait), HDR conversion,
+export, overlay and mono fallback. Both source dimensions must be even and at most
+3840; larger sources show an explicit unsupported-resolution message and export duplicate mono
+eyes, and odd ones get no 3D from the add-on, under a message of their own.
+There is no hidden alternative warp. Per-eye displacement is bounded to 4% of source width
+before conditioning. Conditioning can shorten stretched mixed-color strips, but can bend outlines
+and flatten nearby background depth; it cannot recover unseen background or repair unaligned depth.
+The September 18 live test reported reduced halos. That report does not establish artifact-free
+output in every game or quantify latency; compare actual GPU timing separately.
+
+The installer disables competing stereo techniques and leaves the shader values in the preset as
+they are; a new installation starts at the add-on's own strength and view.
+Native Game 3D requires no user preprocessor definitions and has no Home-tab shader
+entry. Original SuperDepth3D files, profiles and settings remain in their separate
+installation.
+
+The component-removal results of the previous ray renderer are in the
+[investigation notes](game-3d-investigation-notes.md).
+
+### Depth view, overlay and logging
+
+Use the **Normal depth** view to check that the selected buffer contains recognizable scene depth.
+The exported diagnostic shows prepared scene depth before artistic stereo controls;
+it is not a calibrated measurement in meters. Missing depth returns duplicate source eyes.
+The integrated output preserves the normal mono game image while exporting a separate stereo texture.
+
+Opening ReShade's overlay keeps the game stereoscopic. The add-on captures the actual controls,
+tooltips and cursor and composes the same panel at the same coordinates in both eyes. The panel
+has no stereo disparity; the game behind transparent controls retains its own depth. Changes to
+add-on settings are visible on subsequent frames, so depth can be adjusted while watching 3D.
+Closing the overlay removes the panel without changing the source generation or stream size.
+The frame prepared just before the close has no controls to capture; it is composed under an
+empty panel and published. It previously withdrew the export, and the host showed the captured
+desktop for two seconds.
+Unrelated shader recompilation and the global effects toggle do not disable native Game 3D.
+Disabling Game 3D itself uses the flat desktop fallback. If overlay capture cannot be prepared, the add-on selects that fallback
+instead of exporting invisible controls.
+
+The add-on logs concise depth-selection, readiness and export events. The temporary shader-control
+polling, per-sample traces and GPU control-echo probe are removed. Histogram sampling continues as
+part of automatic depth selection. Readiness means a binding is available; it does not prove that
+the buffer contains the game's scene depth.
+
+### Source resolution and aspect fit
+
+The source desktop stays at the normal game resolution, including its mouse-coordinate space.
+Do not select Raw SBS or manually double the game display width for this setup. The separate
+texture already contains the full-resolution left and right eyes.
+If the game renders its eyes at another size with the same aspect ratio as the stream (within
+0.5%), the host resamples both eyes to the stream before YUV conversion and logs once per
+generation `ReShade SBS: game eyes WxH are scaled to the stream's W'xH' eyes`. Each output eye
+samples only its own source half, so linear filtering never mixes the eyes, and the exact-texel
+chroma conversion always reads an output-sized raster. Running the game at the stream resolution
+avoids that extra pass and its softening.
+
+Eyes with a different aspect ratio are fitted, never stretched (stretching would distort
+disparity). `reshade_bridge::place_output()` scales each eye by
+`min(stream eye width / W, stream height / H)`, rounds the other side to the nearest even size,
+and centres the rectangle in its half on even coordinates, so no 2x2 chroma block of the 4:2:0
+output straddles picture and bar; both eyes use the same rectangle. The host clears its FP16
+intermediate to black (zero is black for the sRGB code values and the linear scRGB it holds; a PQ
+export is decoded to scRGB per tap) and draws each eye through its own viewport, twice the fitted
+width and placed so that the eye's source half lands exactly on its rectangle, with the rectangle
+as scissor. The cursor patch re-runs the same eye viewport over its output region clamped to that
+scissor. The cursor and its UI-parallax plane are composed in source-eye coordinates before the
+resample, so they scale and move with the eye, and Local AR presents the fitted intermediate
+unchanged. The host logs once per generation and stream size `ReShade SBS: game eyes WxH are
+fitted into the stream's W'xH' eyes at FWxFH+X+Y (pillarboxed|letterboxed, different aspect
+ratio)`. Eyes whose fitted rectangle would cover less than half of a stream eye on either axis are
+refused, and so is a stream eye of odd width or height (it cannot hold even rectangles) or one so
+small that the even rounding would change the eye's aspect by more than 0.5%: the host keeps the
+stream in 2D and logs a warning naming both sizes. The receiver places the export for the
+converter's own packed raster (Game SBS: the stream; Local AR: its presentation target), so it
+never hands the converter a placement the resample could not draw.
+
+The host decides the fit from the producer's published source, with or without a consumer, before
+it requests a ring: it writes no consumer nonce for refused eyes, and withdraws its own nonce from a
+live generation that stops fitting (the producer then deactivates with `no_consumer` and frees
+its idle ring), so the game neither allocates the shared ring nor packs stereo for a stream that
+stays 2D. A fitting size requests a fresh ring under a new nonce.
+
+Installation uses the GPU renderer embedded in the add-on: it is the only producer. With Game 3D
+disabled in the add-on panel nothing is exported and the stream shows the game in 2D; the panel
+says "2D: Game 3D is disabled". The exporter no longer accepts a ReShade effect's export texture
+(the former SuperDepth3D and SunshineDepth3D reference exports and the installer's
+`-ShaderDirectory` were removed).
 
 ### Dump 3D diagnostics
 
@@ -3715,7 +3809,7 @@ capture it within its declared resource lifetime and verify frame, extent, color
 pixel semantics. Comparing unsynchronized final and HUDless images is not reliable UI separation.
 
 While a dump request is armed, the first clear of up to three
-[offscreen UI layer](#setup) candidates is also copied as
+[offscreen UI layer](#offscreen-ui-layer) candidates is also copied as
 optional artifacts `ui_layer_candidate_0` to `_2` (IDs 40-42) with RGB and alpha previews, and
 `ui_layer_census` lists each target's size, format, clears seen while armed and capture status.
 The census shows every qualifying target; `active` marks the one the live tracker chose, which the
@@ -3859,98 +3953,6 @@ conditioning. In an HDR10 session exporting the PQ transfer, the `sbs` artifact 
 code values (`sbs_transfer` 3). No dump has a `linear_color` artifact: the HDR10 source is decoded
 per tap in the pack.
 
-### UI source discovery and snapshot qualification
-
-`ui_evidence.h` owns the pure pairing, Present-counting, snapshot-identity and current-color eligibility rules. The capture owner and input adapter call those definitions; the capture header retains aliases for its existing public names.
-
-The inspector's `ui_discovery` report separates interface observation, native capture,
-pixel content, optional offline review and the input actually consumed by the renderer. It reads the
-production catalog from `producer_metadata.latest_observations.ui_resources`; older flat
-catalogs remain readable. An empty current catalog never inherits a stale flat catalog.
-The catalog supplies resource semantics; this report does not infer SDK tag meanings from
-numeric IDs or load a game's middleware.
-
-Live discovery follows the automatic order above. For troubleshooting a new game, the offline
-inspector investigates these sources without changing live protection:
-
-| Priority | Candidate | Current observed interfaces |
-| --- | --- | --- |
-| 1 | Explicit UI opacity | Streamline UIAlpha; NGX DLSSG.UIAlpha |
-| 2 | Explicit UI color with alpha | Streamline UIColorAndAlpha; NGX DLSSG.UI |
-| 3 | Game color alpha | Streamline/NGX pre-FG Backbuffer; presented source alpha |
-| 4 | HUDless/final-color comparison for a derived mask | Streamline HUDLessColor; NGX DLSSG.HUDLess |
-| Diagnostic only | No-warp, transparency, particle and other hints | Catalogued SL/NGX inputs |
-
-The offline order applies to captured snapshots, not merely nonnull pointers. AMD FSR and
-Intel XeSS UI adapters are not implemented by this workflow. An unobserved interface, an
-explicit null, a failed getter, a rejected copy, a pending copy and a missing/unreadable artifact
-remain distinct outcomes. Depth-owned NGX observations explicitly explain why pixels were not
-copied. Optional snapshots retain their own provenance and never replace the required consumed
-UI artifact. Neither matching dimensions nor nearby sequence numbers establish correspondence
-with the presented color.
-
-When dedicated masks and color alpha are unsuitable, compare native HUDless RGB with final
-RGB as the next candidate investigation. Decode both with the same transfer and color-space
-handling; independently rendered preview PNGs can create a false scene-wide difference.
-Inspect scene residuals, camera motion and HUD alignment before choosing a noise threshold.
-A selective difference can locate changed HUD pixels, but does not recover exact compositing
-opacity or identify HUD pixels whose color happens to match the scene. Live use additionally
-needs a paired capture/presentation identity and checks for scene-wide mismatch. The live
-Streamline provider now supplies this guarded difference fallback automatically. Offline
-comparison remains useful for investigating its acceptance or rejection.
-
-When automatic discovery fails in a new game, start with the
-[readiness report](../tools/reshade/README.md#first-run-of-a-new-game).
-The producer translates each raw Streamline tag through the hooked interposer's
-[buffer contract](#streamline-buffer-type-contract) before cataloguing it, so catalog rows and
-`tag_type` fields use canonical 2.12+ numbers (UIAlpha is 69 even when a 2.11.x game sent 68).
-Dump tag rows keep the raw SDK value as `type` beside `canonical_type`. Explicitly
-ambiguous/unsupported catalog bindings cannot be qualified.
-
-Capture ordinary gameplay with visible UI, camera movement, hidden UI when available, a menu,
-and a return to gameplay. Use the validated evaluation interpreter selected by the repository's
-runtime procedure to inspect each existing Dump 3D package:
-
-```powershell
-& $SbsbenchPython tools/reshade/inspect_game3d_dump.py '<dump-directory>' --previews `
-  --ui-report '<new-report.md>' --write-ui-review '<new-review.json>'
-```
-
-The report and review paths must be new files; the inspector never overwrites an existing review.
-Without `--previews`, numeric channel facts and discovery still run. The generated review is
-intentionally incomplete. Review the fixed-range mask alongside the game image and record
-scene context, mask alignment, exclusion of scene content, an explicit verdict and explanatory
-notes before supplying it with `--ui-review`:
-
-```powershell
-& $SbsbenchPython tools/reshade/inspect_game3d_dump.py '<dump-directory>' `
-  --ui-review '<review.json>' --ui-report '<new-reviewed-report.md>'
-```
-
-Review binds the manifest, candidate native bytes and source-color evidence by SHA-256.
-Changed evidence, missing required channels, failed captures, nonfinite/out-of-range opacity
-or contradictory review context prevent qualification. Numeric coverage alone never establishes
-UI meaning: empty coverage can be correct without visible UI, and full positive coverage can be
-correct for a full-screen menu or can incorrectly cover a 3D scene. All-positive gray values
-also cover the entire frame under the protection predicate. A selective pattern is only a
-candidate, not a semantic verdict. HUDless color and generic hints cannot become opacity masks
-through this review mechanism.
-
-`human_reviewed_snapshot` qualifies only the specific artifact and observed scene. The report's
-`selected_snapshot` is an offline recommendation; it neither changes live protection nor proves
-frame pairing, continuous availability, moving-UI alignment or generated-frame correctness.
-The required consumed artifact and recorded enable state remain separate render facts. Reviewing
-several game states can explain automatic decisions and remaining failure cases. Loading or
-editing this JSON does not affect live behavior; no review file or in-game approval is required.
-
-The add-on build's CTest runs the inspector/qualification regression tests, without a game or GPU,
-when the Python interpreter that CMake found has numpy and Pillow; otherwise it reports them as
-skipped:
-
-```powershell
-ctest --test-dir cmake-build-reshade -R "game3d_ui_discovery|inspect_game3d_dump" --output-on-failure
-```
-
 ### Native frame replay
 
 The add-on build also produces `replay_game3d_dump.exe`. It uses an official ReShade runtime
@@ -3987,6 +3989,8 @@ This reproduces one native Game 3D frame before overlay/cursor, host scaling, HD
 video compression. Saved constants freeze the scene policy at capture time. A single snapshot
 does not evaluate temporal adaptation, FG interpolation or flicker; those need a frame sequence.
 
+## Depth capture and selection
+
 ### Explicit linear-distance depth
 
 Production Game3D carries a depth encoding with each immutable capture and asynchronous sample.
@@ -4016,6 +4020,7 @@ exact clear-one or clear-zero evidence respectively. Mixed and non-endpoint clea
 This is an inference from clear behavior, not proof of the camera projection or depth-test function.
 The histogram log coordinate used to select buffers never becomes the rendering coordinate.
 Raw depth stays FP32 through subtraction; standard-Z values near one must not collapse in FP16.
+
 ### Streamline ABI compatibility
 
 Streamline discovery selects a public ABI family from consistent DLL version metadata, then checks
@@ -6796,7 +6801,8 @@ This tracking remains available for diagnostics (the depth-plane UI modes that u
 removed on 11-25). Live mode 5
 instead applies a fraction of the current positive display-parallax limit, including strength and
 stereo blend, subject to warp readiness. Its independent temporal policy observes scene/UI overlap
-as described in the setup contract above; it does not map this historical midpoint to parallax.
+as described in [Adaptive UI placement](#adaptive-ui-placement); it does not map this historical
+midpoint to parallax.
 
 It dispatches no covered-depth maximum. The scene candidate and vertical fields are unchanged;
 the existing source-alpha conditioner moves UI and its horizontal support to one rigid plane,

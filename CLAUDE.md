@@ -237,4 +237,7 @@ submodules under `third-party/`; clone recursively.
 - Keep configuration, Web UI defaults, localization, generated contracts, and tests consistent.
 - Update the single owning document when a contract changes; link to it instead of copying its
   thresholds or schema into another Markdown file.
+- In the Game 3D contract (`docs/reshade-sbs.md`) and `tools/reshade/README.md`, write the present
+  rule and its reason, without dates and without what held "until" one; history belongs to git and
+  the [investigation notes](docs/game-3d-investigation-notes.md).
 - This repository is GPL-3.0-only.

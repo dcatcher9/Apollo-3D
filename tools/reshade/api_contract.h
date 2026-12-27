@@ -196,7 +196,8 @@ namespace sunshine_api_contract {
     // frame, one refused for anything else, a 1.x tag (it holds until
     // Present) and a local input (copied inside its own evaluate, tag_call
     // here) leave the evaluate an attempt of its own. History: docs/reshade-sbs.md
-    // (Streamline depth sources) and the README's C5 paragraph.
+    // (Streamline depth selection) and the C5 paragraph of
+    // docs/game-3d-investigation-notes.md.
     constexpr bool keeps_tag_call_copy(const tag_declaration &tag, copy_point at, bool same_frame) {
       return same_frame && at == copy_point::evaluate && tag.supported && !tag.version_one && tag.lifecycle == only_valid_now;
     }

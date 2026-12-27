@@ -137,7 +137,7 @@ namespace sunshine_streamline::frame_generation {
   // newest copy is younger than the source age. A refused or aged tag copy
   // hands the frame to DLSS-G. Every later frame without an FG tag of its own
   // is DLSS-G's (docs/reshade-sbs.md, DLSS-G's own inputs; its history in the
-  // README's C6 paragraph).
+  // C6 paragraph of docs/game-3d-investigation-notes.md).
   struct depth_tag_precedence {
     std::uint64_t epoch{}, tick{};
     std::uint32_t viewport{};
@@ -177,7 +177,7 @@ namespace sunshine_streamline::frame_generation {
   // queue since the tag call (queue_executed); a deferral of a frame DLSS-G
   // does evaluate is still made at the first Present after that evaluation
   // (docs/reshade-sbs.md, copies deferred to the Present; its history in the
-  // README's C7 paragraph).
+  // C7 paragraph of docs/game-3d-investigation-notes.md).
   // Present ordinals (depth_capture::next_present_ordinal) are stamped at a
   // tag call and at an evaluation: the ordinal of the Present that presents
   // the frame being recorded then. A Present counts the frame's own while no
