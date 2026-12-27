@@ -6,9 +6,12 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <src/capture_display_retirement.h>
+#include <src/globals.h>
 #include <src/nvenc/nvenc_base.h>
 #include <src/platform/common.h>
 #include <src/tracked_async_worker.h>
+#include <src/video_capture_test.h>
 #include <src/video_encode_session.h>
 #include <stdexcept>
 #include <src/video_encode_pipeline.h>
@@ -1140,4 +1143,104 @@ TEST(NvencPipelineTest, DirectSubmitAndSynchronousEncodePreservePreparedContent)
   probe.convert(22);
   ASSERT_FALSE(probe.encode_frame(11, false).data.empty());
   EXPECT_EQ(probe.encoded_contents(), (std::vector<std::pair<std::uint64_t, int>> {{10, 11}, {11, 22}}));
+}
+
+namespace {
+  // A Game 3D converter that has finished depth of the Host AI route at hand, on either route.
+  struct finished_depth_backend_t final: platf::nvenc_encode_device_t {
+    explicit finished_depth_backend_t(const bool host_route):
+        host_route(host_route) {
+      EXPECT_TRUE(probe.create());
+      probe.complete_every_picture();
+    }
+
+    nvenc::nvenc_base &encoder() override {
+      return probe;
+    }
+
+    int convert(platf::img_t &) override {
+      return 0;
+    }
+
+    std::optional<std::chrono::steady_clock::time_point> rendered_content_timestamp() const override {
+      return std::chrono::steady_clock::time_point {123ms};
+    }
+
+    bool advance_pending_conversion(std::chrono::steady_clock::time_point) override {
+      return true;
+    }
+
+    bool capture_paced() const override {
+      return host_route;
+    }
+
+    nvenc_pipeline_probe probe;
+    const bool host_route;
+  };
+
+  struct finished_depth_display_t final: platf::display_t {
+    explicit finished_depth_display_t(const bool host_route):
+        host_route(host_route) {}
+
+    platf::native_encode_owner_t make_nvenc_encode_device(const video::config_t &, const video::sunshine_colorspace_t &) override {
+      return platf::native_encode_owner_t {std::make_unique<finished_depth_backend_t>(host_route)};
+    }
+
+    platf::capture_e capture(const push_captured_image_cb_t &, const pull_free_image_cb_t &, bool *) override {
+      return platf::capture_e::error;
+    }
+
+    std::shared_ptr<platf::img_t> alloc_img() override {
+      return std::make_shared<platf::img_t>();
+    }
+
+    int dummy_img(platf::img_t *) override {
+      return 0;
+    }
+
+    const bool host_route;
+  };
+}  // namespace
+
+// The real encode loop. A game that Host AI 3D converts until its own 3D takes over leaves finished
+// depth behind, and no picture of the game's own 3D takes it: a wait that it ended would end at
+// once again and again, and the encode thread would spin for as long as the game is shown.
+TEST(NativeEncodeLoopTest, FinishedHostDepthEndsTheWaitOnlyWhereThePictureTakesIt) {
+  for (const bool host_route : {false, true}) {
+    SCOPED_TRACE(host_route);
+    auto mail = std::make_shared<safe::mail_raw_t>();
+    auto shutdown = mail->event<bool>(mail::shutdown);
+    auto images = std::make_shared<video::img_event_t::element_type>();
+    video::config_t config {};
+    config.width = 3840;
+    config.height = 1080;
+    config.encodingFramerate = 1000;  // One picture a second, so the next one is not due here.
+    config.videoFormat = 1;
+    config.sbs_mode = video::SBS_GAME_SBS;
+    config.stream_gamma_state = std::make_shared<video::stream_gamma_publisher_t>();
+    auto picture = std::make_shared<platf::img_t>();
+    picture->frame_timestamp = std::chrono::steady_clock::now();
+    images->raise(picture);
+
+    std::optional<std::chrono::nanoseconds> next_wait;
+    video::detail::native_encode_loop_test_hooks_t hooks;
+    hooks.before_image_wait = [&](const bool has_picture, const std::chrono::nanoseconds wait) {
+      if (has_picture) {
+        next_wait = wait;
+        shutdown->raise(true);
+        images->wake();
+      }
+    };
+    const auto result = video::detail::run_native_encode_loop_for_test(
+      platf::make_unarmed_capture_display<finished_depth_display_t>(host_route),
+      mail,
+      images,
+      config,
+      std::make_shared<video::packet_queue_t::element_type>(),
+      hooks
+    );
+    ASSERT_TRUE(result.session_created);
+    ASSERT_TRUE(next_wait);
+    EXPECT_EQ(*next_wait == 0ns, host_route);
+  }
 }

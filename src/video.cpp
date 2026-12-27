@@ -1495,11 +1495,12 @@ namespace video {
       // While the black startup input is held, even a recovery request waits for capture first.
       const bool hold_startup_input = startup_input_hold.active(std::chrono::steady_clock::now());
       bool pending_picture_ready = false;
-      if (last_img && last_delivery_timestamp && !recovery_frame_requested && !hold_startup_input && !images->peek()) {
+      if (!provider_paced && last_img && last_delivery_timestamp && !recovery_frame_requested && !hold_startup_input && !images->peek()) {
         // Until the next capture can arrive this thread would only wait. Work the last conversion
         // left pending goes on meanwhile; that conversion's own wait has already ended. A capture
         // at the stream's rate arrives one frame interval after the last one, and the step ends
-        // a little before that, so that such a capture is not kept waiting.
+        // a little before that, so that such a capture is not kept waiting. A provider's own
+        // pictures take no such work: what Host AI 3D left behind would end every wait at once.
         const auto next_capture_expected = *last_delivery_timestamp + encode_frame_threshold - detail::pending_conversion_advance_margin;
         if (std::chrono::steady_clock::now() < next_capture_expected) {
           pending_picture_ready = session->advance_pending_conversion(next_capture_expected);
