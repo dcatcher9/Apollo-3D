@@ -1919,10 +1919,11 @@ namespace sunshine_streamline::depth_capture {
       return true;
     }
     namespace {
-      struct private_object final : ID3D12Object {
+      struct private_object final : ID3D12Resource {
         ULONG references{1};
         std::uint64_t cookie{};
-        unsigned writes{};
+        unsigned writes{}, descriptions{};
+        D3D12_RESOURCE_DIMENSION dimension{D3D12_RESOURCE_DIMENSION_TEXTURE2D};
         bool refuse_write{};
         HRESULT read_failure{S_OK};
         struct bytes_entry { GUID key{}; std::uint64_t value{}; bool present{}; };
@@ -1970,6 +1971,24 @@ namespace sunshine_streamline::depth_capture {
           return S_OK;
         }
         HRESULT STDMETHODCALLTYPE SetName(LPCWSTR) override { return E_NOTIMPL; }
+        HRESULT STDMETHODCALLTYPE GetDevice(REFIID, void **) override { return E_NOTIMPL; }
+        HRESULT STDMETHODCALLTYPE Map(UINT, const D3D12_RANGE *, void **) override { return E_NOTIMPL; }
+        void STDMETHODCALLTYPE Unmap(UINT, const D3D12_RANGE *) override {}
+        D3D12_RESOURCE_DESC description() {
+          ++descriptions;
+          D3D12_RESOURCE_DESC value{};
+          value.Dimension = dimension;
+          return value;
+        }
+#ifdef WIDL_EXPLICIT_AGGREGATE_RETURNS
+        D3D12_RESOURCE_DESC *STDMETHODCALLTYPE GetDesc(D3D12_RESOURCE_DESC *out) override { *out = description(); return out; }
+#else
+        D3D12_RESOURCE_DESC STDMETHODCALLTYPE GetDesc() override { return description(); }
+#endif
+        D3D12_GPU_VIRTUAL_ADDRESS STDMETHODCALLTYPE GetGPUVirtualAddress() override { return 0; }
+        HRESULT STDMETHODCALLTYPE WriteToSubresource(UINT, const D3D12_BOX *, const void *, UINT, UINT) override { return E_NOTIMPL; }
+        HRESULT STDMETHODCALLTYPE ReadFromSubresource(void *, UINT, UINT, UINT, const D3D12_BOX *) override { return E_NOTIMPL; }
+        HRESULT STDMETHODCALLTYPE GetHeapProperties(D3D12_HEAP_PROPERTIES *, D3D12_HEAP_FLAGS *) override { return E_NOTIMPL; }
       };
       std::uint64_t native_object(private_object &value) { return reinterpret_cast<std::uint64_t>(&value); }
       bool retired_recording_regression() {
@@ -2258,8 +2277,19 @@ namespace sunshine_streamline::depth_capture {
           !recording->states.empty() || recording->states.capacity() != capacity || recording->states.data() != storage) return false;
       barriers(native_command, next_cookie, 1, &transition);
       selected = state(*recording, target_id, false);
-      return selected && selected->known && !selected->blocked && !recording->invalid &&
-        recording->states.capacity() == capacity && recording->states.data() == storage;
+      if (!selected || !selected->known || selected->blocked || recording->invalid ||
+          recording->states.capacity() != capacity || recording->states.data() != storage) return false;
+      // A buffer is never a captured source: its transitions take no state,
+      // and only its first asks what it is. A resource with an identity is
+      // never asked.
+      private_object buffer;
+      buffer.dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+      transition.Transition.pResource = &buffer;
+      for (unsigned i = 0; i != 3; ++i) barriers(native_command, next_cookie, 1, &transition);
+      if (recording->states.size() != 1 || recording->invalid || buffer.descriptions != 1 || target.descriptions ||
+          source_cookie(&buffer)) return false;
+      const auto buffer_id = retain_source_cookie(&buffer);
+      return buffer_id && buffer_id != target_id && source_cookie(&buffer) == buffer_id;
     }
     // The split matrix, through the production barrier callbacks and the
     // capture's state table: a split in transition is refused, its END_ONLY

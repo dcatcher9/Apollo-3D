@@ -151,6 +151,7 @@ namespace sunshine_streamline::depth_capture {
           // observed state remains local to this exact recording; it is never
           // a global hint.
           const auto identity = observed_source_cookie(value.Transition.pResource);
+          if (identity == sunshine_native_identity::buffer_mark) continue; // Never a captured source.
           if (!identity) { invalidate(*owner, recording_loss::source_identity_unavailable); continue; }
           auto *known = state(*owner, identity, true);
           if (!known) { invalidate(*owner, recording_loss::source_state_capacity); continue; }

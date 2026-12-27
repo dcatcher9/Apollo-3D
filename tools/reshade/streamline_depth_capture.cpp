@@ -92,14 +92,18 @@ namespace sunshine_streamline::depth_capture {
     std::uint64_t retain_source_cookie(ID3D12Object *value) {
       return sunshine_native_identity::resource_cookie(value, true);
     }
-    std::uint64_t observed_source_cookie(ID3D12Object *value) {
+    std::uint64_t observed_source_cookie(ID3D12Resource *value) {
       // Most transitions concern existing identities. Avoid the creation lock
       // on that hot path, and never overwrite malformed data or driver errors.
       if (!value) return 0;
       std::uint64_t identity{}; UINT size = sizeof(identity);
       const auto result = value->GetPrivateData(sunshine_native_identity::resource_guid, &size, &identity);
       if (SUCCEEDED(result)) return size == sizeof(identity) ? identity : 0;
-      return result == DXGI_ERROR_NOT_FOUND ? retain_source_cookie(value) : 0;
+      if (result != DXGI_ERROR_NOT_FOUND) return 0;
+      if (value->GetDesc().Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) return retain_source_cookie(value);
+      identity = sunshine_native_identity::buffer_mark;
+      value->SetPrivateData(sunshine_native_identity::resource_guid, sizeof(identity), &identity);
+      return identity;
     }
     // Depth storage and views: sunshine_depth_format (depth_view_format.h).
     DXGI_FORMAT typeless(DXGI_FORMAT value) { return sunshine_depth_format::storage(value); }

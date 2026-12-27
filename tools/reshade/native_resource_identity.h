@@ -14,13 +14,17 @@ namespace sunshine_native_identity {
   inline constexpr GUID device_guid{0xa95f795a, 0x32bc, 0x4e7b, {0xa9, 0xb6, 0x83, 0xc6, 0xc8, 0xa4, 0x21, 0xfe}};
   // Resource/device cookies and ReShade backup/fallback IDs share one domain.
   inline std::uint64_t allocate_identity();
+  // The barrier hooks' mark on a buffer, never allocated: a buffer is no
+  // captured source, so every other reader finds no identity there.
+  inline constexpr std::uint64_t buffer_mark = 1;
   namespace detail {
     inline std::mutex creation_mutex;
     inline std::atomic<std::uint64_t> serial{1};
     using sunshine_addon_win32::last_error_guard;
     inline std::uint64_t read(ID3D12Object *object, REFGUID key) {
       std::uint64_t value{}; UINT size = sizeof(value);
-      return object && SUCCEEDED(object->GetPrivateData(key, &size, &value)) && size == sizeof(value) ? value : 0;
+      return object && SUCCEEDED(object->GetPrivateData(key, &size, &value)) && size == sizeof(value) &&
+        value != buffer_mark ? value : 0;
     }
     // The caller holds a validated, live interface. Creation is serialized
     // across all users; proxy/native interfaces sharing private data share IDs.

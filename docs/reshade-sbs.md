@@ -6160,6 +6160,8 @@ capture uses the state the game declared on its tag. ReShade's own
 `barrier` event cannot replace these hooks: it reports a transition for the whole resource without
 its subresource (Dead Space transitions the stencil plane of its R32G8X24 depth separately), drops
 split flags, and reports an aliasing barrier as a completed transition of its "after" resource.
+The hooks skip a buffer's transitions, since a buffer is never a captured source.
+
 The queue's ExecuteCommandLists hook stays and reports submissions; after each one returns, the
 executed lists' observed states update the per-resource last proven state that the Generic
 end-of-frame copy uses, and the aliasing barriers the hooks note (which change no state on the
@@ -6167,9 +6169,8 @@ recording, so captures at an API call ignore them) revoke it. A list's observed 
 in its own recording state and are read and written only by the thread recording it (its lifecycle
 events, its captures and these hooks), so a barrier, a render pass's begin and end and a Close take
 no capture lock, and a Reset takes it only to retire a recording that carried a copy, a nomination or
-a read; a list ReShade never
-reported is not tracked at all, since it cannot admit a capture. A consumer copy is recorded after
-its read lease is registered, outside the capture lock.
+a read. A list ReShade never reported is not tracked at all, since it cannot admit a capture. A
+consumer copy is recorded after its read lease is registered, outside the capture lock.
 
 A ReShade runtime's own immediate list is never reported by those events. ReShade records it only
 during present/effects events, open outside any render pass, and resets it right after each
