@@ -515,7 +515,7 @@ namespace sunshine_streamline {
     }
     bool hook_evaluate_v1(void *commands, std::uint32_t feature, std::uint32_t frame, std::uint32_t viewport) {
       const DWORD incoming = GetLastError();
-      sunshine_ngx_hooks::streamline_scope call_trace(feature, SUNSHINE_UPSCALER_CALLER);
+      sunshine_ngx_hooks::streamline_scope nested_ngx;
       const auto ticket = observation_ticket();
       // Reflex's fourth argument is a timing marker, not a viewport. Other
       // unknown legacy features need commands and an exact observed numeric
@@ -539,14 +539,13 @@ namespace sunshine_streamline {
           [&](const evaluated_depth_tag &tag) { return direct_tag_admissible(snapshot, tag); })));
       bool copy_recorded{};
       const auto captured = sample ? nominate_depth_source(snapshot, true, &copy_recorded) : 0;
-      call_trace.claim_depth_capture(sample && owns_nested_depth_capture(snapshot, copy_recorded));
+      nested_ngx.claim_depth_capture(sample && owns_nested_depth_capture(snapshot, copy_recorded));
       const auto diagnostic = dump_stamp(ticket, snapshot.sequence, sunshine_game3d::clock::game_now(), viewport, 0, frame, true, reinterpret_cast<std::uint64_t>(commands));
       SetLastError(incoming);
       const bool result = original_evaluate_v1(commands, feature, frame, viewport);
       const DWORD outgoing = GetLastError();
       loss_context.sdk_result = result ? 1 : 0; loss_context.has_sdk_result = true;
       if (sample && diagnostic.session) dump_metadata::observe_sl_evaluation(diagnostic, feature, result);
-      call_trace.finish(result);
       finish_capture(captured, result, ticket);
       if (sample) finish_evaluation(snapshot, result, ticket);
       SetLastError(outgoing);
@@ -555,7 +554,7 @@ namespace sunshine_streamline {
     std::int32_t hook_evaluate_v2(std::uint32_t feature, const abi_v2::frame_token &frame,
         const base_structure **inputs, std::uint32_t count, void *commands) {
       const DWORD incoming = GetLastError();
-      sunshine_ngx_hooks::streamline_scope call_trace(feature, SUNSHINE_UPSCALER_CALLER);
+      sunshine_ngx_hooks::streamline_scope nested_ngx;
       const auto ticket = observation_ticket();
       // Known renderer profiles retain their fail-closed malformed-input
       // behavior. Other features are admitted by a validated typed depth tuple,
@@ -601,7 +600,7 @@ namespace sunshine_streamline {
 #endif
       bool copy_recorded{};
       const auto captured = sample && out.valid_viewport ? nominate_depth_source(snapshot, false, &copy_recorded) : 0;
-      call_trace.claim_depth_capture(sample && out.valid_viewport && owns_nested_depth_capture(snapshot, copy_recorded));
+      nested_ngx.claim_depth_capture(sample && out.valid_viewport && owns_nested_depth_capture(snapshot, copy_recorded));
       if (sample && !out.valid_viewport && source_requested.load(std::memory_order_acquire) && depth_capture::active()) {
         depth_capture::observe_command(reinterpret_cast<std::uintptr_t>(commands));
         depth_capture::begin_evaluation(0, serial, 0xffffffffu);
@@ -617,7 +616,6 @@ namespace sunshine_streamline {
         dump_metadata::finish_sl_call(diagnostic, sdk_ok);
         dump_metadata::observe_sl_evaluation(diagnostic, feature, sdk_ok);
       }
-      call_trace.finish(sdk_ok);
       finish_capture(captured, sdk_ok, ticket);
       finish_ui_inputs(alpha, sdk_ok && current(ticket) && loss == loss_revision.load(std::memory_order_acquire));
       if (sample && out.valid_viewport) {

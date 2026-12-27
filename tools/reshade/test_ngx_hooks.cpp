@@ -4,7 +4,6 @@
 // main and moved only by hitch(): discovery's 250 ms and 1000 ms poll
 // cadences run in game time. --wall-clock runs it on the real clock.
 #include "ngx_hooks.h"
-#include "upscaler_call_trace.h"
 #include "ngx_depth_source.h"
 #include "streamline_depth_capture.h"
 #include "addon_lifetime.h"
@@ -34,7 +33,6 @@
 
 namespace {
   using namespace sunshine_ngx_hooks;
-  using namespace sunshine_upscaler_trace;
   using result = std::uint32_t;
   using callback_type = void (__cdecl *)(float, bool &);
   using create_type = result (__cdecl *)(void *, std::uint32_t, void *, void **);
@@ -184,7 +182,7 @@ extern "C" __declspec(dllexport) FIXTURE_NOINLINE result __cdecl NVSDK_NGX_D3D12
   return return_result.load();
 }
 // Distinct address proves the C spelling is discovered too. Its callback remains
-// an opaque pointer to the tracer; the fixture deliberately does not invoke it.
+// an opaque pointer to the hook; the fixture deliberately does not invoke it.
 extern "C" __declspec(dllexport) FIXTURE_NOINLINE result __cdecl NVSDK_NGX_D3D12_EvaluateFeature_C(
     void *commands, const void *handle, const void *parameters, callback_type progress) {
   observed = {commands, handle, parameters, nullptr, progress, 1, GetLastError()};
@@ -293,11 +291,18 @@ extern "C" __declspec(dllexport) FIXTURE_NOINLINE result __cdecl NVSDK_NGX_Param
   return ngx_failure;
 }
 namespace {
+  fixture_parameters direct_parameters; // The map of create() and evaluate(), read by the hooks.
+  // Stands in for the capture owner: every nominated depth is copied.
+  const sunshine_ngx::testing::callbacks counting_owner {
+    [](std::uint64_t command, const sunshine_scene_depth::frame &value) -> std::uint64_t {
+      captured_command = command; captured_frame = value; ++captures; return 77;
+    },
+    [](std::uint64_t, bool successful) { ++finishes; last_finish = successful; }};
   void evaluate(bool c = false) {
     const auto before = actual_evaluations.load();
     auto *commands = reinterpret_cast<void *>(0x10203040);
     const auto *handle = reinterpret_cast<void *>(handle_bits);
-    const auto *parameters = reinterpret_cast<void *>(0x8090a0b0);
+    const auto *parameters = &direct_parameters;
     SetLastError(input_error);
     const auto value = (c ? evaluate_c_entry : evaluate_entry)(commands, handle, parameters, &callback);
     const DWORD error = GetLastError();
@@ -310,7 +315,7 @@ namespace {
     void *handle{};
     const auto before = actual_creates.load();
     auto *commands = reinterpret_cast<void *>(0x1000);
-    auto *parameters = reinterpret_cast<void *>(0x2000);
+    auto *parameters = &direct_parameters;
     SetLastError(input_error);
     const auto value = create_entry(commands, feature, parameters, &handle);
     const DWORD error = GetLastError();
@@ -335,143 +340,96 @@ namespace {
     evaluate_c_entry = reinterpret_cast<evaluate_type>(GetProcAddress(self, "NVSDK_NGX_D3D12_EvaluateFeature_C"));
     release_entry = reinterpret_cast<release_type>(GetProcAddress(self, "NVSDK_NGX_D3D12_ReleaseFeature"));
     require(create_entry && evaluate_entry && evaluate_c_entry && release_entry, "fixture exports unavailable");
+    const auto hooks = minhook_ledger::mark();
     initialize(self, false);
     poll();
     create(); evaluate(); release();
-    require(!enabled() && testing::counts().installed == 0 && messages.empty(), "default-off installed hooks or emitted logs");
-    // The process image enumerates first; 1100 entries ahead of it put its NGX
-    // exports past the former 1024-module cap.
-    testing::set_synthetic_modules(1100);
-    const auto hooks = minhook_ledger::mark();
+    require(!capture_enabled() && testing::counts().scans == 0 && minhook_ledger::created_since(hooks).empty() && messages.empty(),
+      "disabled capture scanned modules, installed hooks or emitted logs");
+    // The process image enumerates first; the entries ahead of it put its NGX
+    // exports past the 65536-module bound. The first scan is truncated there,
+    // and the next poll, without a module load, resumes at the first entry it
+    // did not examine.
+    testing::set_synthetic_modules(65536 + 3);
+    sunshine_ngx::testing::set_callbacks(counting_owner);
     initialize(self, true);
     SetLastError(input_error);
     poll();
     require(GetLastError() == input_error, "poll changed LastError");
-    require(testing::counts().reports == 0, "coverage reported before its discovery completed");
     testing::wait_discovery();
-    poll();
     auto counts = testing::counts();
-    require(counts.installed == 4 && counts.ngx_evaluate == 0 && counts.reports == 1,
-      "real export discovery or no-call coverage failed");
+    require(counts.scans == 1 && counts.truncated && minhook_ledger::created_since(hooks).empty(),
+      "a scan at the module bound did not stop");
+    hitch(300); poll(); testing::wait_discovery();
+    counts = testing::counts();
+    testing::set_synthetic_modules(0);
     // The installed hook set (refactor plan P4, test_minhook_ledger.h): one
     // hook on each NGX export, in discovery's order.
-    if (minhook_ledger::available()) {
+    std::vector<void *> expected{reinterpret_cast<void *>(create_entry), reinterpret_cast<void *>(evaluate_entry),
+      reinterpret_cast<void *>(evaluate_c_entry), reinterpret_cast<void *>(release_entry)};
+    std::sort(expected.begin(), expected.end());
+    const auto only_exports_hooked = [&] {
       auto created = minhook_ledger::created_since(hooks);
-      std::vector<void *> expected{reinterpret_cast<void *>(create_entry), reinterpret_cast<void *>(evaluate_entry),
-        reinterpret_cast<void *>(evaluate_c_entry), reinterpret_cast<void *>(release_entry)};
       std::sort(created.begin(), created.end());
-      std::sort(expected.begin(), expected.end());
-      require(created == expected, "NGX discovery did not hook exactly the four NGX exports");
-    }
-    require(counts.modules >= 1 && !counts.truncated && counts.truncations == 0 && logged("truncated=0 truncations=0"),
-      "discovery past 1024 enumerated modules was truncated or not counted");
-    require(logged("NGX_evaluate=0") && logged("not API absence") && logged("SL_hook=0"),
-      "zero-call report omitted coverage limits");
+      return !minhook_ledger::available() || created == expected;
+    };
+    require(counts.scans == 2 && !counts.truncated, "a truncated scan did not resume at its first unexamined module");
+    require(only_exports_hooked(), "NGX discovery did not hook exactly the four NGX exports");
     // Discovery walks every module's exports. With loader notifications it
     // must not repeat until a module actually loads.
-    require(counts.load_notifications && counts.scans == 1, "initial discovery did not use loader notifications");
+    require(counts.load_notifications, "initial discovery did not use loader notifications");
     hitch(1100); poll(); testing::wait_discovery();
-    require(testing::counts().scans == 1, "discovery rescanned without a module load");
+    require(testing::counts().scans == 2, "discovery rescanned without a module load");
     const auto added = LoadLibraryExW(L"msimg32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     require(added != nullptr, "discovery fixture could not load a system module");
     hitch(300); poll(); testing::wait_discovery();
-    require(testing::counts().scans == 2, "a newly loaded module did not trigger discovery");
+    require(testing::counts().scans == 3 && only_exports_hooked(),
+      "a newly loaded module did not trigger discovery, or the rescan changed the hook set");
     FreeLibrary(added);
-    // A scan that reaches the 65536-module bound reports the truncation and
-    // the next poll, without a module load, resumes at the first entry it
-    // did not examine; the real modules after the bound are then counted.
-    testing::set_synthetic_modules(65536 + 3);
-    const auto bounded = LoadLibraryExW(L"msimg32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    require(bounded != nullptr, "bound fixture could not load a system module");
-    hitch(300); poll(); testing::wait_discovery();
-    counts = testing::counts();
-    require(counts.scans == 3 && counts.truncated && counts.truncations == 1 && counts.modules == 0,
-      "a scan at the module bound did not stop and report its truncation");
-    testing::report_now();
-    require(logged("modules=0 truncated=1 truncations=1"), "the coverage report omitted the truncation");
-    hitch(300); poll(); testing::wait_discovery();
-    counts = testing::counts();
-    require(counts.scans == 4 && !counts.truncated && counts.truncations == 1 && counts.modules >= 1 && counts.installed == 4,
-      "a truncated scan did not resume at its first unexamined module");
-    hitch(300); poll(); testing::wait_discovery();
-    require(testing::counts().scans == 4, "a completed resumed scan rescanned without a module load");
-    testing::set_synthetic_modules(0);
-    FreeLibrary(bounded);
     create(); evaluate(); evaluate(true);
-    counts = testing::counts();
-    require(counts.ngx_create == 1 && counts.ngx_evaluate == 2 && counts.outside_streamline == 3 &&
-      counts.inside_streamline == 0 && counts.unknown_feature == 0, "direct observation or create-handle feature association failed");
-    set_streamline_coverage(true);
-    SetLastError(input_error);
-    {
-      streamline_scope outer(0, reinterpret_cast<std::uintptr_t>(&basic_test));
-      evaluate();
-      {
-        streamline_scope inner(11, reinterpret_cast<std::uintptr_t>(&basic_test));
-        evaluate(true);
-        SetLastError(output_error);
-        inner.finish(false);
-        inner.finish(true); // A second finish must not double count.
-      }
-      require(GetLastError() == output_error, "nested SL scope changed LastError");
-      evaluate();
-      outer.finish(true);
-    }
-    require(GetLastError() == output_error, "SL scope destruction changed LastError");
-    evaluate();
-    counts = testing::counts();
-    require(counts.inside_streamline == 3 && counts.outside_streamline == 4 && counts.streamline == 2 &&
-      counts.failed == 1 && counts.streamline_covered, "SL nesting restoration/result observation failed");
+    require(captures == 2 && finishes == 2 && last_finish && captured_command == 0x10203040,
+      "a hooked direct evaluation did not capture its depth in both export spellings");
     return_result.store(ngx_failure);
     evaluate();
-    require(testing::counts().failed == 2, "NGX failure treated as success");
+    require(captures == 3 && finishes == 3 && !last_finish, "NGX failure treated as success");
     return_result.store(ngx_success);
-    release();
-    evaluate();
-    require(testing::counts().unknown_feature == 1, "released handle retained its feature identity");
-    const auto before = messages.size();
-    testing::report_now();
-    require(logged("inside-observed-SL") && logged("outside-observed-SL") && logged("feature=1") &&
-      logged("unknown(create not observed)") && logged("first-call stack"), "call provenance report missing");
-    const auto after = messages.size();
-    require(after > before, "report omitted observed calls");
-    testing::report_now();
-    require(messages.size() == after + 1, "unchanged report repeated coverage/callsite/stacks");
     shutdown();
-    const auto stopped = testing::counts();
     create(); evaluate(); release();
-    { streamline_scope scope(0, 0xabc); scope.finish(true); }
-    poll();
+    hitch(1100); poll(); testing::wait_discovery();
     counts = testing::counts();
-    require(!enabled() && stopped.ngx_create == counts.ngx_create && stopped.ngx_evaluate == counts.ngx_evaluate &&
-      stopped.ngx_release == counts.ngx_release && stopped.streamline == counts.streamline,
+    require(!capture_enabled() && captures == 3 && finishes == 3 && counts.scans == 3 && !counts.load_notifications,
       "shutdown did not become pass-through");
   }
   void epoch_test() {
-    initialize(GetModuleHandleW(nullptr), true);
+    const HMODULE self = GetModuleHandleW(nullptr);
+    sunshine_ngx::testing::set_callbacks(counting_owner);
+    captures = finishes = 0;
+    initialize(self, true);
     create();
     block_original.store(true); original_entered.store(false); release_original.store(false);
     std::atomic<bool> passed{false};
     std::thread in_flight([&] {
       SetLastError(input_error);
-      const auto value = evaluate_entry(nullptr, reinterpret_cast<void *>(handle_bits), nullptr, nullptr);
+      const auto value = evaluate_entry(reinterpret_cast<void *>(0x123), reinterpret_cast<void *>(handle_bits), &direct_parameters, nullptr);
       passed.store(value == ngx_success && GetLastError() == output_error);
     });
     await([] { return original_entered.load(); }, "delayed original did not enter");
-    const auto previous_epoch = testing::counts().epoch;
+    const auto previous_epoch = sunshine_ngx::epoch();
     shutdown();
-    initialize(GetModuleHandleW(nullptr), true);
-    require(testing::counts().epoch != previous_epoch, "reinitialize reused old epoch");
+    initialize(self, true);
+    require(sunshine_ngx::epoch() && sunshine_ngx::epoch() != previous_epoch, "reinitialize reused old epoch");
     release_original.store(true);
     in_flight.join();
     block_original.store(false);
-    require(passed.load() && testing::counts().ngx_evaluate == 0 && testing::counts().stale == 1,
-      "in-flight old call corrupted new epoch or lost pass-through");
+    require(passed.load() && captures == 1 && finishes == 1 && !last_finish,
+      "in-flight old call completed its copy in the new epoch or lost pass-through");
+    // A map without creation values cannot recover the handle's registration.
+    direct_parameters.missing_flags = true;
     evaluate();
-    require(testing::counts().unknown_feature == 1, "new epoch reused stale feature handle");
+    require(captures == 1, "new epoch reused stale feature handle");
+    direct_parameters.missing_flags = false;
     create(); evaluate();
-    require(testing::counts().ngx_evaluate == 2 && testing::counts().unknown_feature == 1,
-      "retained hook failed after reinitialize");
+    require(captures == 2 && finishes == 2 && last_finish, "retained hook failed after reinitialize");
     // Invalid output observation must never dereference or change successful
     // original results, even if a third-party API violates its output contract.
     write_output.store(false);
@@ -479,13 +437,15 @@ namespace {
     const auto result = create_entry(nullptr, 1, nullptr, reinterpret_cast<void **>(1));
     require(result == ngx_success && GetLastError() == output_error, "unreadable output changed pass-through");
     write_output.store(true);
+    direct_parameters.missing_flags = true;
     evaluate();
-    require(testing::counts().unknown_feature == 2, "unreadable create retained old feature association");
+    require(captures == 2, "unreadable create retained old feature association");
+    direct_parameters.missing_flags = false;
     shutdown();
   }
   void capture_test() {
-    initialize(GetModuleHandleW(nullptr), false, true);
-    require(!enabled() && capture_enabled(), "production capture depends on diagnostics");
+    captures = finishes = 0;
+    initialize(GetModuleHandleW(nullptr), true);
     sunshine_ngx::testing::set_callbacks({
       [](std::uint64_t command, const sunshine_scene_depth::frame &value) -> std::uint64_t {
         captured_command = command;
@@ -569,12 +529,11 @@ namespace {
       "named getters did not produce exact raw NGX depth metadata");
     const auto first_id = captured_frame.source_id;
     {
-      streamline_scope scope(0, 0x123);
+      streamline_scope scope;
       scope.claim_depth_capture(true);
       evaluate_feature();
-      scope.finish(true);
     }
-    require(captures == 1, "SL-nested NGX capture was not suppressed with tracing disabled");
+    require(captures == 1, "SL-nested NGX capture was not suppressed");
     parameters.missing_depth = true;
     evaluate_feature();
     require(captures == 1, "missing depth captured stale parameters");
@@ -612,14 +571,13 @@ namespace {
     release_in_original = false;
     require(captures == 5 && !last_finish && retirements == 2,
       "in-flight evaluation revived a successfully released feature");
-    require(testing::counts().ngx_evaluate == 0, "capture-only emitted diagnostic call records");
     shutdown();
     evaluate_feature();
     require(captures == 5, "shutdown did not stop production capture");
     sunshine_ngx::testing::set_callbacks({});
   }
   void nested_capture_authority_test() {
-    initialize(GetModuleHandleW(nullptr), false, true);
+    initialize(GetModuleHandleW(nullptr), true);
     captures = finishes = 0;
     unsigned attempts{};
     bool reject_outer{};
@@ -727,7 +685,7 @@ namespace {
     static outer_call current;
     std::string failures;
     for (const auto &r : rows) {
-      initialize(GetModuleHandleW(nullptr), false, true);
+      initialize(GetModuleHandleW(nullptr), true);
       captures = finishes = attempts = offers = 0;
       captured_frame = {};
       current = r.outer;
@@ -767,12 +725,11 @@ namespace {
       return_result = r.outer == o::failed_call ? ngx_failure : ngx_success;
       SetLastError(input_error);
       {
-        streamline_scope scope(0, 0x123);
+        streamline_scope scope;
         scope.claim_depth_capture(r.outer == o::streamline_claimed);
         require(evaluate_entry(reinterpret_cast<void *>(0x123), outer_handle, &outer, &callback) == return_result &&
             GetLastError() == output_error && actual_evaluations == calls + 2,
           "Nested evaluation changed the original calls, result or LastError");
-        scope.finish(true);
       }
       return_result = ngx_success;
       nested_evaluation = false; nested_parameters = nullptr; nested_handle = nullptr;
@@ -809,7 +766,7 @@ namespace {
   void metadata_nomination_diagnostic_test() {
     namespace capture = sunshine_streamline::depth_capture;
     const auto owner = GetModuleHandleW(nullptr);
-    initialize(owner, false, true);
+    initialize(owner, true);
     sunshine_ngx::initialize(true);
     capture::record_diagnostic supplied;
     std::uint64_t ticket = 77;
@@ -869,7 +826,7 @@ namespace {
 
   void ray_reconstruction_test() {
     using encoding = sunshine_scene_depth::depth_encoding;
-    initialize(GetModuleHandleW(nullptr), false, true);
+    initialize(GetModuleHandleW(nullptr), true);
     captures = finishes = 0;
     sunshine_ngx::testing::set_callbacks({
       [](std::uint64_t, const sunshine_scene_depth::frame &value) -> std::uint64_t {
@@ -911,15 +868,15 @@ namespace {
     require(captures == 3 && captured_frame.projection.encoding == encoding::linear_distance,
       "RR evaluation replaced its immutable creation encoding");
     {
-      streamline_scope unsupported(1004, 0x123);
+      streamline_scope unclaimed;
       evaluate_rr();
       require(captures == 4, "unclaimed SL call suppressed a valid nested NGX depth source");
       {
-        streamline_scope accepted(1001, 0x123);
+        streamline_scope accepted;
         accepted.claim_depth_capture(true);
         accepted.claim_depth_capture(true); // Idempotent, including nested scopes.
         {
-          streamline_scope inner(1004, 0x123);
+          streamline_scope inner;
           inner.claim_depth_capture(false);
           evaluate_rr();
         }
@@ -929,7 +886,7 @@ namespace {
       require(captures == 5, "SL capture claim survived its owning scope");
     }
     evaluate_rr();
-    require(captures == 6, "SL tracing scope leaked capture suppression");
+    require(captures == 6, "SL scope leaked capture suppression");
     release_entry(handle);
     parameters.missing_hardware_depth = true;
     create_rr(); evaluate_rr();
@@ -963,7 +920,7 @@ namespace {
     sunshine_ngx::testing::set_callbacks({});
   }
   void reset_feedback_test() {
-    initialize(GetModuleHandleW(nullptr), false, true);
+    initialize(GetModuleHandleW(nullptr), true);
     sunshine_ngx::testing::set_callbacks({
       [](std::uint64_t, const sunshine_scene_depth::frame &value) -> std::uint64_t {
         captured_frame = value;
@@ -1229,7 +1186,7 @@ namespace {
     sunshine_ngx::testing::set_callbacks({});
   }
   void unknown_feature_dump_test() {
-    initialize(GetModuleHandleW(nullptr), false, true);
+    initialize(GetModuleHandleW(nullptr), true);
     sunshine_ngx::testing::set_callbacks({
       [](std::uint64_t, const sunshine_scene_depth::frame &) -> std::uint64_t { ++captures; return 91; },
       [](std::uint64_t, bool) { ++finishes; },
@@ -1303,7 +1260,7 @@ namespace {
   }
   void dlssg_input_diagnostics_test() {
     namespace d = sunshine_game3d::diagnostic;
-    initialize(GetModuleHandleW(nullptr), false, true);
+    initialize(GetModuleHandleW(nullptr), true);
     sunshine_ngx::testing::set_callbacks({
       [](std::uint64_t, const sunshine_scene_depth::frame &) -> std::uint64_t { ++captures; return 91; },
       [](std::uint64_t, bool) { ++finishes; }, nullptr});
@@ -1387,7 +1344,7 @@ namespace {
   // D3D12 getter fails. None of it captures depth. (Assassin's Creed Shadows
   // 10-22 counted every DLSS-G evaluation as missing_parameters.)
   void dlssg_feature_accounting_test() {
-    initialize(GetModuleHandleW(nullptr), false, true);
+    initialize(GetModuleHandleW(nullptr), true);
     captures = finishes = 0;
     sunshine_ngx::testing::set_callbacks({
       [](std::uint64_t, const sunshine_scene_depth::frame &) -> std::uint64_t { ++captures; return 93; },
@@ -1440,7 +1397,7 @@ namespace {
   }
   void depth_owned_ui_diagnostics_test() {
     namespace d = sunshine_game3d::diagnostic;
-    initialize(GetModuleHandleW(nullptr), false, true);
+    initialize(GetModuleHandleW(nullptr), true);
     captures = finishes = 0;
     sunshine_ngx::testing::set_callbacks({
       [](std::uint64_t, const sunshine_scene_depth::frame &value) -> std::uint64_t {
@@ -1477,7 +1434,7 @@ namespace {
     for (const auto reply : {ngx_success, ngx_failure}) {
       arm(); return_result = reply;
       {
-        streamline_scope scope(0, 0x123);
+        streamline_scope scope;
         scope.claim_depth_capture(true);
         evaluate();
       }
@@ -1498,7 +1455,7 @@ namespace {
     sunshine_game3d::arm_diagnostic_metadata(false);
     feedback_requests.clear();
     {
-      streamline_scope scope(0, 0x123);
+      streamline_scope scope;
       scope.claim_depth_capture(true);
       evaluate();
     }
@@ -1541,7 +1498,7 @@ namespace {
   bool fg_finished_success{};
   void dlssg_frame_generation_inputs_test() {
     namespace fg = sunshine_streamline::frame_generation;
-    initialize(GetModuleHandleW(nullptr), false, true);
+    initialize(GetModuleHandleW(nullptr), true);
     captures = finishes = 0; fg_inputs_calls = fg_finish_calls = 0;
     sunshine_ngx::testing::callbacks hooks{
       [](std::uint64_t, const sunshine_scene_depth::frame &) -> std::uint64_t { ++captures; return 94; },
@@ -1618,7 +1575,7 @@ namespace {
     shutdown(); sunshine_ngx::testing::set_callbacks({});
   }
   void diagnostic_completion_identity_test() {
-    initialize(GetModuleHandleW(nullptr), true, true);
+    initialize(GetModuleHandleW(nullptr), true);
     sunshine_ngx::testing::set_callbacks({
       [](std::uint64_t, const sunshine_scene_depth::frame &) -> std::uint64_t { return 91; },
       [](std::uint64_t, bool) {},
@@ -1670,7 +1627,7 @@ namespace {
     sunshine_ngx::testing::set_callbacks({});
   }
   void detach_test() {
-    initialize(GetModuleHandleW(nullptr), true, true);
+    initialize(GetModuleHandleW(nullptr), true);
     sunshine_ngx::testing::set_callbacks({
       [](std::uint64_t, const sunshine_scene_depth::frame &) -> std::uint64_t { ++captures; return 91; },
       [](std::uint64_t, bool) { ++finishes; },
@@ -1681,7 +1638,6 @@ namespace {
       "detach fixture feature create failed");
     const auto capture_before = captures, finish_before = finishes, retire_before = retirements;
     const auto original_before = actual_evaluations.load();
-    const auto trace_before = testing::counts().ngx_evaluate;
     block_original = true; original_entered = false; release_original = false;
     std::atomic<bool> original_ok{};
     std::thread detaching_call([&] {
@@ -1703,8 +1659,7 @@ namespace {
     const bool detach_ok = entered && original_ok && evaluated == ngx_success && evaluate_error &&
       released == ngx_success && GetLastError() == output_error && actual_releases == releases_before + 1 &&
       actual_evaluations == original_before + 2 && captures == capture_before + 1 &&
-      finishes == finish_before && retirements == retire_before && testing::counts().ngx_evaluate == trace_before &&
-      !enabled() && !capture_enabled() && sunshine_ngx::epoch() == 0;
+      finishes == finish_before && retirements == retire_before && !capture_enabled() && sunshine_ngx::epoch() == 0;
     // Test-only reset: production has no reverse transition after DllMain.
     sunshine_addon_lifetime::detaching.store(false, std::memory_order_release);
     shutdown();
@@ -1729,11 +1684,11 @@ int main(int argc, char **argv) {
       "NGX discovery would patch a frame-generation module or skip a depth-capable one");
     std::puts("PASS frame-generation modules are never patched; SR/RR snippets and the NGX core remain discoverable");
     basic_test();
-    std::puts("PASS actual export discovery, disabled/no-call coverage, C/C++ evaluate, args/results/LastError, nested SL and feature lifetime");
+    std::puts("PASS actual export discovery without a rescan or unbounded scan, disabled capture, C/C++ evaluate, args/results/LastError and pass-through after shutdown");
     epoch_test();
     std::puts("PASS delayed-original shutdown/reinitialize, retained hooks and unreadable output safety");
     capture_test();
-    std::puts("PASS default-off trace with independent NGX capture, named getters, crop/orientation, feature lifetime, nested and SL deduplication");
+    std::puts("PASS NGX capture, named getters, crop/orientation, feature lifetime, nested and SL deduplication");
     nested_capture_authority_test();
     std::puts("PASS nested NGX capture requires a validated nomination, not feature metadata, depth presence or a rejected native attempt");
     nesting_characterization_test();
@@ -1760,11 +1715,11 @@ int main(int argc, char **argv) {
     diagnostic_completion_identity_test();
     std::puts("PASS real NGX before/after evaluation preserves full diagnostic stamp and source across known/unknown feature success/failure");
     detach_test();
-    std::puts("PASS cached NGX forwarding across process detach suppresses capture, late completion, release and tracing");
+    std::puts("PASS cached NGX forwarding across process detach suppresses capture, late completion and release");
     return 0;
   } catch (const std::exception &error) {
     release_original.store(true);
-    std::fprintf(stderr, "FAIL upscaler call trace: %s\n", error.what());
+    std::fprintf(stderr, "FAIL NGX hooks: %s\n", error.what());
     return 1;
   }
 }

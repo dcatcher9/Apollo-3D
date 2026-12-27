@@ -11,12 +11,6 @@ namespace sunshine_game3d::addon_config {
     return enabled;
   }
 
-  bool upscaler_call_trace() {
-    bool enabled = false;
-    reshade::get_config_value(nullptr, "SUNSHINE_DEPTH", "UpscalerCallTrace", enabled);
-    return enabled;
-  }
-
   bool ngx_depth_source() {
     bool enabled = true;
     reshade::get_config_value(nullptr, "SUNSHINE_DEPTH", "NGXDepthSource", enabled);

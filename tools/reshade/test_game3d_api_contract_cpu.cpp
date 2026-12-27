@@ -103,7 +103,7 @@ extern "C" __declspec(dllexport) void ReShadeUnregisterAddon(void *) {}
 extern "C" __declspec(dllexport) void ReShadeLogMessage(void *, int, const char *) {}
 
 // Streamline and NGX depth sources as a game sees them by default; the
-// opt-in probe diagnostics and call trace stay off.
+// opt-in probe diagnostics stay off.
 extern "C" __declspec(dllexport) bool ReShadeGetConfigValue(void *, reshade::api::effect_runtime *, const char *section, const char *key, char *value, size_t *size) {
   if (std::strcmp(section, "SUNSHINE_DEPTH") != 0 || !size) {
     return false;

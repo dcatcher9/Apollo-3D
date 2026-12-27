@@ -11,7 +11,6 @@
 #include "streamline_depth_provider.h"
 #include "streamline_camera_version.h"
 #include "ngx_hooks.h"
-#include "upscaler_call_trace.h"
 #include "game3d_diagnostics.h"
 #include "game3d_ui_mask.h"
 #include "test_game3d_clock.h"
@@ -58,13 +57,11 @@ extern "C" __declspec(dllexport) void ReShadeLogMessage(void *, int, const char 
 // shipping configuration (StreamlineDepthSource=1). nullptr models a
 // missing setting for the default-on regression.
 static const char *source_setting = "1";
-static const char *call_trace_setting = nullptr;
 extern "C" __declspec(dllexport) bool ReShadeGetConfigValue(void *, reshade::api::effect_runtime *,
     const char *section, const char *key, char *value, size_t *size) {
   if (std::strcmp(section, "SUNSHINE_DEPTH") != 0 || !size) return false;
   const char *setting = std::strcmp(key, "StreamlineDepthSource") == 0 ? source_setting :
-    std::strcmp(key, "NGXDepthSource") == 0 ? "0" :
-    std::strcmp(key, "UpscalerCallTrace") == 0 ? call_trace_setting : nullptr;
+    std::strcmp(key, "NGXDepthSource") == 0 ? "0" : nullptr;
   if (!setting) return false;
   const size_t length = std::strlen(setting);
   if (!value || *size <= length) { *size = length + 1; return value == nullptr; }
@@ -4524,7 +4521,7 @@ namespace {
   // F96, 11-01): enabled options whose scope is live own a direct NGX
   // evaluation's depth (no copy), a silent scope and FG Off do not, and
   // another viewport's confirmed Off leaves the FG viewport's ownership
-  // (R5-3). Until then only a stub (the call-trace build) and a direct
+  // (R5-3). Until then only a stub (the NGX hook tests) and a direct
   // predicate call (the seam rows) were tested; the store read at the
   // evaluation was compiled out of every test build.
   void test_ngx_fg_ownership() {
@@ -4838,46 +4835,6 @@ namespace {
   }
 }  // namespace
 
-// Exercise the trace through the actual SL detours with both ordinary source
-// selection and expensive camera/content diagnostics disabled.
-static void test_call_trace_only(bool modern) {
-  using namespace sunshine_streamline;
-  fixture cleanup;
-  source_setting = "0";
-  call_trace_setting = "1";
-  initialize(nullptr);
-  require(sunshine_upscaler_trace::enabled() && !source_enabled(),
-    "Call trace enabled source selection or full camera diagnostics");
-  require(testing::install(modern ? testing::abi::v2_7_30 : testing::abi::v1_1_1,
-    modern ? v2_targets : v1_targets), "Trace-only SL hook install failed");
-  const auto before = sunshine_ngx_hooks::testing::counts();
-  opaque_token token;
-  for (bool success : {true, false}) {
-    result_v1 = success;
-    result_v2 = success ? 0 : -7;
-    SetLastError(incoming_error);
-    if (modern)
-      require(call_v2_evaluate(0, token.ref(), nullptr, 0, nullptr) == result_v2, "Traced v2 result changed");
-    else
-      require(call_v1_evaluate(nullptr, 0, 1, 0) == result_v1, "Traced v1 result changed");
-    require(GetLastError() == outgoing_error && evaluate_call.incoming_error == incoming_error,
-      "Trace scope changed incoming or outgoing LastError");
-  }
-  const auto after = sunshine_ngx_hooks::testing::counts();
-  require(after.streamline == before.streamline + 2 && after.streamline_covered,
-    "Trace-only SL evaluations or coverage missing");
-  require(testing::counts().evaluations == 0,
-    "Trace-only calls entered source or content diagnostics");
-  shutdown();
-  const auto stopped = sunshine_ngx_hooks::testing::counts().streamline;
-  if (modern) call_v2_evaluate(0, token.ref(), nullptr, 0, nullptr);
-  else call_v1_evaluate(nullptr, 0, 1, 0);
-  require(sunshine_ngx_hooks::testing::counts().streamline == stopped,
-    "Disabled call trace observed retained pass-through hook");
-  call_trace_setting = nullptr;
-  source_setting = "1";
-}
-
 int main(int argc, char **argv) {
   try {
     auto &clock = sunshine_game3d_fixture::fixture_clock();
@@ -5091,9 +5048,6 @@ int main(int argc, char **argv) {
     std::puts("PASS v2 feature-function lookups other than FG options pass through unchanged");
     test_reflex_marker_passthrough();
     std::puts("PASS v1 Reflex marker calls pass through unchanged on success and failure");
-    test_call_trace_only(false);
-    test_call_trace_only(true);
-    std::puts("PASS v1/v2 call-route trace remains independent of depth selection and full content diagnostics");
     // The research ledger tests' checks of kept behaviour, in the shipping
     // configuration.
     test_source_rollback_shipping();

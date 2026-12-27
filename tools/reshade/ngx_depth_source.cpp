@@ -6,7 +6,7 @@
 #include "game3d_diagnostic_metadata.h"
 #include "streamline_depth_capture.h"
 #include "streamline_camera_probe.h"
-#ifndef SUNSHINE_UPSCALER_TRACE_TEST
+#ifndef SUNSHINE_NGX_TEST
 #include "streamline_native_observer.h"
 #endif
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
@@ -111,8 +111,8 @@ namespace sunshine_ngx {
     }
     void append_stage(std::string &out, sunshine_streamline::depth_capture::record_stage stage, std::uint64_t count) {
       char text[96]{};
-#ifdef SUNSHINE_UPSCALER_TRACE_TEST
-      // The call-trace build links no capture owner (and so no stage names).
+#ifdef SUNSHINE_NGX_TEST
+      // The NGX hook tests link no capture owner (and so no stage names).
       std::snprintf(text, sizeof(text), "%sstage%u:%llu", out.empty() ? "" : ",", unsigned(stage),
         static_cast<unsigned long long>(count));
 #else
@@ -183,7 +183,7 @@ namespace sunshine_ngx {
     SRWLOCK rejection_lock = SRWLOCK_INIT;
     capture_rejection last_rejection;
     std::atomic<std::uint64_t> rejected_captures{};
-#ifndef SUNSHINE_UPSCALER_TRACE_TEST
+#ifndef SUNSHINE_NGX_TEST
     std::uint64_t reported_rejections{};
 #endif
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
@@ -219,7 +219,7 @@ namespace sunshine_ngx {
         last_rejection = {diagnostic, value.resource.area, value.source_id, value.sequence, nomination_ticket, retaining};
       ReleaseSRWLockExclusive(&rejection_lock);
     }
-#ifdef SUNSHINE_UPSCALER_TRACE_TEST
+#ifdef SUNSHINE_NGX_TEST
     testing::callbacks backend;
 #endif
     using sunshine_addon_win32::last_error_guard;
@@ -400,7 +400,7 @@ namespace sunshine_ngx {
     for (auto &entry : missing_by_feature) { entry.feature = UINT32_MAX; entry.count = 0; }
     next_report = 0;
     rejected_captures = 0;
-#ifndef SUNSHINE_UPSCALER_TRACE_TEST
+#ifndef SUNSHINE_NGX_TEST
     reported_rejections = 0;
 #endif
     AcquireSRWLockExclusive(&rejection_lock);
@@ -507,7 +507,7 @@ namespace sunshine_ngx {
     }
     ReleaseSRWLockExclusive(&feature_lock);
     if (!generation) return;
-#ifdef SUNSHINE_UPSCALER_TRACE_TEST
+#ifdef SUNSHINE_NGX_TEST
     if (backend.retire) backend.retire(epoch, generation);
 #else
     sunshine_streamline::depth_capture::retire_source(sunshine_scene_depth::provider_kind::ngx, epoch, generation);
@@ -561,7 +561,7 @@ namespace sunshine_ngx {
       ++fg_feature;
       // DLSS-G is producing frames: Present may move to its queue now, also
       // where no Streamline FG options call was seen (U-C1b's window).
-#ifdef SUNSHINE_UPSCALER_TRACE_TEST
+#ifdef SUNSHINE_NGX_TEST
       if (backend.frame_generation_activity) backend.frame_generation_activity(sunshine_game3d::clock::game_now());
 #else
       sunshine_streamline::depth_capture::frame_generation_activity(sunshine_game3d::clock::game_now());
@@ -584,7 +584,7 @@ namespace sunshine_ngx {
       }
       for (unsigned i = 0; i != inputs.ui.size(); ++i)
         inputs.ui[i] = read_frame_generation_resource(api, parameters, fg_inputs::ui_keys[i], fg_inputs::ui_subrects[i]);
-#ifdef SUNSHINE_UPSCALER_TRACE_TEST
+#ifdef SUNSHINE_NGX_TEST
       if (backend.frame_generation) attempt.frame_generation = backend.frame_generation(inputs);
 #else
       attempt.frame_generation = sunshine_streamline::observe_frame_generation_inputs(inputs);
@@ -647,7 +647,7 @@ namespace sunshine_ngx {
     const auto feature = selected.parameters.feature == recovered_feature && selected.parameters.super_resolution_default ?
       super_sampling : selected.parameters.feature;
     sunshine_api_contract::apply(sunshine_api_contract::ngx::evaluation_input_of(feature), value);
-#ifndef SUNSHINE_UPSCALER_TRACE_TEST
+#ifndef SUNSHINE_NGX_TEST
     using namespace sunshine_streamline;
     // Confirmed Streamline FG owns depth (frame_generation_owns_depth): the
     // evaluation begins (the live handoff's evidence) and copies nothing, so
@@ -672,7 +672,7 @@ namespace sunshine_ngx {
     depth_capture::evaluation_nomination nominating;
     nominating.begin(value.epoch, value.sequence, value.viewport, value.provider, value.source_id);
 #else
-    // The call-trace tests decide whether a live FG scope owns depth.
+    // The NGX hook tests decide whether a live FG scope owns depth.
     if (backend.frame_generation_owns_depth && backend.frame_generation_owns_depth()) {
       attempt.capture_suppressed_by_depth_owner = true;
       ++fg_owned;
@@ -706,7 +706,7 @@ namespace sunshine_ngx {
     }
     sunshine_streamline::depth_capture::record_diagnostic diagnostic;
     bool retaining = false;
-#ifdef SUNSHINE_UPSCALER_TRACE_TEST
+#ifdef SUNSHINE_NGX_TEST
     if (backend.record) attempt.ticket = backend.record(command, value);
     attempt.capture_authority = attempt.ticket && (!backend.capture_recorded || backend.capture_recorded(attempt.ticket));
     diagnostic.result = attempt.capture_authority ? sunshine_streamline::depth_capture::status::recorded :
@@ -753,7 +753,7 @@ namespace sunshine_ngx {
     if (value.diagnostic_observation.session)
       sunshine_game3d::diagnostic::finish_ngx(value.diagnostic_observation, value.source_id, successful,
         value.capture_suppressed_by_depth_owner);
-#ifdef SUNSHINE_UPSCALER_TRACE_TEST
+#ifdef SUNSHINE_NGX_TEST
     if (backend.finish_frame_generation) backend.finish_frame_generation(value.frame_generation, successful);
 #else
     sunshine_streamline::finish_frame_generation_inputs(value.frame_generation, successful);
@@ -776,7 +776,7 @@ namespace sunshine_ngx {
     }
     if (!successful || !current) ++failed;
     if (!value.ticket) return;
-#ifdef SUNSHINE_UPSCALER_TRACE_TEST
+#ifdef SUNSHINE_NGX_TEST
     if (backend.finish) backend.finish(value.ticket, successful && current);
 #else
     sunshine_streamline::depth_capture::finish(value.ticket, successful && current);
@@ -826,7 +826,7 @@ namespace sunshine_ngx {
       used || missing_other_feature.load() ? by_feature : "none", static_cast<unsigned long long>(fg_feature.load()),
       fg_fields.c_str(), static_cast<unsigned long long>(failed.load()), static_cast<unsigned long long>(feature_overflow.load()));
     sunshine_log::message(reshade::log::level::info, message);
-#ifndef SUNSHINE_UPSCALER_TRACE_TEST
+#ifndef SUNSHINE_NGX_TEST
     const auto rejected_count = rejected_captures.load(std::memory_order_relaxed);
     if (rejected_count != reported_rejections && TryAcquireSRWLockShared(&rejection_lock)) {
       const auto snapshot = last_rejection;
@@ -872,7 +872,7 @@ namespace sunshine_ngx {
     }
 #endif
   }
-#ifdef SUNSHINE_UPSCALER_TRACE_TEST
+#ifdef SUNSHINE_NGX_TEST
   namespace testing {
     void set_callbacks(callbacks value) { backend = value; }
     bool last_capture_rejection(sunshine_streamline::depth_capture::record_diagnostic &out,

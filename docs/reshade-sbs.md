@@ -3895,8 +3895,9 @@ needs a paired capture/presentation identity and checks for scene-wide mismatch.
 Streamline provider now supplies this guarded difference fallback automatically. Offline
 comparison remains useful for investigating its acceptance or rejection.
 
-When automatic discovery fails in a new game, establish hook/feature coverage with the call-route diagnostic
-below. The producer translates each raw Streamline tag through the hooked interposer's
+When automatic discovery fails in a new game, start with the
+[readiness report](../tools/reshade/README.md#first-run-of-a-new-game).
+The producer translates each raw Streamline tag through the hooked interposer's
 [buffer contract](#streamline-buffer-type-contract) before cataloguing it, so catalog rows and
 `tag_type` fields use canonical 2.12+ numbers (UIAlpha is 69 even when a 2.11.x game sent 68).
 Dump tag rows keep the raw SDK value as `type` beside `canonical_type`. Explicitly
@@ -4151,7 +4152,7 @@ latch stay in the shell; internal, worker-anonymous and public namespace context
 and their shared lock at their original private-namespace position, including global lifetimes.
 
 The `SUNSHINE_DEPTH` INI readers live in `addon_config.{h,cpp}`. Streamline initialization
-reads its source, call-trace, NGX-source and queue-order flags in that order. Each owner
+reads its source, NGX-source and queue-order flags in that order. Each owner
 keeps its flag state, defaults and lifecycle policy.
 
 Capture pool, queue-place and observation state have separate owners in the capture shell.
@@ -6484,14 +6485,22 @@ export only Create/Evaluate/Release, so calls Streamline makes through them stay
 Streamline adapter. Discovery also runs
 at device initialization, before ordinary feature creation. After that it rescans only when the
 loader reports a newly loaded module (at most every 250 ms), not on a fixed timer. Without loader
-notifications the one-second rescan remains.
+notifications the one-second rescan remains. A scan examines every loaded module up to a 65,536-entry
+safety bound; after a scan that reaches the bound, the next poll resumes at the first module it did
+not examine.
+
+Discovery never patches a DLSS Frame Generation module (`nvngx_dlssg*.dll`, or a driver model under
+`NGX\models\dlssg`). Frame Generation refuses to create its feature once its entry points are
+patched: The Witcher 3 Remastered got `FAIL_PlatformError` (`0xBAD00002`) on every attempt while
+hooked and generated frames with the NGX hooks off. Where its evaluation passes through a hooked
+export of another module, it can still supply FG depth ([DLSS-G's own
+evaluation](#dlss-gs-own-evaluation)); elsewhere Streamline's tags carry it.
 
 Discovery runs on a thread-pool thread, and each scan
 enables all of its new hooks in one queued MinHook apply. Every MinHook enable/apply first takes
 a system-wide thread snapshot: about 50 ms with ~10,000 system threads, before any thread is
 suspended. Hogwarts Legacy exposes 38 NGX entry points, and enabling them one by one on the present
-thread froze the game for 2.06 s at startup. The export scan itself is about 2 ms. Reports wait
-for a pending scan, so coverage is never reported from its pre-scan state. Streamline's own
+thread froze the game for 2.06 s at startup. The export scan itself is about 2 ms. Streamline's own
 hooks (the interposer entry points in one queued apply, and each Frame Generation options
 target as it is registered) are installed the same way: a pool thread holding the probe's
 poll lock runs them, while the present-path poll skips for those few frames. In Hogwarts Legacy this
@@ -6514,8 +6523,7 @@ applies the SR device-depth default. Ray Reconstruction's helpers always write t
 and Frame Generation has no `Depth` input. A map without creation values stays unknown, and a
 handle released in the current epoch is never revived without a new successful creation. The
 five-second `Sunshine NGX depth` line reports `recovered_features`.
-D3D11 NGX interception remains diagnostic-only: its exports are hooked only while the upscaler
-call trace is on.
+D3D11 NGX exports are not hooked.
 
 At evaluation entry the adapter reads the exact `Depth` resource and explicit render/depth subrect.
 A render subrect reported as 0x0 means the whole creation-size input, exactly like absent keys.
@@ -6645,32 +6653,7 @@ when Super Resolution uses NGX. Its camera observations still require frame/view
 loading its DLL or enabling frame generation does not automatically authorize a projection for
 an NGX capture.
 
-### Upscaler call-route diagnostic
-
-`[SUNSHINE_DEPTH] UpscalerCallTrace=1` enables a separate, default-off runtime trace after a game
-restart. It observes supported Streamline evaluation hooks and the public NGX D3D11/D3D12
-CreateFeature, EvaluateFeature and ReleaseFeature exports in already-loaded modules, including
-the game executable when it exports the NGX SDK. This switch adds diagnostics only. The shared
-hooks separately serve the default-on NGX depth adapter described above; the trace does not enable
-or disable production capture, choose depth, or change stereo/scale.
-Discovery never patches a DLSS Frame Generation module (`dlssg` in its path: `nvngx_dlssg.dll` or
-a driver model under `NGX\models\dlssg`); `skipped_frame_generation` counts them. A scan examines
-every loaded module up to a 65,536-entry safety bound (`modules` counts those that resolved). A
-scan that reaches the bound logs `truncated=1`, `truncations` counts such scans, and the next poll
-resumes at the first module that scan did not examine. Frame
-Generation refuses to create its feature once its entry points are patched: The Witcher 3
-Remastered got `FAIL_PlatformError` (`0xBAD00002`) on every attempt while hooked and generated
-frames with the NGX hooks off. It supplies no depth through NGX; Streamline tags carry FG depth.
-
-The trace logs installed-hook coverage, the observation window, API/feature call counts,
-success/failure with the newest NGX failure code (`last_failure`, an `NVSDK_NGX_Result`), caller
-module and offset, and a bounded first-call stack. NGX feature identity
-remains unknown when its creation was not observed. NGX calls nested on the same thread inside
-an observed Streamline evaluation are identified separately from calls outside that scope.
-Outside-scope calls alone do not prove direct integration: unobserved hooks or another thread
-can break that association. Zero calls mean none observed in the reported window, not API absence.
-Use positive call/caller evidence to decide which integration adapter a game needs; DLL presence
-or version alone is insufficient. This diagnostic is independent of the active depth-path label.
+### Streamline frame tokens and observations
 
 The Witcher 3 Remastered with FG off tags 1485x835 depth for every Ray Reconstruction evaluation
 (SL feature 1001), yet no SR/RR evaluation found its depth tag until repeated token requests

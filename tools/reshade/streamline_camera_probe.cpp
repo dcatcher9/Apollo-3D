@@ -12,7 +12,6 @@
 #include "streamline_buffer_contract.h"
 #include "streamline_v1_resource_state.h"
 #include "ngx_hooks.h"
-#include "upscaler_call_trace.h"
 #include "game3d_diagnostic_metadata.h"
 #include "game3d_ui_mask.h"
 #include "observer_snapshot.h"
@@ -31,13 +30,6 @@
 #include "game3d_clock.h"
 #ifdef SUNSHINE_STREAMLINE_PROBE_TEST
 #include <functional>
-#endif
-
-#if defined(_MSC_VER)
-#include <intrin.h>
-#define SUNSHINE_UPSCALER_CALLER reinterpret_cast<std::uintptr_t>(_ReturnAddress())
-#else
-#define SUNSHINE_UPSCALER_CALLER reinterpret_cast<std::uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)))
 #endif
 
 namespace sunshine_streamline {
@@ -620,11 +612,10 @@ namespace sunshine_streamline {
 
   void initialize(HMODULE addon) {
     const bool source_enabled = sunshine_game3d::addon_config::streamline_depth_source();
-    const bool call_trace_enabled = sunshine_game3d::addon_config::upscaler_call_trace();
     const bool ngx_source_enabled = sunshine_game3d::addon_config::ngx_depth_source();
     const bool queue_fence_order = sunshine_game3d::addon_config::queue_fence_order();
     native_observer::set_queue_order(queue_fence_order);
-    sunshine_ngx_hooks::initialize(addon, call_trace_enabled, ngx_source_enabled);
+    sunshine_ngx_hooks::initialize(addon, ngx_source_enabled);
     // A pool install may still be discovering after device recreation; wait
     // for it before resetting the state it reads and writes.
     AcquireSRWLockExclusive(&poll_lock);
@@ -697,8 +688,6 @@ namespace sunshine_streamline {
   // middleware_requested_for_poll() is defined in sl_hooks.inl; its declaration stays in the public header.
 
   // discovery_step is defined in sl_hooks.inl; its declaration stays in the public header.
-
-  // coverage_step() is defined in sl_hooks.inl; its declaration stays in the public header.
 
   // camera_availability_step is defined in sl_hooks.inl; its declaration stays in the public header.
 
@@ -791,7 +780,7 @@ namespace sunshine_streamline {
     }
     bool discover_frame_generation_hooks() { discover_fg_options(); return install_fg_hooks(); }
     bool install(const versioning::number &version, const testing::targets &functions) {
-      if (!middleware_requested() && !sunshine_upscaler_trace::enabled()) return false;
+      if (!middleware_requested()) return false;
       // discover()'s selection for a version resource naming exactly this version.
       versioning::information resource;
       resource.fixed_valid = true;
@@ -801,7 +790,6 @@ namespace sunshine_streamline {
       const auto contract = native_version == abi::unsupported ? buffers::contract{} : buffers::for_version(version);
       const bool success = install_hooks(native_version, {functions.constants, functions.tag, functions.tag_for_frame, functions.evaluate, functions.new_frame_token, functions.get_feature_function}, contract);
       if (success) observing.store(middleware_requested(), std::memory_order_release);
-      sunshine_upscaler_trace::set_streamline_coverage(success);
       return success;
     }
     counters counts() {

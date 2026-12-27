@@ -960,11 +960,6 @@ token and feature-function exports do not gate the core observer. Unknown ABI ma
 contradictory identities remain unsupported; native capture and private resource-state checks
 remain separate from public ABI admission.
 
-For call-route investigation only, `[SUNSHINE_DEPTH] UpscalerCallTrace=1` enables the
-[separate runtime trace](../../docs/reshade-sbs.md#upscaler-call-route-diagnostic) after restart.
-It reports actual Streamline/NGX calls and their callers without changing depth selection. A loaded DLL or zero observed calls does not prove the rendering
-route; inspect the positive call evidence and reported hook coverage. Disable it after testing.
-
 Opening ReShade's overlay keeps the game in stereo, with its real controls composed at the same
 position in both eyes. Normal mouse coordinates are retained and add-on control changes appear
 live. Closing the overlay removes the controls without replacing the stereo resource generation.
@@ -1636,7 +1631,7 @@ an FX reload; native capture and scale deliberately survive an FX reload
 the shared Generic/API readiness owner. The fixture requires the separate test add-on for the
 real **Recalibrate** action. The production package excludes these test exports.
 `SUNSHINE_DEPTH_GENERIC_ONLY_TEST=1`, which `reshade_game3d_native_depth_runtime_test` sets
-itself, writes `StreamlineDepthSource=0`, `NGXDepthSource=0` and `UpscalerCallTrace=0` into the
+itself, writes `StreamlineDepthSource=0` and `NGXDepthSource=0` into the
 fixture's `ReShade.ini`, so its Generic capture runs without API discovery.
 
 `reshade_depth_probe_round_runtime_test` takes four arguments: the runtime DLL, boot shader
@@ -1812,11 +1807,11 @@ every file of a binary sees the same declarations; a binary links one view.
 |---|---|---|
 | `sunshine_game3d_core` | none | `SunshineSBS`, `replay_game3d_dump`, and the tests without a seam (UI mask, UI layer, camera data, display depth cache, hook set, provider log lines, queue-cycle and source-alpha) |
 | `sunshine_game3d_core_runtime_test` | `SUNSHINE_SBS_RUNTIME_TEST_ADDON` (the test add-on's hooks and the foreground window a fixture names), `SUNSHINE_GAME3D_RENDERER_TEST` (the renderer's build hooks, inert until a test sets them, and its eye-limiter switch, `renderer::set_eye_limiter`, on unless a native runtime test turns it off for its frozen-FX parity render), `SUNSHINE_GAME3D_TEST_CLOCK` (the test clock's seams: the virtual game clock, inert until a fixture engages it, and the pool work count), `SUNSHINE_GAME3D_FRAME_RECORD` | `SunshineSBSTest`, the native runtime tests, and `reshade_exporter_tests`, whose test file includes `exporter_internal.h` and links this view's compiled exporter objects |
-| `sunshine_game3d_core_probe_test` | Streamline probe, NGX call trace, native observers, synchronous log, test clock | the probe, contract matrix (pure, hook and device layers), seam characterization, call trace, capture lock, native observer, queue order, UI capture and diagnostic-texture tests |
+| `sunshine_game3d_core_probe_test` | Streamline probe, NGX hooks, native observers, synchronous log, test clock | the probe, contract matrix (pure, hook and device layers), seam characterization, NGX hooks, capture lock, native observer, queue order, UI capture and diagnostic-texture tests |
 
 A seam that adds a hook, inert until a test sets it, belongs in the runtime test view. Only its
 foreground window is not inert: it is the one a fixture names, and none until then. The probe view
-is separate because two of its seams replace production code: the call trace's tests stand in for the
+is separate because two of its seams replace production code: the NGX hook tests stand in for the
 capture owner, and log lines are written without the queue. It compiles only the sources its tests
 link (`EXCLUDE` in `CMakeLists.txt`).
 
@@ -1901,7 +1896,7 @@ loading the test add-on. The probe view and the runtime test view both carry
 exports ([`test_game3d_clock_exports.cpp`](test_game3d_clock_exports.cpp)) and a barrier over the view's
 own pool count and log queue ([`test_game3d_view_quiesce.cpp`](test_game3d_view_quiesce.cpp)) into
 the executable, which binds itself (`bind(GetModuleHandleW(nullptr))`). The seam characterization,
-the Streamline probe (with the capture owner's regressions it runs), the NGX call trace, the UI
+the Streamline probe (with the capture owner's regressions it runs), the NGX hook test, the UI
 capture bridge, the diagnostic-texture fixture and the D3D12 native renderer runtime engage it at
 their start; their waits for a source age, an association window, a poll cadence or Dump 3D's
 no-SDK window are `hitch(ms)`. The D3D12 native renderer runtime engages once ReShade's discovery,
@@ -1968,12 +1963,11 @@ unit. The contracts live in [docs/reshade-sbs.md](../../docs/reshade-sbs.md), no
 
 - [`game3d_depth_input.cpp`](game3d_depth_input.cpp), [`game3d_depth_input.h`](game3d_depth_input.h): presentation-facing depth/camera queries, completed samples and readiness state. Docs: [Native renderer ownership](../../docs/reshade-sbs.md#native-renderer-ownership).
 - [`hook_host.cpp`](hook_host.cpp), [`hook_host.h`](hook_host.h): the exporter's per-Present maintenance sequencer, observer lifecycle facade, MinHook initialization helper and executable-memory predicate. Docs: [Native renderer ownership](../../docs/reshade-sbs.md#native-renderer-ownership).
-- [`addon_config.cpp`](addon_config.cpp), [`addon_config.h`](addon_config.h): stateless readers of the `SUNSHINE_DEPTH` source, diagnostic and queue-order flags, called at their owners' lifecycle points. Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
+- [`addon_config.cpp`](addon_config.cpp), [`addon_config.h`](addon_config.h): stateless readers of the `SUNSHINE_DEPTH` source and queue-order flags, called at their owners' lifecycle points. Docs: [Streamline depth selection](../../docs/reshade-sbs.md#streamline-depth-selection).
 
 #### NGX
 
-- [`ngx_hooks.cpp`](ngx_hooks.cpp), [`ngx_hooks.h`](ngx_hooks.h): the add-on's one live NGX hook host (CreateFeature, EvaluateFeature, ReleaseFeature): the detours, which run NGX depth capture's capture scope and feed the call trace, module discovery and loader notifications, the hook lifecycle (`initialize`, `poll`, `shutdown`) and the Streamline scope the NGX hooks nest in. Docs: [Direct NGX depth selection](../../docs/reshade-sbs.md#direct-ngx-depth-selection).
-- [`upscaler_call_trace.cpp`](upscaler_call_trace.cpp), [`upscaler_call_trace.h`](upscaler_call_trace.h): the default-off call-route diagnostic: its call and handle records and its report lines, fed by the NGX hook host (`feed`), which passes it each hooked call and its hooks' coverage. Docs: [Upscaler call-route diagnostic](../../docs/reshade-sbs.md#upscaler-call-route-diagnostic).
+- [`ngx_hooks.cpp`](ngx_hooks.cpp), [`ngx_hooks.h`](ngx_hooks.h): the add-on's one live NGX hook host (CreateFeature, EvaluateFeature, ReleaseFeature): the detours, which run NGX depth capture's capture scope, module discovery and loader notifications, the hook lifecycle (`initialize`, `poll`, `shutdown`) and the Streamline scope the NGX hooks nest in. Docs: [Direct NGX depth selection](../../docs/reshade-sbs.md#direct-ngx-depth-selection).
 - [`ngx_depth_source.cpp`](ngx_depth_source.cpp), [`ngx_depth_source.h`](ngx_depth_source.h): the minimal NGX parameter adapter that nominates DLSS and DLSS-G depth. Docs: [Direct NGX depth selection](../../docs/reshade-sbs.md#direct-ngx-depth-selection).
 
 #### Presentation scope
@@ -3744,18 +3738,18 @@ serial is 30 there); each Present establishes any selected copy, as
   owner's slot and evaluation fixtures with that owner's regressions
   ([`test_streamline_depth_capture_fixture.h`](test_streamline_depth_capture_fixture.h)).
 
-- `reshade_upscaler_call_trace` holds the NGX nesting table
-  ([`test_upscaler_call_trace.cpp`](test_upscaler_call_trace.cpp)): each outcome of an outer
+- `reshade_ngx_hooks` holds the NGX nesting table
+  ([`test_ngx_hooks.cpp`](test_ngx_hooks.cpp)): each outcome of an outer
   evaluation against a nested SR or DLSS-G call, including an outer copy the capture owner
   rejected (the inner call supplies depth) and an outer recorded copy (the inner call is
   deduplicated), a live FG scope and a claimed Streamline evaluation
   ([Direct NGX depth selection](../../docs/reshade-sbs.md#direct-ngx-depth-selection)). The test
-  states whether a live FG scope owns depth through a callback that only the call-trace build has
+  states whether a live FG scope owns depth through a callback that only the probe view has
   (`sunshine_ngx::testing::callbacks`), in place of the Streamline FG query; the seam
   characterization pins the production rule, and the probe row `test_ngx_fg_ownership` runs the
   production query (`sunshine_ngx::frame_generation_owns_evaluation`) against the real FG options
   store and the scope's liveness (11-01, lane L-fg, F96). That covers the function, not its call
-  site: no test runs the production `before_evaluate`'s ownership block (the call-trace build
+  site: no test runs the production `before_evaluate`'s ownership block (the probe view
   replaces it with the callback, and no runtime fixture evaluates NGX SR under Streamline FG
   options), so its place before the Depth getters and the nomination (F98) is guarded by review
   only. It also pins each nomination's state proof: Super
@@ -3773,7 +3767,7 @@ serial is 30 there); each Present establishes any selected copy, as
   are pinned where they are installed, through
   [`test_minhook_ledger.h`](test_minhook_ledger.h) (MinGW links those tests with
   `-Wl,--wrap=MH_CreateHook`): the Streamline probe test (v1, v2 with and without its optional
-  exports, and the FG options entry) and the call trace (the four NGX exports).
+  exports, and the FG options entry) and the NGX hook test (the four NGX exports).
 
 - [`test_provider_log_lines.cpp`](test_provider_log_lines.cpp) (`reshade_provider_log_lines`)
   renders the API depth provider's status lines from fixed values for representative Presents

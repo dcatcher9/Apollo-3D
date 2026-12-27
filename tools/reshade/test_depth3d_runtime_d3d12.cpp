@@ -446,7 +446,7 @@ namespace {
         #ifdef SUNSHINE_RAW_SCENE_RUNTIME
         config << "[SUNSHINE_DEPTH]\n";
         if (sunshine_camera_fixture::flag("SUNSHINE_DEPTH_GENERIC_ONLY_TEST"))
-          config << "StreamlineDepthSource=0\nNGXDepthSource=0\nUpscalerCallTrace=0\n";
+          config << "StreamlineDepthSource=0\nNGXDepthSource=0\n";
         if (!sunshine_camera_fixture::flag("SUNSHINE_GAME3D_AUTOMATIC")) config << "RawSceneAutomation=1\n";
         #endif
         config << "[GENERAL]\nEffectSearchPaths=.\\effects\nPresetPath=.\\preset.ini\n"

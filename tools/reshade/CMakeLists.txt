@@ -241,7 +241,7 @@ set(sunshine_game3d_core_sources exporter.cpp exporter/export_source.cpp exporte
   game3d_ui_decision.cpp overlay_compositor.cpp depth_addon.cpp game3d_controls.cpp depth_content_sampler.cpp
   streamline_camera_probe.cpp addon_config.cpp game3d_ui_mask.cpp streamline_camera_data.cpp
   streamline_depth_capture.cpp streamline_native_observer.cpp streamline_depth_provider.cpp depth_output.cpp
-  upscaler_call_trace.cpp ngx_hooks.cpp ngx_depth_source.cpp)
+  ngx_hooks.cpp ngx_depth_source.cpp)
 function(sunshine_game3d_core_view view)
   cmake_parse_arguments(PARSE_ARGV 1 sunshine_view "" "" "SEAMS;EXCLUDE")
   set(view_sources ${sunshine_game3d_core_sources})
@@ -349,15 +349,15 @@ if(BUILD_TESTING)
       target_link_options(${target} PRIVATE -Wl,--wrap=MH_CreateHook)
     endif()
   endfunction()
-  # The probe view: the Streamline probe, NGX call trace and native observer
+  # The probe view: the Streamline probe, NGX hook and native observer
   # seams, and the test clock's (inert until a fixture engages it:
   # sunshine_view_clock). It stays apart from the runtime test view because two
-  # of its seams replace production code: the call trace's tests stand in for
-  # the capture owner (SUNSHINE_UPSCALER_TRACE_TEST), and log lines are written
+  # of its seams replace production code: the NGX hook tests stand in for
+  # the capture owner (SUNSHINE_NGX_TEST), and log lines are written
   # without the queue (SUNSHINE_SYNCHRONOUS_LOG). It leaves out the sources that
   # none of its tests links.
   sunshine_game3d_core_view(sunshine_game3d_core_probe_test SEAMS SUNSHINE_STREAMLINE_PROBE_TEST
-    SUNSHINE_UPSCALER_TRACE_TEST SUNSHINE_SYNCHRONOUS_LOG SUNSHINE_STREAMLINE_NATIVE_OBSERVER_TEST SUNSHINE_GAME3D_TEST_CLOCK
+    SUNSHINE_NGX_TEST SUNSHINE_SYNCHRONOUS_LOG SUNSHINE_STREAMLINE_NATIVE_OBSERVER_TEST SUNSHINE_GAME3D_TEST_CLOCK
     EXCLUDE exporter.cpp exporter/export_source.cpp exporter/present_diagnostics.cpp exporter/scene_placement.cpp
     exporter/ui_status.cpp game3d_depth_input.cpp game3d_debug_dump.cpp overlay_compositor.cpp depth_addon.cpp
     game3d_controls.cpp depth_content_sampler.cpp streamline_depth_provider.cpp depth_output.cpp)
@@ -633,16 +633,16 @@ if(BUILD_TESTING)
   add_test(NAME reshade_contract_matrix_cpu COMMAND reshade_contract_matrix_cpu_tests)
   set_tests_properties(reshade_contract_matrix_cpu PROPERTIES TIMEOUT 60 LABELS "contract;cpu")
 
-  add_executable(reshade_upscaler_call_trace_tests test_upscaler_call_trace.cpp)
-  target_compile_definitions(reshade_upscaler_call_trace_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-  target_link_libraries(reshade_upscaler_call_trace_tests PRIVATE sunshine_game3d_core_probe_test_archive)
-  sunshine_minhook_ledger(reshade_upscaler_call_trace_tests)
-  sunshine_view_clock(reshade_upscaler_call_trace_tests)
+  add_executable(reshade_ngx_hooks_tests test_ngx_hooks.cpp)
+  target_compile_definitions(reshade_ngx_hooks_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_libraries(reshade_ngx_hooks_tests PRIVATE sunshine_game3d_core_probe_test_archive)
+  sunshine_minhook_ledger(reshade_ngx_hooks_tests)
+  sunshine_view_clock(reshade_ngx_hooks_tests)
   if(MINGW)
-    target_link_options(reshade_upscaler_call_trace_tests PRIVATE -static)
+    target_link_options(reshade_ngx_hooks_tests PRIVATE -static)
   endif()
-  add_test(NAME reshade_upscaler_call_trace COMMAND reshade_upscaler_call_trace_tests)
-  set_tests_properties(reshade_upscaler_call_trace PROPERTIES TIMEOUT 30 LABELS "characterization")
+  add_test(NAME reshade_ngx_hooks COMMAND reshade_ngx_hooks_tests)
+  set_tests_properties(reshade_ngx_hooks PROPERTIES TIMEOUT 30 LABELS "characterization")
 
   # Today's behaviour of the selection seams the contract matrix does not
   # cover (README, Characterization tests).

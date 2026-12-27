@@ -6,8 +6,7 @@
 // the add-on API that reshade.hpp looks up and records each call. A change
 // here is a change of the add-on's hooks; only a commit that means to make
 // one updates these tables. Each MinHook family's hooks on fixture exports are
-// pinned where they are installed: the Streamline probe and NGX call-trace
-// tests.
+// pinned where they are installed: the Streamline probe and NGX hook tests.
 #include "streamline_native_observer.h"
 #include "test_minhook_ledger.h"
 

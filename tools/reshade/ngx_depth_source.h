@@ -62,12 +62,12 @@ namespace sunshine_ngx {
   // Whether confirmed Streamline FG owns a direct NGX evaluation's depth now
   // (before_evaluate records no copy then): the any-viewport FG read
   // (query_frame_generation) observed enabled options whose scope is live
-  // (frame_generation_owns_depth, presentation_scope.h). The call-trace
-  // build's before_evaluate takes its owner from its callbacks instead; the
+  // (frame_generation_owns_depth, presentation_scope.h). The probe view's
+  // before_evaluate takes its owner from its test callbacks instead; the
   // probe tests run this one against the real options store.
   bool frame_generation_owns_evaluation();
 
-#ifdef SUNSHINE_UPSCALER_TRACE_TEST
+#ifdef SUNSHINE_NGX_TEST
   namespace testing {
     struct callbacks {
       std::uint64_t (*record)(std::uint64_t command, const sunshine_scene_depth::frame &value){};

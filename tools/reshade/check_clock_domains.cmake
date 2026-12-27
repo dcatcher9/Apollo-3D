@@ -90,7 +90,7 @@ set(converted_fixtures
   test_streamline_direct_runtime.cpp test_ngx_depth_runtime.cpp test_depth_probe_round_runtime.cpp
   test_adaptive_raw_runtime.cpp test_depth_alternating_runtime.cpp test_game3d_native_depth_runtime.cpp
   test_game3d_native_observation.h test_raw_runtime_fixture.h
-  test_streamline_camera_probe.cpp test_upscaler_call_trace.cpp test_game3d_ui_capture.cpp
+  test_streamline_camera_probe.cpp test_ngx_hooks.cpp test_game3d_ui_capture.cpp
   test_diagnostic_texture_capture.cpp test_game3d_native_runtime.cpp test_game3d_native_runtime_d3d11.cpp
   test_game3d_debug_dump_runtime.h test_game3d_seam_characterization.cpp test_streamline_depth_capture.cpp
   test_streamline_depth_capture_fixture.h test_game3d_renderer_build.h test_game3d_startup_measure.h

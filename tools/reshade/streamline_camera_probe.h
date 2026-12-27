@@ -51,7 +51,6 @@ namespace sunshine_streamline {
   poll_guard try_poll();
   bool middleware_requested_for_poll();
   void discovery_step(bool api_requested, std::uint64_t now);
-  void coverage_step();
   void camera_availability_step(std::uint64_t now);
   void depth_capture_step();
   void queue_order_step(std::uint64_t now);

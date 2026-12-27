@@ -321,12 +321,6 @@ namespace sunshine_streamline {
     }
   }
 
-  void coverage_step() {
-    // Call routing is independent of per-draw diagnostics and source selection.
-    // A zero count is only useful together with actual hook coverage.
-    sunshine_upscaler_trace::set_streamline_coverage(hooks_installed);
-  }
-
   void camera_availability_step(std::uint64_t now) {
     report_camera_availability(now);
   }
