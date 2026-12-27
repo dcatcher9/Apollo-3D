@@ -4379,6 +4379,17 @@ are enabled and some technique is enabled (any enabled technique counts as a pos
 reader); otherwise a
 rotating source binds nothing. One depth copy is recorded per new ready capture.
 
+The owner copies depth only while a frame may read it: Game 3D's native frame, or an effects pass
+with a technique enabled. Before the first such frame (Game 3D saved off), and from the first
+Present one second after the last one (Game 3D switched off in the game), an API nomination keeps
+its metadata and records no pixels, and legacy barriers are not followed: a recording that had one
+counts as not observed, and its execution leaves no texture proven. Enhanced barriers still latch
+what they name, and the submission and fence hooks never idle, so a copy recorded before the switch
+keeps its fence and its retirement. The next such frame starts both again, from the next recording
+and evaluation. No copy at all is recorded before an `ExecuteCommandLists` hook is installed: the
+owner would never see its submission, and would free its storage at the list's Reset while the GPU
+may still write it.
+
 For each effects pass, the exporter resolves calibration into a value-only frame decision before
 publishing shader parameters and Automatic UI status. Export and FG retention consume that same
 decision. This separates calibration from publication without combining source selection, capture

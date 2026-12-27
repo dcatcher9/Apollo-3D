@@ -96,8 +96,9 @@ namespace {
     // (moved_table_clear_boundary).
     std::array<void *, 81> pristine_list{};
     // gpu_validation: the debug layer's GPU-based validation, which checks
-    // every subresource's layout/state at execution.
-    explicit fixture(bool gpu_validation = false) {
+    // every subresource's layout/state at execution. before_hooks runs on the
+    // open list while its queues' methods are not hooked yet.
+    explicit fixture(bool gpu_validation = false, void (*before_hooks)(fixture &) = nullptr) {
       ComPtr<ID3D12Debug> debug;
       if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
         debug->EnableDebugLayer();
@@ -140,6 +141,8 @@ namespace {
           std::copy(table, table + pristine_list.size(), pristine_list.begin());
         }
       }
+      if (before_hooks) before_hooks(*this);
+      capture::want_depth();
       capture::observe_command(native(list.Get())); capture::poll();
       require(observer::states_ready(native(list.Get())) && observer::queue_ready(native(queue.Get())), "native observer not ready");
       check(close_list(list.Get()), "initial close");
@@ -155,7 +158,9 @@ namespace {
       CloseHandle(event); require(outcome == WAIT_OBJECT_0, "test GPU completion timeout");
     }
     void submit() { check(close_list(list.Get()), "close"); execute(queue.Get(), list.Get()); }
+    // The next recording, in a frame that wants depth.
     void reset() {
+      capture::want_depth();
       check(next_allocator->Reset(), "spare allocator reset");
       check(reset_list(list.Get(), next_allocator.Get()), "reset producer recording");
       std::swap(allocator, next_allocator); capture::poll();
@@ -615,6 +620,101 @@ namespace {
     std::printf("PASS Generic end-of-frame copy from the last proven state: creation and executed-list proofs per queue, "
       "discarded when the proof changed or another queue ran it, unproven after an unobserved list or a wildcard alias, "
       "proven again by a later barrier or a depth clear; an untracked depth-stencil source tracked again by Generic's copy%s\n",
+      gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
+  }
+
+  // An upscaler evaluation's input for depth, which rests in the state the
+  // SDK contract requires.
+  capture::input evaluation_input(const texture_case &depth, std::uint64_t epoch, std::uint64_t source_id) {
+    auto input = depth.input;
+    input.provider = sunshine_scene_depth::provider_kind::ngx;
+    input.epoch = epoch; input.source_id = source_id; input.viewport = 0;
+    input.valid_until = sunshine_scene_depth::lifetime::until_evaluation; input.force_snapshot = false;
+    input.native_state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    input.proof = sunshine_scene_depth::state_proof::sdk_contract;
+    return input;
+  }
+
+  // Game 3D saved off (the fixture's before_hooks): the game's upscaler calls
+  // are hooked with its device, its queues' ExecuteCommandLists not before
+  // the first frame Game 3D renders. No evaluation records pixels: not while
+  // no frame ever wanted depth, and not before that hook is installed, since
+  // the copy's execution would never be seen and its storage never fenced.
+  void started_off(fixture &gpu) {
+    texture_case depth(gpu, DXGI_FORMAT_R32_FLOAT, 4);
+    auto input = evaluation_input(depth, 89, 99);
+    capture::record_diagnostic diagnostic;
+    const auto metadata_alone = [&] {
+      ++input.sequence; input.tick = fixture_clock().now();
+      input.source_present_generation = capture::source_present_generation(input.source);
+      const auto ticket = capture::nominate_evaluation(native(gpu.list.Get()), input, UINT64_MAX, &diagnostic);
+      capture::finish(ticket, true);
+      return ticket && diagnostic.result == capture::status::inactive && diagnostic.stage == capture::record_stage::inactive;
+    };
+    require(metadata_alone(), "an evaluation recorded pixels before any frame wanted depth, or lost its nomination");
+    capture::want_depth();
+    require(!observer::queue_ready(native(gpu.queue.Get())) && metadata_alone(),
+      "an evaluation recorded pixels while no hook observes submissions, or lost its nomination");
+    capture::retire_source(input.provider, input.epoch, input.source_id);
+    // The recording ends before the textures it names go.
+    check(close_list(gpu.list.Get()), "saved-off close");
+    check(gpu.allocator->Reset(), "saved-off allocator reset");
+    check(reset_list(gpu.list.Get(), gpu.allocator.Get()), "saved-off list reset");
+    std::puts("PASS Game 3D saved off: evaluations keep their metadata and record no pixels before a frame wants depth "
+      "and before the submission hook is installed");
+  }
+
+  // Game 3D switched off in the game: from the first Present the association
+  // window after the last frame that wanted depth, evaluations keep their
+  // metadata and record no pixels, and a list's legacy barriers are not
+  // followed, so that list is not observed and its execution leaves no state
+  // proven. A hitch between two Presents ends nothing, and the next frame that
+  // wants depth starts both again.
+  void depth_unwanted(fixture &gpu) {
+    if (gpu.debug_messages) gpu.debug_messages->ClearStoredMessages();
+    texture_case depth(gpu, DXGI_FORMAT_R32_FLOAT, 4);
+    const auto source = native(depth.source.Get()), queue = native(gpu.queue.Get());
+    capture::resource_created(source, D3D12_RESOURCE_STATE_COPY_DEST);
+    gpu.submit(); gpu.wait(); gpu.reset();
+    capture::proven_state proven;
+    require(capture::last_proven_state(source, queue, proven), "unwanted depth: the source was not proven while a frame wanted depth");
+    auto input = evaluation_input(depth, 90, 100);
+    capture::record_diagnostic diagnostic;
+    const auto evaluate = [&] {
+      ++input.sequence; input.tick = fixture_clock().now();
+      input.source_present_generation = capture::source_present_generation(input.source);
+      const auto ticket = capture::nominate_evaluation(native(gpu.list.Get()), input, UINT64_MAX, &diagnostic);
+      require(ticket != 0, "unwanted depth: an evaluation lost its nomination");
+      capture::finish(ticket, true);
+      return diagnostic.result;
+    };
+    const auto barrier_round = [&] {
+      transition(gpu.list.Get(), depth.source.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+      transition(gpu.list.Get(), depth.source.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    };
+    fixture_clock().hitch(sunshine_freshness::association_ms + 20);
+    require(evaluate() == capture::status::recorded, "unwanted depth: a hitch between two Presents ended the copies");
+    capture::present(queue, 0);
+    require(evaluate() == capture::status::inactive && diagnostic.stage == capture::record_stage::inactive,
+      "an evaluation recorded pixels although no frame wanted depth for the association window");
+    barrier_round();
+    // The next frame wants depth while this recording is still open.
+    capture::want_depth();
+    barrier_round();
+    require(evaluate() == capture::status::recorded && !diagnostic.observed,
+      "a recording whose barriers were not all followed was taken as observed, or the next frame's copy was refused");
+    gpu.submit(); gpu.wait(); gpu.reset();
+    require(!capture::last_proven_state(source, queue, proven), "a list whose barriers were not followed left its texture proven");
+    barrier_round();
+    require(evaluate() == capture::status::recorded && diagnostic.observed, "the next recording was not observed again");
+    gpu.submit(); gpu.wait(); gpu.reset();
+    require(capture::last_proven_state(source, queue, proven) && proven.value == D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+      "the next recording's barriers did not prove the texture again");
+    capture::retire_source(input.provider, input.epoch, input.source_id);
+    capture::poll();
+    gpu.check_debug_errors();
+    std::printf("PASS Game 3D switched off and on: no pixels and no followed barriers from the first Present after the "
+      "association window without a frame that wants depth, both back at the next one%s\n",
       gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
   }
 
@@ -4010,11 +4110,12 @@ int main(int argc, char **argv) {
       return 0;
     }
     require(capture::testing::diagnostic_snapshot_regression(), "diagnostic retirement/fence/format policy regression");
-    fixture gpu;
+    fixture gpu(false, started_off);
     unlocked_allocation(gpu);
     local_view_lease(gpu);
     first_recording_depth_capture(gpu);
     proven_state_end_of_frame(gpu);
+    depth_unwanted(gpu);
     ngx_contract_depth_capture(gpu);
     copy_out_replay(gpu, DXGI_FORMAT_R32_FLOAT, 77, 12000);
     copy_out_replay(gpu, DXGI_FORMAT_R32G8X24_TYPELESS, 88, 12010);

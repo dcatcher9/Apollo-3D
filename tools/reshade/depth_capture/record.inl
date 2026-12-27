@@ -552,6 +552,12 @@ namespace sunshine_streamline::depth_capture {
       valid_nomination = nominate_source;
       nomination_command = cookie; nomination_source = reinterpret_cast<std::uint64_t>(checked_source.p);
       nomination_recording = owner.life();
+      // Without a frame that wants depth the nomination keeps its metadata
+      // alone. Any copy needs the submission hook: one whose execution the
+      // owner never sees counts as discarded at the list's Reset, which frees
+      // its storage while the GPU may still write it.
+      if ((nominate_source && !depth_wanted()) || !native_observer::submissions_observed())
+        return reject(status::inactive, record_stage::inactive);
       const auto region_status = diagnostic_copy ?
         (diagnostic_description(desc, value.resource.native_format) ? source_region(desc, value.resource, region) :
           status::unsupported_resource) :

@@ -128,6 +128,9 @@ namespace sunshine_streamline::depth_capture {
       // missed some of its barriers, whatever table it executes from, so it is
       // never observed (recording_observed, apply_executed).
       bool dispatch_gap{};
+      // It recorded a legacy barrier while no frame wanted depth, which was
+      // not followed (barriers): never observed either.
+      bool unfollowed{};
       // Simultaneous-access targets whose UI layer clear-boundary copy this
       // recording deferred (clear_copy_refusal::unproven), judged at its
       // Close (sample_dispatch).
@@ -138,7 +141,7 @@ namespace sunshine_streamline::depth_capture {
         aliases_sorted = false;
         clears.clear();
         promotion_clears.clear();
-        dispatch_gap = false;
+        dispatch_gap = unfollowed = false;
         cookie = next_cookie; observation_generation = generation;
         native_barrier_calls = native_transition_count = last_barrier_command = 0;
         barrier_order = wildcard_alias = 0;
@@ -596,6 +599,8 @@ namespace sunshine_streamline::depth_capture {
       // after it, and its window counts its generated Presents from there
       // (frame_presenting).
       std::uint64_t frame_generation_anchor{};
+      // When a frame last asked for depth (want_depth); 0: none does.
+      std::atomic<std::uint64_t> depth_wanted_tick{};
     };
     static_assert(std::is_trivially_destructible_v<scope_state>);
     struct queue_progress {

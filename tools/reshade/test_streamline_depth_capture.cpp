@@ -2035,6 +2035,7 @@ namespace sunshine_streamline::depth_capture {
       }
     }
     bool initial_recording_regression() {
+      want_depth(); // Legacy barriers are followed.
       private_object native, resource;
       const auto address = native_object(native);
       if (source_cookie(&resource) || native_observer::get_recording_cookie(address) ||
@@ -2317,6 +2318,7 @@ namespace sunshine_streamline::depth_capture {
     bool recording_state_loss_regression() {
       // Call the production observer callback before any source cookie exists.
       // Private-data storage is a COM stub; no native API/GPU work is issued.
+      want_depth(); // Legacy barriers are followed.
       private_object native, unrelated, alias_peer, refused, command_object;
       const auto native_command = native_object(command_object);
       const auto cookie = ++serial;
@@ -2954,6 +2956,7 @@ namespace sunshine_streamline::depth_capture {
       const auto saved = requested.load();
       struct restore_requested { bool value; ~restore_requested() { requested = value; } } restore{saved};
       requested = true;
+      want_depth(); // Legacy barriers are followed.
       private_object list, target;
       const auto address = native_object(list);
       std::uint64_t cookie{};

@@ -67,6 +67,7 @@ namespace sunshine_streamline::depth_capture {
     evaluation_head *live_frame_generation_scope(std::uint64_t epoch, std::uint32_t viewport,
         std::uint64_t enabled_tick);
     void record_frame_generation_copy(const input &value);
+    bool depth_wanted();
     // Early part declarations (depth_capture/record.inl).
     unsigned provider_index(provider_kind value);
     bool valid_provider(provider_kind value);

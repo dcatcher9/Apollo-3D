@@ -23,6 +23,8 @@ namespace sunshine_streamline::depth_capture {
 
     std::uint64_t present_ordinal() { return scope.presents.load(std::memory_order_acquire) + 1; }
 
+    bool depth_wanted() { return scope.depth_wanted_tick.load(std::memory_order_acquire) != 0; }
+
     // Requires mutex. Whether a stamp is the frame the Present being decided
     // presents: no other Present came since its call (above), or, for a
     // frame that made a frame-generation call (its DLSS-G call is what adds
@@ -304,6 +306,8 @@ namespace sunshine_streamline::depth_capture {
     anchor_frame_generation(scope.frame_generation_present, present_ordinal());
   }
 
+  void want_depth() { scope.depth_wanted_tick.store(sunshine_game3d::clock::game_now(), std::memory_order_release); }
+
   void present(std::uint64_t native, std::uint32_t generated_presents) {
     // Counted for every Present, also one the capture owner does not serve
     // (frame_presenting must never take a frame older than the last Present
@@ -311,6 +315,11 @@ namespace sunshine_streamline::depth_capture {
     scope.presents.fetch_add(1, std::memory_order_acq_rel);
     // Its thread is the present role of the capture lock's waits.
     lock_counters.present_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    // Only a Present ends the wish for depth, so a hitch between two of them
+    // loses no copy.
+    if (auto asked = scope.depth_wanted_tick.load(std::memory_order_acquire); asked &&
+        !sunshine_freshness::ahead_tolerant_lt(asked, sunshine_game3d::clock::game_now(), sunshine_freshness::association_ms))
+      scope.depth_wanted_tick.compare_exchange_strong(asked, 0, std::memory_order_acq_rel);
     if (!requested.load() || !native) return;
     std::lock_guard lock(mutex);
     // The Presents DLSS-G adds per real frame, from this Present's FG

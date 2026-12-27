@@ -752,6 +752,7 @@ static void begin_depth_frame(effect_runtime *runtime, command_list *cmd_list)
   // Native mode runs this every Present, also while ReShade skips its effects
   // (globally disabled, none loaded) and so never recounts the technique flag.
   const bool effects_may_read_depth = data.effects_read_depth && runtime->get_effects_state();
+  if (data.native_driver || effects_may_read_depth) sunshine_streamline::depth_capture::want_depth();
   data.native_access_open = false;
   using sunshine_game3d::slow_step;
   auto completed_sample = [&] { const slow_step step("depth sample poll"); return sunshine_depth::poll(runtime); }();

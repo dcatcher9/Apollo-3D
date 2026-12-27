@@ -964,6 +964,12 @@ namespace sunshine_streamline::native_observer {
     object->lpVtbl->Release(object);
     return result;
   }
+  bool submissions_observed() {
+    const auto &hooks = targets[static_cast<unsigned>(method::execute)];
+    return enabled() && std::any_of(hooks.begin(), hooks.end(), [](const auto &slot) {
+      return slot.status.load(std::memory_order_acquire) == state::installed;
+    });
+  }
   bool install_pending() {
     if (!enabled()) return false;
     const last_error_guard incoming{GetLastError()};

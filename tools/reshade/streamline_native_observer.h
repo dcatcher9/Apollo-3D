@@ -167,6 +167,9 @@ namespace sunshine_streamline::native_observer {
   // is unknown from then on.
   void note_dispatch_gap();
   bool queue_ready(std::uint64_t queue);
+  // Whether an ExecuteCommandLists hook is installed, so that the capture
+  // owner sees the submissions of a copy recorded from now on.
+  bool submissions_observed();
   counters counts();
   // The first list judged uncovered (note_uncovered) of each class of method
   // table (each module table; every object-owned table is one class), at most

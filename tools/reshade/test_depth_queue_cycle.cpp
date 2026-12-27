@@ -150,6 +150,7 @@ namespace {
         packed ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_ID3D12Resource,
         reinterpret_cast<void **>(destination.put())), "Create consumer depth texture");
       capture::initialize(true);
+      capture::want_depth();
       capture_initialized = true;
       capture::observe_queue(producer.native());
       capture::observe_queue(consumer.native());

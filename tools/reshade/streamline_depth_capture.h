@@ -499,6 +499,13 @@ namespace sunshine_streamline::depth_capture {
   // unknown; 0 without FG), which a frame that made a frame-generation call
   // presents at its first Present and after it (frame_presenting).
   void present(std::uint64_t queue, std::uint32_t generated_presents);
+  // A frame that may read depth begins: Game 3D's native frame, or ReShade's
+  // effects with a technique enabled. Before the first one, and once none
+  // came for the association window (Game 3D is off), a nomination keeps its
+  // source's metadata and records no pixels, and legacy barriers are not
+  // followed. Copies already recorded keep their submission, their fences and
+  // their retirement: those hooks never idle.
+  void want_depth();
   // Every observed DLSS attempt advances this watermark, including malformed or
   // failed attempts, so an older success cannot conceal a newer invalid frame:
   // it is never that frame's current capture, only, within its own checks, a

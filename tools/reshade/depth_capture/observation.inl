@@ -99,6 +99,7 @@ namespace sunshine_streamline::depth_capture {
       // A closed recording records nothing: the list was Reset unreported.
       if (owner->closed) { owner->missed_reset = true; return; }
       if (!owner->reported) return;
+      if (!depth_wanted()) { owner->unfollowed = true; return; }
       ++owner->native_barrier_calls;
       owner->last_barrier_command = native;
       for (unsigned n = 0; n != count; ++n) {
@@ -386,12 +387,13 @@ namespace sunshine_streamline::depth_capture {
     // list holds) recorded so far: its sample now covers it, and so did each
     // of its lifecycle events' (no dispatch gap: a recording that began in a
     // table no hook covers, or passed through one, is not observed whatever
-    // table it is in now). The verdict of the UI layer's clear-boundary copy
+    // table it is in now), and none came while no frame wanted depth
+    // (unfollowed). The verdict of the UI layer's clear-boundary copy
     // and a capture at an API call; the executed-list proof (apply_executed)
     // takes the execution hook's sample (command_identity::covered) with the
     // gap. Asked per recording, never cached.
     bool recording_observed(const command_state &owner, const native_observer::states_dispatch &dispatch) {
-      return !owner.dispatch_gap && dispatch_covers(owner, dispatch);
+      return !owner.dispatch_gap && !owner.unfollowed && dispatch_covers(owner, dispatch);
     }
     // Requires mutex. A copy recorded from its source's proven state
     // (record_impl) is checked when its recording is executed: the proof must
@@ -445,6 +447,13 @@ namespace sunshine_streamline::depth_capture {
           if (unobserved == &c.uncovered) native_observer::note_uncovered(native);
           capture_observation.proven.unprove_all();
           unobserved->fetch_add(1, std::memory_order_relaxed);
+          continue;
+        }
+        // Its legacy barriers were not followed (barriers), so none stays
+        // proven; its enhanced ones were, and latch what they named.
+        if (owner->unfollowed) {
+          for (const auto &entry : owner->states) if (entry.enhanced_named) capture_observation.proven.set_latch(entry.source);
+          capture_observation.proven.unprove_all();
           continue;
         }
         if (owner->wildcard_alias) capture_observation.proven.unprove_all();
