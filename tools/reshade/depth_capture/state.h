@@ -118,11 +118,6 @@ namespace sunshine_streamline::depth_capture {
       // lifecycle, so these states are not what its next execution does.
       bool missed_reset{};
       recording_loss invalidation{recording_loss::none};
-      // The queue place (queue_state::cookie) that last executed this list
-      // (0 never): the list's, not one recording's, so restart keeps it.
-      // A copy recorded on it takes copy-out storage unless it last ran on
-      // the queue that reads depth (U-C1b, record_impl).
-      std::uint64_t executed_queue{};
       // A lifecycle event of this recording found its barrier methods
       // dispatching past the hooks (sample_dispatch): the hooks may have
       // missed some of its barriers, whatever table it executes from, so it is
@@ -132,7 +127,8 @@ namespace sunshine_streamline::depth_capture {
       // not followed (barriers): never observed either.
       bool unfollowed{};
       // A capture may name this recording: a nomination, a copy or a read was
-      // recorded on it. Its Reset retires it there, under the capture lock.
+      // recorded on it. Its Reset retires it there and a second submission of
+      // it withdraws its copies (submitting), both under the capture lock.
       bool captured{};
       // Simultaneous-access targets whose UI layer clear-boundary copy this
       // recording deferred (clear_copy_refusal::unproven), judged at its
@@ -154,20 +150,6 @@ namespace sunshine_streamline::depth_capture {
     };
     using command_storage = sunshine_native_command::storage<command_state>;
     using recording_ref = std::shared_ptr<sunshine_native_command::recording_lifetime>;
-    // A queue's own command lists for copy-outs (copy_out), of the queue's
-    // type: created at first use, each reused once the fence value signalled
-    // after its execution completed. A safety bound, not a budget: with every
-    // list still in flight a copy-out is not made and that copy keeps the
-    // Reset rule (counted as ring_busy). reserved: a submission is opening and
-    // recording the list without the capture lock (record_copy_out); no
-    // other submission takes it, and the queue's place is not reclaimed.
-    constexpr unsigned copy_out_lists = 8;
-    struct copy_out_list {
-      com_ptr<ID3D12CommandAllocator> allocator;
-      com_ptr<ID3D12GraphicsCommandList> list;
-      std::uint64_t fence{};
-      bool reserved{};
-    };
     // Named member groups retain declaration order, including the places where
     // native-place and consumer-ownership fields share a declaration.
     struct queue_state {
@@ -194,13 +176,11 @@ namespace sunshine_streamline::depth_capture {
       std::uint32_t viewport{};
       // Diagnostic choice: this place's recorded acquisition, not reader.
       // The newest acquisition's choice (depth_choice), when chosen. Whether
-      // depth is read elsewhere, and whether a submission is stamped with its
-      // Present (producer_submitted), is the newest acquisition's (the
-      // capture's reader), not this flag, which stays once set.
+      // a submission is stamped with its Present (producer_submitted) is the
+      // newest acquisition's (the capture's reader), not this flag, which
+      // stays once set.
       depth_choice choice;
       bool chosen{};
-      // Native place (continued): this producer queue's copy-out command ring.
-      std::array<copy_out_list, copy_out_lists> copy_out;
       // Consumer ownership (continued): the copy this queue's display last
       // copied (complete_frame), which FG Off floors the viewport's display
       // lineage at (retire_source). present_capture is the last selected
@@ -230,24 +210,7 @@ namespace sunshine_streamline::depth_capture {
     std::uint64_t cookie{}, device_identity{};
     mutable std::atomic<std::uint64_t> present_generation{1};
     mutable std::atomic<bool> released{};
-    // When a copy of this source was last submitted on a queue other than
-    // the one that now reads depth (copy_out; 0 never): its copies recorded
-    // within the source age of it take copy-out storage (slot::published,
-    // read_elsewhere_recently). Never before a queue first read depth, so a
-    // game that copies on its presenting queue allocates none. It lapses
-    // once the source's copies are submitted only where they are read (FG
-    // off again, the render queue reading), however many queues copied it;
-    // a source copied on both queues keeps it.
-    mutable std::atomic<std::uint64_t> foreign_tick{};
   };
-  // Whether a copy of value recorded at now takes copy-out storage: a copy of
-  // it was submitted on a queue other than the reader within the source age,
-  // the age past which no copy is read. A stamp after now (another thread's)
-  // is recent.
-  inline bool read_elsewhere_recently(const source_reference &value, std::uint64_t now) {
-    const auto tick = value.foreign_tick.load(std::memory_order_relaxed);
-    return tick && sunshine_freshness::ahead_tolerant_lt(tick, now, sunshine_freshness::source_age_ms);
-  }
   struct texture_reference {
     com_ptr<ID3D12Resource> resource;
     ID3D12Device *device{};
@@ -276,20 +239,8 @@ namespace sunshine_streamline::depth_capture {
     // Groups continue where storage, producer, consumer-lease and selection
     // facts interleave; reservation is admission bookkeeping, not a GPU lease.
     struct slot {
-      // Storage: the snapshot and its immutable copy-out allocation.
+      // Storage: the snapshot.
       std::shared_ptr<texture_reference> texture;
-      // Copy-out (docs/reshade-sbs.md, Copy-out on the producer queue): the
-      // add-on's private copy of texture, of the same shape, format and view
-      // (its own rest: texture_reference::rest). The submission hook copies texture into it on the producer
-      // queue with the add-on's own list, right after the game's
-      // ExecuteCommandLists that carried the copy into texture and before the
-      // producer fence (copied_out). A later execution of the game's list
-      // writes texture again, never this copy, so once the producer fence
-      // completed every consumer reads it (read_storage) without the
-      // recording's Reset. It lives with the slot as texture does: reused
-      // with it, kept as an idle slot's cached storage (release_idle_slots)
-      // and released with its device.
-      std::shared_ptr<texture_reference> published;
       // Selection: the source/frame identity carried by this snapshot.
       input metadata;
       // Consumer lease: the retained auxiliary copy destination.
@@ -299,11 +250,9 @@ namespace sunshine_streamline::depth_capture {
       // Selection id, producer command/queue/fence, then consumer-lease queue:
       // these share the original declaration and retain that exact member order.
       std::uint64_t id{}, command{}, queue{}, producer_fence{}, consumer_queue{};
-      // Producer: its submission position in the queue-order model.
-      // The queue-order position another queue's read must follow before
-      // producer_fence completed (U-C1, readable_elsewhere): the copy-out list
-      // once copied out, else the game's submission (read only once its
-      // recording retired); empty without a ticket.
+      // Producer: its submission position in the queue-order model, which
+      // another queue's read must follow before producer_fence completed
+      // (readable_elsewhere); empty without a ticket.
       native_observer::position producer_position;
       // Consumer lease: every consumer's independent retirement obligation.
       // Values are comparable only within their own private queue timeline.
@@ -329,15 +278,6 @@ namespace sunshine_streamline::depth_capture {
       // Producer (continued): command-list kind.
       // Recorded on a COMPUTE list (record_impl; S22, N7).
       bool compute_list{};
-      // Storage (continued): publication and prediction of the copy-out.
-      // published holds the copy-out of this slot's first submission, ordered
-      // before producer_fence (copy_out); cleared when the slot is reused.
-      bool copied_out{};
-      // published was taken only because the recording's list was not known
-      // to execute on the reader's queue (U-C1b, record_impl): released by
-      // the idle sweep once the slot's first submission made no copy-out
-      // (release_idle_slots).
-      bool predicted_storage{};
       // Selection (continued): pixel admission and failure/provenance diagnostics.
       status pixel_failure{status::unavailable};
       capture_failure failure{capture_failure::none};
@@ -408,24 +348,6 @@ namespace sunshine_streamline::depth_capture {
       // Protected by mutex: orders the queue places by their last use
       // (queue_state::last_use), so free_place reclaims the longest unused.
       std::uint64_t place_clock{};
-      // Copy-outs (copy_out): made, and copies left to the Reset rule because
-      // every list of the queue's ring was in flight or a list call failed, or
-      // (failed too) their copy-out storage could not be allocated.
-      // U-C1b: copies recorded with storage because their list was not known
-      // to execute on the reader's queue (predicted), copies given an idle
-      // slot's cached storage at their submission (taken), copies submitted
-      // on another queue than the reader's with no storage at all, left to
-      // the Reset rule (unstored: recorded for the reader's queue before
-      // Present moved, with no idle storage of their shape), and predicted
-      // storage the idle sweep released unused (released), and copies that sought no storage
-      // of their own because an allocation of their shape had just failed
-      // (skipped, copy_out_failure). Since 11-25 also the copy-out lists
-      // recorded without the lock that a changed copy or a gone place left
-      // unexecuted (lost, execute_copy_out).
-      struct {
-        std::atomic<std::uint64_t> made{}, ring_busy{}, failed{}, predicted{}, taken{}, unstored{}, released{}, skipped{};
-        std::atomic<std::uint64_t> lost{};
-      } copy_out_counters;
       std::atomic<std::uint64_t> game_execution_count{};
       // The newest game execution (its game_execution_count) per queue, as the
       // submission hook reports it. The queue places' safety bound, not a
@@ -448,7 +370,6 @@ namespace sunshine_streamline::depth_capture {
       SRWLOCK queue_execution_lock = SRWLOCK_INIT;
     };
     static_assert(std::is_trivially_destructible_v<decltype(queue_places::place_clock)> &&
-      std::is_trivially_destructible_v<decltype(queue_places::copy_out_counters)> &&
       std::is_trivially_destructible_v<decltype(queue_places::game_execution_count)> &&
       std::is_trivially_destructible_v<decltype(queue_places::queue_executions)> &&
       std::is_trivially_destructible_v<decltype(queue_places::queue_execution_count)> &&
@@ -457,12 +378,11 @@ namespace sunshine_streamline::depth_capture {
     // constructed here, not loaded (atomic loads are not constexpr in C++20).
     static_assert([] {
       decltype(queue_places::place_clock) clock{};
-      decltype(queue_places::copy_out_counters) counters;
       decltype(queue_places::game_execution_count) executions{};
       decltype(queue_places::queue_executions) entries{};
       decltype(queue_places::queue_execution_count) count{};
       decltype(queue_places::queue_execution_lock) lock = SRWLOCK_INIT;
-      (void)counters; (void)executions;
+      (void)executions;
       return !clock && !entries[0].queue && !entries[0].newest && !count && !lock.Ptr;
     }());
 
@@ -580,21 +500,6 @@ namespace sunshine_streamline::depth_capture {
       // grants (present(), from its FG snapshot).
       std::uint64_t newest_evaluation_present{}, frame_generation_present{};
       std::uint32_t presenting_generated{};
-      // FG moves Present to DLSS-G's queue at its first Present, after the
-      // render queue's copies of that frame were recorded and submitted while
-      // that queue still read depth, so for the source age after FG turns on
-      // the reader's own copies are copied out too (U-C1b, reader_may_move).
-      // Two windows, each closed once Present moved to another queue since it
-      // opened (reader_moves): from FG options turning on
-      // (frame_generation_enabled; 0 never), and from the first FG activity
-      // of a run (an FG frame's begin, DLSS-G's NGX evaluation:
-      // frame_generation_activity) after FG options turned on or after
-      // fg_silent_ms without any. The second covers a game that turns FG on
-      // away from gameplay (a menu, a loading screen, saved settings at boot),
-      // whose first FG Present comes long after the options call, and DLSS-G
-      // seen only through NGX, with no options call at all.
-      std::atomic<std::uint64_t> frame_generation_on_tick{}, frame_generation_on_moves{};
-      std::atomic<std::uint64_t> frame_generation_run_tick{}, frame_generation_run_moves{}, frame_generation_activity_tick{};
       // Protected by mutex: the viewports whose FG role FG Off retired, per
       // epoch (retire_source). A new mark takes the slot of another epoch's
       // mark first, then of an inactive one (FG On ended it), then the
@@ -659,7 +564,7 @@ namespace sunshine_streamline::depth_capture {
           // retired by Reset. It must not change capture state or create a fence.
           if (!cookie) continue;
           if (value.command == cookie) {
-            if (value.producer_submitted) invalidate(value, capture_failure::replay); // No replayed old frame.
+            if (value.producer_submitted) replayed(value); // Unless submitting saw it before the call.
             producers[i] = true; used = true;
           }
           for (const auto consumer : value.consumers) if (consumer && consumer == cookie) { consumers[i] = true; used = true; }
@@ -684,7 +589,7 @@ namespace sunshine_streamline::depth_capture {
     extern pool_state capture_pool;
     extern queue_places capture_queues;
     extern observation_state capture_observation;
-    // The newest acquisition's queue cookie (acquire, read_on).
+    // The newest acquisition's queue cookie (acquire).
     extern std::uint64_t reader;
     std::uint64_t present_ordinal();
     bool frame_presenting(std::uint64_t ordinal);
@@ -717,6 +622,7 @@ namespace sunshine_streamline::depth_capture {
     void collect_retired(std::vector<std::shared_ptr<texture_reference>> &discard);
     void end_nomination(const input &value);
     void invalidate(slot &value, capture_failure why);
+    void replayed(slot &value);
     command_storage::handle command(std::uint64_t native, std::uint64_t cookie, bool create);
     void invalidate(command_state &owner, recording_loss why);
     void associate_recording(std::uint64_t native, std::uint64_t *out_cookie);
@@ -726,6 +632,7 @@ namespace sunshine_streamline::depth_capture {
     void barriers(std::uint64_t native, std::uint64_t cookie, std::uint32_t count, const D3D12_RESOURCE_BARRIER *values);
     bool aliased_after(const command_state &owner, std::uint64_t source, std::uint32_t order);
     void sort_aliases(command_state &owner);
+    void submitting(std::uint32_t count, const native_observer::command_identity *values);
     void retire_recording(slot &value, std::uint64_t old);
     void retire_dead_recordings(slot &value);
     void reset(std::uint64_t native, std::uint64_t old, HRESULT result, bool reported);

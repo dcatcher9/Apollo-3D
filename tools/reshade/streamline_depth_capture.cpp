@@ -206,18 +206,8 @@ namespace sunshine_streamline::depth_capture {
     // Protected by mutex: the cookie of the queue whose acquisition is the
     // newest (acquire), the queue that now reads depth; 0 before any. A
     // queue that read depth earlier stops being the reader once another
-    // acquires, as when FG moves Present to DLSS-G's queue (read_elsewhere).
+    // acquires, as when FG moves Present to DLSS-G's queue.
     std::uint64_t reader{};
-    // Protected by mutex: the place cookie of the newest submission that
-    // carried a depth copy of a DIRECT list (submitted), where a list never
-    // executed yet is predicted to run (record_impl's copy-out storage); 0
-    // before any.
-    std::uint64_t last_direct_copy_queue{};
-    // Changes of the reader (acquire): Present seen on another queue.
-    std::atomic<std::uint64_t> reader_moves{};
-    // A reader change whose first acquisition had no ready pixels (the flat
-    // Present at FG On or Off that U-C1b's copy-outs exist to prevent).
-    std::atomic<std::uint64_t> reader_move_unreadable{};
     std::array<evaluation_namespace, provider_count> evaluations;
 
     // Requires mutex. Whether a view's newest evaluation is the frame the
@@ -266,24 +256,15 @@ namespace sunshine_streamline::depth_capture {
     void ensure_queue(std::unique_lock<capture_mutex> &lock, std::uint64_t native);
     bool submitted_success(const slot &value, std::uint64_t native);
     queue_progress producer_progress(const slot &value);
-    bool producer_recording_retired(const slot &value);
-    bool immutable_for_other_queues(const slot &value);
-    const std::shared_ptr<texture_reference> &read_storage(const slot &value);
     bool readable_elsewhere(const slot &value, std::uint64_t consumer, const queue_progress &progress,
         sunshine_queue_order::verdict *relied = nullptr);
-    bool reader_live();
     std::uint64_t reader_queue();
     bool uses_queue(const slot &value, std::uint64_t native);
     std::unique_ptr<queue_state> *free_place();
     bool compute_producer_placed();
-    bool reader_may_move(std::uint64_t now);
-    void read_on(std::uint64_t cookie, bool pixels);
+    void replayed(slot &value);
+    void submitting(std::uint32_t count, const native_observer::command_identity *values);
     void collect_retired(std::vector<std::shared_ptr<texture_reference>> &discard);
-    bool ordered_after_producer(const slot &value, std::uint64_t consumer, sunshine_queue_order::verdict *relied);
-    native_observer::position game_submission_position();
-    native_observer::position copy_out_position(const std::array<bool, slot_limit> &copied);
-    void set_producer_position(slot &value, bool copied, bool signaled, const native_observer::position &copy_at,
-        const native_observer::position &game_at);
     void forget_queue_order(ID3D12Device *device);
     bool rely_on_queue_order(const sunshine_queue_order::verdict &relied, const slot &entry,
         consumer_diagnostic *diagnostic);
@@ -366,18 +347,8 @@ namespace sunshine_streamline::depth_capture {
       for (auto &slot : capture_observation.destroyed)
         if (const auto identity = slot.exchange(0, std::memory_order_acq_rel)) capture_observation.proven.forget(identity);
     }
-    // Protected by mutex: the last copy-out storage allocation that failed
-    // (record_impl), by device, shape and format. For the source age after
-    // it, a copy of that shape does not allocate copy-out storage again on
-    // the game's recording thread (under budget pressure the driver may try
-    // to make room before it fails, at every copy of every frame with FG
-    // On); copy_out may still give it an idle slot's storage at submission.
-    struct {
-      std::uint64_t device_identity{}, width{}, height{}, tick{};
-      DXGI_FORMAT format{};
-    } copy_out_failure;
     // Reads admitted on another queue by the queue-order model before their
-    // producer fence completed (U-C1; the queue order line's proofs). Only
+    // producer fence completed (the queue order line's proofs). Only
     // depth_capture/queue_order_consumer.inl writes and reads it.
     std::atomic<std::uint64_t> order_inflight_reads{};
     // The shared source age bounds nomination, completed-snapshot admission and
@@ -395,12 +366,6 @@ namespace sunshine_streamline::depth_capture {
     // register_compute_producer's place rule for these: depth_capture/queues.inl.
     bool compute_copies_recorded{}; // Protected by mutex: a copy was ever recorded on a COMPUTE list.
     bool compute_unplaced{}; // Protected by mutex.
-#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
-    // SunshineStreamlineTestRefuseCopyOuts: while set, copy_out refuses as if
-    // every list of the queue's ring were in flight, so the copies keep the
-    // Reset rule (the NGX cross-queue regression's no-copy-out variant).
-    std::atomic<bool> refuse_copy_outs{};
-#endif
     enum class source_retention { none, current_nomination, completed_fallback };
     using storage_list = std::vector<std::shared_ptr<texture_reference>>;
     // Capture storage the present thread (poll, a Present's observation) or a
@@ -468,7 +433,7 @@ namespace sunshine_streamline::depth_capture {
     requested = enabled;
     reason = enabled ? status::unavailable : status::inactive;
     native_observer::callbacks callbacks;
-    callbacks.barriers = barriers;
+    callbacks.barriers = barriers; callbacks.submitting = submitting;
     callbacks.submitted = observed_submission; callbacks.invalidated = invalidate_all;
     callbacks.enhanced_textures = enhanced_textures;
     callbacks.associate_recording = associate_recording;
@@ -481,9 +446,10 @@ namespace sunshine_streamline::depth_capture {
     return std::any_of(capture_queues.queues.begin(), capture_queues.queues.end(), [](const auto &value) { return value && !value->retiring; });
   }
   namespace {
-    // Capture admissions, for the five-second report.
+    // Capture admissions, and copies a second submission of their recording
+    // withdrew (replayed), for the five-second report.
     struct {
-      std::atomic<std::uint64_t> covered{}, unknown{}, closed{}, pass{}, states_observed{}, states_declared{};
+      std::atomic<std::uint64_t> covered{}, unknown{}, closed{}, pass{}, states_observed{}, states_declared{}, replays{};
     } list_counts;
     enum class list_view { unknown, open, closed, pass };
     list_view lifecycle_view(const command_state *owner);

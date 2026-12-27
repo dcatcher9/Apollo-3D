@@ -77,6 +77,7 @@ namespace sunshine_streamline::native_observer {
     std::atomic<bool> requested{}, active{};
     std::atomic<std::uint64_t> activation_epoch{};
     std::atomic<decltype(callbacks::barriers)> barrier_callback{};
+    std::atomic<decltype(callbacks::submitting)> submitting_callback{};
     std::atomic<decltype(callbacks::submitted)> submitted_callback{};
     std::atomic<decltype(callbacks::invalidated)> invalidated_callback{};
     std::atomic<decltype(callbacks::enhanced_textures)> enhanced_textures_callback{};
@@ -93,7 +94,6 @@ namespace sunshine_streamline::native_observer {
     struct invocation;
     thread_local std::array<invocation *, method_count> current_invocations{};
 
-    // Step 4 state, deleted with native_queue_order.inl.
     // Queue order state. Tickets live in a lock-free table indexed by the
     // queue record's slot; the model and everything else under order_lock.
     namespace order {
@@ -148,7 +148,7 @@ namespace sunshine_streamline::native_observer {
       unsigned depth;
       // A proxy-to-native call at the same suppression depth (inherited)
       // shares its parent's ticket; a suppressed call made inside a game
-      // call (the add-on's copy-out) is never its child and takes its own.
+      // call (the add-on's own) is never its child and takes its own.
       bool inherited{};
       std::uint64_t order_queue{}, ticket{};
       invocation(method value, state status) : kind(static_cast<unsigned>(value)), parent(current_invocations[kind]),
@@ -296,8 +296,9 @@ namespace sunshine_streamline::native_observer {
           identity.native_command = reinterpret_cast<std::uintptr_t>(commands[i]);
           identity.recording_cookie = get_recording_cookie(identity.native_command);
         }
+        if (complete) notify(submitting_callback.load(std::memory_order_acquire), count, identities.data());
       }
-      // A ticket, suppressed or not (the add-on's copy-out lists get positions).
+      // A ticket, suppressed or not.
       order_enter(call, queue, false);
       SetLastError(incoming);
       reinterpret_cast<execute_fn>(slot.original.load(std::memory_order_acquire))(queue, count, commands);
@@ -821,6 +822,7 @@ namespace sunshine_streamline::native_observer {
     active.store(false, std::memory_order_release);
     ++activation_epoch;
     barrier_callback.store(value.barriers, std::memory_order_release);
+    submitting_callback.store(value.submitting, std::memory_order_release);
     submitted_callback.store(value.submitted, std::memory_order_release);
     invalidated_callback.store(value.invalidated, std::memory_order_release);
     enhanced_textures_callback.store(value.enhanced_textures, std::memory_order_release);
@@ -1065,7 +1067,7 @@ namespace sunshine_streamline::native_observer {
     invalidation_pending = false;
     uncovered::reports = {}; uncovered::count = uncovered::read = 0;
     uncovered::logged_written = uncovered::log_due = 0;
-    barrier_callback = nullptr; submitted_callback = nullptr; invalidated_callback = nullptr;
+    barrier_callback = nullptr; submitting_callback = nullptr; submitted_callback = nullptr; invalidated_callback = nullptr;
     enhanced_textures_callback = nullptr; associate_recording_callback = nullptr; listener_callback = nullptr;
   }
 #endif

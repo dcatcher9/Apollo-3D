@@ -12,10 +12,9 @@
 // that reaches w anywhere in the script (CPU ones included) could satisfy it
 // no earlier: the wait follows the pointwise earliest of those signals'
 // clocks, and nothing when G's initial value already reaches w, a CPU signal
-// reaches it, or no signal does. An Execute's copy-out (the add-on's list in
-// that call's post-call, on the same thread) precedes the queue's next
-// logged call, so a reader is ordered after the copy-out once its clock
-// passes the Execute.
+// reaches it, or no signal does. A copy recorded in an Execute's list is
+// written with that call's work, so a reader is ordered after the copy once
+// its clock passes the Execute.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -36,8 +35,8 @@ namespace queue_order_script {
     kind what {};
     const void *queue {}, *fence {};
     std::uint64_t value {};
-    // execute: the add-on's queue-order position for the call (its copy-out
-    // list's when it made one), as a frame record names a producer.
+    // execute: the add-on's queue-order position for the call, as a frame
+    // record names a producer.
     std::uint64_t order_queue {}, order_ticket {};
   };
 

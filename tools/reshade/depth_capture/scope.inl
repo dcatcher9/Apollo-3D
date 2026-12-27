@@ -150,16 +150,13 @@ namespace sunshine_streamline::depth_capture {
     // Requires mutex. A depth copy recorded on a COMPUTE list is its FG
     // scope's accepted copy (frame_generation_scope_live) only once the
     // Present queue can read it: its SDK call succeeded, its submission
-    // carries the capture owner's fence, it was copied out on its compute
-    // queue (or, without a copy-out, its recording was reset) and that fence
-    // passed (completed_snapshot's rule for another queue's copy). The scope
-    // then turns live with readable FG pixels, so its handover drops no SR
-    // depth for a copy still in flight. Streamline resets its DLSS-G
-    // recording frames later, which before copy-out (10-27) kept each such
-    // copy unreadable for three of its evaluations. One never submitted, as
-    // when its queue has no place, or never readable keeps no other depth out
-    // of its viewport. Called at the copy's call, its submission and each
-    // liveness query (frame_generation_scope_live).
+    // carries the capture owner's fence, and the queue that reads depth now
+    // may read the copy (readable_elsewhere). The scope then turns live with
+    // readable FG pixels, so its handover drops no SR depth for a copy still
+    // in flight. One never submitted, as when its queue has no place, or
+    // never readable keeps no other depth out of its viewport. Called at the
+    // copy's call, its submission and each liveness query
+    // (frame_generation_scope_live).
     // Compute-copy acceptance needs a producer fence, but does not test nomination_invalid.
     void accept_compute_copy(const slot &value) {
       const auto &m = value.metadata;
@@ -173,11 +170,8 @@ namespace sunshine_streamline::depth_capture {
       };
       if (std::none_of(views.begin(), views.end(), [&](const auto &view) {
             return owned(view) && view.accepted_sequence < m.sequence; }) ||
-          !immutable_for_other_queues(value))
+          !readable_elsewhere(value, reader_queue(), producer_progress(value)))
         return;
-      // Readable on the queue that reads depth now (U-C1: ordered there by the
-      // game's own fences, or complete).
-      if (!readable_elsewhere(value, reader_queue(), producer_progress(value))) return;
       for (auto &view : views)
         if (owned(view)) {
           view.accepted_tick = std::max(view.accepted_tick, m.tick);
@@ -234,24 +228,8 @@ namespace sunshine_streamline::depth_capture {
     return live_frame_generation_scope(epoch, viewport, enabled_tick) != nullptr;
   }
 
-  void frame_generation_enabled(std::uint64_t enabled_tick) {
-    scope.frame_generation_on_moves.store(reader_moves.load(std::memory_order_relaxed), std::memory_order_relaxed);
-    scope.frame_generation_on_tick.store(enabled_tick, std::memory_order_relaxed);
-    if (!enabled_tick) scope.frame_generation_run_tick.store(0, std::memory_order_relaxed);
-  }
-
-  void frame_generation_activity(std::uint64_t now) {
-    const auto last = scope.frame_generation_activity_tick.exchange(now, std::memory_order_relaxed);
-    const auto on = scope.frame_generation_on_tick.load(std::memory_order_relaxed);
-    if (!last || now < last || now - last >= sunshine_freshness::fg_silent_ms || (on && on >= last)) {
-      scope.frame_generation_run_moves.store(reader_moves.load(std::memory_order_relaxed), std::memory_order_relaxed);
-      scope.frame_generation_run_tick.store(now, std::memory_order_relaxed);
-    }
-  }
-
   void frame_generation_frame(std::uint64_t epoch, std::uint32_t viewport, std::uint64_t enabled_tick) {
     if (!requested.load() || !epoch) return;
-    frame_generation_activity(sunshine_game3d::clock::game_now());
     std::lock_guard lock(mutex);
     auto *view = live_frame_generation_scope(epoch, viewport, enabled_tick);
     if (!view || !std::exchange(view->awaiting, true)) return;

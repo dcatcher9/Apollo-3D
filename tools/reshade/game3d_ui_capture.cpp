@@ -219,7 +219,7 @@ namespace sunshine_game3d {
         row["declared_area"] = {{"left", o.area.left}, {"top", o.area.top}, {"width", o.area.width}, {"height", o.area.height}};
       } else row["observation"] = nullptr;
       // gpu.state_basis: where the copy's pre-copy state came from.
-      if (e.ticket) row["gpu"] = {{"capture_id", p.capture_id}, {"producer_queue", hex(p.producer_queue)}, {"producer_fence", p.producer_fence}, {"producer_completed", p.producer_completed}, {"recording_retired", p.producer_recording_retired}, {"state_basis", capture::name(p.basis)}};
+      if (e.ticket) row["gpu"] = {{"capture_id", p.capture_id}, {"producer_queue", hex(p.producer_queue)}, {"producer_fence", p.producer_fence}, {"producer_completed", p.producer_completed}, {"state_basis", capture::name(p.basis)}};
       if (p.result == capture::status::ready) {
         row["allocation"] = {{"width", p.width}, {"height", p.height}, {"dxgi_format", p.format}};
         row["area"] = rectangle(p.area);

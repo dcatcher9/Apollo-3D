@@ -13,10 +13,9 @@ namespace sunshine_streamline::depth_capture {
     // release_idle_slots). Until 11-01 it kept only the namespace's newest
     // nomination's: where the tie was broken on another viewport, that
     // viewport's newest copy and its FG lineage's SR stand-in were
-    // reclaimable once readable (on another queue without copy-out storage,
-    // at once), so another viewport's record or the idle sweep could
-    // recycle them before the Present, which then held an older copy or went
-    // mono (the R5 review's R5-1).
+    // reclaimable once their GPU work completed, so another viewport's
+    // record or the idle sweep could recycle them before the Present, which
+    // then held an older copy or went mono (the R5 review's R5-1).
     bool selectable_head(provider_kind provider, std::uint64_t epoch, std::uint64_t sequence, std::uint64_t source_id,
         std::uint64_t now) {
       if (!valid_provider(provider)) return false;
@@ -62,10 +61,10 @@ namespace sunshine_streamline::depth_capture {
       // (selectable_head). Their age, reset/revision, source and
       // GPU-completion requirements remain in completed_snapshot and
       // lineage_fallback; retaining storage grants no extra admission.
-      // Until 10-28 that SR snapshot was kept by neither rule: on another
-      // queue it becomes readable and reclaimable at once, so the Present's
-      // idle sweep (poll) or another record could recycle it before the next
-      // Present, which then held an older copy or went mono.
+      // Until 10-28 that SR snapshot was kept by neither rule: once its GPU
+      // work completed, the Present's idle sweep (poll) or another record
+      // could recycle it before the next Present, which then held an older
+      // copy or went mono.
       const auto stands_in = [&](std::uint64_t epoch, std::uint64_t sequence, std::uint64_t source_id) {
         // The head's capture, valid or not (a failed or refused one is a
         // missing frame, select_capture), else the view that names it when
@@ -102,7 +101,7 @@ namespace sunshine_streamline::depth_capture {
       if (value.nomination_only) return true;
       if (value.retirement_unknown) return false;
       if (value.command) return false; // A closed producer may legally replay.
-      if (value.texture.use_count() > 1 || value.published.use_count() > 1) return false;
+      if (value.texture.use_count() > 1) return false;
       if (std::any_of(value.consumers.begin(), value.consumers.end(), [](auto v) { return v != 0; })) return false;
       if (value.pending_immediate) return false;
       if (!value.producer_submitted) return value.finished && value.command == 0;
@@ -431,7 +430,6 @@ namespace sunshine_streamline::depth_capture {
         }
         const auto of_device = [&](const slot &value) {
           return (value.texture && value.texture->device_identity == device) ||
-            (value.published && value.published->device_identity == device) ||
             (value.metadata.source && value.metadata.source->device_identity == device) ||
             (value.auxiliary_destination && value.auxiliary_destination->device_identity == device) ||
             std::any_of(natives.begin(), natives.begin() + places, [&](auto queue) { return uses_queue(value, queue); });
@@ -440,7 +438,6 @@ namespace sunshine_streamline::depth_capture {
           if (!of_device(value)) return;
           snapshots += value.id != 0;
           if (value.texture) storage_held.push_back(std::move(value.texture));
-          if (value.published) storage_held.push_back(std::move(value.published));
           if (value.metadata.source) sources_held.push_back(std::move(value.metadata.source));
           if (value.auxiliary_destination) sources_held.push_back(std::move(value.auxiliary_destination));
           slot empty;
@@ -512,19 +509,9 @@ namespace sunshine_streamline::depth_capture {
       std::array<slot *, slot_limit> empty{};
       std::size_t count = 0;
       for (auto &value : capture_pool.slots) {
-        // Predicted storage (U-C1b) whose submission made no copy-out: the
-        // reader's queue executed it after all, or the copy keeps the Reset
-        // rule. No list wrote it.
-        if (value.id && value.predicted_storage && value.producer_submitted && !value.copied_out &&
-            value.published.use_count() == 1) {
-          discard.push_back(std::move(value.published));
-          value.predicted_storage = false;
-          capture_queues.copy_out_counters.released.fetch_add(1, std::memory_order_relaxed);
-        }
         if (value.id && !head(value) && reclaimable(value)) {
           slot idle_slot;
           idle_slot.texture = std::move(value.texture);
-          idle_slot.published = std::move(value.published);
           // A record attempt may be allocating for this slot without the lock.
           idle_slot.reservation = value.reservation; idle_slot.reservation_tick = value.reservation_tick;
           idle_slot.reserved_bytes = value.reserved_bytes; idle_slot.reserved_live = value.reserved_live;
@@ -541,12 +528,9 @@ namespace sunshine_streamline::depth_capture {
         auto &value = *empty[n];
         // A shape no copy came back to (after a resolution drop).
         const bool unused = now - value.idle_tick >= idle_pixel_storage_ms && !reserved_by_other(value, 0);
-        // Cached copy-out storage counts as the snapshot's (record_impl).
-        for (auto *storage : {&value.texture, &value.published}) {
-          if (!*storage) continue;
-          if (unused || idle + (*storage)->allocation_bytes > idle_pixel_byte_limit) discard.push_back(std::move(*storage));
-          else idle += (*storage)->allocation_bytes;
-        }
+        if (!value.texture) continue;
+        if (unused || idle + value.texture->allocation_bytes > idle_pixel_byte_limit) discard.push_back(std::move(value.texture));
+        else idle += value.texture->allocation_bytes;
       }
     }
 

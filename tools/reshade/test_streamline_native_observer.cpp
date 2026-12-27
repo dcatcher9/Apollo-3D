@@ -379,6 +379,14 @@ namespace {
       *cookie = 100000 + association_events;
     SetLastError(0xbadf00d);
   }
+  // The notice at a submission's entry; a proxy's call and the native one
+  // below it both give it.
+  std::vector<observer::command_identity> announced_commands;
+  void on_submitting(unsigned count, const observer::command_identity *commands) {
+    if (trace_batch) batch_order.push_back('N');
+    announced_commands.assign(commands, commands + count);
+    SetLastError(0xbadf00d);
+  }
   void on_submit(std::uint64_t queue, unsigned count, const observer::command_identity *commands) {
     ++submit_events; observed_queue = queue; observed_count = count;
     if (trace_batch) batch_order.push_back('S');
@@ -471,11 +479,13 @@ namespace {
       require(observed_queue == address(queues[0]) && observed_count == count && observed_commands.size() == count &&
           original_submit_count == count && (nested ? original_wrapper_pointer : original_submit_pointer) == input.data(),
         "large submission changed original arguments, selected the wrapper or truncated observed commands");
-      require(batch_order == (nested ? std::vector<char>{'W', 'E', 'S'} : std::vector<char>{'E', 'S'}),
-        "large submission callback was not exactly after the innermost original");
+      require(batch_order == (nested ? std::vector<char>{'N', 'W', 'N', 'E', 'S'} : std::vector<char>{'N', 'E', 'S'}) &&
+          announced_commands.size() == count,
+        "large submission was not announced before its original, or its callback was not exactly after the innermost one");
       for (unsigned i = 0; i != count; ++i) require(
           observed_commands[i].native_command == address(native_lists[i]) &&
-          observed_commands[i].recording_cookie == 0x10000 + i && native_lists[i].cookie == 9999,
+          observed_commands[i].recording_cookie == 0x10000 + i && native_lists[i].cookie == 9999 &&
+          announced_commands[i].native_command == address(native_lists[i]) && announced_commands[i].recording_cookie == 0x10000 + i,
         "large submission lost command order or read a cookie after the original modified it");
     }
     for (const unsigned count : {257u, 1031u}) for (const bool nested : {false, true}) {
@@ -579,6 +589,16 @@ namespace {
     auto verdict = ordered(present, producer);
     require(verdict.ordered && verdict.fences[0], "a reader waiting on the producer's later signal is not ordered after it");
     require(!ordered(present, execute(render)).ordered, "a later submission is ordered before a wait that preceded it");
+    // The rule for a copy recorded into a game's list (copy_readable): its
+    // fence reached the value signalled after it (0: none was), or the reader
+    // is ordered after its submission.
+    const auto late = execute(render);
+    const auto readable = [&](std::uint64_t value, std::uint64_t completed, const observer::position &at) {
+      return observer::copy_readable(reinterpret_cast<std::uintptr_t>(&present), value, completed, at);
+    };
+    require(readable(3, 3, late) && readable(3, 2, producer) && !readable(3, 2, late) && !readable(3, 2, {}) &&
+        !readable(0, 5, late) && !readable(3, UINT64_MAX, late) && !observer::copy_readable(0, 3, 2, producer),
+      "a copy was readable on another queue without its completed fence or a proven order, or refused with one");
     // Cost: each hooked call against its original on these fixtures (their
     // private data is a short list, as the runtime's is), on a fence of its own.
     {
@@ -603,7 +623,7 @@ namespace {
       std::printf("MEASURE queue-order hook ns/call: signal=%.0f (original %.0f) wait=%.0f (original %.0f) execute=%.0f (original %.0f) "
         "own_signal=%.0f\n", hooked_signal, original_signal, hooked_wait, original_wait, hooked_execute, original_execute, own_signal);
     }
-    // A suppressed call (the add-on's copy-out) takes its own ticket.
+    // A suppressed call (the add-on's own work) takes its own ticket.
     const auto game = execute(render);
     observer::position own;
     { observer::suppression_scope scope; own = execute(render); }
@@ -724,7 +744,7 @@ namespace {
     // A queue record evicted between a Signal's ticket and its log: the
     // native call is not forwarded yet, so the signal is logged on the
     // re-sighted record. Dropped, the reader's wait for it would resolve to
-    // the next signal, after a copy-out that this one precedes.
+    // the next signal, after a copy that this one precedes.
     order_defer_signals = true;
     require(signal(producer, fence, 3) == S_OK, "a slow signal failed");
     std::vector<order_object> others(32, order_object{tables.queue.data(), object_kind::queue, &device});
@@ -736,8 +756,8 @@ namespace {
     const auto copy = execute(producer);
     require(copy && copy.quiet && signal(producer, fence, 5) == S_OK, "the re-sighted producer took no position");
     require(!ordered(reader, copy).ordered,
-      "a Signal dropped with its evicted queue record let the reader's wait resolve to a signal after the copy-out");
-    require(wait(reader, fence, 5) == S_OK && ordered(reader, copy).ordered, "a wait for the signal after the copy-out did not order it");
+      "a Signal dropped with its evicted queue record let the reader's wait resolve to a signal after the copy");
+    require(wait(reader, fence, 5) == S_OK && ordered(reader, copy).ordered, "a wait for the signal after the copy did not order it");
 
     // A completed value read before another thread's call settled the fence
     // (11-01, F55): the fence is sighted at 100 and its first post-sight
@@ -1294,7 +1314,7 @@ int main() {
     require(barrier_slot == 26 && reset_slot == 10 && close_slot == 9 && execute_slot == 10 && allocator_slot == close_slot,
       "D3D12 COM ABI differs from pinned headers");
     require(MH_Initialize() == MH_OK, "MinHook init failed"); minhook = true;
-    const observer::callbacks callbacks{on_barrier, on_submit, on_invalidated, on_enhanced_textures, on_associate_recording};
+    const observer::callbacks callbacks{on_barrier, on_submitting, on_submit, on_invalidated, on_enhanced_textures, on_associate_recording};
     observer::initialize(callbacks);
     // The state family's cells below run without the order family (its own
     // cells are order_cases).

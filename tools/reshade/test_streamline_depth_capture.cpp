@@ -48,19 +48,7 @@ namespace sunshine_streamline::depth_capture {
     void weigh_snapshot_storage(std::uint64_t bytes) {
       std::lock_guard lock(mutex);
       for (auto &value : capture_pool.slots)
-        for (auto *storage : {&value.texture, &value.published}) if (*storage) (*storage)->allocation_bytes = bytes;
-    }
-    bool holds_copy_out_storage(std::uint64_t capture) {
-      std::lock_guard lock(mutex);
-      for (const auto &value : capture_pool.slots)
-        if (capture && value.id == capture) return value.published != nullptr;
-      return false;
-    }
-    std::uint64_t copy_out_resource(std::uint64_t capture) {
-      std::lock_guard lock(mutex);
-      for (const auto &value : capture_pool.slots)
-        if (capture && value.id == capture && value.published) return reinterpret_cast<std::uint64_t>(value.published->resource.p);
-      return 0;
+        if (value.texture) value.texture->allocation_bytes = bytes;
     }
     std::uint64_t submitted_present(std::uint64_t capture) {
       std::lock_guard lock(mutex);
@@ -76,20 +64,20 @@ namespace sunshine_streamline::depth_capture {
         head.viewport == value.viewport;
     }
     bool diagnostic_snapshot_regression() {
-      // Same admission helper as production; completion alone must not publish
-      // a texture while its recorded copy can still legally replay.
+      // Same admission helper as production: a copy is published once its
+      // producer fence completed, before and after its recording's Reset.
       slot value;
       value.id = 1; value.diagnostic_only = value.preservation_only = true;
-      value.command = 3; value.producer_recording = std::make_shared<sunshine_native_command::recording_lifetime>();
-      value.producer_recording->cookie = 3;
+      value.command = 3;
       queue_progress complete{11, 9, true};
       if (diagnostic_admission(value, complete) != status::recorded) return false;
       value.finished = value.success = true;
       producer_submitted(value, 5, 9, true);
-      if (diagnostic_admission(value, complete) != status::submitted) return false;
-      retire_recording(value, 3);
-      if (diagnostic_admission(value, {11, 8, true}) != status::submitted ||
-          diagnostic_admission(value, complete) != status::ready) return false;
+      for (const bool reset : {false, true}) {
+        if (reset) retire_recording(value, 3);
+        if (diagnostic_admission(value, {11, 8, true}) != status::submitted ||
+            diagnostic_admission(value, complete) != status::ready) return false;
+      }
       if (diagnostic_admission(value, {11, UINT64_MAX, true}) != status::failed ||
           diagnostic_admission(value, {}) != status::failed) return false;
       value.diagnostic_released = true;
@@ -471,10 +459,10 @@ namespace sunshine_streamline::depth_capture {
         // A depth copy recorded on a COMPUTE list (S22, N7) is its FG
         // scope's accepted copy only once the Present queue can read it:
         // its SDK call succeeded, its submission carries the capture owner's
-        // fence, its recording was reset and that fence passed, in any order.
-        // One never submitted (its queue had no place), or submitted but not
-        // yet reset or complete, keeps the scope silent, so a handover from
-        // SR depth never waits on FG pixels still in flight. An accepted one
+        // fence and that fence passed, in any order. One never submitted (its
+        // queue had no place), or submitted but not yet complete, keeps the
+        // scope silent, so a handover from SR depth never waits on FG pixels
+        // still in flight. An accepted one
         // whose producer fails later (a replay, its recording discarded, its
         // queue gone) leaves its frame missed; a consumer's failure does not,
         // and a direct-list copy's failure changes nothing. A compute copy
@@ -499,12 +487,9 @@ namespace sunshine_streamline::depth_capture {
           capture_pool.slots[0].metadata.provider = provider_kind::streamline; capture_pool.slots[0].metadata.epoch = epoch;
           capture_pool.slots[0].metadata.sequence = sequence; capture_pool.slots[0].metadata.viewport = 2; capture_pool.slots[0].metadata.source_id = fg;
           capture_pool.slots[0].metadata.frame_generation_input = true; capture_pool.slots[0].metadata.tick = fixture_clock().now();
-          capture_pool.slots[0].command = id; capture_pool.slots[0].producer_recording = std::make_shared<sunshine_native_command::recording_lifetime>();
-          capture_pool.slots[0].producer_recording->cookie = id;
+          capture_pool.slots[0].command = id;
           if (submitted) { capture_pool.slots[0].producer_submitted = true; capture_pool.slots[0].producer_fence = sequence; capture_pool.slots[0].queue = compute_queue; }
         };
-        // Its recording's Reset starts another recording on the list.
-        const auto reset = [&] { capture_pool.slots[0].producer_recording->cookie = capture_pool.slots[0].command + 1000; };
         const auto live = [&] { return frame_generation_scope_live(epoch, 2, silent_since()); };
         struct recorded_flag {
           bool saved{compute_copies_recorded};
@@ -520,19 +505,17 @@ namespace sunshine_streamline::depth_capture {
         if (!capture_pool.slots[0].finished || live()) return false;
         capture_pool.slots[0].producer_submitted = true; capture_pool.slots[0].producer_fence = 20; capture_pool.slots[0].queue = compute_queue;
         accept_compute_copy(capture_pool.slots[0]);
-        if (live()) return false; // Submitted, but its recording is not reset.
-        reset();
-        if (live()) return false; // Reset, but its fence has not passed.
+        if (live()) return false; // Submitted, but its fence has not passed.
         fence.completed = 20;
         if (!live()) return false;
-        // Submitted, reset and complete before its call finished.
-        copy(62, 21, true, true); reset(); fence.completed = 21;
+        // Submitted and complete before its call finished.
+        copy(62, 21, true, true); fence.completed = 21;
         if (!live() || accepted() != 20) return false;
         finish(62, true);
         if (!live() || accepted() != 21) return false;
         invalidate(capture_pool.slots[0], capture_failure::replay);
         if (live()) return false;
-        copy(63, 22, true, true); finish(63, true); reset(); fence.completed = 22;
+        copy(63, 22, true, true); finish(63, true); fence.completed = 22;
         if (!live()) return false;
         invalidate(capture_pool.slots[0], capture_failure::consumer_capacity);
         if (!live()) return false;
@@ -540,7 +523,7 @@ namespace sunshine_streamline::depth_capture {
         invalidate(capture_pool.slots[0], capture_failure::discarded_recording);
         if (live()) return false;
         // An auxiliary compute copy (no nominated depth) is never accepted.
-        copy(66, 25, true, true); capture_pool.slots[0].source_nominated = false; finish(66, true); reset(); fence.completed = 25;
+        copy(66, 25, true, true); capture_pool.slots[0].source_nominated = false; finish(66, true); fence.completed = 25;
         if (live()) return false;
         copy(65, 24, false, false); finish(65, true);
         invalidate(capture_pool.slots[0], capture_failure::replay);
@@ -2611,19 +2594,10 @@ namespace sunshine_streamline::depth_capture {
           admission(consumer, device + 1, {device, 900, true}) != status::unsupported_queue ||
           admission(consumer, device, {device, UINT64_MAX, true}) != status::failed ||
           admission(consumer, device, {device, 900, false}) != status::failed) return false;
-      value.command = 99;
-      value.producer_recording = std::make_shared<sunshine_native_command::recording_lifetime>();
-      value.producer_recording->cookie = 99;
-      if (admission(consumer, device, {device, 900, true}) != status::submitted ||
-          admission(producer, device, {}) != status::ready) return false;
-      value.producer_recording->cookie = 0; // Destruction retires the exact old recording.
-      if (admission(consumer, device, {device, 900, true}) != status::ready) return false;
-      value.producer_recording->cookie = 100; // Reset starts a different recording.
-      if (admission(consumer, device, {device, 900, true}) != status::ready) return false;
-      value.producer_recording.reset();
-      if (admission(consumer, device, {device, 900, true}) != status::submitted) return false;
+      value.command = 99; // Its recording was not reset.
+      if (admission(consumer, device, {device, 499, true}) != status::submitted ||
+          admission(consumer, device, {device, 900, true}) != status::ready || admission(producer, device, {}) != status::ready) return false;
       value.command = 0;
-      if (admission(consumer, device, {device, 900, true}) != status::ready) return false;
       value.finished = false;
       if (admission(consumer, device, {device, 900, true}) == status::ready) return false;
       value.finished = true; value.success = false;
@@ -2837,6 +2811,34 @@ namespace sunshine_streamline::depth_capture {
       ticket = {};
       return reclaimable(value);
     }
+    // The entry notice of a recording's second submission withdraws its copy,
+    // before the game's native call, and counts it once. The first submission
+    // and one of the list's next recording leave the copy.
+    bool replay_notice_regression() {
+      private_object command_object;
+      const auto native_command = native_object(command_object);
+      const auto cookie = ++serial;
+      auto recording = command(native_command, cookie, true);
+      auto capture = std::find_if(capture_pool.slots.begin(), capture_pool.slots.end(), [](const auto &v) { return !v.id; });
+      if (!recording || capture == capture_pool.slots.end()) return false;
+      struct cleanup {
+        slot *capture;
+        ~cleanup() { *capture = {}; }
+      } restore{&*capture};
+      recording->reported = recording->captured = true; // As record_impl marks it.
+      *capture = {};
+      capture->id = ++serial; capture->command = cookie; capture->finished = capture->success = true;
+      const auto replays = list_coverage().replays;
+      const auto notice = [&](std::uint64_t submitted_cookie) {
+        const native_observer::command_identity identity{native_command, submitted_cookie};
+        submitting(1, &identity);
+        return capture->invalid;
+      };
+      if (notice(cookie)) return false;
+      producer_submitted(*capture, 17, 23, true);
+      if (notice(cookie + 1) || list_coverage().replays != replays) return false;
+      return notice(cookie) && notice(cookie) && capture->failure == capture_failure::replay && list_coverage().replays == replays + 1;
+    }
     bool submission_completion_regression() {
       auto available = std::find_if(capture_pool.slots.begin(), capture_pool.slots.end(), [](const auto &value) { return !value.id; });
       if (available == capture_pool.slots.end()) return false;
@@ -2886,7 +2888,7 @@ namespace sunshine_streamline::depth_capture {
       return value.invalid && value.retirement_unknown && !submitted_success(value, native + 1) &&
         value.queue == native && value.producer_fence == fence &&
         value.failure == capture_failure::producer_queue_changed && cross_queue_completion_regression() &&
-        preservation_owner_regression() && source_authority_regression();
+        replay_notice_regression() && preservation_owner_regression() && source_authority_regression();
     }
     // Queue places at their safety bound (free_place): with every place busy
     // (a provider established on each), a new DIRECT queue gets none and the

@@ -878,245 +878,69 @@ namespace {
       gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
   }
 
-  // Copy-out on the producer queue (docs/reshade-sbs.md): a copy of a
-  // source another queue reads is copied into add-on storage by the
-  // add-on's own list on the producer queue, right after the game's
-  // ExecuteCommandLists. That queue reads it once the producer fence
-  // completed, before the game's recording is Reset (known gap C1 until
-  // 10-27), and a later execution of that recording without Reset writes
-  // only the snapshot's own storage: the reader keeps the first
-  // execution's bytes. The source's first copy is copied out too (U-C1b):
-  // its list last executed on a queue other than the reader's, so it took
-  // copy-out storage at record time (until 10-27 only copies recorded after
-  // a submission elsewhere did). Of a format with a stencil plane it copies
-  // the depth plane alone: the debug layer refuses a copy that names the other
-  // plane, which no barrier transitions.
-  void copy_out_replay(fixture &gpu, DXGI_FORMAT format, std::uint64_t epoch, std::uint64_t present) {
+  std::uint64_t copied_evaluation(fixture &gpu, capture::input &input, std::uint64_t sequence) {
+    input.sequence = sequence; input.tick = fixture_clock().now();
+    input.source_present_generation = capture::source_present_generation(input.source);
+    capture::record_diagnostic diagnostic;
+    const auto ticket = capture::nominate_evaluation(native(gpu.list.Get()), input, UINT64_MAX, &diagnostic);
+    require(ticket && diagnostic.result == capture::status::recorded, "an evaluation's depth copy was refused");
+    capture::finish(ticket, true);
+    return ticket;
+  }
+  // Another queue reads a completed copy before its recording's Reset
+  // (docs/reshade-sbs.md, Queue order). The game's second submission of that
+  // closed recording writes the copy again: the copy is withdrawn, also from
+  // a packet taken before, and counted, and the source's next copy is read.
+  void replayed_copy(fixture &gpu) {
     if (gpu.debug_messages) gpu.debug_messages->ClearStoredMessages();
     consumer_fixture consumer(gpu);
-    texture_case depth(gpu, format, 4);
+    texture_case depth(gpu, DXGI_FORMAT_R32_FLOAT, 4);
     gpu.submit(); gpu.wait(); gpu.reset();
     capture::packet packet;
-    capture::capture_diagnostic acquired;
-    // The independent queue reads depth (acquire's choice).
-    capture::acquire(native(gpu.foreign_queue.Get()), present, packet, &acquired);
-    packet = {};
-    auto input = depth.input;
-    input.provider = sunshine_scene_depth::provider_kind::ngx;
-    input.epoch = epoch; input.source_id = 95; input.viewport = 0;
-    input.valid_until = sunshine_scene_depth::lifetime::until_evaluation; input.force_snapshot = false;
-    input.source_present_generation = capture::source_present_generation(input.source);
-    input.proof = sunshine_scene_depth::state_proof::sdk_contract;
-    capture::record_diagnostic diagnostic;
-    const auto nominate = [&](std::uint64_t sequence) {
-      input.sequence = sequence; input.tick = fixture_clock().now();
-      const auto ticket = capture::nominate_evaluation(native(gpu.list.Get()), input, UINT64_MAX, &diagnostic);
-      require(ticket && diagnostic.result == capture::status::recorded, "copy-out: the depth copy was refused");
-      capture::finish(ticket, true);
-      return ticket;
+    std::uint64_t present = 12000;
+    const auto read = [&] {
+      packet = {};
+      return capture::acquire(native(gpu.foreign_queue.Get()), ++present, packet) && packet.pixel_ready;
     };
-    // The first copy's list last ran on the producer queue, not the reader's:
-    // it is copied out at its first submission, as the source's later
-    // copies are.
-    const auto made = capture::proven_counts().copied_out;
-    const auto first = nominate(1);
-    require(capture::testing::holds_copy_out_storage(first),
-      "copy-out: a source's first copy on a list that last ran on another queue took no copy-out storage");
-    gpu.submit(); gpu.wait();
-    require(capture::proven_counts().copied_out == made + 1, "copy-out: a source's first copy was not copied out (U-C1b)");
-    require(capture::acquire(native(gpu.foreign_queue.Get()), present + 1, packet, &acquired) && packet.pixel_ready &&
-        packet.capture_id == first, "copy-out: a source's first copy was unreadable on another queue before its recording's Reset");
-    packet = {};
-    gpu.reset();
-    const auto ticket = nominate(2);
+    read(); // The independent queue reads depth.
+    auto input = evaluation_input(depth, 77, 95);
+    const auto replays = capture::list_coverage().replays;
+    const auto ticket = copied_evaluation(gpu, input, 1);
     gpu.submit(); gpu.wait(); // Executed, completed, never Reset.
-    require(capture::proven_counts().copied_out == made + 2, "copy-out: the second copy was not copied out");
-    require(capture::acquire(native(gpu.foreign_queue.Get()), present + 2, packet, &acquired) && packet.pixel_ready &&
-        packet.capture_id == ticket && packet.producer_queue == native(gpu.queue.Get()),
-      "copy-out: the completed copy was unreadable on another queue before its recording's Reset");
-    auto target = destination(gpu.device.Get(), format);
+    require(read() && packet.capture_id == ticket && packet.producer_queue == native(gpu.queue.Get()),
+      "a completed copy was unreadable on another queue before its recording's Reset");
+    auto target = destination(gpu.device.Get(), DXGI_FORMAT_R32_FLOAT);
     readback actual(gpu, target.Get());
     require(capture::copy_current(native(consumer.list.Get()), packet, native(target.Get()),
-      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE), "copy-out: the consumer copy failed");
+      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE), "the other queue could not copy a completed copy");
     actual.record(consumer.list.Get(), target.Get());
-    capture::complete_frame(packet, present + 2);
-    // The game writes its source anew and executes the same closed recording
-    // again, which copies the new pixels into the snapshot's own storage.
-    ComPtr<ID3D12CommandAllocator> writer_allocator;
-    ComPtr<ID3D12GraphicsCommandList> writer;
-    check(gpu.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&writer_allocator)), "writer allocator");
-    check(gpu.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, writer_allocator.Get(), nullptr,
-      IID_PPV_ARGS(&writer)), "writer list");
-    created(writer.Get());
-    capture::observe_command(native(writer.Get()));
-    transition(writer.Get(), depth.source.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
-    {
-      const auto desc = depth.source->GetDesc(); UINT64 size{};
-      gpu.device->GetCopyableFootprints(&desc, 0, 1, 0, nullptr, nullptr, nullptr, &size);
-      D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
-      src.pResource = depth.upload.Get(); src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-      src.PlacedFootprint = depth.footprint; src.PlacedFootprint.Offset = size;
-      dst.pResource = depth.source.Get(); dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-      writer->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-    }
-    transition(writer.Get(), depth.source.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    check(close_list(writer.Get()), "writer close");
-    execute(gpu.queue.Get(), writer.Get());
-    execute(gpu.queue.Get(), gpu.list.Get());
-    gpu.wait();
-    require(capture::proven_counts().copied_out == made + 2, "copy-out: a replay was copied out again");
+    capture::complete_frame(packet, present);
     consumer.submit(); consumer.wait(); consumer.reset();
     actual.verify(depth.width, depth.height, depth.bpp, 0);
+    require(capture::list_coverage().replays == replays, "a recording submitted once was counted as replayed");
+    execute(gpu.queue.Get(), gpu.list.Get()); gpu.wait();
+    require(capture::list_coverage().replays == replays + 1, "a replayed copy was not counted once");
+    char line[512]{};
+    require(capture::list_coverage_report(fixture_clock().now() + 60000, line, sizeof(line)) && std::strstr(line, " replays="),
+      "the log line does not name the replayed copies");
+    require(!capture::copy_current(native(consumer.list.Get()), packet, native(target.Get()),
+      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE), "a packet of a replayed copy was still copied");
+    require(!read(), "a replayed copy was still readable");
+    gpu.reset();
+    const auto next = copied_evaluation(gpu, input, 2);
+    gpu.submit(); gpu.wait();
+    require(read() && packet.capture_id == next, "the copy after a replayed one was unreadable on another queue");
     packet = {};
     gpu.reset();
     capture::retire_source(input.provider, input.epoch, input.source_id);
-    destroyed(writer.Get()); capture::command_destroyed(native(writer.Get()));
     capture::command_destroyed(native(consumer.list.Get()));
     capture::poll();
     gpu.check_debug_errors();
-    std::printf("PASS copy-out on the producer queue (format %u): another queue reads a completed copy before its recording's Reset, "
-      "and a replay of that recording leaves the read bytes unchanged%s\n", unsigned(format),
+    std::printf("PASS replayed copy: another queue reads a completed copy before its recording's Reset, exactly; a second "
+      "submission of that recording withdraws it, also from a packet taken before, and is counted; the next copy is read%s\n",
       gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
   }
 
-  // The submission hook opens and records a copy-out's list without the
-  // capture lock (record_copy_out, 11-25), then executes it under the lock
-  // only if every copy it records is unchanged. While it records, the
-  // reading queue finds the copy pending, never a half-built copy-out. A copy
-  // that changes meanwhile (its source retired, as when an NGX feature is
-  // released, which invalidates it) leaves the list unexecuted (copy_out
-  // lost): its copy-out storage keeps its bytes, it is never copied out, and
-  // the ring's list is free again, so the next copy is copied out. The
-  // shape is this case's own, so its storage is new (zeroed).
-  void copy_out_lost_race(fixture &gpu) {
-    if (gpu.debug_messages) gpu.debug_messages->ClearStoredMessages();
-    consumer_fixture consumer(gpu);
-    texture_case depth(gpu, DXGI_FORMAT_R32_FLOAT, 4, D3D12_RESOURCE_FLAG_NONE, true, 1, 1, 80, 60);
-    gpu.submit(); gpu.wait(); gpu.reset();
-    capture::packet packet;
-    capture::capture_diagnostic acquired;
-    // The independent queue reads depth (acquire's choice).
-    capture::acquire(native(gpu.foreign_queue.Get()), 13000, packet, &acquired);
-    packet = {};
-    auto input = depth.input;
-    input.provider = sunshine_scene_depth::provider_kind::ngx;
-    input.epoch = 78; input.source_id = 96; input.viewport = 0;
-    input.valid_until = sunshine_scene_depth::lifetime::until_evaluation; input.force_snapshot = false;
-    input.source_present_generation = capture::source_present_generation(input.source);
-    input.proof = sunshine_scene_depth::state_proof::sdk_contract;
-    capture::record_diagnostic diagnostic;
-    const auto nominate = [&](std::uint64_t sequence) {
-      input.sequence = sequence; input.tick = fixture_clock().now();
-      const auto ticket = capture::nominate_evaluation(native(gpu.list.Get()), input, UINT64_MAX, &diagnostic);
-      require(ticket && diagnostic.result == capture::status::recorded, "copy-out race: the depth copy was refused");
-      capture::finish(ticket, true);
-      return ticket;
-    };
-    const auto counts = [] { return capture::proven_counts(); };
-    const auto made = counts().copied_out, lost = counts().copy_out_lost;
-    // A Present on the reading queue while the list records.
-    struct pending_present {
-      fixture *gpu{};
-      std::uint64_t capture{}, present{};
-      bool ran{}, read{};
-    };
-    const auto first = nominate(1);
-    require(capture::testing::holds_copy_out_storage(first), "copy-out race: the first copy took no copy-out storage");
-    pending_present during{&gpu, first, 13001};
-    capture::testing::set_copy_out_hook([](void *value) {
-      auto &state = *static_cast<pending_present *>(value);
-      capture::packet seen;
-      capture::capture_diagnostic seen_diagnostic;
-      capture::acquire(native(state.gpu->foreign_queue.Get()), state.present, seen, &seen_diagnostic);
-      state.read = seen.pixel_ready && seen.capture_id == state.capture;
-      state.ran = true;
-    }, &during);
-    gpu.submit(); gpu.wait();
-    capture::testing::set_copy_out_hook(nullptr, nullptr);
-    require(during.ran && !during.read, "copy-out race: a Present while the copy-out list recorded read the copy");
-    require(counts().copied_out == made + 1 && counts().copy_out_lost == lost,
-      "copy-out race: an unchanged copy was not copied out after its list recorded without the lock");
-    require(capture::acquire(native(gpu.foreign_queue.Get()), 13002, packet, &acquired) && packet.pixel_ready &&
-        packet.capture_id == first, "copy-out race: the copied-out copy was unreadable on another queue");
-    packet = {};
-    gpu.reset();
-    // The source is retired while the second copy's list records.
-    const auto second = nominate(2);
-    auto *storage = reinterpret_cast<ID3D12Resource *>(capture::testing::copy_out_resource(second));
-    require(storage, "copy-out race: the second copy took no copy-out storage");
-    storage->AddRef();
-    struct retiring {
-      capture::input *input{};
-      bool ran{};
-    } retire{&input};
-    capture::testing::set_copy_out_hook([](void *value) {
-      auto &state = *static_cast<retiring *>(value);
-      capture::retire_source(state.input->provider, state.input->epoch, state.input->source_id);
-      state.ran = true;
-    }, &retire);
-    gpu.submit(); gpu.wait();
-    capture::testing::set_copy_out_hook(nullptr, nullptr);
-    require(retire.ran && counts().copy_out_lost == lost + 1 && counts().copied_out == made + 1,
-      "copy-out race: a list whose copy changed while it recorded was executed, or not counted as lost");
-    // Never executed: the storage still holds the zeros it was created with.
-    {
-      constexpr auto rest = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-      readback bytes(gpu, storage);
-      transition(consumer.list.Get(), storage, rest, D3D12_RESOURCE_STATE_COPY_SOURCE);
-      D3D12_TEXTURE_COPY_LOCATION from{}, to{};
-      from.pResource = storage; from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-      to.pResource = bytes.bytes.Get(); to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; to.PlacedFootprint = bytes.footprint;
-      consumer.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
-      transition(consumer.list.Get(), storage, D3D12_RESOURCE_STATE_COPY_SOURCE, rest);
-      consumer.submit(); consumer.wait(); consumer.reset();
-      unsigned char *mapped{};
-      check(bytes.bytes->Map(0, nullptr, reinterpret_cast<void **>(&mapped)), "copy-out race readback map");
-      bool zero = true;
-      const auto row = bytes.footprint.Footprint.Width * depth.bpp;
-      for (unsigned y = 0; y != bytes.footprint.Footprint.Height; ++y)
-        for (unsigned x = 0; x != row; ++x) zero &= mapped[y * bytes.footprint.Footprint.RowPitch + x] == 0;
-      D3D12_RANGE no_write{}; bytes.bytes->Unmap(0, &no_write);
-      require(zero, "copy-out race: the list of a copy that changed while it recorded wrote its copy-out storage");
-    }
-    storage->Release();
-    gpu.reset();
-    // The ring's list is free again: a new source's copy is copied out.
-    input.epoch = 79; input.source_id = 97;
-    const auto third = nominate(1);
-    gpu.submit(); gpu.wait();
-    require(counts().copied_out == made + 2 && counts().copy_out_lost == lost + 1,
-      "copy-out race: the copy after a lost race was not copied out");
-    require(capture::acquire(native(gpu.foreign_queue.Get()), 13003, packet, &acquired) && packet.pixel_ready &&
-        packet.capture_id == third, "copy-out race: the copy after a lost race was unreadable on another queue");
-    packet = {};
-    gpu.reset();
-    capture::retire_source(input.provider, input.epoch, input.source_id);
-    capture::command_destroyed(native(consumer.list.Get()));
-    capture::poll();
-    gpu.check_debug_errors();
-    std::printf("PASS copy-out recorded without the capture lock: a Present meanwhile finds the copy pending; a copy "
-      "that changed meanwhile leaves its list unexecuted (lost) and its storage unwritten, and the next copy is copied "
-      "out%s\n", gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
-  }
-
-  // The queue that reads depth is the newest acquisition's (read_elsewhere),
-  // as FG moves Present (Assassin's Creed Shadows 10-26): with FG off the
-  // render queue presents and reads its own copies, copying none out; once
-  // Present moves to DLSS-G's queue on the same device, the render queue's
-  // copies are copied out and read there before any Reset (until 10-27 a
-  // queue that had ever acquired never copied out, so every FG-on loss of
-  // that log stayed), from the first one recorded after the move (U-C1b:
-  // its list last ran on the render queue, no longer the reader's; until
-  // 10-27 only from the copy after the first submission, so FG On showed
-  // flat 2D for one or two Presents). A copy recorded before the move and
-  // submitted after it takes an idle slot's cached storage at its
-  // submission. With FG off again, a copy recorded once the source's copies
-  // were submitted only on the reader's queue for the source age takes no
-  // copy-out storage (until 10-27 it took it for good), nor does a copy on
-  // a list never executed once that submission is the reader's: the idle
-  // sweep releases its storage. Once FG options turned on, a copy recorded
-  // and submitted on the reader's queue before Present moved is copied out
-  // too (until 10-27 FG's first Present on another queue could not read it).
   // Attached to a resource (SetPrivateDataInterface), it is released with
   // that resource: it records the releasing thread and blocks it until its
   // gate opens. Static storage: a pool thread may still be inside Release
@@ -1143,330 +967,87 @@ namespace {
     }
   };
   constexpr GUID release_sentinel_guid{0x6d2f0b84, 0x1c3e, 0x4a97, {0xb2, 0x5d, 0x80, 0x4e, 0x17, 0xc9, 0x3a, 0x61}};
-  void copy_out_reader_moves(fixture &gpu) {
+  // The queue that reads depth is the newest acquisition's, as FG moves
+  // Present (Assassin's Creed Shadows 10-26). A copy submitted on it takes
+  // its submission's Present, one submitted elsewhere keeps its call's (PD9),
+  // and the queue Present moved to reads a completed copy before its
+  // recording's Reset, one submitted before the move included.
+  void reader_moves(fixture &gpu) {
     if (gpu.debug_messages) gpu.debug_messages->ClearStoredMessages();
     texture_case depth(gpu, DXGI_FORMAT_R32_FLOAT, 4);
-    // Another source of the same shape, whose retired copy leaves idle
-    // storage below.
-    texture_case spare(gpu, DXGI_FORMAT_R32_FLOAT, 4);
-    // A source of a shape no slot caches storage for, whose copy-out
-    // storage must be allocated.
-    texture_case odd(gpu, DXGI_FORMAT_R32_FLOAT, 4, D3D12_RESOURCE_FLAG_NONE, true, 1, 1, 72, 40);
     gpu.submit(); gpu.wait(); gpu.reset();
-    auto input = depth.input;
-    input.provider = sunshine_scene_depth::provider_kind::ngx;
-    input.epoch = 78; input.source_id = 96; input.viewport = 0;
-    input.valid_until = sunshine_scene_depth::lifetime::until_evaluation; input.force_snapshot = false;
-    input.source_present_generation = capture::source_present_generation(input.source);
-    input.proof = sunshine_scene_depth::state_proof::sdk_contract;
-    capture::record_diagnostic diagnostic;
-    const auto nominate = [&](std::uint64_t sequence) {
-      input.sequence = sequence; input.tick = fixture_clock().now();
-      const auto ticket = capture::nominate_evaluation(native(gpu.list.Get()), input, UINT64_MAX, &diagnostic);
-      require(ticket && diagnostic.result == capture::status::recorded, "reader moves: the depth copy was refused");
-      capture::finish(ticket, true);
-      return ticket;
-    };
+    auto input = evaluation_input(depth, 78, 96);
     capture::packet packet;
-    capture::capture_diagnostic acquired;
     const auto present = [&](ID3D12CommandQueue *queue, std::uint64_t index) {
-      capture::acquire(native(queue), index, packet, &acquired);
       packet = {};
+      return capture::acquire(native(queue), index, packet) && packet.pixel_ready ? packet.capture_id : 0;
     };
-    const auto counts = [] { return capture::proven_counts(); };
-    const auto before = counts();
-    const auto made = before.copied_out;
-    // FG off: the render queue presents and reads its own copies. A copy
-    // submitted on the reader's queue takes its submission's Present
-    // (PD9: the stamp follows the reader through real submissions).
+    // FG off: the render queue presents and reads its own copies.
     present(gpu.queue.Get(), 12100);
-    const auto first = nominate(1);
+    const auto first = copied_evaluation(gpu, input, 1);
     gpu.submit();
     require(capture::testing::submitted_present(first) == capture::next_present_ordinal(),
       "reader moves: a copy submitted on the reader's queue was not stamped with its submission's Present (PD9)");
-    gpu.wait(); gpu.reset();
-    require(counts().copied_out == made, "reader moves: the reader's own copy was copied out");
-    // FG on: Present moves to DLSS-G's queue. The first render-queue copy
-    // recorded after that is copied out at its first submission and read
-    // there before its recording's Reset.
-    present(gpu.foreign_queue.Get(), 12101);
-    const auto ticket = nominate(2);
-    require(capture::testing::holds_copy_out_storage(ticket),
-      "reader moves: the first render-queue copy after Present moved to another queue took no copy-out storage (U-C1b)");
-    gpu.submit(); gpu.wait(); // Executed, completed, never Reset.
-    require(counts().copied_out == made + 1,
-      "reader moves: the first render-queue copy was not copied out once Present moved to another queue (U-C1b)");
-    // PD9 (11-01): the render queue acquired depth before but is no longer
-    // the reader, so its submission does not stamp the copy: it keeps its
-    // call's stamp, which the FG frame's generated window counts from (a
-    // sticky flag of that earlier acquisition stamped it, and generated
-    // Presents after a freeze of the source age were mono).
+    gpu.wait();
+    // FG on: Present moves to DLSS-G's queue.
+    require(present(gpu.foreign_queue.Get(), 12101) == first,
+      "reader moves: a copy submitted before Present moved was unreadable there before its recording's Reset");
+    gpu.reset();
+    const auto ticket = copied_evaluation(gpu, input, 2);
+    gpu.submit(); gpu.wait();
+    // The render queue acquired depth before but is no longer the reader (a
+    // sticky flag of that acquisition stamped its copies until 11-01, and
+    // generated Presents after a freeze of the source age were mono).
     require(!capture::testing::submitted_present(ticket),
       "reader moves: a render-queue copy after Present moved to another queue was stamped with its submission's Present (PD9)");
-    require(capture::acquire(native(gpu.foreign_queue.Get()), 12102, packet, &acquired) && packet.pixel_ready &&
-        packet.capture_id == ticket && packet.producer_queue == native(gpu.queue.Get()),
-      "reader moves: the completed copy was unreadable on the new presenting queue before its recording's Reset");
-    packet = {};
+    require(present(gpu.foreign_queue.Get(), 12102) == ticket,
+      "reader moves: a completed copy was unreadable on the new presenting queue before its recording's Reset");
     gpu.reset();
-    // FG off again: the render queue reads. Past the source age of the last
-    // submission elsewhere, a new copy takes no copy-out storage.
+    // FG off again: the render queue reads, and its submission stamps the
+    // copy again (else FG-off copies stay on their call's stamp, the 10-27 P2
+    // hitch case).
     present(gpu.queue.Get(), 12103);
-    fixture_clock().hitch(sunshine_freshness::source_age_ms + 20);
-    const auto own = nominate(3);
-    require(!capture::testing::holds_copy_out_storage(own),
-      "reader moves: a copy read on its own queue still took copy-out storage after FG went off");
+    const auto own = copied_evaluation(gpu, input, 3);
     gpu.submit();
-    // The render queue is the reader again: its submission stamps the copy
-    // with its Present again (PD9; a reader that once moved away must not
-    // stay unstamped, which would leave FG-off copies on their call's
-    // stamp, the 10-27 P2 hitch case).
     require(capture::testing::submitted_present(own) == capture::next_present_ordinal(),
       "reader moves: a copy submitted on the render queue after it became the reader again was not stamped with its submission's Present (PD9)");
-    gpu.wait(); gpu.reset();
-    require(counts().copied_out == made + 1, "reader moves: a copy on the reader's queue was copied out");
-    // A copy recorded while the render queue reads, submitted once Present
-    // moved: copied out from an idle slot's cached storage of its shape (a
-    // retired copy of another source of that shape here), with no
-    // allocation on the submitting thread; without such storage it keeps
-    // the Reset rule (unstored).
-    const auto taken = counts().copy_out_taken;
-    const auto late = nominate(4);
-    require(!capture::testing::holds_copy_out_storage(late), "reader moves: a copy for the reader's queue took copy-out storage");
-    {
-      ComPtr<ID3D12CommandAllocator> spare_allocator;
-      ComPtr<ID3D12GraphicsCommandList> spare_list;
-      check(gpu.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&spare_allocator)), "spare allocator");
-      check(gpu.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, spare_allocator.Get(), nullptr,
-        IID_PPV_ARGS(&spare_list)), "spare list");
-      created(spare_list.Get());
-      capture::observe_command(native(spare_list.Get()));
-      auto spare_input = spare.input;
-      // Another API's namespace: the NGX head stays the depth source's.
-      spare_input.provider = sunshine_scene_depth::provider_kind::streamline;
-      spare_input.epoch = 79; spare_input.source_id = 97; spare_input.viewport = 0; spare_input.sequence = 1;
-      spare_input.valid_until = sunshine_scene_depth::lifetime::until_evaluation; spare_input.force_snapshot = false;
-      spare_input.source_present_generation = capture::source_present_generation(spare_input.source);
-      spare_input.proof = sunshine_scene_depth::state_proof::sdk_contract; spare_input.tick = fixture_clock().now();
-      const auto retired = capture::nominate_evaluation(native(spare_list.Get()), spare_input, UINT64_MAX, &diagnostic);
-      require(retired, "reader moves: the spare source's copy was refused");
-      capture::finish(retired, true);
-      check(close_list(spare_list.Get()), "spare list close");
-      execute(gpu.queue.Get(), spare_list.Get());
-      gpu.wait();
-      capture::retire_source(spare_input.provider, spare_input.epoch, spare_input.source_id);
-      destroyed(spare_list.Get()); capture::command_destroyed(native(spare_list.Get()));
-      capture::poll();
-    }
-    present(gpu.foreign_queue.Get(), 12104);
-    gpu.submit(); gpu.wait();
-    require(counts().copied_out == made + 2 && counts().copy_out_taken == taken + 1,
-      "reader moves: a copy recorded before Present moved was not copied out from idle storage at its submission");
-    require(capture::acquire(native(gpu.foreign_queue.Get()), 12105, packet, &acquired) && packet.pixel_ready &&
-        packet.capture_id == late, "reader moves: a copy recorded before Present moved was unreadable there before its Reset");
+    gpu.wait();
+    // Storage no copy uses for ten seconds is dropped by the idle sweep on the
+    // present thread and released on a pool thread (a driver Release of 4K
+    // storage there was an 8 ms "depth input observation" hitch). This
+    // resource carries a sentinel whose release blocks for 300 ms.
+    require(present(gpu.queue.Get(), 12104) == own, "reader moves: the reader could not read its own copy");
+    static release_sentinel sentinel;
+    sentinel.gate = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    require(sentinel.gate && SUCCEEDED(reinterpret_cast<ID3D12Resource *>(packet.texture)->SetPrivateDataInterface(
+        release_sentinel_guid, &sentinel)), "reader moves: the copy's storage could not carry its release sentinel");
+    sentinel.Release(); // The resource holds the only reference now.
+    // The independent queue reads again, as the later cases expect.
+    present(gpu.foreign_queue.Get(), 12105);
     packet = {};
     gpu.reset();
-    // A list never executed runs where the newest DIRECT-list copy ran: with
-    // FG off, the reader's own queue, so its copy takes no copy-out storage
-    // (until 10-27 every new list's first copy allocated it, and the idle
-    // sweep released it unused: a burst of allocations on the game's thread
-    // for a game that pools its lists).
-    present(gpu.queue.Get(), 12106);
-    fixture_clock().hitch(sunshine_freshness::source_age_ms + 20);
-    struct fresh_list {
-      ComPtr<ID3D12CommandAllocator> allocator;
-      ComPtr<ID3D12GraphicsCommandList> list;
-      fresh_list(fixture &gpu) {
-        check(gpu.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)), "fresh allocator");
-        check(gpu.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)),
-          "fresh list");
-        created(list.Get());
-        capture::observe_command(native(list.Get()));
-      }
-      ~fresh_list() { destroyed(list.Get()); capture::command_destroyed(native(list.Get())); }
-    };
-    const auto record_on = [&](fresh_list &fresh, capture::input &value, std::uint64_t sequence) {
-      value.sequence = sequence; value.tick = fixture_clock().now();
-      const auto ticket = capture::nominate_evaluation(native(fresh.list.Get()), value, UINT64_MAX, &diagnostic);
-      require(ticket && diagnostic.result == capture::status::recorded, "reader moves: the fresh list's copy was refused");
-      capture::finish(ticket, true);
-      return ticket;
-    };
-    const auto run_on_reader = [&](fresh_list &fresh) {
-      check(close_list(fresh.list.Get()), "fresh list close");
-      execute(gpu.queue.Get(), fresh.list.Get());
-      gpu.wait();
-      capture::poll();
-    };
-    {
-      fresh_list fresh(gpu);
-      const auto predicted_before = counts().copy_out_predicted;
-      const auto own = record_on(fresh, input, 5);
-      require(!capture::testing::holds_copy_out_storage(own) && counts().copy_out_predicted == predicted_before,
-        "reader moves: with FG off, a copy on a list never executed took copy-out storage");
-      run_on_reader(fresh);
-      require(counts().copied_out == made + 2, "reader moves: a fresh list's copy on the reader's queue was copied out");
-    }
-    // Once Present moved, such a copy takes copy-out storage; the idle sweep
-    // releases it when the list ran on the reader's queue after all.
-    {
-      present(gpu.foreign_queue.Get(), 12107);
-      fresh_list fresh(gpu);
-      const auto predicted = record_on(fresh, input, 6);
-      require(capture::testing::holds_copy_out_storage(predicted),
-        "reader moves: once Present moved, a copy on a list never executed took no copy-out storage");
-      // The idle sweep runs on the present thread (poll); the storage it
-      // releases goes to a pool thread (10-27 review: a driver Release of 4K
-      // storage there was an 8 ms "depth input observation" hitch). Its
-      // resource carries a sentinel whose release blocks for 300 ms.
-      static release_sentinel sentinel;
-      sentinel.references = 1; sentinel.thread = 0;
-      sentinel.gate = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-      auto *storage = reinterpret_cast<ID3D12Resource *>(capture::testing::copy_out_resource(predicted));
-      require(sentinel.gate && storage && SUCCEEDED(storage->SetPrivateDataInterface(release_sentinel_guid, &sentinel)),
-        "reader moves: the predicted storage could not carry its release sentinel");
-      sentinel.Release(); // The resource holds the only reference now.
-      const auto released = counts().copy_out_released;
-      present(gpu.queue.Get(), 12108);
-      std::thread opener([] { Sleep(300); SetEvent(sentinel.gate); });
-      run_on_reader(fresh);
-      const DWORD swept_on = GetCurrentThreadId();
-      for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-           !sentinel.thread.load() && std::chrono::steady_clock::now() < until;)
-        Sleep(1);
-      opener.join();
-      require(sentinel.thread.load() && sentinel.thread.load() != swept_on,
-        "reader moves: storage the idle sweep released was released on the present thread");
-      for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);; Sleep(1)) {
-        std::lock_guard lock(logged_lock);
-        if (std::any_of(logged_lines.begin(), logged_lines.end(), [](const std::string &line) {
-              return line.find("depth capture storage release took") != std::string::npos &&
-                line.find("off the present thread (1 textures") != std::string::npos;
-            })) break;
-        require(std::chrono::steady_clock::now() < until, "reader moves: the slow pooled storage release was not logged");
-      }
-      require(!capture::testing::holds_copy_out_storage(predicted) && counts().copy_out_released == released + 1 &&
-          counts().copied_out == made + 2,
-        "reader moves: unused copy-out storage of a list that ran on the reader's queue was not released by the idle sweep");
-    }
-    // Copy-out storage that cannot be allocated leaves the copy to the Reset
-    // rule (copy_out failed): the copy itself is recorded (until 10-27 the
-    // whole copy was refused, and a list never executed retried the failing
-    // allocation at every copy). A copy of that shape within the source age
-    // does not try the allocation again on the game's thread (skipped; until
-    // the 10-27 review every copy of every frame with FG On did).
-    {
-      present(gpu.foreign_queue.Get(), 12109);
-      fresh_list fresh(gpu);
-      auto odd_input = odd.input;
-      odd_input.provider = sunshine_scene_depth::provider_kind::streamline;
-      odd_input.epoch = 80; odd_input.source_id = 98; odd_input.viewport = 0;
-      odd_input.valid_until = sunshine_scene_depth::lifetime::until_evaluation; odd_input.force_snapshot = false;
-      odd_input.source_present_generation = capture::source_present_generation(odd_input.source);
-      odd_input.proof = sunshine_scene_depth::state_proof::sdk_contract;
-      const auto failed = counts().copy_out_failed;
-      const auto skipped = counts().copy_out_skipped;
-      capture::testing::fail_copy_out_allocations(2);
-      const auto unstored = record_on(fresh, odd_input, 1);
-      require(!capture::testing::holds_copy_out_storage(unstored) && counts().copy_out_failed == failed + 1,
-        "reader moves: a copy whose copy-out storage failed to allocate was not counted as copy_out failed");
-      fresh_list again(gpu);
-      const auto retried = record_on(again, odd_input, 2);
-      capture::testing::fail_copy_out_allocations(0);
-      require(!capture::testing::holds_copy_out_storage(retried) && counts().copy_out_failed == failed + 1 &&
-          counts().copy_out_skipped == skipped + 1,
-        "reader moves: a copy-out allocation that had just failed was tried again on the game's thread");
-      present(gpu.queue.Get(), 12110);
-      run_on_reader(fresh);
-      run_on_reader(again);
-      capture::retire_source(odd_input.provider, odd_input.epoch, odd_input.source_id);
-    }
-    // FG turned on while the render queue still presents: FG's first Present
-    // moves Present to DLSS-G's queue after the frame's render-queue copy was
-    // recorded and submitted, on a list that last ran there. That copy is
-    // copied out and read on the new presenting queue before its Reset
-    // (until 10-27 it kept the Reset rule, so FG's first Present was flat).
-    {
-      present(gpu.queue.Get(), 12111);
-      capture::frame_generation_enabled(fixture_clock().now());
-      const auto first = nominate(7);
-      require(capture::testing::holds_copy_out_storage(first),
-        "reader moves: FG turned on, a render-queue copy before Present moved took no copy-out storage");
-      gpu.submit(); gpu.wait(); // Executed on the reader's queue, completed, never Reset.
-      require(counts().copied_out == made + 3,
-        "reader moves: FG turned on, a render-queue copy submitted before Present moved was not copied out");
-      require(capture::acquire(native(gpu.foreign_queue.Get()), 12112, packet, &acquired) && packet.pixel_ready &&
-          packet.capture_id == first,
-        "reader moves: FG's first Present on another queue could not read the copy submitted before it moved");
-      packet = {};
-      gpu.reset();
-      capture::frame_generation_enabled(0);
-    }
-    // FG turned on away from gameplay (a menu, a loading screen, saved
-    // settings at boot): its first FG frame comes more than the source age
-    // after the options call. The window opens again at that frame's first
-    // FG activity (an FG frame's begin, or DLSS-G's NGX evaluation, which has
-    // no options call at all), so FG's first Present on DLSS-G's queue reads
-    // that frame's render-queue copy (until the 10-27 review the window had
-    // lapsed, the copy kept the Reset rule and that Present was flat). The
-    // move is counted, and not as unreadable.
-    {
-      present(gpu.queue.Get(), 12120);
-      capture::frame_generation_enabled(fixture_clock().now());
-      fixture_clock().hitch(sunshine_freshness::source_age_ms + 20);
-      const auto moves = counts().reader_moves, unreadable = counts().reader_move_unreadable;
-      capture::frame_generation_activity(fixture_clock().now());
-      const auto first = nominate(8);
-      require(capture::testing::holds_copy_out_storage(first),
-        "reader moves: FG's first frame, later than the source age after FG turned on, took no copy-out storage");
-      gpu.submit(); gpu.wait(); // Executed on the reader's queue, completed, never Reset.
-      require(counts().copied_out == made + 4,
-        "reader moves: FG's first frame's render-queue copy, long after FG turned on, was not copied out");
-      require(capture::acquire(native(gpu.foreign_queue.Get()), 12121, packet, &acquired) && packet.pixel_ready &&
-          packet.capture_id == first,
-        "reader moves: FG's first Present on another queue, long after FG turned on, could not read its frame's copy");
-      packet = {};
-      require(counts().reader_moves == moves + 1 && counts().reader_move_unreadable == unreadable,
-        "reader moves: Present's move to another queue was not counted, or counted as unreadable");
-      gpu.reset();
-      capture::frame_generation_enabled(0);
-      // With no window, a reader's own copy keeps the Reset rule: the first
-      // acquisition after Present moved has no ready pixels, and says so
-      // (a new source of the namespace, with no older copy readable there).
-      present(gpu.queue.Get(), 12122);
-      auto fresh_source = spare.input;
-      fresh_source.provider = sunshine_scene_depth::provider_kind::ngx;
-      fresh_source.epoch = 78; fresh_source.source_id = 99; fresh_source.viewport = 0; fresh_source.sequence = 10;
-      fresh_source.valid_until = sunshine_scene_depth::lifetime::until_evaluation; fresh_source.force_snapshot = false;
-      fresh_source.source_present_generation = capture::source_present_generation(fresh_source.source);
-      fresh_source.proof = sunshine_scene_depth::state_proof::sdk_contract; fresh_source.tick = fixture_clock().now();
-      const auto own = capture::nominate_evaluation(native(gpu.list.Get()), fresh_source, UINT64_MAX, &diagnostic);
-      require(own && diagnostic.result == capture::status::recorded, "reader moves: the new source's copy was refused");
-      capture::finish(own, true);
-      require(!capture::testing::holds_copy_out_storage(own), "reader moves: a copy outside every FG window took copy-out storage");
-      gpu.submit(); gpu.wait();
-      const auto unreadable_before = counts().reader_move_unreadable;
-      capture::acquire(native(gpu.foreign_queue.Get()), 12123, packet, &acquired);
-      require(!packet.pixel_ready && counts().reader_move_unreadable == unreadable_before + 1,
-        "reader moves: a move whose first acquisition had no ready pixels was not counted as unreadable");
-      packet = {};
-      gpu.reset();
-      capture::retire_source(fresh_source.provider, fresh_source.epoch, fresh_source.source_id);
-    }
-    // The independent queue reads again, as the later cases expect.
-    present(gpu.foreign_queue.Get(), 12113);
     capture::retire_source(input.provider, input.epoch, input.source_id);
     capture::poll();
+    fixture_clock().hitch(10000);
+    std::thread opener([] { Sleep(300); SetEvent(sentinel.gate); });
+    capture::poll();
+    for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+         !sentinel.thread.load() && std::chrono::steady_clock::now() < until;)
+      Sleep(1);
+    opener.join();
+    require(sentinel.thread.load() && sentinel.thread.load() != GetCurrentThreadId(),
+      "reader moves: storage the idle sweep dropped was kept, or released on the present thread");
+    for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);; Sleep(1)) {
+      std::lock_guard lock(logged_lock);
+      if (std::any_of(logged_lines.begin(), logged_lines.end(), [](const std::string &line) {
+            return line.find("depth capture storage release took") != std::string::npos &&
+              line.find("off the present thread (") != std::string::npos;
+          })) break;
+      require(std::chrono::steady_clock::now() < until, "reader moves: the slow pooled storage release was not logged");
+    }
     gpu.check_debug_errors();
-    const auto after = counts();
-    std::printf("MEASURE copy-out U-C1b made=%llu predicted=%llu taken=%llu released=%llu snapshot_bytes=%llu\n",
-      static_cast<unsigned long long>(after.copied_out - before.copied_out),
-      static_cast<unsigned long long>(after.copy_out_predicted - before.copy_out_predicted),
-      static_cast<unsigned long long>(after.copy_out_taken - before.copy_out_taken),
-      static_cast<unsigned long long>(after.copy_out_released - before.copy_out_released),
-      static_cast<unsigned long long>(depth.width) * depth.height * depth.bpp);
-    std::printf("PASS copy-out follows the reader: a queue that read its own depth copies out from its first copy once "
-      "Present moves to another queue (a copy recorded before the move from idle storage), takes no copy-out storage once "
-      "it reads again, and releases unused predicted storage%s\n",
+    std::printf("PASS reader moves: the queue Present moves to reads copies submitted before and after the move without their "
+      "recording's Reset; only the reader's own submissions stamp a copy; idle storage is released off the present thread%s\n",
       gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
   }
 
@@ -1844,8 +1425,8 @@ namespace {
   // N7), so an input is copied on its evaluation's COMPUTE list too, from a
   // state that list may name, into storage resting in COMMON. The compute
   // queue, never reported, takes a place and a fence at its first submission
-  // of such a copy; a direct consumer reads the copy once that recording was
-  // reset and the fence passed. A state only a direct list may name is
+  // of such a copy; a direct consumer may read the copy once the fence
+  // passed, before that recording's Reset. A state only a direct list may name is
   // refused for its state (S22b), never for the list type. The debug layer
   // checks every barrier.
   void compute_list_capture(fixture &gpu) {
@@ -1919,16 +1500,12 @@ namespace {
     capture::finish(ticket, true);
     run_compute();
 
-    // The closed recording may legally run again, so its own snapshot is
-    // not readable elsewhere; its copy-out on the compute queue is, once
-    // complete (U-C1b: a COMPUTE list's copy always takes copy-out storage;
-    // until 10-27 only once its recording was reset).
+    // Complete, its recording never Reset.
     capture::packet packet;
     capture::capture_diagnostic acquired;
     require(capture::acquire(native(gpu.foreign_queue.Get()), ++present, packet, &acquired) && packet.pixel_ready &&
-        acquired.capture_id == ticket && acquired.submitted && !acquired.producer_recording_retired &&
-        acquired.queue == native(compute.Get()),
-      "the compute queue took no fence at its copy's submission, or its first copy-out was unreadable before its Reset");
+        acquired.capture_id == ticket && acquired.submitted && acquired.queue == native(compute.Get()),
+      "the compute queue took no fence at its copy's submission, or its copy was unreadable before its recording's Reset");
     reset_compute();
     packet = {};
     require(capture::acquire(native(gpu.foreign_queue.Get()), ++present, packet, &acquired) && packet.pixel_ready &&
@@ -1963,8 +1540,8 @@ namespace {
     gpu.check_debug_errors();
     std::printf("PASS compute-list copies (S22, N7): NGX's contract state copied on the evaluation's compute list with exact "
       "bytes, an observed state winning there; a direct-only declared state refused for its state, an unobserved input "
-      "for its missing state; the compute queue took its fence at submission; readable on the direct queue only after its "
-      "recording was reset%s\n",
+      "for its missing state; the compute queue took its fence at submission; readable on the direct queue once "
+      "complete, before its recording's Reset%s\n",
       gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
   }
 
@@ -2106,8 +1683,8 @@ namespace {
   // refused as command_type). Its input is copied on that list from a state
   // observed there that a compute list may use (N7), into storage resting in
   // COMMON; the compute queue takes a place and a fence at its first
-  // submission of such a copy; a direct consumer reads the copy once that
-  // recording was reset and the fence passed. Streamline's own FG tag input
+  // submission of such a copy; a direct consumer may read the copy once the
+  // fence passed, before that recording's Reset. Streamline's own FG tag input
   // is copied on a compute list as well (S22): no input is refused for its
   // list type. The debug layer checks every barrier.
   void dlssg_compute_list_capture(fixture &gpu) {
@@ -2212,15 +1789,12 @@ namespace {
     transition(list.Get(), depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
     run_compute();
 
-    // The closed recording may legally run again, so its own snapshot is
-    // not readable elsewhere; its copy-out on the compute queue is, once
-    // complete (U-C1b; until 10-27 only once its recording was reset).
+    // Complete, its recording never Reset.
     capture::packet packet;
     capture::capture_diagnostic acquired;
     require(capture::acquire(native(gpu.foreign_queue.Get()), ++present, packet, &acquired) && packet.pixel_ready &&
-        acquired.capture_id == ticket && acquired.submitted && !acquired.producer_recording_retired &&
-        acquired.queue == native(compute.Get()),
-      "the compute queue took no fence at its copy's submission, or DLSS-G's first copy-out was unreadable before its Reset");
+        acquired.capture_id == ticket && acquired.submitted && acquired.queue == native(compute.Get()),
+      "the compute queue took no fence at its copy's submission, or DLSS-G's copy was unreadable before its recording's Reset");
     reset_compute();
     packet = {};
     require(capture::acquire(native(gpu.foreign_queue.Get()), ++present, packet, &acquired) && packet.pixel_ready &&
@@ -2247,7 +1821,7 @@ namespace {
 
     // DLSS-G's UI input (DLSSG.HUDLess) on its compute list: a local
     // snapshot (auxiliary storage rests in COMMON), read on the direct queue
-    // once the compute recording was reset.
+    // once complete, its recording never Reset.
     texture_case color(gpu, DXGI_FORMAT_R8G8B8A8_UNORM, 4);
     transition(gpu.list.Get(), color.source.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
       D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -2269,12 +1843,9 @@ namespace {
     transition(list.Get(), color.source.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
     run_compute();
     capture::diagnostic_texture pixels;
-    require(capture::acquire_local_texture(snapshot, native(gpu.foreign_queue.Get()), pixels) == capture::status::submitted,
-      "a still-closed compute recording's UI snapshot was readable");
-    reset_compute();
     require(capture::acquire_local_texture(snapshot, native(gpu.foreign_queue.Get()), pixels) == capture::status::ready &&
         pixels.producer_queue == native(compute.Get()),
-      "a reset compute recording's DLSS-G UI snapshot was not readable on the direct queue");
+      "a completed compute list's DLSS-G UI snapshot was not readable on the direct queue before its recording's Reset");
     auto ui_target = destination(gpu.device.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
     readback ui_actual(gpu, ui_target.Get());
     require(capture::copy_local_texture(native(consumer.list.Get()), native(gpu.foreign_queue.Get()), snapshot,
@@ -2292,7 +1863,7 @@ namespace {
     gpu.check_debug_errors();
     std::printf("PASS DLSS-G compute list: depth-stencil depth observed in NON_PIXEL_SHADER_RESOURCE on DLSS-G's own compute list "
       "copied there with exact bytes; unobserved refused for its state; a Streamline FG tag input copied there too; the "
-      "compute queue took its fence at submission; readable on the direct queue only after its recording was reset; its UI input likewise as a "
+      "compute queue took its fence at submission; readable on the direct queue once complete, before its recording's Reset; its UI input likewise as a "
       "local snapshot with exact bytes%s\n",
       gpu.debug_messages ? "; D3D12 validation clean" : "; D3D12 debug layer unavailable");
   }
@@ -2745,13 +2316,13 @@ namespace {
       require(capture::acquire_diagnostic_texture(local, pixels) == capture::status::submitted &&
           capture::acquire_local_texture(local, native(gpu.foreign_queue.Get()), pixels) == capture::status::submitted &&
           !copy(local, native(gpu.foreign_queue.Get()), target.Get()),
-        "shared/foreign acquisition bypassed in-flight producer completion or recording retirement");
+        "shared/foreign acquisition bypassed in-flight producer completion");
       require(capture::acquire_local_texture(shared, native(gpu.queue.Get()), pixels) == capture::status::unsupported_resource &&
           !copy(shared, native(gpu.queue.Get()), target.Get()), "shared dump ticket opted into local-only ordered reads");
       require(capture::acquire_local_texture(failed, native(gpu.queue.Get()), pixels) == capture::status::failed &&
           !copy(failed, native(gpu.queue.Get()), target.Get()), "failed SDK capture became readable through local ordering");
       require(capture::acquire_local_texture(local, native(gpu.queue.Get()), pixels) == capture::status::ready &&
-          !pixels.producer_recording_retired && pixels.producer_fence && !pixels.shared_handle &&
+          pixels.producer_fence && !pixels.shared_handle &&
           pixels.producer_queue == native(gpu.queue.Get()) && pixels.format == DXGI_FORMAT_R10G10B10A2_UNORM,
         "submitted local same-queue snapshot still required CPU completion or producer Reset");
       require(!capture::copy_diagnostic_texture(native(consumer.list.Get()), native(gpu.queue.Get()), local,
@@ -3756,87 +3327,6 @@ namespace {
     std::puts("PASS local snapshot reuse with fresh IDs/exact pixels; exported pixels stay immutable after host ack; "
       "dump copies never evict idle live storage, which is released after 2 s idle");
   }
-  // A confirmed FG Off keeps the FG copies published after the shown copy as
-  // the viewport's ordinary source (retire_source, retired_fg_copy). Such a
-  // kept copy gives its storage up before a live copy goes without copy-out
-  // storage: a copy of the viewport recorded while the render queue reads,
-  // submitted once Present moved to another queue, is copied out at its
-  // submission into the kept copy's storage of its shape when no idle slot
-  // holds any (U-C1b), and so is readable there before its recording's
-  // Reset. The kept copy, completed and read by nothing, is the completed
-  // fallback beneath that pending copy, so the idle sweep keeps it. Until
-  // 11-01 it kept its storage and the live copy went without (seed
-  // dda773a575be6561 at frame 91: copy_out taken=0, unstored=2). Last before
-  // device_release: it leaves an epoch of Streamline copies behind.
-  void copy_out_takes_retired_fg_storage(fixture &gpu) {
-    if (gpu.debug_messages) gpu.debug_messages->ClearStoredMessages();
-    // A shape no other case caches storage for.
-    texture_case fg_depth(gpu, DXGI_FORMAT_R32_FLOAT, 4, D3D12_RESOURCE_FLAG_NONE, true, 1, 1, 44, 28);
-    texture_case sr_depth(gpu, DXGI_FORMAT_R32_FLOAT, 4, D3D12_RESOURCE_FLAG_NONE, true, 1, 1, 44, 28);
-    gpu.submit(); gpu.wait(); gpu.reset();
-    constexpr std::uint64_t epoch = 86;
-    const auto fg_id = sunshine_scene_depth::fg_source_id(0);
-    capture::record_diagnostic diagnostic;
-    capture::packet packet;
-    capture::capture_diagnostic acquired;
-    const auto present = [&](ID3D12CommandQueue *queue, std::uint64_t index) {
-      capture::acquire(native(queue), index, packet, &acquired);
-      packet = {};
-    };
-    const auto counts = [] { return capture::proven_counts(); };
-    const auto record = [&](texture_case &image, std::uint64_t source_id, std::uint64_t sequence) {
-      auto value = image.input;
-      value.provider = sunshine_scene_depth::provider_kind::streamline;
-      value.epoch = epoch; value.source_id = source_id; value.viewport = 0; value.sequence = sequence;
-      value.frame_generation_input = source_id == fg_id;
-      value.valid_until = sunshine_scene_depth::lifetime::until_evaluation; value.force_snapshot = false;
-      value.source_present_generation = capture::source_present_generation(value.source);
-      value.proof = sunshine_scene_depth::state_proof::sdk_contract; value.tick = fixture_clock().now();
-      const auto ticket = capture::nominate_evaluation(native(gpu.list.Get()), value, UINT64_MAX, &diagnostic);
-      require(ticket && diagnostic.result == capture::status::recorded, "retired FG storage: a copy was refused");
-      capture::finish(ticket, true);
-      return ticket;
-    };
-    // The render queue presents and reads its own copies, past the source
-    // age of any copy read elsewhere: no copy takes copy-out storage.
-    present(gpu.queue.Get(), 13100);
-    fixture_clock().hitch(sunshine_freshness::source_age_ms + 20);
-    // DLSS-G's copy of viewport 0, executed, completed and Reset; then a
-    // confirmed FG Off keeps it as the viewport's ordinary source.
-    const auto fg = record(fg_depth, fg_id, 1);
-    gpu.submit(); gpu.wait(); gpu.reset();
-    capture::retire_source(sunshine_scene_depth::provider_kind::streamline, epoch, fg_id, 0, true);
-    // The viewport's next SR copy, recorded while the render queue reads.
-    const auto live = record(sr_depth, 0, 2);
-    require(!capture::testing::holds_copy_out_storage(live), "retired FG storage: the live copy took copy-out storage at its record");
-    const auto made = counts().copied_out, taken = counts().copy_out_taken, unstored = counts().copy_out_unstored;
-    // Present moves to another queue; the copy is submitted on the render queue.
-    present(gpu.foreign_queue.Get(), 13101);
-    gpu.submit(); gpu.wait(); // Executed, completed, never Reset.
-    require(counts().copy_out_unstored == unstored && counts().copy_out_taken == taken + 1 && counts().copied_out == made + 1,
-      "retired FG storage: a live copy went without copy-out storage while a copy FG Off kept held storage of its shape");
-    require(capture::acquire(native(gpu.foreign_queue.Get()), 13102, packet, &acquired) && packet.pixel_ready &&
-        packet.capture_id == live,
-      "retired FG storage: the live copy was unreadable on the new presenting queue before its recording's Reset");
-    require(fg != live, "retired FG storage: the kept copy and the live copy share an id");
-    packet = {};
-    gpu.reset();
-    // The viewport's source 0 cannot be retired (retire_source takes no
-    // source 0): its association with the foreign queue ends once it made
-    // no evaluation for the association window, so device_release finds the
-    // queue unowned, as after the cases before.
-    capture::frame_generation_restored(epoch, 0);
-    const auto decision_tick = fixture_clock().now();
-    fixture_clock().hitch(sunshine_freshness::association_ms + 20);
-    require(capture::provider_active(native(gpu.foreign_queue.Get()), decision_tick),
-      "retired FG storage: the association ended on another clock read than its Present's decisions");
-    require(!capture::provider_active(native(gpu.foreign_queue.Get()), fixture_clock().now()),
-      "retired FG storage: the foreign queue stayed associated past the association window");
-    capture::poll();
-    gpu.check_debug_errors();
-    std::puts("PASS a copy FG Off kept gives its storage up for a live copy's copy-out, which is readable on the new "
-      "presenting queue before its recording's Reset");
-  }
   // F63 through acquire (the second fix review of 11-01). FG on: Present
   // runs on another queue (DLSS-G's), so a frame's FG tag copy recorded at
   // its call on the render queue keeps its call's stamp (PD9). DLSS-G then
@@ -3921,7 +3411,8 @@ namespace {
     auto ticket = capture::record_diagnostic_texture(native(gpu.list.Get()), image.input); require(bool(ticket), "replay capture");
     capture::finish_diagnostic_texture(ticket, true); gpu.submit(); gpu.wait();
     capture::diagnostic_texture snapshot;
-    require(capture::acquire_diagnostic_texture(ticket, snapshot) == capture::status::submitted, "replayable closed recording exposed");
+    require(capture::acquire_diagnostic_texture(ticket, snapshot) == capture::status::ready,
+      "a completed snapshot was unreadable before its recording's Reset");
     execute(gpu.queue.Get(), gpu.list.Get()); gpu.wait();
     require(capture::acquire_diagnostic_texture(ticket, snapshot) == capture::status::failed && snapshot.failure == capture::capture_failure::replay,
       "replayed snapshot accepted");
@@ -4279,10 +3770,8 @@ int main(int argc, char **argv) {
     proven_state_end_of_frame(gpu);
     depth_unwanted(gpu);
     ngx_contract_depth_capture(gpu);
-    copy_out_replay(gpu, DXGI_FORMAT_R32_FLOAT, 77, 12000);
-    copy_out_replay(gpu, DXGI_FORMAT_R32G8X24_TYPELESS, 88, 12010);
-    copy_out_lost_race(gpu);
-    copy_out_reader_moves(gpu);
+    replayed_copy(gpu);
+    reader_moves(gpu);
     cached_storage_per_shape(gpu);
     nomination_in_progress(gpu);
     ngx_nomination_in_progress(gpu);
@@ -4368,7 +3857,6 @@ int main(int argc, char **argv) {
       }
     auxiliary_consumer_replay_and_discard(gpu);
     replay_and_cancel(gpu);
-    copy_out_takes_retired_fg_storage(gpu);
     // After the cases above: its Presents move the capture owner's Present
     // count.
     acquire_presenting_floor(gpu);

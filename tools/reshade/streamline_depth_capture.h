@@ -64,7 +64,7 @@ namespace sunshine_streamline::depth_capture {
     std::uint32_t active_view_count{};
     std::uint64_t requested_queue{}, consumer_queue{};
     std::uint64_t producer_completed{}; // producer_fence is the required value.
-    bool producer_completion_valid{}, producer_recording_retired{};
+    bool producer_completion_valid{};
     bool finished{}, success{}, submitted{}, invalid{};
     bool repeated_frame{}; // Latest successful frame was already copied for effects.
     bool pending_frame{}; // Same FG source awaits result/submission/immutability, or any source's nomination is in progress; capture_id may still be zero.
@@ -164,7 +164,7 @@ namespace sunshine_streamline::depth_capture {
     std::uint64_t cookie{}, device_identity{}, expected_device_identity{};
     std::uint32_t tracked_commands{};
     bool slot_invalid{};
-    // How a read was ordered after its producer (frame_record's
+    // How a depth read was ordered after its producer (frame_record's
     // depth_read_order: 1 same queue, 2 completed, 3 ordered by the
     // queue-order model) and the producer position it followed.
     std::uint8_t read_order{};
@@ -203,7 +203,11 @@ namespace sunshine_streamline::depth_capture {
     // game's declared state applied (barrier methods no hook covers for the
     // whole recording: native_observer::states_coverage).
     std::uint64_t states_observed{}, states_declared{};
+    // Copies withdrawn because their recording was submitted a second time,
+    // which writes them again. The log line names them once there is one.
+    std::uint64_t replays{};
   };
+  void count_replay(); // One such copy; also the UI layer's (game3d_ui_layer.h).
   list_coverage_counts list_coverage();
   // These counts as one log line, at most every 5 s and only after they
   // changed; false when there is nothing to log.
@@ -277,18 +281,6 @@ namespace sunshine_streamline::depth_capture {
   // from the frame after the first without FG depth, ready when the held FG
   // copy expires.
   void frame_generation_frame(std::uint64_t epoch, std::uint32_t viewport, std::uint64_t enabled_tick);
-  // FG options turned on at enabled_tick (0: forget it). For the source age
-  // after it, copies on the queue that reads depth are copied out too, since
-  // FG's first Present moves Present to DLSS-G's queue after them (U-C1b),
-  // until Present is seen on another queue.
-  void frame_generation_enabled(std::uint64_t enabled_tick);
-  // FG is producing frames now: an FG scope's frame began
-  // (frame_generation_frame calls it) or DLSS-G evaluated through NGX. The
-  // first such call after FG options turned on, or after fg_silent_ms
-  // without any, opens the same window for the source age, so a first FG
-  // Present long after the options call (FG turned on in a menu) or with
-  // no options call seen (DLSS-G seen only through NGX) is covered too.
-  void frame_generation_activity(std::uint64_t now);
   // A frame of that FG scope ended without a copy (its FG tag refused, its
   // copy deferred to its Present cancelled by an untag, refused or lapsed,
   // or DLSS-G's own evaluation of it refused). sequence is the frame's
@@ -596,14 +588,13 @@ namespace sunshine_streamline::depth_capture {
     std::shared_ptr<const texture_reference> ownership;
     // The handle belongs to ownership. Duplicate it for IPC; do not close it.
     // Strict diagnostic acquisition exposes complete immutable COMMON pixels.
-    // Local acquisition can instead authorize an ordered same-queue GPU copy.
+    // Local acquisition can instead authorize an ordered GPU copy.
     std::uint64_t texture{}, shared_handle{}, device{}, device_identity{}, resource_id{};
     std::uint64_t capture_id{}, producer_queue{}, producer_fence{}, producer_completed{};
     std::uint32_t width{}, height{}, format{};
     sunshine_scene_depth::extent area;
     status result{status::unavailable};
     capture_failure failure{capture_failure::none};
-    bool producer_recording_retired{};
     // The pre-copy state's provenance, reported even before the pixels are
     // admitted.
     state_basis basis{state_basis::unknown};
@@ -642,14 +633,13 @@ namespace sunshine_streamline::depth_capture {
     record_diagnostic *diagnostic = nullptr,
     texture_state_policy state_policy = texture_state_policy::source_contract);
   void finish_diagnostic_texture(const diagnostic_ticket &ticket, bool successful);
-  // Nonblocking: pending work, even on the same queue, is not shareable. Both
-  // GPU completion and Reset/destruction of its producing recording are needed
-  // before a foreign process can safely read the immutable snapshot.
+  // Nonblocking: pending work, even on the same queue, is not shareable. A
+  // foreign process reads the immutable snapshot once its GPU work completed.
   status acquire_diagnostic_texture(const diagnostic_ticket &ticket, diagnostic_texture &out);
   // Local-only snapshots may be copied after their successful producer
-  // submission on that same queue, using GPU order without a CPU wait or Reset.
-  // Foreign queues retain completion/producer-retirement requirements. Shared
-  // dump tickets cannot opt into this path; GPU retirement is never relaxed.
+  // submission on that same queue, using GPU order without a CPU wait. Another
+  // queue reads them as it reads depth (acquire). Shared dump tickets cannot
+  // opt into this path; GPU retirement is never relaxed.
   status acquire_local_texture(const diagnostic_ticket &ticket, std::uint64_t consumer_queue,
     diagnostic_texture &out);
   // Copy a completed immutable auxiliary snapshot into a same-format/shape
@@ -691,7 +681,7 @@ namespace sunshine_streamline::depth_capture {
   // new lease on that Present's list.
   // False (nothing recorded; the caller keeps copy_local_texture) for D3D11 or
   // a list that is not the registered immediate list, a producer on another
-  // queue (foreign or mixed), a shared/strict diagnostic ticket, a ticket that
+  // queue, a shared/strict diagnostic ticket, a ticket that
   // was already copied, an unadmitted or released ticket, no consumer capacity,
   // or an incompatible view format. Never allocates, never waits.
   bool lease_local_view(std::uint64_t command, std::uint64_t consumer_queue, const diagnostic_ticket &ticket,
@@ -779,25 +769,6 @@ namespace sunshine_streamline::depth_capture {
     // Copies of a latched source whose recording named nothing: recorded
     // with enhanced barriers from its proof, or refused (the matrix's D6, N8).
     std::uint64_t earlier_copied{}, earlier_refused{};
-    // Copy-outs on the producer queue (docs/reshade-sbs.md): made, and
-    // copies left to the Reset rule with every list of the queue's ring in
-    // flight (ring_busy) or a list call failed. U-C1b: copies recorded with
-    // copy-out storage because their list was not known to execute on the
-    // reader's queue (predicted), copies given an idle slot's cached storage
-    // at their submission (taken), copies submitted on another queue with no
-    // storage at all, left to the Reset rule (unstored), and predicted
-    // storage released unused by the idle sweep. Copies that sought no
-    // copy-out storage of their own because an allocation of their shape
-    // failed within the source age (skipped). Copy-out lists recorded
-    // without the capture lock and never executed, because a copy they held
-    // or their queue's place changed meanwhile (lost, since 11-25).
-    std::uint64_t copied_out{}, copy_out_busy{}, copy_out_failed{};
-    std::uint64_t copy_out_predicted{}, copy_out_taken{}, copy_out_unstored{}, copy_out_released{}, copy_out_skipped{};
-    std::uint64_t copy_out_lost{};
-    // Changes of the queue that reads depth (Present seen on another queue,
-    // as at FG On and Off), and those whose first acquisition there had no
-    // ready pixels: a flat Present the copy-outs did not prevent.
-    std::uint64_t reader_moves{}, reader_move_unreadable{};
     std::uint64_t unobserved() const { return unrecorded + unreported + invalidated + missed_reset + uncovered; }
   };
   proven_state_counts proven_counts();
@@ -827,10 +798,10 @@ namespace sunshine_streamline::depth_capture {
   bool copy_current(std::uint64_t command, const packet &value, std::uint64_t destination,
     std::uint32_t destination_state, consumer_diagnostic *diagnostic = nullptr, bool immediate = false);
 
-  // Independent copies require same-queue ordering or a completed private producer
-  // fence on the same device with its producing recording retired. Pending foreign
-  // copies remain unavailable: never insert a reverse dependency into the game's
-  // queue graph or wait on the CPU. While a same-source successor is pending,
+  // A copy is read on its own queue in queue order, and on another queue of the
+  // same device by the one rule of docs/reshade-sbs.md, Queue order. Any other
+  // foreign copy remains unavailable: never insert a reverse dependency into the
+  // game's queue graph or wait on the CPU. While a same-source successor is pending,
   // the newest unconsumed completed snapshot may supply its own pixels and
   // metadata within the existing freshness limit; resets/interruptions revoke it.
   // A copy binds to one consumer queue to serialize consumer resource-state
@@ -861,7 +832,7 @@ namespace sunshine_streamline::depth_capture {
   // It is invalid to reuse the packet in another command list without marking
   // that consumer too (or holding ownership through its independent completion
   // fence, as the sampler does). Pending foreign-queue packets remain unreadable
-  // until producer completion and recording retirement; this adds no GPU wait.
+  // until producer completion; this adds no GPU wait.
   // Optional diagnostics describe this exact call, not the shared status last
   // written by another producer/consumer thread. They do not alter admission.
   bool mark_consumer(std::uint64_t command, const packet &value, consumer_diagnostic *diagnostic = nullptr);
@@ -890,11 +861,6 @@ namespace sunshine_streamline::depth_capture {
   // Called once (then cleared) on the recording thread while a record call
   // allocates new storage without the capture lock.
   namespace testing { void set_allocation_hook(void (*hook)(void *), void *context); }
-  // The next count copy-out storage allocations of record calls fail.
-  namespace testing { void fail_copy_out_allocations(unsigned count); }
-  // Called once (then cleared) on the submitting thread while its copy-out
-  // list is opened and recorded without the capture lock (submitted).
-  namespace testing { void set_copy_out_hook(void (*hook)(void *), void *context); }
   // Waits until every pooled storage release finished (release_storage).
   namespace testing { void settle_storage_releases(); }
   // Makes idle colour/mask storage older by ms (poll() releases it after 2 s).
@@ -902,10 +868,6 @@ namespace sunshine_streamline::depth_capture {
   // Makes every depth snapshot's storage count as bytes in the idle budget
   // (poll()), as a larger depth's would.
   namespace testing { void weigh_snapshot_storage(std::uint64_t bytes); }
-  // Whether the snapshot of capture holds copy-out storage (slot::published).
-  namespace testing { bool holds_copy_out_storage(std::uint64_t capture); }
-  // The native resource of capture's copy-out storage (0 none).
-  namespace testing { std::uint64_t copy_out_resource(std::uint64_t capture); }
   // The Present ordinal capture's submission on the reader's queue stamped
   // (slot::submitted_present; 0: none, its call's stamp stands, PD9).
   namespace testing { std::uint64_t submitted_present(std::uint64_t capture); }

@@ -48,10 +48,7 @@ namespace sunshine_streamline::depth_capture {
         found = std::find_if(capture_pool.slots.begin(), pixel_end, reclaimable);
         if (found == pixel_end) return 0;
       }
-      if (discard) {
-        retire_storage(*discard, found->texture);
-        retire_storage(*discard, found->published);
-      }
+      if (discard) retire_storage(*discard, found->texture);
       *found = {};
       found->nomination_only = true;
       found->metadata = value; found->metadata.resource.native = normalized_source;
@@ -495,9 +492,7 @@ namespace sunshine_streamline::depth_capture {
     // budget) under the lock, allocates unlocked, then repeats every
     // admission check from the start under the lock before it publishes. A
     // reservation is only a preference: publication never trusts it.
-    std::shared_ptr<texture_reference> prepared, prepared_published;
-    // Copy-out storage this call failed to allocate or register.
-    bool copy_out_refused = false;
+    std::shared_ptr<texture_reference> prepared;
     std::uint64_t reservation{};
     for (unsigned attempt = 0;; ++attempt) {
       std::unique_lock lock(mutex);
@@ -652,35 +647,6 @@ namespace sunshine_streamline::depth_capture {
         return existing.Width == region.width && existing.Height == region.height && existing.Format == texture_format &&
           (diagnostic_copy || texture->view_format == snapshot_view);
       };
-      // Copy-out storage (slot::published) for a copy of a source another
-      // queue reads (copy_out): the snapshot's shape, view and rest. Each
-      // comes from the slot's cache, else from an earlier attempt's
-      // allocation (prepared), else is allocated now. U-C1b: the queue a
-      // recording executes on is known only at its submission, so a copy
-      // also takes it on a COMPUTE list, which never executes on the
-      // presenting queue that reads depth, and on a list not known to
-      // execute on the reader's queue: never executed yet, or last executed
-      // on another queue, as the render queue's lists are once FG On moved
-      // Present to DLSS-G's queue (the idle sweep releases it when the
-      // submission is the reader's after all). A list never executed is
-      // predicted to run where the newest DIRECT-list copy ran
-      // (last_direct_copy_queue): with FG Off, the reader's own queue, so a
-      // game that pools or creates its lists allocates nothing for them
-      // (until 10-27 each new list's first copy allocated copy-out storage on
-      // the game's thread, released unused on the Present thread). Storage
-      // this attempt could not allocate is not sought again (copy_out
-      // failed): the copy keeps the Reset rule. A list predicted to run on
-      // the reader's queue takes it too while FG may move Present off that
-      // queue (reader_may_move: the copies of FG's first Present).
-      const auto record_tick = sunshine_game3d::clock::game_now();
-      const bool read_elsewhere_before = read_elsewhere_recently(*value.source, record_tick);
-      // Cross-section read: storage prediction consults the current consumer
-      // reader; a queue's diagnostic chosen flag is not this ownership fact.
-      const bool predicted = !read_elsewhere_before && !on_compute && reader_live() &&
-        ((owner->executed_queue ? owner->executed_queue != reader : last_direct_copy_queue != reader) ||
-          reader_may_move(record_tick));
-      const bool wants_published = !diagnostic_copy && !preservation_only && !copy_out_refused &&
-        (read_elsewhere_before || on_compute || predicted);
       // Another attempt's live reservation is not available to this one.
       const auto free_for_us = [&](const slot &entry) { return !reserved_by_other(entry, reservation); };
       auto *found = preservation_only && !diagnostic_copy ? std::find_if(pixel_begin, pixel_end, [&](const auto &entry) {
@@ -698,16 +664,14 @@ namespace sunshine_streamline::depth_capture {
       // a live snapshot reuses its cache every frame. A full pool is exhausted.
       const bool dump_copy = diagnostic_copy && !reusable_storage;
       // Cached storage that fits spares the game's thread an allocation: a
-      // free slot with exactly what this copy needs first, then one whose
-      // snapshot fits, then an empty one, and only then another shape's,
-      // whose next copy would have to allocate again.
+      // free slot whose snapshot fits first, then an empty one, and only then
+      // another shape's, whose next copy would have to allocate again.
       const auto storage_rank = [&](const slot &entry) {
-        if (!compatible_storage(entry.texture)) return entry.texture ? 0 : 1;
-        return (wants_published ? compatible_storage(entry.published) : !entry.published) ? 3 : 2;
+        return !entry.texture ? 1 : compatible_storage(entry.texture) ? 2 : 0;
       };
       if (found == pixel_end) {
         int best = -1;
-        for (auto *entry = pixel_begin; entry != pixel_end && best != 3; ++entry) {
+        for (auto *entry = pixel_begin; entry != pixel_end && best != 2; ++entry) {
           const int rank = storage_rank(*entry);
           if (rank <= best || entry == completed || !free_for_us(*entry) || !reclaimable(*entry) ||
               (dump_copy && entry->texture && live_storage(*entry))) continue;
@@ -719,27 +683,11 @@ namespace sunshine_streamline::depth_capture {
         return reject(status::exhausted, record_stage::capacity);
       }
       auto texture = found->texture;
-      auto published = wants_published ? found->published : nullptr;
       // New storage's rest (texture_reference::rest).
       const auto resting_state = diagnostic_copy || on_compute ? D3D12_RESOURCE_STATE_COMMON : sampled_state;
       const bool texture_cached = compatible_storage(texture);
-      const bool published_cached = !wants_published || compatible_storage(published);
       const bool texture_prepared = !texture_cached && prepared && compatible_storage(prepared);
-      const bool published_prepared = !published_cached && prepared_published && compatible_storage(prepared_published);
-      const bool need_texture = !texture_cached && !texture_prepared;
-      bool need_published = !published_cached && !published_prepared;
-      if (need_published && copy_out_failure.tick && copy_out_failure.device_identity == value.source->device_identity &&
-          copy_out_failure.width == region.width && copy_out_failure.height == region.height &&
-          copy_out_failure.format == texture_format &&
-          sunshine_freshness::fresh_lt(copy_out_failure.tick, record_tick, sunshine_freshness::source_age_ms)) {
-        // An allocation of this shape failed within the source age: the copy
-        // keeps the Reset rule unless copy_out finds idle storage for it.
-        need_published = false;
-        published = nullptr;
-        copy_out_refused = true;
-        capture_queues.copy_out_counters.skipped.fetch_add(1, std::memory_order_relaxed);
-      }
-      if (!need_texture && !need_published) {
+      if (texture_cached || texture_prepared) {
         if (texture_prepared) {
           // Storage allocated by an earlier attempt. Its budget was reserved on
           // the slot it reserved; a different slot must admit it again.
@@ -748,7 +696,6 @@ namespace sunshine_streamline::depth_capture {
             return reject(status::exhausted, record_stage::capacity);
           texture = std::move(prepared);
         }
-        if (published_prepared) published = std::move(prepared_published);
       } else {
         // Bounded: a second allocation means the shape changed meanwhile.
         if (attempt >= 2) return reject(status::exhausted, record_stage::capacity);
@@ -793,46 +740,24 @@ namespace sunshine_streamline::depth_capture {
         found->reserved_bytes = plan.allocation_bytes; found->reserved_live = diagnostic_copy && reusable_storage;
         lock.unlock();
         discarded.clear();
-        if (need_texture) prepared.reset();
-        if (need_published) prepared_published.reset();
+        prepared.reset();
 #ifdef SUNSHINE_STREAMLINE_PROBE_TEST
         if (auto *hook = testing::allocation_hook.exchange(nullptr)) hook(testing::allocation_context.load());
 #endif
-        auto stage = need_texture ? allocate_storage(plan, prepared) : record_stage::recorded;
-        // Copy-out storage is optional: a copy without it keeps the Reset
-        // rule, as before U-C1b, and its submission records its list's
-        // queue, so a list never executed is not predicted again.
-        bool published_failed = false;
-        if (stage == record_stage::recorded && need_published) {
-#ifdef SUNSHINE_STREAMLINE_PROBE_TEST
-          if (testing::fail_copy_out_allocation()) published_failed = true;
-          else
-#endif
-          published_failed = allocate_storage(plan, prepared_published) != record_stage::recorded;
-        }
+        const auto stage = allocate_storage(plan, prepared);
         lock.lock();
         if (stage != record_stage::recorded) return reject(status::failed, stage);
         // Released with its device whoever holds it (release_device).
-        if (need_texture && !register_storage(prepared)) return reject(status::failed, record_stage::texture_allocation);
-        if (need_published && !published_failed && !register_storage(prepared_published)) published_failed = true;
-        if (published_failed) {
-          discarded.push_back(std::move(prepared_published));
-          copy_out_refused = true;
-          capture_queues.copy_out_counters.failed.fetch_add(1, std::memory_order_relaxed);
-          copy_out_failure = {plan.device_identity, plan.desc.Width, plan.desc.Height, sunshine_game3d::clock::game_now(), plan.desc.Format};
-        }
+        if (!register_storage(prepared)) return reject(status::failed, record_stage::texture_allocation);
         release_on_exit.keep = true;
         continue;
       }
       // Publication: this attempt passed every check above with the lock held.
       discarded.push_back(std::move(found->texture));
-      discarded.push_back(std::move(found->published));
       *found = {};
       if (reservation) clear_reservation(std::exchange(reservation, 0));
-      found->texture = std::move(texture); found->published = std::move(published); found->metadata = value; found->metadata.native_state = before;
+      found->texture = std::move(texture); found->metadata = value; found->metadata.native_state = before;
       retire_frame_generation_role(found->metadata);
-      found->predicted_storage = predicted && found->published;
-      if (found->predicted_storage) capture_queues.copy_out_counters.predicted.fetch_add(1, std::memory_order_relaxed);
       found->id = ++serial; found->command = cookie; found->producer_recording = owner.life();
       found->present = present_ordinal();
       if (found->metadata.frame_generation_input) stamp_frame_generation(found->present);

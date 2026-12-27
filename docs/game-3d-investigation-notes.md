@@ -18,7 +18,7 @@ text stays in the specification.
 | Game | Sections with dated notes |
 | --- | --- |
 | Assassin's Creed Shadows | [Temporal hold](#temporal-hold), [Frame Generation depth ownership](#frame-generation-depth-ownership), [Holding depth across Presents](#holding-depth-across-presents), [In-progress nominations and pool retention](#in-progress-nominations-and-pool-retention) |
-| Clair Obscur: Expedition 33 | [Timing, present-gap and VRAM log lines](#timing-present-gap-and-vram-log-lines), [Copy-out on the producer queue](#copy-out-on-the-producer-queue), [Admission and command-list observation](#admission-and-command-list-observation) |
+| Clair Obscur: Expedition 33 | [Timing, present-gap and VRAM log lines](#timing-present-gap-and-vram-log-lines), [Admission and command-list observation](#admission-and-command-list-observation) |
 | Dead Space | [Admission and command-list observation](#admission-and-command-list-observation) |
 | Hogwarts Legacy | [Streamline UI tags and HUD-less pairing](#streamline-ui-tags-and-hud-less-pairing), [Temporal hold](#temporal-hold), [Admission and command-list observation](#admission-and-command-list-observation), [Generations and slots](#generations-and-slots) |
 | Stellar Blade | [Layer cross-queue fence](#layer-cross-queue-fence), [Provisional remembered acceptance](#provisional-remembered-acceptance), [Offscreen UI layer](#offscreen-ui-layer), [The layer's pre-UI proof](#the-layers-pre-ui-proof), [Removed hidden-scene rules](#removed-hidden-scene-rules), [Fence-driven conversion and encode pacing](#fence-driven-conversion-and-encode-pacing), [Pictures in flight](#pictures-in-flight) |
@@ -435,21 +435,6 @@ soak seed d40ba4d5b7c456ee at frame 126; the session timelines'
 Before 11-03 the last was judged per method
 table with a cache of 8 tables and at most 16 new checks a second; every list of The Witcher 3 (its
 own table) and the alternating fixture's suspending list (another module table) counted.
-
-### Copy-out on the producer queue
-
-*Present contract: [Copy-out on the producer queue](reshade-sbs.md#copy-out-on-the-producer-queue).*
-
-*Followed: "The reader is the newest acquisition's queue, not every queue that ever acquired: with FG off the render ..."*
-
-(Until 10-27 a queue that had ever
-acquired never copied out, so that toggle kept every FG-on loss.)
-
-*Followed: "The fence value, the list's `ExecuteCommandLists` and the producer fence's `Signal` stay in one hold: values ..."*
-
-Until 11-25 the whole copy-out ran under the lock, inside the submission hook's
-section that held the long waits of E33's loads and FG changes ([Capture lock
-waits](#diagnostics-switch-and-per-present-cost)).
 
 ### Copies before the frame's Present
 

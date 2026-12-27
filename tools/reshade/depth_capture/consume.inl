@@ -6,8 +6,7 @@ namespace sunshine_streamline::depth_capture {
   SUNSHINE_CAPTURE_INTERNAL {
     void describe_packet(const slot &value, std::uint64_t consumer, packet &out) {
       out = {};
-      // Every consumer reads the copy-out once made (read_storage).
-      const auto &storage = read_storage(value);
+      const auto &storage = value.texture;
       const auto desc = value.nomination_only ? value.metadata.source->desc : storage->resource->GetDesc();
       out.metadata = value.metadata; out.ownership = storage;
       out.resource_id = value.metadata.source ? value.metadata.source->cookie : 0;
@@ -56,8 +55,7 @@ namespace sunshine_streamline::depth_capture {
     for (auto &entry : capture_pool.diagnostic_slots) if (entry.id == ticket.id && entry.texture == ticket.ownership) {
       retire_dead_recordings(entry);
       out.capture_id = entry.id; out.producer_queue = entry.queue; out.producer_fence = entry.producer_fence;
-      out.failure = entry.failure; out.producer_recording_retired = producer_recording_retired(entry);
-      out.basis = entry.basis;
+      out.failure = entry.failure; out.basis = entry.basis;
       const auto progress = local && entry.queue == native_consumer ? queue_progress{} : producer_progress(entry);
       out.producer_completed = progress.completed;
       const auto admission = local ? local_texture_admission(entry, native_consumer, consumer->device_identity, progress) :
@@ -182,9 +180,7 @@ namespace sunshine_streamline::depth_capture {
     for (auto *current = begin; current != end; ++current) if (current->id == value.capture_id) {
       auto &entry = *current;
       matching_id = true;
-      // The copy-out, once made, is read without the recording's Reset.
-      const bool reads_copy_out = !auxiliary && entry.copied_out && entry.published && entry.published == value.ownership;
-      if (entry.texture != value.ownership && !reads_copy_out) continue;
+      if (entry.texture != value.ownership) continue;
       if ((entry.consumer_queue || !auxiliary) && entry.consumer_queue != value.queue)
         return result(consumer_status::ownership_mismatch);
       retire_dead_recordings(entry);
@@ -206,7 +202,7 @@ namespace sunshine_streamline::depth_capture {
         if (entry.lease_list == native && entry.lease_cookie == cookie && (target.p || !lease))
           return result(consumer_status::ownership_mismatch);
         if (lease) {
-          // Direct binding is same-queue only (no foreign or mixed producer),
+          // Direct binding is same-queue only,
           // reads the storage's own view, and never follows a copy.
           if (entry.queue != value.queue || !entry.texture->views.p) return result(consumer_status::capture_not_ready);
           const auto storage = entry.texture->resource->GetDesc().Format;
@@ -225,12 +221,11 @@ namespace sunshine_streamline::depth_capture {
           // must never add a queue dependency to the application's schedule.
           // A copy still in flight is read only on the runtime's immediate
           // list, which its runtime executes on value.queue at this Present,
-          // once the game's own fences order that queue after it (U-C1).
+          // once the game's own fences order that queue after it.
           const auto *consumer = known_queue(value.queue);
           const auto progress = producer_progress(entry);
           sunshine_queue_order::verdict relied;
-          if (!consumer || consumer->retiring || !(reads_copy_out || producer_recording_retired(entry)) ||
-              !readable_elsewhere(entry, immediate ? value.queue : 0, progress, &relied))
+          if (!consumer || consumer->retiring || !readable_elsewhere(entry, immediate ? value.queue : 0, progress, &relied))
             return result(consumer_status::capture_not_ready);
           if (!rely_on_queue_order(relied, entry, diagnostic)) return result(consumer_status::capture_not_ready);
         } else if (diagnostic) diagnostic->read_order = 1;

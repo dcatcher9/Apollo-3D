@@ -42,6 +42,10 @@ namespace sunshine_streamline::native_observer {
     // All callbacks are synchronous. Neither arrays nor native objects are
     // retained. Barrier fields are the exact native type/flags/state/subresource.
     void (*barriers)(std::uint64_t command, std::uint64_t cookie, unsigned count, const D3D12_RESOURCE_BARRIER *values){};
+    // The frozen identities at the entry of ExecuteCommandLists, BEFORE its
+    // native original is called (covered is not judged yet). A call through a
+    // proxy is reported by the proxy's hook and by the native one below it.
+    void (*submitting)(unsigned count, const command_identity *commands){};
     // Identities are frozen BEFORE ExecuteCommandLists; notification occurs only
     // AFTER its native original returns. No GPU completion is implied.
     void (*submitted)(std::uint64_t queue, unsigned count, const command_identity *commands){};
@@ -180,12 +184,20 @@ namespace sunshine_streamline::native_observer {
   void set_queue_order(bool enabled);
   bool queue_order_enabled();
   // The position of the latest positioned ExecuteCommandLists this thread
-  // made: the game's inside its submitted callback, the add-on's own right
-  // after its suppressed call returned. Empty without a ticket.
+  // made: the game's inside its submitted callback. Empty without a ticket.
   position last_execute_position();
   // Whether every call submitted on reader (a live native queue the caller
   // holds a reference to) from now on is ordered after producer.
   sunshine_queue_order::verdict queue_ordered(std::uint64_t reader, position producer);
+  // The one rule by which another queue reads a copy that the add-on recorded
+  // into a game's command list (docs/reshade-sbs.md, Queue order): the
+  // producer queue's own add-on fence (now at completed) reached value, the
+  // one signalled after the copy's submission (0: none was), or reader is ordered after
+  // that submission (producer) by the game's fences (queue_ordered; relied
+  // gets that verdict). reader 0 asks for completion alone; a removed
+  // device's fence (UINT64_MAX) completes nothing.
+  bool copy_readable(std::uint64_t reader, std::uint64_t value, std::uint64_t completed, position producer,
+    sunshine_queue_order::verdict *relied = nullptr);
   // A read of tag (a capture id) that relies on an ordered verdict
   // (late_conflict). False: the read does not stand and must not be made
   // (a fence of its verdict was poisoned or forgotten since, or the order

@@ -139,10 +139,8 @@ namespace sunshine_game3d::ui_layer {
       std::array<reader, 2> readers{};
       // The copy's queue order (copy_order): the game lists carrying it, the
       // queue that executed it, the submission hook it is held for and the
-      // queue fence value signalled after it. A pending entry is never offered
-      // (its copy's write may not be submitted yet, or may still run) nor
-      // written again; one whose owed fence signal never came (unobserved) is
-      // offered unordered, logged as unobserved.
+      // queue fence value signalled after it. A pending entry is never
+      // written again.
       copy_order order;
       // The entry's copy is being allocated outside the lock (capture_live).
       bool allocating{};
@@ -163,19 +161,13 @@ namespace sunshine_game3d::ui_layer {
       layer_tracker tracker;
       std::array<ring_entry, ring_capacity> ring{};
       unsigned entries{};
-      // The offered entry: the newest executed copy that is not held (-1:
-      // none). A recorded copy is promoted only when a list carrying it
-      // executes; on D3D12 while the submission hook is heard, only once that
-      // hook ran after the native call, and one owing a fence signal only
-      // once the CPU saw its fence reach it (settle).
-      int newest = -1;
-      // The entry latest() last offered, pinned until bound() registers the
-      // reading Present (-1: none): between them it has no reader yet, and a
-      // copy promoted meanwhile may no longer be the newest. Every Present it
-      // was offered to calls bound(), one that renders nothing included (its
-      // slot copy, recorded at acquisition, may still read the entry), and
-      // its reader's value is the completion signal that Present claims,
-      // which its finish_present sends whether or not it rendered
+      // The entry latest() last offered (-1: none), never written again
+      // before its next call: until bound() registers the reading Present it
+      // has no reader yet, and it may not be the newest any more. Every
+      // Present it was offered to calls bound(), one that renders nothing
+      // included (its slot copy, recorded at acquisition, may still read the
+      // entry), and its reader's value is the completion signal that Present
+      // claims, which its finish_present sends whether or not it rendered
       // (renderer::claim_completion_value).
       int reading = -1;
       std::uint32_t width{}, height{};
@@ -186,7 +178,6 @@ namespace sunshine_game3d::ui_layer {
       bool saturated_logged{};
       // The time without a recorded copy that skipped copies fell in.
       skip_gap gap;
-      const ring_entry *latest() const { return newest >= 0 ? &ring[unsigned(newest)] : nullptr; }
     };
 
     // The skip gap's clock: steady microseconds, finer than the game clock's
@@ -195,10 +186,6 @@ namespace sunshine_game3d::ui_layer {
       return std::uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count());
     }
-
-    // A copy read ahead of its fence is relied on under this tag and its id
-    // (native_observer::queue_order_rely): never a depth capture's.
-    constexpr std::uint64_t ahead_read = std::uint64_t(1) << 62;
 
     // The live copy is recorded only while UI detection asked for the layer
     // this recently (latest() is called on every Present that wants it).
@@ -223,12 +210,12 @@ namespace sunshine_game3d::ui_layer {
     constexpr unsigned fence_capacity = 4;
 
     // One-time log lines.
-    // log_census is the first of eight bits, one per census_status that omits
+    // log_census is the first of seven bits, one per census_status that omits
     // a census copy and per unordered reason (census_log_bit).
     enum log_bit : std::uint32_t {
-      log_fenced = 1u << 0, log_unobserved = 1u << 1, log_mixed = 1u << 2, log_no_fence = 1u << 3,
+      log_fenced = 1u << 0,
       log_create_failed = 1u << 4, log_signal_failed = 1u << 5, log_fence_capacity = 1u << 6, log_census = 1u << 7,
-      log_dropped = 1u << 15, // After log_census's eight bits.
+      log_dropped = 1u << 15, // After log_census's bits.
       log_refused = 1u << 16, // The first of refusal_reasons bits, one per clear_copy_refusal reason.
       log_ordered = 1u << 31,
     };
@@ -320,13 +307,12 @@ namespace sunshine_game3d::ui_layer {
       return s.armed.load(std::memory_order_relaxed) || demanded(s, now);
     }
 
-    // Requires the state lock. Calls visit(order, index) for each live ring
-    // entry's copy order (index: its ring index), then for each census copy's
-    // (index -1): both follow the same transitions, and only a ring entry is
-    // ever offered.
+    // Requires the state lock. Calls visit(order) for each live ring entry's
+    // copy order, then for each census copy's: both follow the same
+    // transitions.
     template<class F> void each_order(state_t &s, F &&visit) {
-      for (unsigned i = 0; i != s.live.entries; ++i) visit(s.live.ring[i].order, int(i));
-      for (auto &e : s.census) visit(e.order, -1);
+      for (unsigned i = 0; i != s.live.entries; ++i) visit(s.live.ring[i].order);
+      for (auto &e : s.census) visit(e.order);
     }
 
     // Requires the state lock: publishes the ring entries' and census copies'
@@ -349,55 +335,36 @@ namespace sunshine_game3d::ui_layer {
       return true;
     }
 
-    // Requires the state lock. Offers entry index unless a newer copy is
-    // offered already (a held copy can be signalled after a newer one ran).
-    void promote(live_state &live, unsigned index) {
-      if (live.newest < 0 || live.ring[index].capture_id > live.ring[unsigned(live.newest)].capture_id)
-        live.newest = int(index);
-    }
-
     // Requires the state lock. A list executed on queue: the entries it
-    // carries hold their copies now, executed on that queue. This execution
-    // writes each copy again, so a fence value signalled after an earlier one
-    // no longer covers it. ReShade reports the execution before the native
-    // call, so on D3D12, while the submission hook is heard (listening), a
-    // copy run on one queue stays pending, neither offered nor rewritten,
-    // until that hook runs after the native call (held_for_submission,
-    // native_list, which observed_submission matches): a Present on another
-    // thread meanwhile keeps reading the previous copy instead of one whose
-    // write is not submitted yet. One on the presenting queue is offered then
-    // (queue order); one on another queue owes a fence signal after this
-    // submission and is offered once the CPU saw its fence reach it (settle).
-    // Without a listener heard it is offered now (one owing a signal
-    // unobserved). The newest of the others becomes the offered copy (the
-    // last executed copy, as a single live texture would hold). A census copy
-    // the list carries moves the same way (order_executed), never offered.
+    // carries hold their copies now, executed on that queue. ReShade reports
+    // the execution before the native call, so on D3D12, while the submission
+    // hook is heard (listening), a copy stays pending, neither offered nor
+    // rewritten, until that hook runs after the native call
+    // (held_for_submission, native_list, which observed_submission matches):
+    // a Present on another thread meanwhile keeps reading the previous copy
+    // instead of one whose write is not submitted yet. One on the presenting
+    // queue is offered then (queue order); one on another queue owes a fence
+    // signal after this submission. A copy a D3D12 list already wrote is
+    // withdrawn here, before the native call writes it again.
     void carriers_executed(state_t &s, std::uint64_t list, std::uint64_t native_list, std::uint64_t queue, bool d3d12,
         bool listening) {
-      auto &live = s.live;
-      int promoted = -1;
-      each_order(s, [&](copy_order &order, int index) {
+      each_order(s, [&](copy_order &order) {
         if (!order.carries(list)) return;
-        if (!order_executed(order, native_list, queue, d3d12, listening, s.presenting_queue) || index < 0) return;
-        if (promoted < 0 || live.ring[unsigned(index)].capture_id > live.ring[unsigned(promoted)].capture_id)
-          promoted = index;
+        const bool withdrawn = order.replayed;
+        order_executed(order, native_list, queue, d3d12, listening, s.presenting_queue);
+        if (order.replayed && !withdrawn) sunshine_streamline::depth_capture::count_replay();
       });
-      if (promoted >= 0) live.newest = promoted;
     }
 
     // Requires the state lock. A list was reset: it carries nothing; an
     // entry no executed list wrote drops back to free (never offered). The
     // submission hook the list's execution owed can no longer come (it is
     // matched within that submission): an entry held for it executed without
-    // it and is offered (unobserved: unordered unless it ran on the
-    // presenting queue, whose order order_of still reports). An entry whose
-    // fence signal is recorded stays held for its fence (a list may be reset
-    // as soon as it was submitted, while its work still runs). A census copy
-    // moves the same way (order_reset), never offered.
+    // it (unobserved: only the presenting queue it ran on may read it). An
+    // entry whose fence signal is recorded stays held for its fence (a list
+    // may be reset as soon as it was submitted, while its work still runs).
     void carriers_reset(state_t &s, std::uint64_t list, std::uint64_t native_list) {
-      each_order(s, [&](copy_order &order, int index) {
-        if (order_reset(order, list, native_list) && index >= 0) promote(s.live, unsigned(index));
-      });
+      each_order(s, [&](copy_order &order) { order_reset(order, list, native_list); });
     }
 
     void release(queue_fence &f) {
@@ -412,70 +379,44 @@ namespace sunshine_game3d::ui_layer {
       auto &f = s.fences[unsigned(order.fence)];
       return f.fence && f.generation == order.fence_generation ? &f : nullptr;
     }
-    // Requires the state lock. How the presenting queue's reads are ordered
-    // after an offered live copy, and the queue fence that orders it (null:
-    // none). A fenced copy is offered ahead of its fence (offer_ahead), or
-    // once that fence reached its value (settle), and only its own queue
-    // signals that fence, in increasing order, so it stays reached.
-    read_order order_of(state_t &s, const ring_entry &entry, const queue_fence *&fence) {
-      const bool same = presented_in_order(entry.order.queue, s.presenting_queue);
-      fence = same ? nullptr : fence_of(s, entry.order);
-      return order_for(same, fence ? entry.order.signalled : 0, entry.order.ahead(s.presenting_queue));
+    // Requires the state lock. Whether reader, the queue of a Present, may
+    // read a copy on the immediate list it submits next, and what orders the
+    // read after it (unordered: it may not). Asked anew at every Present, so
+    // nothing rests on a proof that broke since.
+    read_order readable(state_t &s, const copy_order &order, std::uint64_t reader) {
+      if (!order.written()) return read_order::unordered;
+      if (presented_in_order(order.queue, reader)) return read_order::queue;
+      const auto *f = fence_of(s, order);
+      sunshine_queue_order::verdict relied;
+      if (!f || !sunshine_streamline::native_observer::copy_readable(reader, order.signalled, f->fence->GetCompletedValue(),
+            order.position, &relied)) return read_order::unordered;
+      return relied.ordered ? read_order::ordered : read_order::fence_passed;
+    }
+    // Requires the state lock. The newest live copy reader may read (-1:
+    // none) and what orders that read; held: also one still held for its fence.
+    int newest_readable(state_t &s, std::uint64_t reader, bool held, read_order *order = nullptr) {
+      int newest = -1;
+      for (unsigned i = 0; i != s.live.entries; ++i) {
+        const auto &entry = s.live.ring[i];
+        if ((newest >= 0 && entry.capture_id < s.live.ring[unsigned(newest)].capture_id) || (!held && entry.order.awaiting())) continue;
+        const auto proof = readable(s, entry.order, reader);
+        if (proof == read_order::unordered) continue;
+        newest = int(i);
+        if (order) *order = proof;
+      }
+      return newest;
     }
 
-    // Requires the state lock. Each copy held for its fence (awaiting) whose
-    // fence the CPU now sees at its value (GetCompletedValue, never a wait;
-    // fence_pending) is offered unless a newer copy is. One whose fence
-    // record is gone can never be seen complete: it is dropped, never offered.
-    // A census copy settles the same way (order_settled), never offered.
+    // Requires the state lock. Releases each copy held for its fence
+    // (awaiting) whose fence the CPU now sees at its value (GetCompletedValue,
+    // never a wait; fence_pending). One whose fence record is gone can never
+    // be seen complete: it is dropped, never offered.
     void settle(state_t &s) {
-      each_order(s, [&](copy_order &order, int index) {
+      each_order(s, [&](copy_order &order) {
         if (!order.awaiting()) return;
         const auto *f = fence_of(s, order);
-        if (order_settled(order, f != nullptr, f ? f->fence->GetCompletedValue() : 0) && index >= 0)
-          promote(s.live, unsigned(index));
+        order_settled(order, f != nullptr, f ? f->fence->GetCompletedValue() : 0);
       });
-    }
-
-    // Requires the state lock. Offers presenting, the queue of the Present
-    // under way, the newest copy held for its fence that the game's own fences
-    // order everything this queue submits from now on after
-    // (native_observer::queue_ordered, docs/reshade-sbs.md, Queue order): it
-    // reads the copy on its immediate list in this Present. A refused proof,
-    // or a lock busy for it, leaves the copy held for its fence. A copy
-    // offered so whose proof broke, or was made for another queue, is held
-    // again, and the newest readable one stands in.
-    void offer_ahead(state_t &s, std::uint64_t presenting) {
-      namespace observer = sunshine_streamline::native_observer;
-      auto &live = s.live;
-      const auto tag = [](const ring_entry &entry) { return ahead_read | entry.capture_id; };
-      const auto offered = [&] { return live.newest < 0 ? nullptr : &live.ring[unsigned(live.newest)]; };
-      if (auto *entry = offered(); entry && entry->order.awaiting() && entry->order.reader) {
-        if (observer::queue_order_conflicted(tag(*entry))) order_conflicted(entry->order);
-        if (!entry->order.ahead(presenting)) {
-          live.newest = -1;
-          for (unsigned i = 0; i != live.entries; ++i)
-            if (live.ring[i].order.queue && !live.ring[i].order.pending()) promote(live, i);
-        }
-      }
-      for (auto below = UINT64_MAX;;) {
-        int next = -1;
-        for (unsigned i = 0; i != live.entries; ++i) {
-          const auto &entry = live.ring[i];
-          if (entry.order.awaiting() && entry.capture_id < below && (!offered() || entry.capture_id > offered()->capture_id) &&
-              (next < 0 || entry.capture_id > live.ring[unsigned(next)].capture_id))
-            next = int(i);
-        }
-        if (next < 0) return;
-        auto &entry = live.ring[unsigned(next)];
-        below = entry.capture_id;
-        if (!entry.order.position) continue;
-        const auto proof = observer::queue_ordered(presenting, entry.order.position);
-        if (!observer::queue_order_rely(proof, tag(entry))) continue;
-        order_ahead(entry.order, presenting);
-        promote(live, unsigned(next));
-        return;
-      }
     }
 
     // Requires the state lock. A record no live or census copy names and
@@ -485,7 +426,7 @@ namespace sunshine_game3d::ui_layer {
       if (f.failed) return f.device != s.device;
       if (!f.fence) return false;
       bool named = false;
-      each_order(s, [&](copy_order &order, int) {
+      each_order(s, [&](copy_order &order) {
         named |= order.fence == int(index) && order.fence_generation == f.generation;
       });
       return !named && f.fence->GetCompletedValue() >= f.signalled;
@@ -506,7 +447,7 @@ namespace sunshine_game3d::ui_layer {
       if (slot < 0) {
         if (first(s, log_fence_capacity))
           sunshine_log::message(reshade::log::level::warning,
-            "Sunshine UI layer: every cross-queue fence is in use; a layer copy on another queue stays unordered (logged once)");
+            "Sunshine UI layer: every cross-queue fence is in use; a layer copy on another queue is not offered (logged once)");
         return -1;
       }
       auto &f = s.fences[unsigned(slot)];
@@ -525,7 +466,8 @@ namespace sunshine_game3d::ui_layer {
       if (first(s, log_create_failed)) {
         char message[200]{};
         std::snprintf(message, sizeof(message),
-          "Sunshine UI layer: could not create a fence for queue 0x%llx; its layer copies stay unordered (logged once)",
+          "Sunshine UI layer: could not create a fence for queue 0x%llx; its layer copies are not offered to another "
+          "queue (logged once)",
           static_cast<unsigned long long>(queue));
         sunshine_log::message(reshade::log::level::warning, message);
       }
@@ -533,34 +475,24 @@ namespace sunshine_game3d::ui_layer {
     }
 
     // Requires the state lock. A native submission on queue ran the lists
-    // in commands, and the native call returned: each live copy held for one
-    // of them that ran on the presenting queue is offered now, in queue order
-    // (no fence). Each one that ran on another queue gets the queue fence's
-    // next value, signalled now, after that submission, and is held until the
-    // CPU sees the fence reach it (settle); one no value could be signalled
-    // for is offered now, unordered. Census copies the submission ran are
-    // proven the same way (order_submitted, order_signalled), sharing the one
-    // signalled value, and never offered.
+    // in commands, and the native call returned: each copy held for one of
+    // them that ran on the presenting queue is released, readable there in
+    // queue order (no fence). The others share the queue fence's next value,
+    // signalled now, after that submission, and each is held until the CPU
+    // sees the fence reach it (settle).
     void signal_owed(state_t &s, std::uint64_t queue, unsigned count,
         const sunshine_streamline::native_observer::command_identity *commands) {
-      auto &live = s.live;
-      // The copies owing this queue's fence signal and their ring index (-1:
-      // a census copy).
+      // The copies owing this queue's fence signal.
       std::array<copy_order *, ring_capacity + max_candidates> due{};
-      std::array<int, ring_capacity + max_candidates> due_index{};
       unsigned owing = 0;
       bool submitted = false;
-      each_order(s, [&](copy_order &order, int index) {
+      each_order(s, [&](copy_order &order) {
         bool ran = false;
         for (unsigned c = 0; order.owed && c != count && !ran; ++c) ran = commands[c].native_command == order.owed;
         if (!ran) return;
         submitted = true;
-        if (!presented_in_order(order.queue, s.presenting_queue)) {
-          due[owing] = &order;
-          due_index[owing++] = index;
-          return;
-        }
-        if (order_submitted(order) && index >= 0) promote(live, unsigned(index));
+        if (presented_in_order(order.queue, s.presenting_queue)) order_submitted(order);
+        else due[owing++] = &order;
       });
       if (!submitted) return;
       if (!owing) {
@@ -580,14 +512,13 @@ namespace sunshine_game3d::ui_layer {
         } else if (first(s, log_signal_failed)) {
           char message[200]{};
           std::snprintf(message, sizeof(message),
-            "Sunshine UI layer: could not signal the fence of queue 0x%llx after a layer copy; it stays unordered (logged once)",
+            "Sunshine UI layer: could not signal the fence of queue 0x%llx after a layer copy; it is not offered to "
+            "another queue (logged once)",
             static_cast<unsigned long long>(queue));
           sunshine_log::message(reshade::log::level::warning, message);
         }
       }
-      for (unsigned k = 0; k != owing; ++k)
-        if (order_signalled(*due[k], slot, generation, value, position) && due_index[k] >= 0)
-          promote(live, unsigned(due_index[k]));
+      for (unsigned k = 0; k != owing; ++k) order_signalled(*due[k], slot, generation, value, position);
       publish_watch(s);
     }
 
@@ -596,7 +527,7 @@ namespace sunshine_game3d::ui_layer {
     // runs a secondary's (add).
     void carriers_follow(state_t &s, std::uint64_t from, std::uint64_t to, bool replace) {
       if (!from || !to) return;
-      each_order(s, [&](copy_order &order, int) {
+      each_order(s, [&](copy_order &order) {
         if (!order.carries(from) || order.carries(to)) return;
         if (replace) {
           for (auto &c : order.carriers) if (c == from) c = to;
@@ -662,11 +593,11 @@ namespace sunshine_game3d::ui_layer {
     }
 
     // The log bit of an omitted census copy: one per status, and one per
-    // reason of an unordered copy (eight from log_census).
+    // reason of an unordered copy (seven from log_census).
     std::uint32_t census_log_bit(const census_result &verdict) {
       const auto index = static_cast<unsigned>(verdict.status) - 1u;
       if (verdict.status != census_status::unordered || !verdict.reason) return log_census << index;
-      return log_census << (index + (std::strcmp(verdict.reason, "mixed_queue") == 0 ? 0u :
+      return log_census << (index + (std::strcmp(verdict.reason, "replayed") == 0 ? 0u :
         std::strcmp(verdict.reason, "no_fence") == 0 ? 1u : 2u));
     }
 
@@ -731,8 +662,7 @@ namespace sunshine_game3d::ui_layer {
       // A D3D11 immediate context is the presenting queue itself, so the copy
       // executed there; else the entry is pending until a list carrying it
       // executes, on the queue that runs it.
-      const auto list = reinterpret_cast<std::uint64_t>(commands);
-      if (order_recorded(entry.order, list, commands->get_native(), s.presenting_queue)) live.newest = int(index);
+      order_recorded(entry.order, reinterpret_cast<std::uint64_t>(commands), commands->get_native(), s.presenting_queue);
       publish_watch(s);
       s.counts.copies.fetch_add(1, std::memory_order_relaxed);
       if (basis.enhanced) s.counts.copies_enhanced.fetch_add(1, std::memory_order_relaxed);
@@ -756,14 +686,14 @@ namespace sunshine_game3d::ui_layer {
         // A new copy shape is a new scope.
         for (unsigned i = 0; i != live.entries; ++i) retire_entry(s, device, live.ring[i], now);
         live.entries = 0;
-        live.newest = live.reading = -1;
+        live.reading = -1;
         live.gap = {};
         ++s.live_scope;
         publish_watch(s);
       }
       live.width = desc.texture.width; live.height = desc.texture.height; live.format = typed;
-      // A held copy whose fence the CPU now sees reached is offered (and the
-      // copy it replaces may be written again).
+      // A held copy whose fence the CPU now sees reached is held no more (and
+      // the copy it replaces may be written again).
       settle(s);
       std::array<bool, ring_capacity> free{};
       std::array<std::uint64_t, ring_capacity> age{};
@@ -781,7 +711,7 @@ namespace sunshine_game3d::ui_layer {
         age[i] = entry.copy.handle ? entry.capture_id : UINT64_MAX;
       }
       if (abandoned) publish_watch(s);
-      const auto choice = choose_ring_entry(live.entries, free, age, live.newest, live.reading);
+      const auto choice = choose_ring_entry(live.entries, free, age, newest_readable(s, s.presenting_queue, false), live.reading);
       if (choice.index < 0) {
         // Every entry is offered, held or still read by an unfinished
         // renderer submission: this frame's copy is skipped and the offered
@@ -1149,25 +1079,22 @@ namespace sunshine_game3d::ui_layer {
     s.demand_ms.store(now_ms, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(s.mutex);
     auto &live = s.live;
-    // A copy held for its fence is offered once the CPU sees it reached, or
-    // before that where this queue is proven to be ordered after it; until
-    // then the copy offered before it stays offered.
     settle(s);
-    if (queue && queue->get_native() == s.presenting_queue) offer_ahead(s, s.presenting_queue);
-    const auto *entry = live.latest();
-    // The executed copy is offered while the newest recorded one is recent,
-    // as the single live texture was, and only when it belongs to the same
-    // unbroken run of copies (recent_copy): never a copy from before a gap
-    // while the first one after it is still held. The reported tick,
+    if (!queue || queue->get_device() != s.device) return false;
+    live.reading = -1;
+    if (!live.tracker.active()) return false;
+    const auto reader = queue->get_native();
+    read_order order{};
+    const int index = newest_readable(s, reader, true, &order);
+    // The newest readable copy is offered while the newest recorded one is
+    // recent, as the single live texture was, and only when it belongs to the
+    // same unbroken run of copies (recent_copy): never a copy from before a
+    // gap while the first one after it is still held. The reported tick,
     // capture_id (which names the entry for bound()) and presents_since_copy
-    // all describe the offered entry. An offered entry whose list executes
-    // again is held until the submission hook (and, on another queue, its
-    // order) again.
-    if (!queue || queue->get_device() != s.device || !entry ||
-        (entry->order.pending() && !entry->order.ahead(queue->get_native())) || !entry->copy.handle || !entry->capture_id ||
-        !live.tracker.active() || !recent_copy(now_ms, live.tick, entry->tick)) return false;
-    // Pinned until bound() registers this Present as its reader.
-    live.reading = live.newest;
+    // all describe the offered entry.
+    if (index < 0 || !recent_copy(now_ms, live.tick, live.ring[unsigned(index)].tick)) return false;
+    const auto *entry = &live.ring[unsigned(index)];
+    live.reading = index;
     out.copy = entry->copy; out.view = entry->view; out.capture_id = entry->capture_id; out.tick = entry->tick;
     out.format = static_cast<std::uint32_t>(live.format); out.presents_since_copy = live.tracker.presents_since(entry->frame);
     out.executed_queue = entry->order.queue;
@@ -1175,39 +1102,18 @@ namespace sunshine_game3d::ui_layer {
     s.counts.presents_since_sum.fetch_add(out.presents_since_copy, std::memory_order_relaxed);
     for (auto seen = s.counts.presents_since_max.load(std::memory_order_relaxed); seen < out.presents_since_copy &&
          !s.counts.presents_since_max.compare_exchange_weak(seen, out.presents_since_copy, std::memory_order_relaxed);) {}
-    // Queue order puts a copy run on the presenting queue alone before this
-    // Present's reads; one run on another queue was offered only once the CPU
-    // saw the fence signalled after its submission reach its value (settle),
-    // so it completed before anything this Present submits, or once the game's
-    // own fences ordered this queue after it (offer_ahead): no wait.
-    const queue_fence *fence = nullptr;
-    out.order = order_of(s, *entry, fence);
-    out.fence_value = fence ? entry->order.signalled : 0;
-    out.in_order = out.order != read_order::unordered;
-    out.direct = entry->view.handle && out.in_order;
-    if (out.order == read_order::queue) return true;
-    // Logged once: the first copy of each order, and each reason a copy is unordered.
-    const char *reason = nullptr;
-    std::uint32_t bit = out.order == read_order::ordered ? log_ordered : log_fenced;
-    if (out.order == read_order::unordered) {
-      if (entry->order.queue == mixed_queue) { bit = log_mixed; reason = "it ran on more than one queue"; }
-      else if (entry->order.unobserved()) { bit = log_unobserved; reason = "its submission was not observed by the add-on's submission hook"; }
-      else { bit = log_no_fence; reason = "no fence value was signalled after its submission"; }
-    }
-    if (first(s, bit)) {
+    out.order = order;
+    if (order == read_order::queue) return true;
+    out.fence_value = entry->order.signalled;
+    // Logged once: the first copy of each order.
+    if (first(s, order == read_order::ordered ? log_ordered : log_fenced)) {
       char message[400]{};
-      if (reason)
-        std::snprintf(message, sizeof(message),
-          "Sunshine UI layer: the live layer copy executed on queue 0x%llx, not on the presenting queue 0x%llx, and no "
-          "fence orders it (%s); it is copied into the renderer unordered (logged once)",
-          static_cast<unsigned long long>(entry->order.queue), static_cast<unsigned long long>(s.presenting_queue), reason);
-      else
-        std::snprintf(message, sizeof(message),
-          "Sunshine UI layer: the live layer copy executed on queue 0x%llx, not on the presenting queue 0x%llx; such a "
-          "copy is offered %s, never waited for (logged once)",
-          static_cast<unsigned long long>(entry->order.queue), static_cast<unsigned long long>(s.presenting_queue),
-          out.order == read_order::ordered ? "at once where the game's own fences order the presenting queue after it" :
-            "once the CPU sees the fence value signalled after it reached");
+      std::snprintf(message, sizeof(message),
+        "Sunshine UI layer: the live layer copy executed on queue 0x%llx, not on the presenting queue 0x%llx; such a "
+        "copy is offered %s, never waited for (logged once)",
+        static_cast<unsigned long long>(entry->order.queue), static_cast<unsigned long long>(reader),
+        order == read_order::ordered ? "at once where the game's own fences order the presenting queue after it" :
+          "once the CPU sees the fence value signalled after it reached");
       sunshine_log::message(reshade::log::level::info, message);
     }
     return true;
@@ -1253,7 +1159,6 @@ namespace sunshine_game3d::ui_layer {
       case census_status::reset_unexecuted: return "reset_unexecuted";
       case census_status::awaiting_submission: return "awaiting_submission";
       case census_status::awaiting_fence: return "awaiting_fence";
-      case census_status::awaiting_list_reset: return "awaiting_list_reset";
       default: return "unordered";
     }
   }
@@ -1303,7 +1208,6 @@ namespace sunshine_game3d::ui_layer {
       for (auto &r : entry.readers) if (same(r)) slot = &r;
       if (slot) {
         slot->value = std::max(slot->value, value);
-        if (s.live.reading == int(i)) s.live.reading = -1;
         return;
       }
       // A new renderer: replace a reader that completed, else the first.
@@ -1313,7 +1217,6 @@ namespace sunshine_game3d::ui_layer {
       if (d3d12) (slot->fence12 = reinterpret_cast<ID3D12Fence *>(fence.handle))->AddRef();
       else (slot->fence11 = reinterpret_cast<ID3D11Fence *>(fence.handle))->AddRef();
       slot->value = value;
-      if (s.live.reading == int(i)) s.live.reading = -1;
       return;
     }
   }
@@ -1584,7 +1487,7 @@ namespace sunshine_game3d::ui_layer {
     if (!device || !copy.handle) return;
     auto &s = state();
     std::lock_guard<std::mutex> lock(s.mutex);
-    s.graveyard.push_back({device, copy, sunshine_game3d::clock::game_now()});
+    s.graveyard.push_back({device, copy, sunshine_game3d::clock::game_now(), {}, live_release_ms});
     s.holding.store(true, std::memory_order_relaxed);
   }
 
@@ -1627,18 +1530,17 @@ extern "C" __declspec(dllexport) BOOL SunshineUILayerTestLive(sunshine_game3d::u
     out->census_pending += census_waiting(census_verdict(e.order, e.d3d12, s.presenting_queue).status);
     out->census_awaiting += e.order.awaiting();
   }
-  if (const auto *entry = live.latest()) {
-    const bool offered = !entry->order.pending() || entry->order.ahead(s.presenting_queue);
-    out->offered_id = offered ? entry->capture_id : 0;
-    out->offered_copy = offered ? entry->copy.handle : 0;
-    out->presents_since_copy = live.tracker.presents_since(entry->frame);
-    out->executed_queue = entry->order.queue;
+  if (live.reading >= 0) {
+    const auto &entry = live.ring[unsigned(live.reading)];
+    out->offered_id = entry.capture_id;
+    out->offered_copy = entry.copy.handle;
+    out->presents_since_copy = live.tracker.presents_since(entry.frame);
+    out->executed_queue = entry.order.queue;
     // As latest() orders it.
-    const queue_fence *fence = nullptr;
-    const auto order = order_of(s, *entry, fence);
-    out->fence_value = fence ? entry->order.signalled : 0;
+    const auto order = readable(s, entry.order, s.presenting_queue);
+    out->fence_value = order == read_order::queue ? 0 : entry.order.signalled;
     out->order = static_cast<std::uint32_t>(order);
-    out->in_order = entry->copy.handle && order != read_order::unordered;
+    out->in_order = order != read_order::unordered;
   }
   return s.device != nullptr;
 }

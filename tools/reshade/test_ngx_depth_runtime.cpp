@@ -34,9 +34,6 @@ namespace {
     bool state_pressure{};
     unsigned pressure_recordings{};
     bool cross_queue{},complete_producer{},producer_gated{},retire_producer_recording=true;
-    // SUNSHINE_NGX_CROSS_QUEUE_NO_COPY_OUT_TEST: the replayable phase runs
-    // with copy-outs refused (SunshineStreamlineTestRefuseCopyOuts).
-    bool no_copy_out{};
     // The separate producer's queue and list type. A COMPUTE producer records
     // only the UAV depth, its transitions and the evaluation (NGX needs a
     // non-copy queue); the decoy's draw stays on the presentation list.
@@ -501,65 +498,21 @@ RWTexture2D<float> depth : register(u0);
         "Separate NGX producer did not execute a genuine recording and game queue wait for every present");
       // Each steady present displays its own evaluation; calibrate the
       // provider's sequence numbering against this fixture's evaluations.
-      require(present_current(),"Separate NGX queue lost current depth before the replayable-recording case");
+      require(present_current(),"Separate NGX queue lost current depth before the never-reset recording case");
       const auto sequence_offset=provider.current.sequence-sequence;
-      // Another queue never reads a copy that a still-replayable list could
-      // write again. Once the producer fence completed, the present shows its
-      // own evaluation only from its copy-out (made by the add-on's own list
-      // on the producer queue, which no replay touches); without one it waits
-      // for the next reset to retire the recording, one presentation later.
+      // Another queue reads a copy once its producer's fence has completed.
+      // That its closed recording could still run again does not delay it.
       retire_producer_recording=false;
-      using reads_copy_out_t=BOOL (*)(std::uint64_t,BOOL *);
-      const auto reads_copy_out=reinterpret_cast<reads_copy_out_t>(GetProcAddress(GetModuleHandleW(L"SunshineSBSTest.addon64"),"SunshineStreamlineTestCaptureReadsCopyOut"));
-      require(reads_copy_out,"Test add-on lacks the capture copy-out query");
-      // The no-copy-out variant: no copy-out is made from the next evaluation
-      // on (as with every list of the producer queue's ring in flight), so each
-      // present must show its retired predecessor from that capture's own
-      // storage (the Reset rule), never its own still-replayable evaluation.
-      using refuse_copy_outs_t=void (*)(BOOL);
-      const auto refuse_copy_outs=reinterpret_cast<refuse_copy_outs_t>(GetProcAddress(GetModuleHandleW(L"SunshineSBSTest.addon64"),"SunshineStreamlineTestRefuseCopyOuts"));
-      require(!no_copy_out || refuse_copy_outs,"Test add-on lacks the copy-out refusal");
-      const auto refused_from=sequence+sequence_offset+1;
-      if(no_copy_out) refuse_copy_outs(TRUE);
-      unsigned own=0,lagging=0,held=0,mono=0;
       for(unsigned i=0;i<8;++i) {
-        ngx_tick("NGX-completed-producer-still-replayable");
-        require(status.scale==reference_scale && (!provider.ready || provider.current.sequence<=sequence+sequence_offset),
-          "A replayable NGX producer exposed depth of a later evaluation to another queue");
-        BOOL copy_out=FALSE;
-        if(provider.ready && !provider.reused_depth && provider.current.sequence==sequence+sequence_offset) {
-          require(reads_copy_out(provider.current.capture,&copy_out) && copy_out && provider.current.resource==native(*selected),
-            "A completed but replayable NGX producer exposed mutable depth (not its copy-out) to another queue");
-          ++own;
-        } else if(provider.ready && !provider.reused_depth) {
-          require(provider.current.sequence+1==sequence+sequence_offset && provider.current.resource==native(*selected),
-            "Retiring a replayable NGX recording admitted other than its own completed copy");
-          if(no_copy_out && provider.current.sequence>=refused_from)
-            require(reads_copy_out(provider.current.capture,&copy_out) && !copy_out,
-              "An NGX capture recorded while copy-outs were refused was read from copy-out storage");
-          ++lagging;
-        } else if(provider.ready) {
-          require(retained_copy(),"Replayable NGX recording replaced or outlived the newest completed copy");
-          // Without a copy-out the first present's retired predecessor is
-          // the capture the previous present showed, so it is shown again.
-          if(no_copy_out)
-            require(i==0 && provider.current.sequence+1==sequence+sequence_offset,
-              "Without a copy-out an NGX present held other than its retired predecessor shown by the previous present");
-          ++held;
-        } else {require_status(true,false);++mono;}
+        selected->pattern=i&1u;
+        ngx_tick("NGX-completed-producer-never-reset");unchanged();
+        require(provider.current.sequence==sequence+sequence_offset,
+          "A present showed other than its own completed NGX evaluation while the producer's recording was not reset");
       }
-      std::printf("MEASURE NGX replayable recordings%s own_copy_out=%u retired_predecessor=%u held=%u mono=%u\n",
-        no_copy_out ? " without copy-outs" : "",own,lagging,held,mono);
-      if(no_copy_out) {
-        refuse_copy_outs(FALSE);
-        require(own==0 && held==1 && lagging==7 && mono==0,
-          "Without a copy-out a still-replayable NGX recording was not replaced on every present by its retired predecessor");
-        std::puts("PASS without a copy-out every present showed its retired predecessor (the first again, the rest fresh from their own storage: the Reset rule), never its own still-replayable evaluation");
-      }
+      const auto unreset=inspect("NGX-completed-producer-never-reset",unchanged);verify_ngx_depth(unreset);
+      require_established(unreset,"A never-reset NGX recording changed source or calibration");
       retire_producer_recording=true;
-      const auto retired=ngx_settle("NGX-retired-producer-recording-recovery");verify_ngx_depth(retired);
-      require_established(retired,"Retiring the replayable NGX recording changed source or calibration");
-      std::puts("PASS a still-replayable producer recording is never read by another queue: its completed copy-out, its retired predecessor and a fully retired recording supply immutable captures without recalibration");
+      std::puts("PASS every present shows its own completed evaluation, exactly, while the producer's recording is not reset");
       check_pending_cross_queue();
       emit=false;
       hold_then_mono("NGX-separate-producer-missing-evaluation","Separate producer queue exposed historical depth after a missing NGX evaluation");
@@ -578,16 +531,13 @@ RWTexture2D<float> depth : register(u0);
       std::puts("PASS game-ordered separate NGX producer queue drives exact current 4K HDR depth and native output across resets, missing-frame mono/recovery and four producer queue lifetimes");
     }
     void check_pending_cross_queue() {
-      using reads_copy_out_t=BOOL (*)(std::uint64_t,BOOL *);
-      const auto reads_copy_out=reinterpret_cast<reads_copy_out_t>(GetProcAddress(GetModuleHandleW(L"SunshineSBSTest.addon64"),"SunshineStreamlineTestCaptureReadsCopyOut"));
-      require(reads_copy_out,"Test add-on lacks the capture copy-out query");
       selected->pattern^=1u;
       com_ptr<ID3D12Fence> gate;
       checked(game->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(gate.put())),"Create pending producer admission gate");
       HANDLE release_observed=CreateEventW(nullptr,TRUE,FALSE,nullptr);
       require(release_observed,"Create pending producer release event");
       bool observed_pending=false,producer_unfinished=false,published_fresh=true,published_other=true;
-      std::uint64_t observed_sequence=0,observed_capture=0;
+      std::uint64_t observed_sequence=0;
       const auto completed_sequence=fresh_sequence;
       HRESULT release_result=E_FAIL;
       std::atomic<bool> emergency_release{false};
@@ -603,7 +553,7 @@ RWTexture2D<float> depth : register(u0);
         // This callback runs inside the runtime; record, never throw.
         sunshine_streamline::provider::source_status current;
         if(query_provider_status(observed.runtime,&current)) {
-          observed_sequence=current.current.sequence;observed_capture=current.current.capture;
+          observed_sequence=current.current.sequence;
           published_fresh=current.ready && !current.reused_depth;
           published_other=current.ready && current.reused_depth && current.current.sequence!=completed_sequence;
         }
@@ -629,25 +579,22 @@ RWTexture2D<float> depth : register(u0);
         "Pending NGX producer blocked the CPU before native rendering");
       // The game orders its presenting queue after the producer (a fence
       // wait every Present), so the unfinished producer's own evaluation may
-      // be displayed before the CPU sees it complete, but only from its
-      // copy-out, which that wait orders before every read (U-C1 in
-      // docs/reshade-sbs.md, Queue order); otherwise the newest completed
-      // copy holds. Never another capture.
+      // be displayed before the CPU sees it complete: that wait orders its
+      // copy before every read (docs/reshade-sbs.md, Queue order); otherwise
+      // the newest completed copy holds. Never another capture.
       require(producer_unfinished && !published_other,"Unfinished foreign NGX producer exposed another capture's depth pixels");
-      BOOL copy_out=FALSE;
       if(published_fresh)
-        require(observed_sequence==completed_sequence+1 && reads_copy_out(observed_capture,&copy_out) && copy_out,
-          "Unfinished foreign NGX producer exposed depth other than its own ordered copy-out");
+        require(observed_sequence==completed_sequence+1,"Unfinished foreign NGX producer exposed depth other than its own ordered copy");
       if(provider.ready && !provider.reused_depth)
-        require(provider.current.sequence==completed_sequence+1 && reads_copy_out(provider.current.capture,&copy_out) && copy_out && status.ready(),
-          "Pending NGX producer displayed other than its own ordered copy-out");
+        require(provider.current.sequence==completed_sequence+1 && status.ready(),
+          "Pending NGX producer displayed other than its own ordered copy");
       else if(provider.ready) require(retained_copy() && status.ready(),"Pending NGX producer replaced or outlived the newest completed copy");
       else {require(!status.ready(),"Pending NGX producer rendered stereo without depth");require_status(true,false);check_exported_mono();}
       require(provider.provider==sunshine_scene_depth::provider_kind::ngx && status.scale==reference_scale,
         "Pending NGX producer lost source authority or estimated calibration");
       const auto recovered=ngx_settle("NGX-separate-producer-pending-recovery");verify_ngx_depth(recovered);
       require_established(recovered,"Completed NGX recovery changed logical source or calibration");
-      std::printf("PASS unfinished foreign NGX producer is displayed only from its game-ordered copy-out (ordered_copy_out=%u held_completed_copy=%u) without a CPU wait, preserves source/calibration, and recovers exact depth and stereo after completion\n",
+      std::printf("PASS unfinished foreign NGX producer is displayed only from its game-ordered copy (ordered_copy=%u held_completed_copy=%u) without a CPU wait, preserves source/calibration, and recovers exact depth and stereo after completion\n",
         unsigned(published_fresh),unsigned(!published_fresh && provider.ready));
     }
     void run_cross_queue_async() {
@@ -710,8 +657,6 @@ RWTexture2D<float> depth : register(u0);
       cross_queue=sunshine_camera_fixture::flag("SUNSHINE_NGX_CROSS_QUEUE_TEST");
       complete_producer=sunshine_camera_fixture::flag("SUNSHINE_NGX_CROSS_QUEUE_COMPLETED_TEST");
       require(!complete_producer || cross_queue,"Completed NGX producer option requires the cross-queue test");
-      no_copy_out=sunshine_camera_fixture::flag("SUNSHINE_NGX_CROSS_QUEUE_NO_COPY_OUT_TEST");
-      require(!no_copy_out || complete_producer,"The no-copy-out NGX variant requires the completed cross-queue test");
       require(!cross_queue || !sunshine_camera_fixture::flag("SUNSHINE_NGX_STATE_PRESSURE_TEST"),
         "Run distinct NGX queue and state-pressure regressions separately");
       if(cross_queue) create_producer_queue();

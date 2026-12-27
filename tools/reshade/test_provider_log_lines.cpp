@@ -42,7 +42,7 @@ namespace {
     c.selection_tick_ms = 50000;
     c.newest_view_tick_ms = c.source_tick_ms = 49992;
     c.active_view_count = 1;
-    c.producer_completion_valid = c.producer_recording_retired = true;
+    c.producer_completion_valid = true;
     c.finished = c.success = c.submitted = true;
     return c;
   }
@@ -120,7 +120,6 @@ namespace {
     c.source_id = 9;
     c.finished = c.success = false;
     c.producer_completed = 9000;
-    c.producer_recording_retired = false;
     sunshine_streamline::native_observer::counters observer;
     observer.dropped = 1;
     observer.unreadable = 2;

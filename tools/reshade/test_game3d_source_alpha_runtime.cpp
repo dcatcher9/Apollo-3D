@@ -2888,8 +2888,8 @@ void verify_layer_queue_d3d11(fixture &gpu, std::ofstream &report) {
   layer::latest(queue, GetTickCount64(), live);
   gpu.context->ClearRenderTargetView(target_rtv.Get(), transparent);
   present();
-  require(layer::latest(queue, GetTickCount64(), live) && live.presents_since_copy == 1 && live.in_order &&
-      live.direct && live.executed_queue == queue->get_native(),
+  require(layer::latest(queue, GetTickCount64(), live) && live.presents_since_copy == 1 && live.order == layer::read_order::queue &&
+      live.view.handle && live.executed_queue == queue->get_native(),
     "an immediate-context layer copy was not taken on the presenting queue one Present before");
   // Deferred context: the copy is recorded before Present k+1 and executes
   // after it, on the presenting queue.
@@ -2899,8 +2899,8 @@ void verify_layer_queue_d3d11(fixture &gpu, std::ofstream &report) {
   checked(deferred->FinishCommandList(FALSE, &commands), "finish the deferred layer list");
   present();
   gpu.context->ExecuteCommandList(commands.Get(), FALSE);
-  require(layer::latest(queue, GetTickCount64(), live) && live.capture_id > first_capture && live.in_order &&
-      live.executed_queue == queue->get_native(),
+  require(layer::latest(queue, GetTickCount64(), live) && live.capture_id > first_capture &&
+      live.order == layer::read_order::queue && live.executed_queue == queue->get_native(),
     "a deferred layer copy was not taken, or not on the presenting queue");
   report << "layer-queue-d3d11 immediate_same_queue=1 deferred_same_queue=1 presents_since_copy=" << live.presents_since_copy << '\n';
   std::puts("PASS D3D11 layer queue order: an immediate-context copy runs on the presenting queue one Present before its "

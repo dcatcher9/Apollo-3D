@@ -1328,8 +1328,8 @@ extern "C" __declspec(dllexport) BOOL SunshineDepthTestQueueChoice(effect_runtim
 // The capture id of the end-of-frame capture a native depth-stencil holds for
 // the depth frame of its last work (its capture ticket; 0: none). A fixture
 // then asks the capture owner whether a slot still holds that capture
-// (SunshineStreamlineTestCaptureReadsCopyOut answers only while one does):
-// the probe-round fixture's release of a dropped set's copies. Read-only.
+// (SunshineStreamlineTestCaptureHeld): the probe-round fixture's release of a
+// dropped set's copies. Read-only.
 extern "C" __declspec(dllexport) BOOL SunshineDepthTestCaptureTicket(effect_runtime *runtime, uint64_t native_resource, uint64_t *capture)
 {
   if (!s_registered || runtime == nullptr || native_resource == 0 || capture == nullptr) return FALSE;

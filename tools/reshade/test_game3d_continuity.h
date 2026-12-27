@@ -26,10 +26,10 @@
 // source of the presenting queue's own (one that meets no limitation and
 // that no live FG scope keeps out) from its frame's Present (its own
 // Present already for a copy recorded at its call, supply::immediate), and a copy
-// recorded on another queue once its work completed, if the contract copies
-// it out (docs/reshade-sbs.md, Copy-out on the producer queue;
-// supply::completions). The record names the shown copy by its capture tick
-// (frame_record::depth_tick_ms) and its capture id (depth_capture). Where the
+// recorded on another queue once its work completed (docs/reshade-sbs.md,
+// Queue order; supply::completions). The record names the shown copy by its
+// capture tick (frame_record::depth_tick_ms) and its capture id
+// (depth_capture). Where the
 // fixture knows each copy's capture id as well (supply::capture, the session
 // timelines), the rule is exact: a newer copy of the shown copy's own kind
 // (an FG scope's input, or ordinary depth) among the rung's sources that the
@@ -107,13 +107,9 @@
 // a signal and the late reads, while a real Present is judged by what else
 // it could hold (judge::late_signal, supply::unordered). C1, API
 // depth recorded on a queue other than the presenting one, closed on 10-27:
-// every such copy is copied out on its own queue (U-C1b gives a source's
-// first copies that storage too) and read once complete or once the game's
-// own fence waits order the presenting queue after it (U-C1). A copy whose
-// queue's copy-out ring was all in flight (copy_out ring_busy, a resource
-// bound of eight lists per queue that no fixture fills) meets no row: a loss
-// it caused fails its run. A matrix row's recorded gap over frames would
-// also be one (none is open since C5 closed on 10-26). Any other row is a defect these tests found
+// every such copy is read once complete or once the game's own fence waits
+// order the presenting queue after it (U-C1). A matrix row's recorded gap
+// over frames would also be one (none is open since C5 closed on 10-26). Any other row is a defect these tests found
 // (found: when and by which test), excused only until the owner decides it
 // (README, Found defects; none is open since C8 closed on 10-26): a strict run
 // (SUNSHINE_GAME3D_CONTINUITY_STRICT=1, the contract runner's
@@ -282,8 +278,7 @@ namespace game3d_continuity {
     bool unordered {};
     // One probe per copy recorded on another queue, with its source: true
     // once its producer's work completed, when the presenting queue can read
-    // its copy-out (every such copy is copied out since U-C1b, 10-27). relied:
-    // the game's order fence (the fixture's identity of that fence object,
+    // it. relied: the game's order fence (the fixture's identity of that fence object,
     // new at each FG toggle) through which that copy was readable at its own
     // Present before it completed (U-C1's relied read), else null: a late
     // signal of it makes that copy alone unholdable (judge::late_signal), as
@@ -492,7 +487,7 @@ namespace game3d_continuity {
 
   inline constexpr gap_row known_gaps[] {
     {"C2-cross-queue-generic", limitation::cross_queue_generic, nullptr, "Until Step 4's fence hooks. Generic's end-of-frame copy runs on the presenting queue, and a proof belongs to the queue whose executed list made it, so a depth-stencil view drawn on another queue with no boundary but the end of the frame is refused (missing_state; 18e5d922, docs/reshade-sbs.md, the last proven state). Seven of the eight games of the 10-06 to 10-23 logs render on another queue. Either owner option (accept the other queue's proof once fence hooks show the presenting queue ordered after it, or copy on the proving queue) shows depth here and removes this row."},
-    {"R1-late-signaller", limitation::late_signaller, nullptr, "Owner decision O1 (10-27, Step 4 design section 1): accepted. A Present reads a copy from another queue in flight once the game's own fence waits order the presenting queue after its copy-out (U-C1); no observation at that decision can exclude a signal of the waited fence, first submitted after it by the CPU or another queue, that runs before the producer's own signal. The add-on poisons such a fence for good (O3), counts each relied read it reaches within the source age as late_conflict, and stops holding that read's presentation copy from the next Present (fail-safe: mono rather than pixels its producer may not have written). The session timelines tag the generated Presents of a frame whose fence such a signal reaches after its Present (supply::late_after), and judge real Presents by what else they could hold, a copy read through the signalled fence being unholdable from the signal on (judge::late_signal; until 10-27 a window tagged every legal source of every real frame within the source age, which excused any loss there); unordered_read counts a read the script orders by its calls up to the read's Present, but not with every later signal, as this row's (test_queue_order_script.h, judge_reads). A tagged generated Present's dropped hold is the row's: the fail-safe drops the hold itself.", true},
+    {"R1-late-signaller", limitation::late_signaller, nullptr, "Owner decision O1 (10-27, Step 4 design section 1): accepted. A Present reads a copy from another queue in flight once the game's own fence waits order the presenting queue after its work (U-C1); no observation at that decision can exclude a signal of the waited fence, first submitted after it by the CPU or another queue, that runs before the producer's own signal. The add-on poisons such a fence for good (O3), counts each relied read it reaches within the source age as late_conflict, and stops holding that read's presentation copy from the next Present (fail-safe: mono rather than pixels its producer may not have written). The session timelines tag the generated Presents of a frame whose fence such a signal reaches after its Present (supply::late_after), and judge real Presents by what else they could hold, a copy read through the signalled fence being unholdable from the signal on (judge::late_signal; until 10-27 a window tagged every legal source of every real frame within the source age, which excused any loss there); unordered_read counts a read the script orders by its calls up to the read's Present, but not with every later signal, as this row's (test_queue_order_script.h, judge_reads). A tagged generated Present's dropped hold is the row's: the fail-safe drops the hold itself.", true},
     {"OPEN-C-depth-unidentified-real", limitation::unidentified_real, nullptr, "Owner ruling 11-02: accepted. OPEN C's depth twin, found on 11-01 by the session timelines (C1-openc's twinDepth at 14ec980a; recorded by the second fix review's REPAIR4). With FG on, a frame that makes no depth call before its real Present (its constants and UI tags only, after a hitch of the source age), inside the earlier frame's declared generated count while DLSS-G presented fewer: the add-on cannot tell that real Present from the earlier frame's generated Present, where owner ruling Q2 (10-30) shows the earlier frame's own copy however old (no 2D flash). So depth's window (frame_presenting) holds that copy, past the source age, on the new frame's image for that Present (continuity:stale; the UI's hold there is left unjudged, ui_unidentified). Where the earlier frame's copy on another queue completes only after the pause, that copy shows fresh there instead (oracle:unsupplied_fresh, once in a fixed-set run with the witness's SR copy on the game's queue), the same lost frame identity, which this row does not excuse. No rule can show mono there instead: the add-on sees the same calls at Q2's generated Presents, so it would also flash 2D there (fg-on-deferred-tag-generated-inside-after-hitch-untag). The owner accepts the earlier frame's depth for that one Present; the row stays, and so does its witness, so a change of that behaviour still fails the set.", false, true},
   };
   inline constexpr std::size_t gap_count = std::size(known_gaps);
@@ -1176,9 +1171,8 @@ namespace game3d_continuity {
     // frame's SR copy beside its tag copy, or one made later in that frame)
     // is that frame's depth too, so it is no newer depth: the add-on's
     // consumed frame stands (11-01: seed dda773a575be6561 at frame 92, where
-    // frame 91's SR copy on the game's queue had no copy-out storage and
-    // became readable only after its Present, and the display held that
-    // frame's tag copy).
+    // frame 91's SR copy on the game's queue became readable only after its
+    // Present, and the display held that frame's tag copy).
     std::uint64_t readable_newer(std::uint64_t shown, std::uint8_t sources, bool lineage = false) const {
       if (!shown) {
         return 0;

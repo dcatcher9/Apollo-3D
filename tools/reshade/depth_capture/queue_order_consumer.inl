@@ -1,47 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The capture owner's Step 4 queue-order consumer, a part of
+// The capture owner's use of the queue-order model, a part of
 // streamline_depth_capture.cpp (included at its end, in the same translation
-// unit): the only reader of the queue-order model's verdicts in the capture
-// owner. It holds the ordered branch of readable_elsewhere, the producer
-// positions a submission records, the device's forgetting of its order
-// records, the reliance on an ordered read in consume_owned (with
-// order_inflight_reads and the read_order 3/2 diagnostics), the late-conflict
-// query and the queue order line. order_inflight_reads stays in the shell in
-// its original order; the shell's part declarations name the functions the
-// shell and depth_capture/queues.inl call.
-// A later Step 4 deletion removes this part and still edits its call sites:
-// readable_elsewhere's call of ordered_after_producer (queues.inl), the
-// producer positions in submitted (queues.inl), forget_queue_order in
-// release_device, and in consume_owned the relied verdict passed to
-// readable_elsewhere and the read_order = 3 branch of rely_on_queue_order.
+// unit): the device's forgetting of its order records, the reliance on an
+// ordered read in consume_owned (with order_inflight_reads and the read_order
+// 3/2 diagnostics), the late-conflict query and the queue order line.
+// order_inflight_reads stays in the shell in its original order; the shell's
+// part declarations name the functions the shell calls.
 namespace sunshine_streamline::depth_capture {
   SUNSHINE_CAPTURE_INTERNAL {
-    // readable_elsewhere's queue-order branch (U-C1): the producer fence has
-    // not completed, so another queue reads the snapshot only once the model
-    // shows every call consumer submits from now on is ordered after its
-    // producer position.
-    bool ordered_after_producer(const slot &value, std::uint64_t consumer, sunshine_queue_order::verdict *relied) {
-      if (!consumer || value.retirement_unknown || !value.producer_position) return false;
-      const auto verdict = native_observer::queue_ordered(consumer, value.producer_position);
-      if (relied) *relied = verdict;
-      return verdict.ordered;
-    }
-    // This game submission's queue-order position, read before any list of
-    // the add-on's own runs on this thread (execute_copy_out takes the next
-    // one).
-    native_observer::position game_submission_position() { return native_observer::last_execute_position(); }
-    // The copy-out list's queue-order position, if execute_copy_out ran one.
-    native_observer::position copy_out_position(const std::array<bool, slot_limit> &copied) {
-      return std::find(copied.begin(), copied.end(), true) != copied.end() ?
-        native_observer::last_execute_position() : native_observer::position{};
-    }
-    // The position another queue's read must be ordered after (U-C1):
-    // the copy-out list, else this submission (read only once its
-    // recording retired). A replay moves it, as it moves the fence.
-    void set_producer_position(slot &value, bool copied, bool signaled, const native_observer::position &copy_at,
-        const native_observer::position &game_at) {
-      value.producer_position = copied && signaled ? copy_at : game_at;
-    }
     // The device's queue-order records go with it (never dereferenced).
     void forget_queue_order(ID3D12Device *device) {
       native_observer::queue_order_forget_device(reinterpret_cast<std::uintptr_t>(device));

@@ -160,10 +160,10 @@ namespace sunshine_game3d::depth_output {
   // the other source of the retained copy's lineage is no changed source
   // until its first readable frame, and the copy is held meanwhile, an FG
   // copy for the ordinary source after FG Off or in a silent scope
-  // (FG_successor_pending), as for an SR copy on another queue, readable
-  // only once its recording retired, and an ordinary copy for the FG input
+  // (FG_successor_pending), as for an SR copy still in flight on another
+  // queue, and an ordinary copy for the FG input
   // after FG On or in a silent scope (FG_copy_pending), as for DLSS-G's
-  // compute copy, readable only frames later. A required FG scope accepts
+  // compute copy in flight. A required FG scope accepts
   // only its own lineage's copy. A selected copy of the retained copy's lineage
   // published before it never replaces it (retained_newer_copy): no older
   // depth after newer. hold still requires the cache owner's local

@@ -508,14 +508,14 @@ pending rule (never abandoned) and are read only once proven complete
 ([census ordering](#dump-3d-diagnostics)).
 
 Each entry keeps the queue that
-executed its carrying list (one executed on two queues has none). A copy that ran on the
-presenting queue alone (a D3D11 immediate or deferred-context copy always does) is in queue
+executed its carrying list. A copy that ran on the
+presenting queue (a D3D11 immediate or deferred-context copy always does) is in queue
 order before the Present's reads once its write reached that queue: on D3D12 it is offered only
 after its native submission returned (below). The verdict is per copy: before WP1b one scope-wide queue watch
 remembered at most four carrying lists, so a fifth dropped the oldest list's queue while its copy
-was still promoted, and one foreign execution kept the whole scope from direct binding. A copy
-in queue or fence order (below) is bound directly; one no fence orders is copied. Streamline
-snapshots on D3D11, from foreign or mixed queues and sRGB-stored snapshots read through UNORM keep
+was still promoted, and one foreign execution kept the whole scope from direct binding. The copy
+offered (below) is bound directly. Streamline
+snapshots on D3D11, from another queue and sRGB-stored snapshots read through UNORM keep
 the copy, and so does every candidate while a dump is armed.
 
 A leased snapshot lives in the
@@ -528,8 +528,9 @@ names the first direct read of each kind once (`Sunshine UI input: reading ... d
 
 #### Layer cross-queue fence
 
-**Layer cross-queue fence.** On D3D12 a copy whose carrying list ran on one other queue is ordered
-by the game's own fences where the [queue-order model](#queue-order) proves them, and else by a fence
+**Layer cross-queue fence.** On D3D12 a copy whose carrying list ran on another queue is offered by
+the rule for every copy the add-on records ([Queue order](#queue-order)): ordered
+by the game's own fences where the model proves them, and else by a fence
 of the add-on that only the CPU reads (`ui_layer::read_order`); the presenting queue
 never waits for a layer copy. ReShade reports an execution before the native
 `ExecuteCommandLists`, so the execution only marks the copy as owed to that native list; the
@@ -543,19 +544,19 @@ write reached the queue, reading the entry's previous content or, in a new entry
 
 The hook then offers a copy that ran on the presenting queue in queue order, without a fence, and
 for a copy that ran on another queue signals that queue's fence, so the value follows the copy in
-that queue's order, and records the value with the ring entry. That entry stays pending until the
+that queue's order, and records the value with the ring entry. That entry stays held, never
+rewritten, until the
 CPU sees the fence reach it (`ui_layer::fence_pending`: `GetCompletedValue`, never a wait), checked
 whenever a Present asks for the layer (`ui_layer::latest`) and before a clear picks a ring entry.
-A pending entry is neither offered nor rewritten, and the copy offered before it stays offered, so
+Every Present asks anew for the newest entry the rule lets its queue read
+(`ui_layer::newest_readable`), so nothing rests on a proof that broke since; the copy offered before
+a newer one stays offered until that one is readable, and
 while the hook is heard a Present never reads a copy whose write is not yet submitted or may still
 run (offering a cross-queue copy at the execution event let a concurrent Present copy it unordered
-while the game's queue wrote it). The one exception is an entry held only for its fence: a Present
-is offered it at once when the queue-order model shows that everything the presenting queue submits
-from now on is ordered after the copy's submission by the game's own fences (`ui_layer::offer_ahead`,
-the rule of U-C1; a refused proof or a busy lock leaves it held). The read is on the runtime's
-immediate list, which that queue executes in this Present, relies on the proof under a tag of its
-own, and the entry is not rewritten before its fence is reached. When a fence the proof rests on is
-poisoned meanwhile, the entry is held for its own fence again and the newest other copy stands in.
+while the game's queue wrote it). The read is on the runtime's
+immediate list, which that queue executes in this Present. An entry whose list the game submits a
+second time is withdrawn at ReShade's execution event, before the native call, and counted
+(`replays`, [Queue order](#queue-order)).
 Without the hook heard (below) a same-queue copy is offered at
 its execution event and relies on the game submitting and presenting from one thread, as before. The
 layer is at least one frame late by design (E2); a cross-queue copy without that proof is offered a
@@ -565,17 +566,17 @@ in Stellar Blade), which the readiness report's `UI layer age` names, and the du
 recorded copy's, which only gates recency).
 
 Once the fence reached the value the entry is offered unless a newer copy is
-offered already, in fence order (`fence_passed`: it completed before anything the Present submits)
+readable already, in fence order (`fence_passed`: it completed before anything the Present submits)
 and bound directly like a same-queue one. Only the copy's own queue signals its fence, in
 increasing values, and nothing signals it from the CPU, so a reached value stays reached (a removed
 device reads `UINT64_MAX`, which reaches it). A reset of the carrying list after its submission
 (legal while its work runs) keeps the entry held for its fence. A submission the hook never reports
-cannot hold a copy forever: a reset of its list before the hook offers it (a cross-queue copy
-unordered, logged as not observed; a same-queue copy in queue order), a copy held for the hook for
+cannot hold a copy forever: a reset of its list before the hook releases it to the queue it ran on
+alone, a copy held for the hook for
 2 s is abandoned like an unexecuted one (one whose fence signal is recorded is never abandoned,
 since its queue may still write it), and while the hook was not heard in the last second (the
-capture owner's observer inactive) an execution offers its copy at once (a cross-queue copy
-unordered). The fence is created on first use, one per device and queue (at most four),
+capture owner's observer inactive) an execution releases its copy at once, to that queue
+alone. The fence is created on first use, one per device and queue (at most four),
 from the queue's own device; a record is reused only once no live or census copy names it and its
 last signal ran.
 
@@ -594,14 +595,13 @@ next Present while its queue is still gated. A Present while the second queue is
 copy without waiting (the whole Present step measured 0 ms at the tick counter's resolution), and
 the gated copy is offered in fence order once its fence reached it.
 
-Where no fence orders a copy (its submission not observed, the fence not created or not signalled,
-or a copy run on two queues), the copy is still offered at once and copied into the renderer's
-slot unordered, as before the fence; each reason logs once (`Sunshine UI layer: the live layer copy
-executed on queue ..., not on the presenting queue ..., and no fence orders it (...)`), and the
-first copy from another queue offered in fence order logs `... such a copy is offered once the CPU
+A copy that no fence can order (its submission not observed, the fence not created or not
+signalled, each logged once) is not offered to another queue. The
+first copy from another queue offered in fence order logs `Sunshine UI layer: the live layer copy
+executed on queue ..., not on the presenting queue ...; such a copy is offered once the CPU
 sees the fence value signalled after it reached, never waited for`, the first one offered ahead of
 it `... at once where the game's own fences order the presenting queue after it, ...`. Dumps record
-the layer's `read_order` (`queue`, `fence_passed`, `ordered` or `unordered`) and `fence_value` beside `executed_queue` and `presenting_queue_order` (queue order
+the layer's `read_order` (`queue`, `fence_passed` or `ordered`) and `fence_value` beside `executed_queue` and `presenting_queue_order` (queue order
 only). Census rows record their own `read_order` and `fence_value`; a census copy without proof is
 omitted, never read unordered ([census ordering](#dump-3d-diagnostics)).
 
@@ -695,7 +695,7 @@ thread (n textures, m MiB)`.
 Capture storage goes the same way (10-27): what the idle sweep (once a Present, on the present
 thread: `depth_capture::poll`, or `depth_capture::present` where nothing polled since the last one, as
 while Game 3D is off), a Present's observation, a queue's retirement or a
-record call on a game thread drops last (predicted copy-out storage released unused, idle storage
+record call on a game thread drops last (idle storage
 over the 256 MiB budget or that no copy reused for 10 s, a retired queue's or Dump 3D copy's storage,
 a slot's replaced storage) is
 released by a counted pool job after the capture lock; a reference another holder keeps is only
@@ -763,9 +763,9 @@ without a transition: an export pause or start, the ReShade overlay open, an FG 
 can move Present to DLSS-G's thread; the log names no present thread, since the add-on's log writer
 writes every line on a pool thread) or a Present gap of 250 ms or more, within the window or 0.5 s
 of it. In the live E33 and Stellar Blade logs every such wait fell in a load, a menu, an FG change or
-the overlay, with game-role holders; the longest were in the submission hook, which since then opens
-and records its copy-out list without the lock ([Copy-out on the producer
-queue](#streamline-depth-selection)); its fence, `ExecuteCommandLists` and `Signal` stay under it.
+the overlay, with game-role holders; the longest were in the submission hook, when it still recorded a
+command list of the add-on's own. Its fence value and `Signal` stay in one hold of the lock, so that a
+queue's completed value proves every submission before it.
 
 An older add-on's line has more fields, and lists the holder sites with the largest summed waits
 (`holders=`) in place of the longest wait's holder. The report reads the fields both have, and takes
@@ -802,8 +802,8 @@ presenting queue's own at the end of the frame it presents. `depth_read_order` s
 API copy was read after its producer: `same_queue` (queue order), `completed` (its producer fence
 completed) or `ordered` (the [queue-order model](#queue-order) ordered the reading queue after the
 producer position while its copy may still be in flight; U-C1), with that position
-(`depth_read_queue`, `depth_read_ticket`: the model's queue id and ticket of the copy-out list,
-else of the game submission); `none` for a held copy, so that a judge checks each in-flight read
+(`depth_read_queue`, `depth_read_ticket`: the model's queue id and ticket of the game submission
+that carried the copy); `none` for a held copy, so that a judge checks each in-flight read
 against the fixture's own fences (`unordered_read`).
 
 In the test add-on the present thread writes the record where the decisions are made: the API
@@ -1778,7 +1778,7 @@ Present is real to the temporal hold. The capture gate line counts the pairings 
 offer on time, first offer late, always 0, later offers, too old, unpaired, none). The pairing reads no
 frame generation multiplier, only whether frame generation is active.
 
-A capture from another queue can still be incomplete or unretired when its Present comes. Without
+A capture from another queue can still be incomplete when its Present comes. Without
 frame generation, when the newest ready capture belongs to a Present one or two Presents ago, it is
 compared with that Present's retained color, as a re-offer is, and the resulting mask protects the
 current frame. The renderer starts
@@ -1793,13 +1793,13 @@ HUDLessColor on 93.5% of pixels two Presents after the tag, so with frame genera
 Present shows another frame as often as not, and its UIColorAndAlpha was the opaque final image.
 It also presents on a different queue from the one that records its tags, so pairing does not
 require the producer's queue. The capture rules below already admit another queue's pixels only
-after the producer completes and its recording retires.
+by the rule of [Queue order](#queue-order).
 
 Local-only snapshots use the existing depth owner's queue-ordering contract: after the SDK
 call succeeds and the producer is actually submitted on the presentation queue, a local GPU
-copy may follow it without waiting for CPU-visible completion or producer Reset. The consumer
-copy rechecks this admission and binds one queue and destination. Foreign queues and shared
-dump acquisition still require producer completion and recording retirement. No reverse queue
+copy may follow it without waiting for CPU-visible completion. The consumer
+copy rechecks this admission and binds one queue and destination. Another queue reads them by
+[that rule](#queue-order), and a shared dump acquisition requires producer completion. No reverse queue
 wait is inserted, and all producer/consumer fence and recording leases remain required before
 storage can be reused. Unsubmitted, failed or replay-invalidated captures remain unavailable.
 
@@ -3729,24 +3729,22 @@ same carriers, submission hook and
 [layer cross-queue fence](#diagnostics-switch-and-per-present-cost)). The dump reads it only with
 CPU proof that its write completed before the dump's own reads on the presenting queue, never with
 a GPU wait (`ui_layer::census_verdict`). On D3D11 it ran on that queue (the immediate context, or a
-deferred list the immediate context executed). On D3D12 the submission hook ran after its latest
-execution, it ran on the dump's queue or the CPU saw its queue's fence reach
-the value signalled after it, and no game list still carries it: a list executed again would write
-it while the dump reads it, and games reset their lists within a few frames as their allocators
-rotate.
+deferred list the immediate context executed). On D3D12 the submission hook ran after its
+execution, and it ran on the dump's queue or the CPU saw its queue's fence reach
+the value signalled after it (the completion half of the rule in [Queue order](#queue-order)).
 
 The capture is deferred while any copy is undecided (`ui_layer::census_pending`: still being
-allocated, not executed, held for the hook or its fence, or still carried by a list), for at most
+allocated, not executed, or held for the hook or its fence), for at most
 `ui_layer::census_wait_ms` (1000 ms) after the dump was armed; Presents keep presenting and the
 presenting queue never waits meanwhile. Then the dump is taken, and each copy without proof is
 omitted (no artifact, `captured: false`) with a status that says why: `not_executed`,
 `reset_unexecuted` (every carrying list reset before running it), `awaiting_submission`,
-`awaiting_fence`, `awaiting_list_reset`, or `unordered` when nothing can prove it, with
-`unordered_reason` `mixed_queue` (run on two queues), `submission_not_observed` (the hook did not see
+`awaiting_fence`, or `unordered` when nothing can prove it, with
+`unordered_reason` `replayed` (its list ran twice), `submission_not_observed` (the hook did not see
 it, or its list was reset before the hook ran) or `no_fence` (run on another queue than the dump's
 with no fence value, or its fence record was released). Each omission logs once per status and
 reason (`Sunshine UI layer: a Dump 3D census copy was not proven complete before the dump read it
-(...)`). An omitted copy that a list still carries or may still write is destroyed after 10 s
+(...)`). A copy that a list may still write, omitted or read by the dump, is destroyed after 10 s
 instead of 2 s.
 
 A proven copy keeps the status `captured_before_clear`. Every row records
@@ -3763,7 +3761,7 @@ while it was written, so check such an artifact's alpha preview before using it 
 (`ui_detection_replay` binds it at `t7`). Cross-queue census copies stay supported: the D3D12
 provider fixture (`reshade_game3d_native_provider_runtime_test` with the frame-generation
 interposer) reads a copy gated on a second queue in fence order, with the layer's content, once its
-fence reached it and its list was reset, with no Present waiting meanwhile, and omits one still gated
+fence reached it, with no Present waiting meanwhile, and omits one still gated
 at the deadline (`awaiting_fence`) and one whose list never executed (`not_executed`).
 
 The request uses diagnostic wire v4 with capacity for 40 textures and 1 MiB of metadata, independent
@@ -3785,7 +3783,7 @@ fixed byte budget of their own and take only slots without live UI storage, so a
 evicts or crowds out live UI snapshots ([Streamline depth selection](#streamline-depth-selection)). A request keeps the first
 recorded observation of each resource kind; later API observations remain independently labeled.
 New optional copies stop at the main snapshot boundary. Publication polls producer completion
-and recording retirement for at most 250 ms, never inserting a GPU dependency or CPU wait.
+for at most 250 ms, never inserting a GPU dependency or CPU wait.
 
 An unfinished or rejected optional resource is explained without dropping the main replay inputs.
 Each successful copy retains its own frame/viewport/feature identity and rectangle; no match to
@@ -4168,8 +4166,9 @@ Their non-trivial members retain their original initialization and destruction o
 storage-release jobs remain a separate owner at their original position.
 Within them, named member groups separate queue native-place, consumer-ownership and diagnostic
 choice facts, and snapshot storage, producer, consumer-lease, selection and reservation facts.
-The producer's submission uses a queue's `chosen` flag as evidence that it presented; copy-out
-and predicted storage read the current `reader` instead. These cross-section reads remain at
+The producer's submission stamp and the acceptance of DLSS-G's compute copies read the current
+`reader`; a queue's `chosen` flag, which stays set, is only its diagnostic choice. These
+cross-section reads remain at
 their original sites, and `reader` and `chosen` keep their distinct meanings.
 
 The capture selection field predicates live in `depth_capture/rules.h`. They name completed
@@ -4571,7 +4570,7 @@ still used its claim.
 
 #### Generic status line and capture tickets
 
-The Generic status line (`Sunshine 3D depth:`) ends with five groups of counts since the runtime
+The Generic status line (`Sunshine 3D depth:`) ends with four groups of counts since the runtime
 started:
 - `ready_copies end_of_frame=M held=H`: the Presents that showed their own end-of-frame copy, and
   the Presents that held the previous Present's capture within the source age ([Selecting scene
@@ -4588,9 +4587,6 @@ started:
   enhanced layouts (`latch_lost` once the record of forgotten latched textures overflowed), and the
   copies of a latched source whose recording named nothing, copied from its `SHADER_RESOURCE` proof
   or refused.
-- `copy_out={made=.. ring_busy=.. failed=.. predicted=.. taken=.. unstored=.. released=.. skipped=..
-  lost=.. reader_moves=.. move_unreadable=..}`: the API copies' copy-out on the producer queue (below),
-  which Generic's own end-of-frame copy does not use.
 
 While these counts change, the line repeats at most every 10 s.
 
@@ -4609,118 +4605,17 @@ final color. Resource identity alone provides neither guarantee.
 
 An independent API-entry snapshot retains the stricter native ordering checks. Its same-queue
 consumer uses queue order. A different consumer queue on the same device requires successful
-producer submission and an immutable copy: its copy-out (below), else the producer recording's
-Reset/destruction. A still-replayable recording could overwrite the copy again; completion alone
-does not make it immutable. If the immutable copy is still in flight, source metadata remains
+producer submission and the rule of [Queue order](#queue-order). While the copy is still in flight, source metadata remains
 selected but its pixels are unavailable until its private producer fence completes, or until the
-game's own fence waits order the reading queue after its copy-out ([Queue order](#queue-order),
-U-C1).
+game's own fence waits order the reading queue after that submission.
 
-#### Copy-out on the producer queue
-
-**Copy-out on the producer queue** (10-27; `copy_out` in `depth_capture/queues.inl`). Games
-reset their lists late (Assassin's Creed Shadows every few frames), so with Reset as the only
-rule an SR snapshot on the render queue became readable on the presenting queue 110-235 ms after
-its evaluation, and DLSS-G's compute copies three of its evaluations later. Now the submission
-hook, right after the game's `ExecuteCommandLists` that first submits a list carrying the
-injected copy, and before the producer fence is signalled on that queue, executes one list of
-the add-on's own on the same queue that copies the snapshot into add-on storage of the same
-shape and view (`slot::published`, with its own rest state). No later execution of the game's list writes
-that storage, so every consumer reads it (`read_storage`) once the producer fence completed,
-without the Reset and without any reverse Wait.
-
-It applies only where depth is read on another
-queue: the queue of the newest acquisition reads depth (the capture's `reader`), and a
-submission on any other queue stamps the source's `foreign_tick`; that source's copies
-recorded within the source age of the stamp get copy-out storage, allocated with the snapshot
-at record time without the capture lock. A game that copies on its presenting queue allocates
-and submits nothing extra. The reader is the newest acquisition's queue, not every queue that
-ever acquired: with FG off the render queue reads its own copies, and once FG on moves Present
-to DLSS-G's queue (the same device and render queue; Assassin's Creed Shadows 10-26) the render
-queue's copies are copied out from its next submission.
-The stamp lapses once the
-source's copies are submitted only on the reader's queue (FG off again), so its later copies
-allocate no copy-out storage; a source copied on both queues keeps it.
-
-At most one add-on list per game submission, from a
-ring of eight per queue of the queue's type, each reused once its fence value completed; its
-barriers move the snapshot and the copy-out storage only from and back to their rest states,
-both `COMMON` for a copy recorded on a `COMPUTE` list, so DLSS-G's compute copies are copied out on its
-compute queue too. A replay of the game's list is still refused as before. Since 11-25 the list is
-reserved under the capture lock (`copy_out`: the copies, their storage and a free ring list, which
-no other submission takes and whose queue place is not reclaimed meanwhile), opened and recorded
-without it (`record_copy_out`: the allocator's and list's `Reset`, or their creation at the list's
-first use, and `Close`, with the add-on's own references to every object it records), then
-executed under it again (`execute_copy_out`): the submission is identified again, and the list
-runs only if every copy it records is still that capture, a producer of this submission, valid,
-unsubmitted and not copied out, with the same snapshot and storage. Otherwise it never runs and
-those copies keep the Reset rule (`lost`; so does a submission whose queue place went meanwhile).
-The fence value, the list's `ExecuteCommandLists` and the producer fence's `Signal` stay in one
-hold: values allocated under the lock are signalled in that order on the queue, so a completed
-value proves every copy-out before it, which no unlocked `Signal` could keep when two threads
-submit on one queue.
-
-**U-C1b** (10-27)
-gives a source's first copies that storage too, since the queue a recording executes on is known
-only at its submission while the storage is chosen at record time, without the capture lock: a copy
-on a `COMPUTE` list takes it always (a compute list never executes on the presenting queue that
-reads depth), and so does a copy on a list not known to execute on the reader's queue: last
-executed on another one (each list's queue is remembered at each submission that carries a depth
-copy, one private-data read per such list), or never executed while the newest submission that
-carried a `DIRECT`-list copy was another queue's (with FG Off the reader's own, so a game that
-pools or creates its lists allocates nothing for them; until 10-27 each new list's first copy
-allocated that storage on the game's thread and the sweep released it unused). That covers FG On, which moves Present
-to DLSS-G's queue: the render queue's lists last ran there, so its first copy after the move is
-copied out (until 10-27 only the copy after the first submission elsewhere was, so FG On showed
-flat 2D for one or two Presents), and a source new to the game's other queue. FG's first Present
-moves Present after that frame's render-queue copies were recorded and submitted while the render
-queue still read depth, so for the source age after FG options turn on
-(`frame_generation_enabled`, from the probe's options hook), and for the source age after the
-first FG activity of a run (`frame_generation_activity`: an FG scope's frame begins, or DLSS-G
-evaluates through NGX; the first after FG options turned on or after `fg_silent_ms` without any),
-a copy on a list predicted to run on the reader's queue takes that storage too and the reader's own
-queue copies out (until 10-27 those kept the Reset rule, so FG's first Present was flat; until the
-10-27 review only the options call opened the window, so a game that turned FG on in a menu, or
-whose DLSS-G was seen only through NGX, still had a flat first FG Present). Each window closes once
-Present is seen on another queue since it opened; a game whose Present stays on its queue with FG on
-pays one copy-out per copy for that age after each FG On.
-
-Each change of the queue that reads depth
-counts on the depth status line, and so does one whose first acquisition there had no ready pixels
-(`copy_out={... reader_moves= move_unreadable=}`): the flat Present these copy-outs exist to
-prevent, in every FG path. A copy recorded for
-the reader's queue and submitted after Present moved takes an idle slot's cached storage of its
-shape, format, view and device at its submission (`COMMON` rest on a compute queue), never an
-allocation on the game's submission thread. Where no idle slot holds such storage, a copy FG Off
-kept as its viewport's ordinary source gives its storage up first (the oldest that no GPU work and
-no reader holds any more): it stands in only until newer depth, which the live copy is, so it is
-invalidated (until 11-01 the kept copies held their storage while a live SR copy on the game's
-queue went without, `taken=0 unstored=2` in seed dda773a575be6561 at frame 91). With neither it
-keeps the Reset rule (`unstored`, at most the copies in flight across one FG toggle). Storage taken only for that prediction and left unused
-(the list ran on the reader's queue after all) is released by the idle sweep (`released`). A copy
-not copied out (every ring list in flight, a failed list call, an unstored copy, a lost list) keeps
-the Reset rule, and so does a copy whose copy-out storage could not be allocated (`failed`; until 10-27 the
-copy itself was refused). For the source age after such a failure, a copy of that device, shape and
-format does not try the allocation again on the game's recording thread (`skipped`; until the
-10-27 review every copy of every frame retried it under VRAM pressure); it can still take an idle
-slot's storage at its submission.
-
-The counts are on the depth status line as
-`copy_out={made= ring_busy= failed= predicted= taken= unstored= released= skipped= lost= reader_moves=
-move_unreadable=}`. The
-cost is one extra copy of the snapshot on the producer queue per copied-out snapshot and one more
-snapshot-sized allocation per slot for such a source; U-C1b adds one snapshot-sized allocation per
-list that first carries a copy while Present runs on another queue (released by the sweep when
-that list runs on the reader's queue), none with FG Off, and none at submission. Since Step 4 a copy-out still in flight is read as soon as the game's own
-fence waits order the reading queue after it ([Queue order](#queue-order), U-C1), so the session
-tests' known gap C1 closed on 10-27; a copy whose queue's ring was all in flight is a counted
-resource bound with no row.
+#### No wait for another queue
 
 The add-on never inserts a foreign-queue Wait for a
 depth capture: the producer can already depend on future consumer work, so a reverse wait could
 deadlock the game. Flushing an immediate command list cannot prove that the application's queue
-graph is acyclic. (The offscreen UI layer's cross-queue copy follows the same rule since 10-06: it
-is offered only once the CPU sees its own fence completed, after a GPU wait for it froze a game; see
+graph is acyclic. (The offscreen UI layer's cross-queue copy follows the same rule since 10-06,
+after a GPU wait for it froze a game; see
 the layer cross-queue fence under
 [Diagnostics switch and per-Present cost](#diagnostics-switch-and-per-present-cost).)
 A failed ordering check declines the copy before any read is recorded. There is no CPU depth-fence
@@ -4730,8 +4625,8 @@ the pass.
 
 While a same-source successor is pending, SL and NGX may advance to the newest unconsumed
 completed snapshot: on the consumer's own queue one already submitted there (queue order, as for a
-current capture), from another queue one whose recording retired and whose producer fence
-completed. Its original sequence, timestamp, projection, jitter, feedback, allocation size and
+current capture), from another queue one that the rule of [Queue order](#queue-order) lets it
+read. Its original sequence, timestamp, projection, jitter, feedback, allocation size and
 active rectangle travel with its pixels. Provider, epoch, logical source, viewport, FG role and
 depth storage (typeless storage family, the view it is read through and the resource kind) must
 match, and the snapshot must be within the source age; otherwise the selection reports
@@ -4905,7 +4800,7 @@ holds for them (since 10-24). Assassin's Creed Shadows tags its SR depth as a lo
 and the copy, most often while dynamic resolution made the copy allocate new storage without the
 lock. Each refusal withdrew the SR attempt, which until 10-28 marked a gap in the source's
 admission (its completed snapshots from before were not admitted). The SR copies run on another
-queue and are admitted only once the game resets their list, 110-235 ms later in that game, so the
+queue and were then admitted only 110-235 ms later, so the
 held depth (already that old) expired first: about a 100 ms loss every second or two
 (`completed_before_gap`). 64d6d06c removed that refusal; since 10-28 no refusal marks a gap (a
 missing frame, the interruption rule below).
@@ -5151,12 +5046,11 @@ may name (`copy_state::list_basis`), into snapshot storage that rests in COMMON
 (`texture_reference::rest`). The 10-24 hotfix admitted DLSS-G's inputs only
 (`input::ngx_evaluation`, legacy compute-list states); Stage 3 batch B made it the general rule, of
 which DLSS-G's inputs are one case. A compute queue takes its place and fence at its first
-submission of such a copy. The Present queue reads the copy as any other queue's: once
-that recording was reset and the fence passed. A compute-list copy keeps the FG scope live only once
-the Present queue can read it: its submission carries that fence, Streamline reset the recording and
-the fence passed.
+submission of such a copy. The Present queue reads the copy as any other
+queue's ([Queue order](#queue-order)). A compute-list copy keeps the FG scope live only once
+the Present queue can read it.
 
-Streamline resets its DLSS-G recordings only frames later. Until then, while
+Until then, while
 none of the FG input's snapshots completed within the source age (FG On's first frames, or a
 GPU-bound game's DLSS-G copy still in flight at its own Present), the newest snapshot of the
 viewport's ordinary SR/RR source of the same epoch, its display lineage, that this queue can read
@@ -5171,8 +5065,8 @@ the handover loses no depth (the display lineage below).
 A live scope's own FG copy within the source age is
 still held over the stand-in (`frame_generation_holds`); until 10-25 the scope turned live at the
 submission and the SR depth it replaced was
-dropped for a copy still in flight. One never submitted (as when its queue has no place) or never reset turns the scope live
-for nothing; one whose producer fails later (a
+dropped for a copy still in flight. One never submitted (as when its queue has no place) never turns the scope live;
+one whose producer fails later (a
 replay, its queue gone) counts as a missed frame (below).
 
 DLSS-G's
@@ -5268,12 +5162,10 @@ FG copies stop (no FG call, a refused or cancelled one, or a DLSS-G evaluation t
 has its SR/RR depth copied from the second frame without an FG copy, ready when the held FG copy
 expires.
 
-A copy readable at its own Present (an FG tag's, or DLSS-G's on a direct list) is held
-past the first frame without one; DLSS-G's compute copy is readable only three of its evaluations
-later, so the held copy is older by then and expires at that frame's Present once real frames take
-about a quarter of the source age (one mono Present; since Step 4 the compute copy is readable at
-the next Present that DLSS-G's present queue orders after it, [Queue order](#queue-order), U-C1,
-and since U-C1b its first copy too, so the session tests' known gap C1 closed). Assassin's Creed Shadows (10-24) untags its FG depth in every frame and so cancels almost
+A copy readable at its own Present (an FG tag's, DLSS-G's on a direct list, or DLSS-G's compute copy
+where its present queue is ordered after it, [Queue order](#queue-order), U-C1) is held
+past the first frame without one; a compute copy that nothing orders is readable once its producer
+fence completed. Assassin's Creed Shadows (10-24) untags its FG depth in every frame and so cancels almost
 every deferred copy; the rare copy that survived kept the scope live for a second with no further
 FG copy, and FG On did the same, so that viewport showed neither FG nor SR depth for about a second
 each time.
@@ -5345,7 +5237,7 @@ shown at its Present and held while younger than the source age, then SR/RR dept
 The
 queue owner's consumed watermark is shared by the viewport's sources, so after the FG copy SR
 returns with the first snapshot evaluated after it; SR snapshots evaluated before it are never
-picked. When SR copies are readable only frames later (Shadows: another queue, 110-235 ms) the
+picked. When SR copies are readable only frames later (another queue that runs behind) the
 hold bridges that delay while it is shorter than the source age, and a longer delay is a loss until
 that snapshot is readable. A per-source watermark would not shorten it: an SR snapshot evaluated
 before the FG copy is past the source age once the FG copy is.
@@ -5450,8 +5342,8 @@ only, so with the display on the silent scope's SR copy and DLSS-G's kept copy s
 FG Off's released association made those Presents mono, `source_handoff`), so color-only Presents
 hold it, and the same
 viewport's ordinary SR/RR source of the copy's epoch, which follows it, takes the viewport only at
-its first readable frame; while that source is pending (as an SR copy on another queue is until its
-recording retired) the FG copy is held (readiness lines show `source_action=hold
+its first readable frame; while that source is pending (as an SR copy still in flight on another
+queue is) the FG copy is held (readiness lines show `source_action=hold
 source_reason=FG_successor_pending`).
 
 This is one rule for both directions: a viewport's Streamline
@@ -5964,7 +5856,7 @@ only COMMON storage.
 A COMPUTE queue, which ReShade does not report, takes a place and its own
 fence at its first submission of a copy awaiting its producer (`register_compute_producer`, only
 after a compute-list copy was ever recorded), and the Present queue reads that copy as any other
-queue's: once its recording was reset and the fence passed. Every DIRECT queue ReShade reports takes
+queue's ([Queue order](#queue-order)). Every DIRECT queue ReShade reports takes
 a queue place too. The 64 places are a safety bound, not a budget: a full table reclaims the place
 of an idle queue (no capture names it, it owns no provider and every fence value signalled on it
 has completed), which registers again at its next copy's submission or Present (`free_place`, since
@@ -5979,7 +5871,7 @@ A capture refused at the queue places, the source table or a snapshot pool is re
 bound (`Sunshine capture capacity`, a warning). Such a copy is
 its FG scope's accepted
 copy (`frame_generation_scope_live`) only once the Present queue can read it, so a copy never
-submitted or never reset keeps no other depth out of its viewport, and an FG copy whose producer
+submitted keeps no other depth out of its viewport, and an FG copy whose producer
 fails later leaves its frame missed (`frame_generation_missed`); a direct-list copy is accepted at
 its call's success. The consumer's own list stays the Present queue's DIRECT list.
 
@@ -6226,7 +6118,8 @@ unavailable.
 
 `Sunshine list lifecycle` (at most every 5 s) counts capture admissions: `covered` (open outside a
 render pass), split into `states observed` by the barrier hooks and `declared`, and `not_open` by
-what the lifecycle showed instead (`unknown`, `closed`, `pass`). The lifecycle lives in
+what the lifecycle showed instead (`unknown`, `closed`, `pass`). It ends with `replays=` whenever a
+game submitted a list with an add-on copy a second time ([Queue order](#queue-order)). The lifecycle lives in
 each list's own recording state (COM private data, which proxies forward), beside its observed
 resource states; there is no global list table. A submission is not a lifecycle event (Close
 already ended the recording), and a destroy event retires the recording.
@@ -6319,7 +6212,7 @@ queue: it only observes the game's own signals and waits.
 ticket `t = ++entered` at entry; a call is *quiet* when no later ticket of that queue was taken
 before its native call returned. A quiet call natively precedes every call with a larger ticket on
 its queue; a call that is not quiet is never the earlier side of an edge (`overlap`). The add-on's
-own calls (its copy-out lists) take their own tickets in the suppression scope; a proxy's call
+own calls take their own tickets in the suppression scope; a proxy's call
 forwarded to the native queue shares its ticket. Every Signal the add-on makes on a fence of its own
 that no game queue waits on (display retirement, export publication, the UI layer, Dump 3D, the
 renderer's completion) goes through `signal_own`: suppressed, so it is never logged as the game's
@@ -6367,7 +6260,7 @@ revokes the capture owner's state evidence, which only the state family's slots 
 **The residual.** No observation can exclude a signal of G to w or more that executes before the
 producer's signal and was submitted after the decision, or through a vtable the hooks never
 discovered, from another process, or as another queue's work submitted before the fence's first
-sight. A poison of a fence that a read relied on within the source age counts as `late_conflict`
+sight. A poison of a fence that a depth read relied on within the source age counts as `late_conflict`
 on the status line, and marks that read's capture conflicted: the provider no longer holds its
 presentation copy from the next Present (owner decision O1, 10-27; the frame record's reason
 `late_conflict`), so a residual that did strike shows mono until a newer readable copy, never
@@ -6386,19 +6279,31 @@ edge rests on the same
 ordering the game relies on to present its own colour. The session tests carry the residual as
 the known gap `R1-late-signaller` ([README](../tools/reshade/README.md), Session-level tests).
 
-**U-C1: in-flight reads.** A snapshot recorded on another queue
-than the one that reads it is readable once its producer fence completed (the rule before), or
-already when the model orders the reading queue after its producer position: the add-on's copy-out
-list on the producer queue, or, without a copy-out, the game's submission of a recording that has
-since retired (no replay can write it again). This applies where the add-on decides (the capture
+**One rule for the add-on's copies.** Every copy the add-on records into a game's command list
+(depth, the tagged UI, the offscreen UI layer, Dump 3D's census copies) is read on the queue that ran
+it in queue order. Another queue may read it once the fence the add-on signalled after its
+submission completed, or already when the model orders everything that queue submits from now on
+after that submission (`native_observer::copy_readable`); nothing else is asked. A recording reset
+or dropped before it was submitted offers nothing, and no storage is reused while its producer or a
+reader is in flight.
+
+D3D12 lets a game submit the same closed list again, which writes the copy a second time. The add-on
+notices that at the entry of `ExecuteCommandLists`, before the native call: the copy is withdrawn
+there, and `Sunshine list lifecycle` counts it (`replays=`, shown whenever it is not zero). A read
+already submitted to another queue is not recalled, so in such a game one Present could show a torn
+copy: accepted, since a list that carries an upscaler's evaluation or a frame's UI holds that
+frame's own constants, and waiting for each recording's Reset instead made depth of another queue
+110-235 ms old in Assassin's Creed Shadows, which resets its lists every few frames.
+
+**U-C1: in-flight reads.** The model's half of that rule applies where the add-on decides (the capture
 selection, the newest completed snapshot for a reading queue, the FG scope's acceptance of
-DLSS-G's compute copies on the queue that now reads depth) and where it reads: only on the
+DLSS-G's compute copies on the queue that now reads depth, the layer entry a Present is offered) and where it reads: only on the
 runtime's immediate list, which its runtime executes on the presenting queue at that Present; any
-other consumer list keeps the completion rule. Slot reuse still waits for the producer and
-consumer fences. A read admitted this way counts as `proofs={inflight=}` on the status line, names
-its fences for `late_conflict`, and is the frame record's `depth_read_order=ordered`. The offscreen UI
-layer's live copy, the add-on's own texture read on the same list, follows the same rule
-([Layer cross-queue fence](#layer-cross-queue-fence)); it is not in that count. Generic's proofs and API inputs without a state on their own
+other consumer list, and a dump's census copy, keeps the completion half. A depth read admitted this way
+counts as `proofs={inflight=}` on the status line, names
+its fences for `late_conflict` and is the frame record's `depth_read_order=ordered`. The UI's reads, of a tagged
+buffer and of the offscreen layer ([Layer cross-queue fence](#layer-cross-queue-fence)), are not in that count and
+name no fences: at stake is a mask that the next copy replaces. Generic's proofs and API inputs without a state on their own
 list still never cross queues: the uses that would admit them (U-API: an API input proven on
 another queue; U-C2: Generic copying on its proving queue) were found unsound as first designed,
 because the add-on's barriers on a game resource would run without exclusive access or from a state
@@ -7211,7 +7116,7 @@ FG target.
 The FG options transition has one entry, in `hook_fg_options`
 ([`sl_frame_generation.inl`](../tools/reshade/sl_frame_generation.inl)), right
 after the store's lock is released. Its fan-out stays at that adapter call site, in this
-order: `frame_generation_enabled`, `frame_generation_restored`, `revoke_evaluation_supply`
+order: `frame_generation_restored`, `revoke_evaluation_supply`
 (FG On: DLSS-G's evaluation supply from before it supplies nothing of the new FG period, below),
 `retire_source`, `ui_mask::invalidate_scope` or `invalidate_all`, then the
 `Sunshine Streamline frame generation:` line. The store commit and the fan-out up to the UI
@@ -7714,7 +7619,7 @@ consequences:
   Generic depth: without API depth it is mono. That is fail-safe, not a wrong picture, and it was
   the default before the copy controls were removed too (the before-clear copy reached it only when
   set by hand). Admitting it is Step 4 queue-order work and an open owner decision: a snapshot
-  recorded on the producer's own queue (a ring, as the API copies' copy-out), read at Present only
+  recorded on the producer's own queue (a ring), read at Present only
   when its producer fence completed or the game's own waits order the presenting queue after it
   (U-C1). A copy recorded on the presenting queue on a read-after-write proof alone is not enough,
   because nothing orders the producer queue's next-frame writes after that copy.

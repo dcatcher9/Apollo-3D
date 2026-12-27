@@ -247,13 +247,13 @@ namespace {
       acquired.newest_view_tick_ms >= input.tick && acquired.newest_view_tick_ms <= acquired.selection_tick_ms &&
       acquired.active_view_count == 1,
       "Acquisition diagnostics lost the source/view age at the actual selection boundary");
-    require(acquired.submitted && acquired.success && acquired.producer_recording_retired &&
+    require(acquired.submitted && acquired.success &&
       acquired.producer_completion_valid && acquired.producer_completed < acquired.producer_fence,
-      "Fixture did not reach a valid immutable-but-pending foreign-queue snapshot");
-    std::printf("acquire: metadata=%d pixel_ready=%d status=%s producer=%llu completed=%llu retired=%d\n",
+      "Fixture did not reach a valid pending foreign-queue snapshot");
+    std::printf("acquire: metadata=%d pixel_ready=%d status=%s producer=%llu completed=%llu\n",
       int(metadata), int(packet.pixel_ready), capture::name(acquired.result),
       static_cast<unsigned long long>(acquired.producer_fence),
-      static_cast<unsigned long long>(acquired.producer_completed), int(acquired.producer_recording_retired));
+      static_cast<unsigned long long>(acquired.producer_completed));
 
     bool copied = false;
     if (metadata && packet.pixel_ready) {

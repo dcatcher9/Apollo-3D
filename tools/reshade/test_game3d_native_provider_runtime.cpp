@@ -82,8 +82,8 @@ namespace {
   // The fixture's own queue calls on the game's queues and fences, and each
   // Present on the presenting queue (script_presenting): the unordered_read
   // judge's script (test_queue_order_script.h). An Execute names the
-  // queue-order position the add-on gave it (its copy-out's when it made
-  // one), read through the test add-on right after the call returned.
+  // queue-order position the add-on gave it, read through the test add-on
+  // right after the call returned.
   queue_order_script::log script_order;
   const void *script_presenting{};
   BOOL (*script_last_execute)(std::uint64_t *, std::uint64_t *, BOOL *){};
@@ -170,9 +170,8 @@ namespace {
   // A ring of recordings on a queue of the game's own: each entry is reset
   // (through ReShade, which names its native list) only when recorded into
   // again, once its last work completed, as Streamline's DLSS-G ring and a
-  // game's own queues are. That Reset retires the recording's earlier copies;
-  // the add-on reads their copy-outs on that queue earlier, once complete
-  // (known gap C1 until 10-27).
+  // game's own queues are. The presenting queue reads a recording's copies
+  // before that Reset, once complete (known gap C1 until 10-27).
   template<unsigned N> struct queue_ring {
     static constexpr unsigned size = N;
     com_ptr<ID3D12CommandQueue> queue;
@@ -186,8 +185,6 @@ namespace {
     // The fence as the freshness rule's probes see it: they hold it weakly,
     // so no supply log keeps the game's device alive (release() ends it).
     std::shared_ptr<ID3D12Fence> watched;
-    // Each entry's Resets, which retire its earlier recordings (retired()).
-    std::shared_ptr<std::array<std::uint64_t, N>> resets = std::make_shared<std::array<std::uint64_t, N>>();
 
     void create(ID3D12Device *device, D3D12_COMMAND_LIST_TYPE type) {
       D3D12_COMMAND_QUEUE_DESC desc{}; desc.Type = type;
@@ -213,14 +210,8 @@ namespace {
         return held && held->GetCompletedValue() >= until;
       };
     }
-    // Whether entry n's recording that executes now has retired: the entry
-    // was reset (recorded into again) since.
-    std::function<bool()> retired(unsigned n) const {
-      return [counts = resets, n, at = (*resets)[n]] { return (*counts)[n] != at; };
-    }
     // Entry n, reset once its last work completed: its native list, open.
     std::uint64_t reset(unsigned n) {
-      ++(*resets)[n];
       checked(done->SetEventOnCompletion(values[n], nullptr), "Wait for a ring entry's work");
       const auto direct = game_native_command;
       checked(allocators[n]->Reset(), "Reset a ring entry's allocator");
@@ -624,13 +615,11 @@ namespace {
     }
     // A later call of the same frame withdrew what it supplied.
     static void withdraw_supply() { continuity_log.pending = {}; }
-    // The copy-out contract (docs/reshade-sbs.md, Copy-out on the producer
-    // queue) as the freshness rule reads a legal copy recorded on a queue
-    // other than the presenting one: the add-on copies every such copy out on
-    // its own queue (a source's first copies too since U-C1b, 10-27), and the
-    // presenting queue reads that copy-out once its work completed (or once
-    // the game's own fence waits order it after it, U-C1, which the rule
-    // does not count: it never asks for a read earlier than certain).
+    // A legal copy recorded on a queue other than the presenting one, as the
+    // freshness rule reads the contract (docs/reshade-sbs.md, Queue order):
+    // the presenting queue reads it once its work completed (or once the
+    // game's own fence waits order it after it, U-C1, which the rule does
+    // not count: it never asks for a read earlier than certain).
     static void supplied_elsewhere(std::uint8_t sources) {
       continuity_log.pending.add_elsewhere(sources, sunshine_game3d_fixture::fixture_clock().now());
     }
@@ -1344,8 +1333,8 @@ namespace {
       require(optional, "Production dump omitted the observed tag23 capture");
       // The census copies the layer before its next clear: the previous frame's
       // UI. The frame's list ran on the presenting queue, the dump's own, so
-      // the copy is read in queue order once its submission was seen and its
-      // list reset (ordering proven), at least one Present after the copy.
+      // the copy is read in queue order once its submission was seen
+      // (ordering proven), at least one Present after the copy.
       char layer_source[24];
       std::snprintf(layer_source, sizeof(layer_source), "0x%llx", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(layer.p)));
       unsigned layer_artifact{};
@@ -2143,9 +2132,9 @@ namespace {
 
         // Dump 3D census copies follow the same queue order (game3d_ui_layer.h,
         // census_verdict): the dump reads one only with CPU proof that its
-        // write completed (here: its second-queue fence reached and its list
-        // reset), defers for it at most census_wait_ms after arming, never
-        // makes the presenting queue wait, and omits a copy without proof.
+        // write completed (here: its second-queue fence reached), defers for
+        // it at most census_wait_ms after arming, never makes the presenting
+        // queue wait, and omits a copy without proof.
         // The layer holds layer_pattern (the last frame drew it); the frames
         // below leave it alone, so only the foreign lists clear it.
         {
@@ -2198,7 +2187,7 @@ namespace {
           };
           // (a) Gated on the second queue: the dump is not taken (nothing is
           // published) and no Present waits while the copy's fence is below its
-          // value; once the fence reached it and its list was reset, the dump
+          // value; once the fence reached it, its list never reset, the dump
           // reads it in fence order and holds the layer as it was before the
           // foreign clear.
           std::uint64_t gated_ms{};
@@ -2226,7 +2215,6 @@ namespace {
             gate.open();
           }
           wait(second.p);
-          reset_list(foreign[0]);
           {
             const auto metadata = await_census(5000);
             const auto &census = metadata.at("ui_layer_census");
@@ -2235,7 +2223,6 @@ namespace {
             if (!(fenced_row.at("captured") == true && fenced_row.at("status") == "captured_before_clear" &&
                   fenced_row.at("read_order") == "fence_passed" && fenced_row.at("fence_value") > 0 &&
                   fenced_row.at("executed_queue") != 0 && fenced_row.at("executed_queue") != presenting &&
-                  fenced_row.at("executed_queue") != sunshine_game3d::ui_layer::mixed_queue &&
                   fenced_row.at("presents_since_copy") >= 1 && census.at("ordering") == "proven" &&
                   census.at("settled") == true && census.at("wait_ms") < census_wait_ms))
               throw std::runtime_error("A second-queue census copy was not read in fence order once its fence reached it: " +
@@ -2308,7 +2295,7 @@ namespace {
             static_cast<unsigned long long>(gated_ms), static_cast<unsigned long long>(deadline_ms));
           std::puts("PASS D3D12 layer census order: a census copy run on a second queue is not read while its fence is "
             "below its value (no Present waits), and is read in fence order with the layer's content once its fence "
-            "reached it and its list was reset; one still gated at the deadline and one never executed are omitted "
+            "reached it; one still gated at the deadline and one never executed are omitted "
             "(awaiting_fence, not_executed) and the dump completes without them");
         }
       }
@@ -2844,13 +2831,8 @@ namespace {
     // entry points the capture owner observes on game threads. The numbers
     // are the add-on's own lines (docs/reshade-sbs.md, Capture lock waits):
     // with Diagnostics one per window of 10 s, printed here for the windows
-    // that the threads filled. With copy_out (--copy-out) the main thread's
-    // depth is SR depth evaluated on another queue's ring of lists, as
-    // fg_other_queue's game queue, which the presenting queue waits for: the
-    // presenting queue reads it, so each frame's submission on the other
-    // queue makes a copy-out in the submission hook (in live E33 logs the
-    // largest holder of the long waits, 11-25).
-    void run_contention(HMODULE sdk, unsigned threads, unsigned seconds, bool copy_out) {
+    // that the threads filled.
+    void run_contention(HMODULE sdk, unsigned threads, unsigned seconds) {
       using namespace sunshine_streamline;
       const auto getter = bind_streamline(sdk);
       require(getter && sl.new_token && sl.constants && sl.global_tag && sl.evaluate, "FG metadata fixture lacks public SL exports");
@@ -2858,40 +2840,9 @@ namespace {
       require(getter(1000, "slDLSSGSetOptions", function) == 0 && function, "Public SDK did not expose FG options");
       sl.set_options = reinterpret_cast<set_options_t>(function);
       for (unsigned frame = 0; frame < 4; ++frame) step();
-      queue_ring<16> producer_ring;
-      if (copy_out) {
-        producer_ring.create(game.p, D3D12_COMMAND_LIST_TYPE_DIRECT);
-        configure_fg(false);
-        active_area = {0, 0, selected->width, selected->height};
-        render_tracked_depth = [this] {
-          auto &token = begin_fg_frame("Present-queue SR did not supply a frame token");
-          require(sl.constants(camera_constants(false), token, fg_viewport) == 0, "SR constants changed the SDK result");
-          sr_evaluate(token);
-        };
-        settle("contention-presenting-queue");
-        render_tracked_depth = [this, &producer_ring] {
-          abi_v2::frame_token *token{}; const auto frame = ++fg_frame;
-          require(sl.new_token(token, &frame) == 0 && token, "Other-queue SR did not supply a frame token");
-          last_token = token;
-          require(sl.constants(camera_constants(false), *token, fg_viewport) == 0, "Other-queue SR constants changed the SDK result");
-          std::uint64_t native{};
-          const auto n = producer_ring.open_next(native);
-          write_depth_pixels(true, producer_ring.lists[n].p);
-          const auto resource = depth_resource();
-          const abi_v2::resource_tag tag{{nullptr, tag_guid, 1}, &resource, 0, 1, active_area};
-          const base_structure *inputs[]{&fg_viewport.base, &tag.base};
-          supplied_elsewhere(game3d_continuity::sr_evaluate);
-          require(sl.evaluate(0, *token, inputs, 2, reinterpret_cast<void *>(native)) == 0,
-            "Other-queue SR evaluation changed the SDK result");
-          producer_ring.execute(n, queue.p);
-          completes(game3d_continuity::sr_evaluate, producer_ring.completion());
-        };
-        settle("contention-copy-out");
-      } else {
-        configure_fg(true);
-        render_tracked_depth = [this] { real_fg_frame(); };
-        settle("contention-FG");
-      }
+      configure_fg(true);
+      render_tracked_depth = [this] { real_fg_frame(); };
+      settle("contention-FG");
       constexpr unsigned lists_per_frame = 4;
       std::mutex pace_mutex;
       std::condition_variable pace;
@@ -2982,24 +2933,10 @@ namespace {
       }
       const auto elapsed = clock.wall_now() - start;
       const auto recorded = lists.load(std::memory_order_relaxed) - lists_before;
-      if (copy_out) {
-        // The other queue's newest copy was copied out at its submission.
-        using newest_t = BOOL (*)(std::uint64_t *, BOOL *);
-        using reads_t = BOOL (*)(std::uint64_t, BOOL *);
-        const auto module = GetModuleHandleW(L"SunshineSBSTest.addon64");
-        const auto newest = reinterpret_cast<newest_t>(GetProcAddress(module, "SunshineStreamlineTestNewestCopy"));
-        const auto reads = reinterpret_cast<reads_t>(GetProcAddress(module, "SunshineStreamlineTestCaptureReadsCopyOut"));
-        std::uint64_t id{};
-        BOOL frame_generation{}, copied{};
-        require(newest && reads && newest(&id, &frame_generation) && reads(id, &copied) && copied,
-          "The other queue's newest copy was not copied out");
-      }
       { std::lock_guard lock(pace_mutex); stop = true; }
       pace.notify_all();
       for (auto &worker : workers) worker.join();
       render_tracked_depth = {};
-      // Its recordings retire once their work completed, as a game's do.
-      if (copy_out) producer_ring.drain();
       require(!failed.load(), "A recorder thread failed");
       std::printf("MEASURE capture lock contention: elapsed_ms=%llu presents=%u recorder_threads=%u recorder_lists=%llu" "\n",
         static_cast<unsigned long long>(elapsed), presents, threads, static_cast<unsigned long long>(recorded));
@@ -3777,8 +3714,8 @@ namespace {
       // runs them in Assassin's Creed Shadows (10-24: every DLSSG.Depth copy
       // refused as command_type). The game's work runs first. Like
       // Streamline, DLSS-G cycles a ring of recordings and resets each one
-      // only when it records into it again, frames after its work completed,
-      // so the Present queue can read a frame's copy only then.
+      // only when it records into it again, frames after its work completed:
+      // the Present queue reads a frame's copy without waiting for that.
       bool on_compute = false;
       queue_ring<3> dlssg_ring;
       dlssg_ring.create(game.p, D3D12_COMMAND_LIST_TYPE_COMPUTE);
@@ -4004,10 +3941,10 @@ namespace {
           // DLSS-G evaluates on its own COMPUTE list (N7). Its depth observed
           // there in a state a compute list may use is copied on that list:
           // its own compute queue takes a fence at the copy's submission, and
-          // the Present queue reads its copy-out on that queue once that fence
-          // completed, without DLSS-G's Reset of the recording (which here
+          // the Present queue reads the copy once that fence completed,
+          // without DLSS-G's Reset of the recording (which here
           // comes when it records into that ring entry again, three frames
-          // later; docs/reshade-sbs.md, Copy-out on the producer queue).
+          // later; docs/reshade-sbs.md, Queue order).
           // DLSSG.Depth owns the FG scope from it as from a direct list once
           // its first copy is readable, so SR depth stays until then and the
           // handover loses no depth. Every real Present whose frame's compute
@@ -4371,8 +4308,8 @@ namespace {
     // The game renders on a second direct queue and the presenting queue
     // waits for it, as in seven of the eight games of the 10-06 to 10-23
     // logs. SR warms up on the presenting queue and moves to the game's
-    // queue, whose copies the presenting queue reads through their
-    // copy-outs once complete, before the game's ring resets them (known gap
+    // queue, whose copies the presenting queue reads once complete, before
+    // the game's ring resets them (known gap
     // C1 until 10-27): every loss is a violation. Generic starts there, the
     // continuity invariant's known limitation C2 (test_game3d_continuity.h),
     // whose losses the judge records as its row's; a row whose stimulus loses
@@ -4381,8 +4318,8 @@ namespace {
     void fg_other_queue() {
       // The game's ring of recordings, each reset only when recorded into
       // again ring frames later (as Streamline's DLSS-G ring is), at least
-      // ring_pace_ms apart: a recording retires after the source age, so no
-      // copy on it is readable within that age.
+      // ring_pace_ms apart: a recording retires after the source age, so a
+      // copy that waited for that would not show within that age.
       queue_ring<16> game_ring;
       constexpr DWORD ring_pace_ms = 20;
       static_assert(decltype(game_ring)::size * ring_pace_ms > sunshine_freshness::source_age_ms + 50);
@@ -4449,10 +4386,10 @@ namespace {
 
       // U-C1 (docs/reshade-sbs.md, Queue order): the game queue's GPU waits
       // for a gate the CPU opens only after the frame's Present returned, so
-      // each frame's copy (and its copy-out) is still in flight at that
-      // Present. When the presenting queue waits for the game queue's signal
-      // after it, the queue-order model orders the Present after the
-      // copy-out and the Present shows that frame's copy. With the completion
+      // each frame's copy is still in flight at that Present. When the
+      // presenting queue waits for the game queue's signal after it, the
+      // queue-order model orders the Present after the copy and the Present
+      // shows that frame's copy. With the completion
       // rule alone the Present held an earlier copy (the revert proof). The
       // add-on never waits: the Present's own GPU work waits for the gate.
       //
@@ -4461,7 +4398,7 @@ namespace {
       // a handoff fence that the CPU or a third queue of the game's signals
       // to the waited value before the game queue's own signal can run. Each
       // must never show its frame's copy at that frame's Present: the read
-      // would run before the copy-out wrote it. unordered_read judges every
+      // would run before the copy was written. unordered_read judges every
       // such in-flight read, and every read the frame record names as
       // ordered, by the script's own calls.
       com_ptr<ID3D12Fence> gate, handoff;
@@ -4582,7 +4519,7 @@ namespace {
               // model settles the gate's first sight; every later one shows
               // its own.
               require(in_flight_shown + 1 >= in_flight_frames,
-                "A Present ordered after the game queue's copy-out by the game's own fence did not show that frame's copy still in flight");
+                "A Present ordered after the game queue's copy by the game's own fence did not show that frame's copy still in flight");
             } else {
               require(!in_flight_shown, "A Present showed a copy still in flight that no fence of the game orders it after");
             }
@@ -4673,7 +4610,7 @@ namespace {
           settle_generic("Generic-presenting-queue-again");
           render_tracked_depth = {};
           game_ring.drain();
-          std::puts("PASS native other-queue sources: SR and Generic depth on the game's own direct queue, judged by the continuity invariant (SR copied out, known gap C2); no FX");
+          std::puts("PASS native other-queue sources: SR and Generic depth on the game's own direct queue, judged by the continuity invariant (known gap C2); no FX");
         }});
     }
 
@@ -4697,13 +4634,10 @@ int main(int argc, char **argv) {
   // time as before the clock (test_game3d_clock.h).
   sunshine_game3d_fixture::take_wall_clock_option(argc, argv);
   // --recorder-threads N (after the interposer): the capture lock under N
-  // recording threads for 60 s (run_contention), instead of the regressions;
-  // with --copy-out after it, each Present's depth is copied on another
-  // queue, so every frame's submission there makes a copy-out.
-  const bool copy_out = argc == 11 && std::string(argv[10]) == "--copy-out";
-  const bool contention = (argc == 10 || copy_out) && std::string(argv[8]) == "--recorder-threads";
+  // recording threads for 60 s (run_contention), instead of the regressions.
+  const bool contention = argc == 10 && std::string(argv[8]) == "--recorder-threads";
   if (argc != 5 && argc != 7 && argc != 8 && !contention) {
-    std::fputs("usage: test_game3d_native_provider_runtime official.dll bootShaders test.addon64 freshOutput [width height [frame_generation_interposer.dll [--recorder-threads N [--copy-out]]]] [--wall-clock]\n", stderr);
+    std::fputs("usage: test_game3d_native_provider_runtime official.dll bootShaders test.addon64 freshOutput [width height [frame_generation_interposer.dll [--recorder-threads N]]] [--wall-clock]\n", stderr);
     return 2;
   }
   constexpr unsigned contention_seconds = 60;
@@ -4771,7 +4705,7 @@ int main(int argc, char **argv) {
     game3d_present_trace::out.open(directory / "trace.txt", "native");
     if (contention) {
       require(sdk, "The contention mode needs the FG metadata SDK");
-      fixture.run_contention(sdk, recorder_threads, contention_seconds, copy_out);
+      fixture.run_contention(sdk, recorder_threads, contention_seconds);
     } else if (public_ui) fixture.run_automatic_ui_tags(sdk);
     else {
       fixture.run_streamline();

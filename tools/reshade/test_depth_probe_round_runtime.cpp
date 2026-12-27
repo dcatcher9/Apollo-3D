@@ -55,7 +55,7 @@ namespace {
     // whether a capture slot still holds a capture id (the query answers only
     // while one does).
     BOOL (*capture_ticket)(api::effect_runtime *,std::uint64_t,std::uint64_t *)=nullptr;
-    BOOL (*capture_held)(std::uint64_t,BOOL *)=nullptr;
+    BOOL (*capture_held)(std::uint64_t)=nullptr;
     // From the Present that dropped the first set (tick() counts): each
     // member's last capture copy and the Present on which its slot was
     // reclaimed, and the Present on which D3D12 destroyed the member.
@@ -119,8 +119,7 @@ namespace {
         auto &watch=released_set;
         ++watch.presents;
         for (unsigned m=0;m<3;++m) {
-          BOOL copy_out=FALSE;
-          if (!watch.copy_reclaimed[m] && !capture_held(watch.copy[m],&copy_out)) watch.copy_reclaimed[m]=watch.presents;
+          if (!watch.copy_reclaimed[m] && !capture_held(watch.copy[m])) watch.copy_reclaimed[m]=watch.presents;
           if (!watch.destroyed[m] && first_set_destroyed[m]) watch.destroyed[m]=watch.presents;
         }
       }
@@ -252,17 +251,17 @@ namespace {
       // capture slot that holds the member's depth frame (positive control).
       const auto module=GetModuleHandleW(L"SunshineSBSTest.addon64");
       capture_ticket=reinterpret_cast<decltype(capture_ticket)>(GetProcAddress(module,"SunshineDepthTestCaptureTicket"));
-      capture_held=reinterpret_cast<decltype(capture_held)>(GetProcAddress(module,"SunshineStreamlineTestCaptureReadsCopyOut"));
+      capture_held=reinterpret_cast<decltype(capture_held)>(GetProcAddress(module,"SunshineStreamlineTestCaptureHeld"));
       require(capture_ticket && capture_held,"The set release check needs the test add-on's capture queries");
       auto &watch=released_set;
       for (unsigned i=0;i<30 && std::count(watch.copy.begin(),watch.copy.end(),std::uint64_t{0});++i) {
         tick("native-set-copies");
         for (unsigned m=0;m<3;++m) {
-          std::uint64_t id=0;BOOL copy_out=FALSE;
+          std::uint64_t id=0;
           if (set_rendered!=native_set[m].get() || !current(*set_rendered) || frame.depth.reused_depth) continue;
           require(capture_ticket(observed.runtime,reinterpret_cast<std::uint64_t>(set_rendered->texture.p),&id),
                   "The capture ticket query failed");
-          if (id && capture_held(id,&copy_out)) watch.copy[m]=id;
+          if (id && capture_held(id)) watch.copy[m]=id;
         }
       }
       require(!std::count(watch.copy.begin(),watch.copy.end(),std::uint64_t{0}),

@@ -1412,9 +1412,6 @@ namespace {
     };
 
     order_fence game_order, dlssg_order;
-    // The game ring's entries whose recording carried an SR copy the add-on
-    // recorded (a list it knows to run on the game's queue).
-    std::array<bool, decltype(game_work)::size> game_work_carried {};
     com_ptr<ID3D12CommandQueue> third;
     // The gate DLSS-G's compute queue waits on (dlssg_gpu=after_present):
     // the CPU opens it once the frame's Present returned
@@ -1540,10 +1537,9 @@ namespace {
     const void *relied_on {};
 
     // A required copy of the frame's last decision, recorded on another
-    // queue: the freshness rule's supply, readable once its copy-out
-    // completed (every such copy is copied out since U-C1b). Called once its
-    // list executed (completion: its ring's). Its made stamp is its deciding
-    // call's (offer, before the call, as for every source; until 11-01 a
+    // queue: the freshness rule's supply, readable once its work completed.
+    // Called once its list executed (completion: its ring's). Its made stamp
+    // is its deciding call's (offer, before the call, as for every source; until 11-01 a
     // second stamp here at the list's submission was dead: offer had always
     // stamped the decision). A permitted copy may or may not have been made,
     // so it neither counts nor has a completion here.
@@ -1790,18 +1786,15 @@ namespace {
     // (sticky poison, O3) and that settled: its first value was seen
     // complete before this frame's calls on it (a wait before that is
     // refused for good).
-    // mutable_copy: the frame's copy on the ring is not immutable for the
-    // presenting queue (a cold list, below): neither the order fence nor a
-    // CPU wait makes it readable at its Present.
     template<unsigned N>
-    bool execute_elsewhere(queue_ring<N> &ring, unsigned n, order_fence &order, bool mutable_copy = false) {
+    bool execute_elsewhere(queue_ring<N> &ring, unsigned n, order_fence &order) {
       using frame_events::order_form;
       const auto form = frame_events::of<order_form>((*frames)[frame], events::order);
       const auto next = order.value + 1;
       if (!order.settled && order.value && order.fence->GetCompletedValue() >= 1) {
         order.settled = true;
       }
-      const bool relied = order.settled && !order.poisoned && !mutable_copy;
+      const bool relied = order.settled && !order.poisoned;
       const auto wait = [&] {
         checked(queue->Wait(order.fence.p, next), "Order the presenting queue after a ring's queue");
         script_order.wait(queue.p, order.token, next);
@@ -1831,7 +1824,7 @@ namespace {
         order.relied = clock.now();
         relied_on = order.token;
       }
-      return !mutable_copy && (complete || (relied && form != order_form::second));
+      return complete || (relied && form != order_form::second);
     }
 
     // A signal of the order fence by the CPU, or by the third queue once its
@@ -2482,32 +2475,8 @@ namespace {
           script_order.wait(game_work.queue.p, sr_gate_token, sr_gate_value);
           sr_gate_closed = true;
         }
-        // A copy recorded on a game list never executed with a copy before,
-        // when no copy of the source was submitted on the game's queue within
-        // the source age (after copies on the presenting queue), may have no
-        // copy-out storage (the add-on predicts a new list to run where the
-        // newest direct-list copy ran, record_impl, and gives copy-out storage
-        // to a source read elsewhere within the source age; it takes an idle
-        // slot's storage only where one exists: copy_out's unstored): another
-        // queue reads it only once its recording retired (the Reset rule,
-        // immutable_for_other_queues), never through the order fence nor at
-        // its completion alone. Until
-        // 10-28 the judge took it as readable once complete, so a fresh
-        // process's first SR copy on the game's queue failed as stale_shown
-        // (seed c28965dca8d7c76c at frame 11, 3 of 3 runs, copy_out
-        // unstored=1), and inside the fixed set, whose earlier timelines had
-        // run every list, it passed (the 10-28 review's H5).
-        const bool cold = !game_work_carried[n] &&
-                          !(other_queue_copy && clock.now() - other_queue_copy < sunshine_freshness::source_age_ms);
-        const bool readable = execute_elsewhere(game_work, n, game_order, cold);
-        auto completion = game_work.completion();
-        if (cold) {
-          completion = [complete = std::move(completion), retired = game_work.retired(n)] {
-            return complete() && retired();
-          };
-        }
-        recorded_elsewhere(continuity::sr_evaluate, std::move(completion), readable);
-        game_work_carried[n] = game_work_carried[n] || (supply.elsewhere & continuity::sr_evaluate);
+        const bool readable = execute_elsewhere(game_work, n, game_order);
+        recorded_elsewhere(continuity::sr_evaluate, game_work.completion(), readable);
         other_queue_copy = clock.now();
       }
       // A hitch right before DLSS-G's evaluation of the frame, after its other
@@ -2571,9 +2540,9 @@ namespace {
       // supplies; the next frame without an FG copy turns the scope silent).
       const bool owned = std::exchange(fg_supplied, false) && fg_evaluated;
       // So does a live scope whose frame's only FG input is DLSS-G's compute
-      // copy: the Present shows that copy's copy-out once the game's fence
-      // waits order the presenting queue after it (U-C1), else the scope's
-      // newest readable copy (until 10-27 known gap C1: readable only once
+      // copy: the Present shows that copy once the game's fence waits order
+      // the presenting queue after it (U-C1), else the scope's newest
+      // readable copy (until 10-27 known gap C1: readable only once
       // complete, and before that three DLSS-G evaluations later).
       const bool compute_scope = fg_on && dlssg_choice == dlssg_form::compute && fg_copy && !fg_copy_lost && now - fg_copy < sunshine_freshness::fg_silent_ms + continuity::tag_slack_ms && !(supply.legal & continuity::tag_copy);
       // When the contract does not let the add-on read that copy at this
@@ -2768,8 +2737,8 @@ namespace {
       const bool observed = form == dlssg_form::direct || form == dlssg_form::compute;
       if (form == dlssg_form::compute || form == dlssg_form::compute_unobserved) {
         // DLSS-G's own compute recording after the game's work; the
-        // presenting queue waits for its signal and reads its copy-out at the
-        // next Present (U-C1), or its copy once DLSS-G reset that ring entry.
+        // presenting queue waits for its signal and reads its copy at the
+        // next Present (U-C1).
         move(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         submit(false);
         begin_commands();
@@ -2799,8 +2768,8 @@ namespace {
           dlssg_gate_closed = true;
         }
         // Streamline's present queue waits for DLSS-G's compute signal, so
-        // the Presents after this one are ordered after its copy-out (U-C1),
-        // as the frame's fence events have it.
+        // the Presents after this one are ordered after its copy (U-C1), as
+        // the frame's fence events have it.
         const bool readable = execute_elsewhere(dlssg_work, n, dlssg_order);
         recorded_elsewhere(continuity::dlssg_input, dlssg_work.completion(), readable);
         if (observed) {

@@ -25,21 +25,13 @@
     return present_before_next_copy.exchange(false, std::memory_order_acq_rel) ? TRUE : FALSE;
   }
 
-  // Whether every consumer of a live capture reads its copy-out storage
-  // (read_storage), not the snapshot its game recording may still replay
-  // into: the NGX cross-queue regression's proof of what it admitted.
-  extern "C" __declspec(dllexport) BOOL SunshineStreamlineTestCaptureReadsCopyOut(std::uint64_t capture, BOOL *copy_out) {
-    if (!capture || !copy_out) return FALSE;
+  // Whether a slot of the depth pool still holds capture (the probe round's
+  // release check).
+  extern "C" __declspec(dllexport) BOOL SunshineStreamlineTestCaptureHeld(std::uint64_t capture) {
+    if (!capture) return FALSE;
     std::lock_guard lock(mutex);
-    for (const auto &value : capture_pool.slots)
-      if (value.id == capture) { *copy_out = value.copied_out && value.published ? TRUE : FALSE; return TRUE; }
-    return FALSE;
-  }
-  // While refuse is set, no copy-out is made (counted as ring_busy, every
-  // list of the queue's ring in flight): another queue reads a snapshot only
-  // once its recording retired (the Reset rule, immutable_for_other_queues).
-  extern "C" __declspec(dllexport) void SunshineStreamlineTestRefuseCopyOuts(BOOL refuse) {
-    refuse_copy_outs.store(refuse != FALSE, std::memory_order_release);
+    return std::any_of(capture_pool.slots.begin(), capture_pool.slots.end(),
+      [capture](const slot &value) { return value.id == capture; }) ? TRUE : FALSE;
   }
   namespace {
     std::atomic<HANDLE> nomination_gate_entered{}, nomination_gate_release{};
@@ -81,19 +73,6 @@
       allocation_context.store(context);
       allocation_hook.store(hook);
     }
-    std::atomic<void (*)(void *)> copy_out_hook{};
-    std::atomic<void *> copy_out_context{};
-    void set_copy_out_hook(void (*hook)(void *), void *context) {
-      copy_out_context.store(context);
-      copy_out_hook.store(hook);
-    }
-    std::atomic<unsigned> copy_out_allocation_failures{};
-    void fail_copy_out_allocations(unsigned count) { copy_out_allocation_failures.store(count); }
     void settle_storage_releases() { wait_storage_releases(); }
-    bool fail_copy_out_allocation() {
-      for (auto count = copy_out_allocation_failures.load(); count;)
-        if (copy_out_allocation_failures.compare_exchange_weak(count, count - 1)) return true;
-      return false;
-    }
   }
 #endif

@@ -91,10 +91,9 @@ namespace sunshine_streamline {
   extern "C" __declspec(dllexport) void SunshineStreamlineTestFinishCapture(std::uint64_t ticket, bool successful) {
     if (ticket) depth_capture::finish(ticket, successful);
   }
-  // The queue-order position (Step 4) of the latest positioned
-  // ExecuteCommandLists the calling thread made: right after a game
-  // submission returns, its copy-out list's if the add-on made one, else its
-  // own, as a frame record's depth_read_queue/ticket names a producer.
+  // The queue-order position of the latest positioned ExecuteCommandLists the
+  // calling thread made: right after a game submission returns, its own, as a
+  // frame record's depth_read_queue/ticket names a producer.
   extern "C" __declspec(dllexport) BOOL SunshineQueueOrderTestLastExecute(std::uint64_t *queue, std::uint64_t *ticket, BOOL *quiet) {
     if (!queue || !ticket || !quiet) return FALSE;
     const auto value = native_observer::last_execute_position();

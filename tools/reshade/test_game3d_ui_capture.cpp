@@ -164,7 +164,6 @@ namespace sunshine_streamline::depth_capture {
       out = value.texture;
       out.ownership = value.gpu_owner;
       out.producer_completed = out.producer_fence;
-      out.producer_recording_retired = true;
       out.result = status::ready;
     }
     return out.result;

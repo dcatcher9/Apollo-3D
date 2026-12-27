@@ -161,8 +161,7 @@ namespace sunshine_game3d::ui_input {
         {"source_present_generation", origin.source_present_generation},
         {"current_source_present_generation", selected.current_source_present_generation},
         {"producer_queue", copy.producer_queue}, {"producer_fence", copy.producer_fence},
-        {"producer_completed", copy.producer_completed}, {"producer_recording_retired", copy.producer_recording_retired},
-        {"state_basis", capture::name(copy.basis)}
+        {"producer_completed", copy.producer_completed}, {"state_basis", capture::name(copy.basis)}
       };
     }
   }
@@ -379,9 +378,7 @@ namespace sunshine_game3d::ui_input {
       // after the tag for a snapshot's first offer, or retained color for a
       // late one; under frame generation a late first offer and every later
       // offer pair with the current color instead (ui_evidence::pair_hudless_offer),
-      // all inexact; only V2 then validates the pair's pixels. Streamline can
-      // present on its own queue; pixels from another queue were already
-      // admitted only after the producer completed and its recording retired.
+      // all inexact; only V2 then validates the pair's pixels.
       const auto tagged = selected.origin.source_present_generation, current = selected.current_source_present_generation;
       const bool offered_before = hudless && hudless_before.same(selected);
       const auto pairing = ui_evidence::pair_hudless_offer(tagged, current, offered_before, fg_active);
@@ -485,14 +482,14 @@ namespace sunshine_game3d::ui_input {
       layer_wanted ? "no_live_copy" : status.requested ? "not_selected" : "not_requested"};
     if (layer_wanted && ui_layer::latest(queue, now, layer)) {
       constexpr std::uint64_t layer_capture = std::uint64_t(1) << 62; // Never a Streamline ticket id.
-      // Direct binding reads the live copy where it lies when queue order, the
-      // game's own fences, or its fence seen reached by the CPU before it was
-      // offered (never a GPU wait) puts it before this Present's reads; else,
-      // and under a dump, it is copied into the renderer's slot (both rest in
-      // shader_resource). Either read holds the ring entry until this render's
-      // completion (complete()).
+      // Direct binding reads the live copy where it lies: it is offered only
+      // where queue order, the game's own fences, or its fence seen reached by
+      // the CPU (never a GPU wait) puts it before this Present's reads. Without
+      // a view, and under a dump, it is copied into the renderer's slot (both
+      // rest in shader_resource). Either read holds the ring entry until this
+      // render's completion (complete()).
       api::resource_view view{};
-      if (direct_binding && layer.direct)
+      if (direct_binding && layer.view.handle)
         view = renderer.bind_ui_candidate(4, layer_capture | layer.capture_id, layer.view, layer.copy);
       if (view.handle) log_direct_binding(1);
       else view = renderer.prepare_ui_candidate(4, layer_capture | layer.capture_id, [&](api::resource destination) {

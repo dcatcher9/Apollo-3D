@@ -248,7 +248,7 @@
       "capture=%llu sequence=%llu newest_sequence=%llu epoch=%llu source=%llu viewport=%u "
       "selection_tick_ms=%llu source_age_ms=%llu newest_view_age_ms=%llu active_views=%u "
       "finished=%u success=%u submitted=%u invalid=%u capture_pending=%u capture_repeated=%u "
-      "fence=%llu completed=%llu completion_valid=%u producer_retired=%u; "
+      "fence=%llu completed=%llu completion_valid=%u; "
       "FG_query=%u FG_known=%u FG_enabled=%u FG_mode=%u FG_generated=%u FG_epoch=%llu FG_viewport=%u require_FG=%u FG_silent=%u policy_epoch=%llu; "
       "prior_output_ready=%u prior_retained=%u prior_age_ms=%llu prior_present=%llu prior_capture=%llu prior_sequence=%llu prior_epoch=%llu prior_source=%llu "
       "prior_viewport=%u prior_observation=%llu current_observation=%llu prior_feedback=%llu current_feedback=%llu "
@@ -264,7 +264,7 @@
       u(c.selection_tick_ms), selection_age(c.source_tick_ms), selection_age(c.newest_view_tick_ms), c.active_view_count,
       unsigned(c.finished), unsigned(c.success), unsigned(c.submitted), unsigned(c.invalid),
       unsigned(c.pending_frame), unsigned(c.repeated_frame), u(c.producer_fence),
-      u(c.producer_completed), unsigned(c.producer_completion_valid), unsigned(c.producer_recording_retired),
+      u(c.producer_completed), unsigned(c.producer_completion_valid),
       unsigned(e.fg_query), unsigned(e.fg.known), unsigned(e.fg.enabled), e.fg.mode, e.fg.generated_frames,
       u(e.fg.epoch), e.fg.viewport, unsigned(e.selection.require_frame_generation), unsigned(e.fg_silent), u(e.selection.epoch),
       unsigned(e.prior_output_ready), unsigned(e.prior.ready), age(p.tick), u(e.prior.frame_index), u(e.prior_capture), u(p.sequence), u(p.epoch),
@@ -339,13 +339,12 @@
 
   void format_unassociated(char *text, std::size_t size, depth_capture::status status,
       const depth_capture::capture_diagnostic &capture, bool hold, std::uint64_t hold_ms) {
-    std::snprintf(text, size, "Sunshine API depth: %s; capture=%llu sequence=%llu epoch=%llu producer_queue=0x%llx consumer_queue=0x%llx requested_queue=0x%llx producer_fence=%llu producer_completed=%llu completion_valid=%u producer_retired=%u finished=%u success=%u submitted=%u invalid=%u cause=%s; using generic depth fallback",
+    std::snprintf(text, size, "Sunshine API depth: %s; capture=%llu sequence=%llu epoch=%llu producer_queue=0x%llx consumer_queue=0x%llx requested_queue=0x%llx producer_fence=%llu producer_completed=%llu completion_valid=%u finished=%u success=%u submitted=%u invalid=%u cause=%s; using generic depth fallback",
       depth_capture::name(status), static_cast<unsigned long long>(capture.capture_id),
       static_cast<unsigned long long>(capture.sequence), static_cast<unsigned long long>(capture.epoch),
       static_cast<unsigned long long>(capture.queue), static_cast<unsigned long long>(capture.consumer_queue),
       static_cast<unsigned long long>(capture.requested_queue), static_cast<unsigned long long>(capture.producer_fence),
       static_cast<unsigned long long>(capture.producer_completed), unsigned(capture.producer_completion_valid),
-      unsigned(capture.producer_recording_retired),
       unsigned(capture.finished), unsigned(capture.success), unsigned(capture.submitted),
       unsigned(capture.invalid), depth_capture::name(capture.failure));
     if (hold) {
@@ -365,7 +364,7 @@
       "metadata_projection=%u output_projection=%u; state=0x%x proof=%u; "
       "capture=%llu sequence=%llu present=%llu command=0x%llx cookie=%llu device=%llu expected_device=%llu "
       "slot_invalid=%u tracked_commands=%u; producer_queue=0x%llx consumer_queue=0x%llx "
-      "producer_fence=%llu producer_completed=%llu completion_valid=%u producer_retired=%u; "
+      "producer_fence=%llu producer_completed=%llu completion_valid=%u; "
       "resource_id=%llu",
       line.path, depth_capture::name(line.status), unsigned(frame.pixel_ready), unsigned(line.output_ready), name(line.display), depth_capture::name(consumer.result),
       depth_capture::name(consumer.invalidation),
@@ -379,7 +378,7 @@
       static_cast<unsigned long long>(consumer.expected_device_identity), unsigned(consumer.slot_invalid), consumer.tracked_commands,
       static_cast<unsigned long long>(capture.queue), static_cast<unsigned long long>(capture.consumer_queue),
       static_cast<unsigned long long>(capture.producer_fence), static_cast<unsigned long long>(capture.producer_completed),
-      unsigned(capture.producer_completion_valid), unsigned(capture.producer_recording_retired),
+      unsigned(capture.producer_completion_valid),
       static_cast<unsigned long long>(frame.resource_id));
   }
 
@@ -388,7 +387,7 @@
     std::snprintf(text, size,
       "Sunshine %s depth: %s; source_selected=0 provider_held=1 final_ready=%u display=%s cause=%s; "
       "capture=%llu sequence=%llu epoch=%llu producer_recording=%llu queue=0x%llx consumer_queue=0x%llx "
-      "producer_fence=%llu producer_completed=%llu completion_valid=%u producer_retired=%u "
+      "producer_fence=%llu producer_completed=%llu completion_valid=%u "
       "retire_fence=%llu finished=%u success=%u submitted=%u invalid=%u; "
       "observer_dropped=%llu unreadable=%llu rejected=%llu barrier_overflow=%llu submission_overflow=%llu "
       "discovery_contention=%llu",
@@ -397,7 +396,7 @@
       static_cast<unsigned long long>(capture.epoch), static_cast<unsigned long long>(capture.command),
       static_cast<unsigned long long>(capture.queue), static_cast<unsigned long long>(capture.consumer_queue),
       static_cast<unsigned long long>(capture.producer_fence), static_cast<unsigned long long>(capture.producer_completed),
-      unsigned(capture.producer_completion_valid), unsigned(capture.producer_recording_retired),
+      unsigned(capture.producer_completion_valid),
       static_cast<unsigned long long>(capture.retire_fence), unsigned(capture.finished), unsigned(capture.success),
       unsigned(capture.submitted), unsigned(capture.invalid), static_cast<unsigned long long>(observer.dropped),
       static_cast<unsigned long long>(observer.unreadable), static_cast<unsigned long long>(observer.rejected),

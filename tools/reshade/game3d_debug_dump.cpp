@@ -922,11 +922,11 @@ namespace sunshine_game3d {
         "(presents_since_copy Presents before this dump). ordering proven: a copy is read, and captured, only with CPU proof "
         "that its write completed before the dump's reads, never with a GPU wait: it ran on the dump's queue (read_order "
         "queue) or its queue's add-on fence reached the value signalled after it (fence_passed, fence_value), and on D3D12 "
-        "the submission hook saw its execution and no game list still carries it. The dump waited up to 1000 ms after it was "
+        "the submission hook saw its execution. The dump waited up to 1000 ms after it was "
         "armed for that proof (wait_ms; settled false: a copy was still undecided). A copy without it is omitted and its "
-        "status says why: not_executed, reset_unexecuted, awaiting_submission, awaiting_fence, awaiting_list_reset, or "
-        "unordered with unordered_reason mixed_queue, submission_not_observed or no_fence; executed_queue is the queue that "
-        "ran it. A census without ordering is from an older build that read every copy unordered. active marks the target "
+        "status says why: not_executed, reset_unexecuted, awaiting_submission, awaiting_fence, or unordered with "
+        "unordered_reason replayed (its list ran twice), submission_not_observed or no_fence; executed_queue is the queue "
+        "that ran it. A census without ordering is from an older build that read every copy unordered. active marks the target "
         "the live tracker chose; without a tagged UI buffer its copy is UI detection's color+alpha candidate, admitted only "
         "while premultiplied. The others are candidates only, and none is verified UI."},
         {"ordering", "proven"}, {"settled", settled}, {"wait_ms", wait_ms}, {"candidates", std::move(rows)}};

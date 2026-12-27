@@ -9,8 +9,7 @@ namespace sunshine_streamline::depth_capture {
       if (value.invalid || (value.finished && !value.success)) return status::failed;
       if (!value.finished || !value.producer_submitted) return status::recorded;
       if (!progress.valid() || !value.producer_fence || value.retirement_unknown) return status::failed;
-      if (!producer_recording_retired(value) || progress.completed < value.producer_fence) return status::submitted;
-      return status::ready;
+      return readable_elsewhere(value, 0, progress) ? status::ready : status::submitted;
     }
 
     status submission_status(const slot &value, std::uint64_t native,
@@ -25,16 +24,10 @@ namespace sunshine_streamline::depth_capture {
       if (value.queue == native) return status::ready; // Existing queue ordering, no completion query required.
       if (!consumer_device || progress.device_identity != consumer_device) return status::unsupported_queue;
       if (!progress.valid()) return status::failed;
-      // A completed but still-closed game recording may legally replay its
-      // injected copy, and post-Execute replay detection would be too late.
-      // Its copy-out cannot be written again; without one, only the
-      // recording's Reset/destruction makes the copy immutable for a foreign
-      // queue (immutable_for_other_queues).
-      if (!immutable_for_other_queues(value)) return status::submitted;
       // The game may already order this producer after future consumer work.
       // Adding a reverse GPU Wait here can form a cycle, even after flushing
       // the consumer's immediate list. Poll completion, or read the game's own
-      // queue order (U-C1), without adding an edge to the game's queue graph;
+      // queue order, without adding an edge to the game's queue graph;
       // pending source metadata remains admissible.
       return readable_elsewhere(value, native, progress) ? status::ready : status::submitted;
     }
@@ -295,8 +288,7 @@ namespace sunshine_streamline::depth_capture {
     // tag changes, observation loss); only source identity and age bound them.
     // consumer: the reading queue. A snapshot already submitted on it is
     // ordered before the read by queue order, exactly as a current capture is
-    // (submission_status); another queue needs its copy-out or a retired
-    // recording (immutable_for_other_queues) and a completed producer fence.
+    // (submission_status); any other queue reads it by readable_elsewhere.
     slot *completed_snapshot(const input &current, std::uint64_t now, std::uint64_t consumer) {
       if (!valid_provider(current.provider) || !current.epoch) return nullptr;
       slot *best = nullptr;
@@ -307,10 +299,7 @@ namespace sunshine_streamline::depth_capture {
             metadata.epoch != current.epoch || metadata.source_id != current.source_id || metadata.viewport != current.viewport ||
             metadata.sequence > current.sequence ||
             !(within_source_age(metadata.tick, now) || frame_presenting(presented_by(value)))) continue;
-        if (!consumer || value.queue != consumer) {
-          if (!immutable_for_other_queues(value)) continue;
-          if (!readable_elsewhere(value, consumer, producer_progress(value))) continue;
-        }
+        if ((!consumer || value.queue != consumer) && !readable_elsewhere(value, consumer, producer_progress(value))) continue;
         if (!best || metadata.sequence > best->metadata.sequence ||
             (metadata.sequence == best->metadata.sequence && value.id > best->id)) best = &value;
       }
@@ -403,15 +392,13 @@ namespace sunshine_streamline::depth_capture {
     // (completed_snapshot's consumer 0): the newest lineage candidate of the
     // FG input fg that any queue can read once its work completed. Every
     // stand-in lineage_snapshot can still pick is this one: a newer candidate
-    // is unfinished GPU work or an open recording, which is never
-    // reclaimable, and an older one is consumed, or below the gap, wherever
-    // this one is.
+    // is unfinished GPU work, which is never reclaimable, and an older one is
+    // consumed, or below the gap, wherever this one is.
     const slot *lineage_fallback(const input &fg, std::uint64_t now) {
       if (!lineage_head(fg)) return nullptr;
       const slot *best = nullptr;
       for (const auto &value : capture_pool.slots) {
-        if (!lineage_candidate(value, fg, now) || !immutable_for_other_queues(value) ||
-            !readable_elsewhere(value, 0, producer_progress(value))) continue;
+        if (!lineage_candidate(value, fg, now) || !readable_elsewhere(value, 0, producer_progress(value))) continue;
         if (!best || value.metadata.sequence > best->metadata.sequence ||
             (value.metadata.sequence == best->metadata.sequence && value.id > best->id)) best = &value;
       }
@@ -827,9 +814,7 @@ namespace sunshine_streamline::depth_capture {
       *diagnostic = {}; diagnostic->requested_queue = native;
     }
     queue_progress progress;
-    bool recording_retired = false;
-    const auto result = [diagnostic, &decision, &progress, &recording_retired, &policy](status why,
-        const slot *value = nullptr) {
+    const auto result = [diagnostic, &decision, &progress, &policy](status why, const slot *value = nullptr) {
       if (diagnostic) {
         diagnostic->result = why;
         diagnostic->frame_generation_input = value ? value->metadata.frame_generation_input :
@@ -845,7 +830,6 @@ namespace sunshine_streamline::depth_capture {
           diagnostic->queue = value->queue; diagnostic->producer_fence = value->producer_fence;
           diagnostic->producer_completed = progress.completed;
           diagnostic->producer_completion_valid = progress.valid();
-          diagnostic->producer_recording_retired = recording_retired;
           for (const auto &point : value->retirements)
             if (point.queue == diagnostic->consumer_queue) diagnostic->retire_fence = point.value;
           diagnostic->finished = value->finished; diagnostic->success = value->success;
@@ -865,11 +849,8 @@ namespace sunshine_streamline::depth_capture {
     const auto chosen = select_provider(*owner, native, present, selection_tick, policy);
     progress = chosen.progress;
     const auto *selected = chosen.value ? chosen.value : chosen.latest;
-    if (selected) {
-      // Diagnostic completion facts only; never changes admission or GPU ordering.
-      if (selected->queue == native) progress = producer_progress(*selected);
-      recording_retired = producer_recording_retired(*selected);
-    }
+    // Diagnostic completion facts only; never changes admission or GPU ordering.
+    if (selected && selected->queue == native) progress = producer_progress(*selected);
     decision = classify_acquisition(chosen, *owner, policy);
     if (diagnostic) {
       diagnostic->selection = chosen.selection;
@@ -903,7 +884,7 @@ namespace sunshine_streamline::depth_capture {
     }
     if (!chosen.value) {
       owner->choice = describe_choice(chosen, decision, *owner, policy, present, selection_tick, false);
-      owner->chosen = true; read_on(owner->cookie, false);
+      owner->chosen = true; reader = owner->cookie;
       return result(chosen.result, chosen.latest);
     }
     auto *best = chosen.value;
@@ -914,7 +895,7 @@ namespace sunshine_streamline::depth_capture {
     describe_packet(*best, native, out);
     out.pixel_ready = out.pixel_ready && chosen.result == status::ready;
     owner->choice = describe_choice(chosen, decision, *owner, policy, present, selection_tick, out.pixel_ready);
-    owner->chosen = true; read_on(owner->cookie, out.pixel_ready);
+    owner->chosen = true; reader = owner->cookie;
     result(chosen.result, best);
     return true; // Source authority and current pixels are separate outcomes.
   }

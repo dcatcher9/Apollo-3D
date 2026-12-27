@@ -89,7 +89,7 @@ namespace sunshine_streamline {
       }
       // The one FG options-transition entry (docs/reshade-sbs.md, Presentation
       // scope). After the store write (fg_mode_lock released), still under
-      // fg_transition_lock, in this order: frame_generation_enabled,
+      // fg_transition_lock, in this order:
       // frame_generation_restored, revoke_evaluation_supply, retire_source,
       // ui_mask::invalidate_scope or invalidate_all; then, after the lock,
       // the "Sunshine Streamline frame generation:" line. Until 11-01 the
@@ -98,10 +98,6 @@ namespace sunshine_streamline {
       // frame_generation_restored left the FG role retired while the store
       // said On, and every later On repeats the mode, so nothing restored it
       // until the next FG Off-to-On toggle (F81).
-      // FG's first Present moves Present to DLSS-G's queue after this frame's
-      // copies on the game's queue were submitted: those are copied out for
-      // the source age from here (U-C1b, depth_capture::frame_generation_enabled).
-      if (turned_on) depth_capture::frame_generation_enabled(turned_on);
       // FG On ends the viewport's FG role retirement (retire_source), and
       // DLSS-G's supply from before it supplies nothing of the new period.
       if (turned_on) depth_capture::frame_generation_restored(turned_on_epoch, id);

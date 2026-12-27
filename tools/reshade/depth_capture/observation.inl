@@ -647,8 +647,7 @@ namespace sunshine_streamline::depth_capture {
     bool known_queue_present = false;
     {
       pooled_storage discard;
-      // The wait for the capture lock alone: a game thread's submission
-      // callback (submitted) holds it across its copy-out driver calls.
+      // The wait for the capture lock alone.
       std::unique_lock lock(mutex, std::defer_lock);
       {
         const sunshine_game3d::slow_step step("depth present observation lock");

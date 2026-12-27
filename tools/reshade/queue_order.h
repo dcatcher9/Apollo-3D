@@ -120,10 +120,9 @@ namespace sunshine_queue_order {
     std::array<std::uint64_t, static_cast<unsigned>(poison::count)> poisoned{};
   };
 
-  // LiveReads: the relied reads kept for the source age, at least two per
-  // Present (depth's and the UI layer's) at 250 Presents a second (a read
-  // evicted while live is conflicted at once, fail-closed); also the
-  // conflicted tags kept.
+  // LiveReads: the relied reads kept for the source age, depth's one per
+  // Present at up to 500 Presents a second (a read evicted while live is
+  // conflicted at once, fail-closed); also the conflicted tags kept.
   template<unsigned Queues = 32, unsigned Fences = 256, unsigned WaitLog = 64, unsigned SignalLog = 32,
     unsigned Pending = 8, unsigned LiveReads = 128>
   class model {

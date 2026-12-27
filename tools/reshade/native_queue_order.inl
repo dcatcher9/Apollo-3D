@@ -537,6 +537,15 @@ namespace sunshine_streamline::native_observer {
     return out;
   }
 
+  bool copy_readable(std::uint64_t reader, std::uint64_t value, std::uint64_t completed, position producer,
+      sunshine_queue_order::verdict *relied) {
+    if (value && completed != UINT64_MAX && completed >= value) return true;
+    if (!reader || !producer) return false;
+    const auto verdict = queue_ordered(reader, producer);
+    if (relied) *relied = verdict;
+    return verdict.ordered;
+  }
+
   bool queue_order_rely(const sunshine_queue_order::verdict &value, std::uint64_t tag) {
     if (!value.ordered) return false;
     // Busy: the read could not be protected, so it is not made (fail-safe).

@@ -1435,8 +1435,8 @@ namespace sunshine_streamline::depth_capture {
     // copy consumed, never completed_before_gap. Until 10-28 the head revoked
     // it queue-wide: the Present held an older copy, and mono followed once
     // that passed the source age. Only a legal copy stands in, so each
-    // protection keeps its row: a copy this queue cannot read (its fence open,
-    // its recording not retired), past the source age, already shown, of
+    // protection keeps its row: a copy this queue cannot read (its fence
+    // open), past the source age, already shown, of
     // another epoch or viewport, or of another storage than a head with a
     // slot names does not, and ambiguous or inactive views, a head past the
     // source age, the FG scope's policy picks and a retired source revoke as
@@ -1501,6 +1501,7 @@ namespace sunshine_streamline::depth_capture {
         {"SR, a nomination-invalid head: the SR copy stands in", l::sr, h::nomination_invalid, v::plain, "C ready completed_snapshot", false, consumed_next},
         {"SR, a nomination-only head without pixels: the SR copy stands in for it", l::sr, h::nomination_only, v::plain, "C ready completed_snapshot", false, consumed_next},
         {"SR, a head refused before its slot existed: the SR copy stands in", l::sr, h::refused_without_slot, v::plain, "C ready completed_snapshot", false, consumed_next},
+        {"SR, a failed head: a completed copy whose recording was not reset stands in", l::sr, h::failed, v::recording_open, "C ready completed_snapshot", false, consumed_next},
         {"FG, a failed DLSS-G attempt: its previous compute copy stands in", l::fg_own, h::failed, v::plain, "C ready completed_snapshot", false, consumed_next},
         {"FG, an invalid DLSS-G attempt: its previous compute copy stands in", l::fg_own, h::invalid, v::plain, "C ready completed_snapshot", false, consumed_next},
         {"FG, a nomination-invalid DLSS-G attempt: its previous compute copy stands in", l::fg_own, h::nomination_invalid, v::plain, "C ready completed_snapshot", false, consumed_next},
@@ -1521,7 +1522,6 @@ namespace sunshine_streamline::depth_capture {
         {"A nomination in progress with no readable copy holds as pending", l::sr, h::in_progress, v::fence_open, "- recorded pending_nomination", false, nullptr},
         // Per-copy protections: no stand-in, and the missing frame still moves nothing.
         {"A copy whose producer fence is open does not stand in", l::sr, h::failed, v::fence_open, "- failed no_admissible_capture", false, nullptr},
-        {"A copy whose recording has not retired (no copy-out) does not stand in", l::sr, h::failed, v::recording_open, "- failed no_admissible_capture", false, nullptr},
         {"A copy past the source age does not stand in", l::sr, h::failed, v::expired, "- failed no_admissible_capture", false, nullptr},
         {"A copy this queue already showed does not stand in", l::sr, h::refused_without_slot, v::consumed, "- missing_state no_current_nomination", false, nullptr},
         {"An FG copy this queue already showed does not stand in", l::fg_own, h::failed, v::consumed, "- failed no_admissible_capture", false, nullptr},
@@ -1606,10 +1606,7 @@ namespace sunshine_streamline::depth_capture {
           copy.metadata.source = layout(DXGI_FORMAT_R16_UNORM);
         }
         if (r.change == v::recording_open) {
-          // Its game recording is still open (not Reset), and no copy-out was made.
           copy.command = 900;
-          copy.producer_recording = std::make_shared<sunshine_native_command::recording_lifetime>();
-          copy.producer_recording->cookie = 900;
         }
         if (r.change == v::expired) {
           copy.metadata.tick = now - source_age - 1;
@@ -2235,8 +2232,8 @@ namespace sunshine_streamline::depth_capture {
     // establishment and delivery of a ready copy) and, at a Present that
     // shows nothing fresh while the display retains a copy, decide_display
     // (D) for it. F, G: viewport 0's FG copies; A: its SR copy; D: its SR
-    // copy on the game's queue, readable from its list's Reset (no copy-out,
-    // so readable and reclaimable at once) or, in the late-begin rows, its
+    // copy on the game's queue, complete and its list reset
+    // (so readable and reclaimable at once) or, in the late-begin rows, its
     // next SR copy; B, C: viewport 1's SR copies; H: viewport 1's FG copy;
     // live or silent: the Present's FG scope. SWEEP: the Present's idle
     // sweep or another viewport's record before the next Present recycles
@@ -2312,7 +2309,7 @@ namespace sunshine_streamline::depth_capture {
         {"One active view: a Dynamic scope without a declared generated count still owns its viewport", shape::one_view_no_count, "P1 live F ready current_capture"},
         // The R5 review (11-01): the pool, a late begin, FG Off beside a
         // newer SR view, the attempt status and a live scope on viewport 1.
-        {"The pool keeps the bound viewport's newest copy, readable from its Reset, beside the other viewport's newer nomination: it shows", shape::bound_kept, "P1 silent A ready current_capture; SWEEP -; P2 silent D ready current_capture"},
+        {"The pool keeps the bound viewport's newest copy, its storage reclaimable, beside the other viewport's newer nomination: it shows", shape::bound_kept, "P1 silent A ready current_capture; SWEEP -; P2 silent D ready current_capture"},
         {"The pool keeps the bound FG head's SR stand-in at FG On beside the other viewport's newer nomination: it stands in", shape::fg_on_lineage_kept, "SWEEP -; P1 silent D ready lineage_snapshot"},
         {"FG Off with a newer SR view of the viewport: it stays the viewport's view, so the views tie, never the other viewport's copy", shape::fg_off_newer_sr, "OFF views=2; P1 - ambiguous ambiguous_views"},
         {"A live scope's next FG copy whose evaluation began after the other viewport's newer one: it shows", shape::fg_live_late_begin, "P1 live F ready current_capture; P2 live G ready current_capture"},
@@ -2440,9 +2437,9 @@ namespace sunshine_streamline::depth_capture {
           }
           trace += std::string(trace.empty() ? "" : "; ") + "SWEEP " + (taken.empty() ? std::string("-") : taken);
         };
-        // A copy on the game's queue without copy-out storage: readable on
-        // the owner's queue from its list's Reset (the fixture's recording 0)
-        // with its producer fence complete, so also reclaimable then.
+        // A copy on the game's queue, its producer fence complete and its
+        // list reset (the fixture's recording 0): readable on the owner's
+        // queue and reclaimable.
         const auto on_game_queue = [&](slot &value) -> slot & {
           value.queue = reinterpret_cast<std::uint64_t>(&game_queue);
           value.producer_fence = 5;
@@ -2574,7 +2571,7 @@ namespace sunshine_streamline::depth_capture {
             a = &sr0(10);
             b = &sr1(11);
             pick(fg_read(query::observed, true, 0));
-            // Viewport 0's next copy, readable from its Reset; viewport 1's
+            // Viewport 0's next copy, complete and reclaimable; viewport 1's
             // next evaluation, the newest; then a record or the sweep.
             d = &on_game_queue(sr0(12));
             c = &sr1(13);
@@ -2582,7 +2579,7 @@ namespace sunshine_streamline::depth_capture {
             pick(fg_read(query::observed, true, 0));
             break;
           case shape::fg_on_lineage_kept:
-            // Viewport 0's SR copy readable from its Reset, then its first
+            // Viewport 0's SR copy, complete and reclaimable, then its first
             // FG evaluation (FG On, no accepted FG copy yet: silent) in
             // flight, then viewport 1's newer evaluation.
             d = &on_game_queue(sr0(10));
@@ -2660,8 +2657,8 @@ namespace sunshine_streamline::depth_capture {
     }
 
     // P6: the pool checks a copy's storage before its retention
-    // (reclaimable, since 11-01). A copy on another queue without copy-out
-    // storage, its list reset, whose producer fence completes between the two
+    // (reclaimable, since 11-01). A copy on another queue,
+    // its list reset, whose producer fence completes between the two
     // reads is then the newest readable completed copy beneath its pending
     // head, the stand-in the next Present takes: it stays. Until 11-01
     // retention read the fence first (not complete: nothing to keep) and the
@@ -2742,9 +2739,8 @@ namespace sunshine_streamline::depth_capture {
         queue_state owner;
         owner.device_identity = device;
         // The frame's own copy on the presenting queue (sequence 10), then
-        // its head, an SR copy on the game's queue (sequence 20), copied out
-        // (immutable) and complete only from the stand-in's look on; both of
-        // one source.
+        // its head, an SR copy on the game's queue (sequence 20), complete
+        // only from the stand-in's look on; both of one source.
         auto storage = std::make_shared<source_reference>();
         storage->device_identity = device;
         storage->desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -2759,7 +2755,6 @@ namespace sunshine_streamline::depth_capture {
         head.metadata.source = storage;
         head.queue = reinterpret_cast<std::uint64_t>(&fence);
         head.producer_fence = 5;
-        head.copied_out = true;
         const auto now = fixture_clock().now();
         pin_clock(now);
         const auto pick = select_provider(owner, native, 2, now, {});
@@ -2822,7 +2817,6 @@ namespace sunshine_streamline::depth_capture {
           // On DLSS-G's compute queue, its producer fence not passed yet.
           fg.queue = reinterpret_cast<std::uint64_t>(&fence);
           fg.producer_fence = 5;
-          fg.copied_out = true;
         } else {
           // A gap since: the queue's admission floor above it.
           owner.admission_after = fg.id;

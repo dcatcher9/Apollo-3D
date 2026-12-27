@@ -22,12 +22,15 @@ namespace sunshine_streamline::depth_capture {
     }
   }
 
+  void count_replay() { list_counts.replays.fetch_add(1, std::memory_order_relaxed); }
+
   list_coverage_counts list_coverage() {
     list_coverage_counts out;
     const auto &c = list_counts;
     out.covered = c.covered.load(); out.unknown = c.unknown.load(); out.closed = c.closed.load();
     out.pass = c.pass.load();
     out.states_observed = c.states_observed.load(); out.states_declared = c.states_declared.load();
+    out.replays = c.replays.load();
     return out;
   }
 
@@ -59,15 +62,17 @@ namespace sunshine_streamline::depth_capture {
   }
 
   bool list_coverage_report(std::uint64_t now_ms, char *out, std::size_t size) {
-    static std::atomic<std::uint64_t> next_log{}, logged_admissions{};
+    static std::atomic<std::uint64_t> next_log{}, logged_total{};
     if (!sunshine_diagnostics::claim_line(next_log, now_ms, 5000)) return false;
     const auto c = list_coverage();
-    const auto admissions = c.covered + c.unknown + c.closed + c.pass;
-    if (admissions == logged_admissions.exchange(admissions, std::memory_order_relaxed)) return false;
+    const auto total = c.covered + c.unknown + c.closed + c.pass + c.replays;
+    if (total == logged_total.exchange(total, std::memory_order_relaxed)) return false;
     const auto u = [](std::uint64_t value) { return static_cast<unsigned long long>(value); };
     std::snprintf(out, size,
       "Sunshine list lifecycle: admissions covered=%llu (states observed=%llu declared=%llu) not_open={unknown=%llu closed=%llu pass=%llu}",
       u(c.covered), u(c.states_observed), u(c.states_declared), u(c.unknown), u(c.closed), u(c.pass));
+    // A copy a game's second submission of its list withdrew.
+    if (const auto used = std::strlen(out); c.replays && used < size) std::snprintf(out + used, size - used, " replays=%llu", u(c.replays));
     return true;
   }
 
@@ -85,15 +90,6 @@ namespace sunshine_streamline::depth_capture {
     out.invalidated = c.invalidated.load(relaxed); out.missed_reset = c.missed_reset.load(relaxed);
     out.uncovered = c.uncovered.load(relaxed); out.changed_copies = c.changed_copies.load(relaxed);
     out.earlier_copied = c.earlier_copied.load(relaxed); out.earlier_refused = c.earlier_refused.load(relaxed);
-    out.copied_out = capture_queues.copy_out_counters.made.load(relaxed); out.copy_out_busy = capture_queues.copy_out_counters.ring_busy.load(relaxed);
-    out.copy_out_failed = capture_queues.copy_out_counters.failed.load(relaxed);
-    out.copy_out_predicted = capture_queues.copy_out_counters.predicted.load(relaxed); out.copy_out_taken = capture_queues.copy_out_counters.taken.load(relaxed);
-    out.copy_out_released = capture_queues.copy_out_counters.released.load(relaxed);
-    out.copy_out_unstored = capture_queues.copy_out_counters.unstored.load(relaxed);
-    out.copy_out_skipped = capture_queues.copy_out_counters.skipped.load(relaxed);
-    out.copy_out_lost = capture_queues.copy_out_counters.lost.load(relaxed);
-    out.reader_moves = reader_moves.load(relaxed);
-    out.reader_move_unreadable = reader_move_unreadable.load(relaxed);
     return out;
   }
 

@@ -134,7 +134,7 @@ namespace sunshine_game3d {
     std::uint64_t depth_capture {};
     // How this Present's fresh copy was read (none for a held copy), and the
     // queue-order position its read followed (the producer's model queue id
-    // and ticket: its copy-out list, else its game submission; 0 without).
+    // and ticket: its game submission; 0 without).
     read_order depth_read_order {read_order::none};
     std::uint64_t depth_read_queue {}, depth_read_ticket {};
     // The UI rows' render (the UI adapter's frame sequence) and tick.
