@@ -48,36 +48,32 @@ namespace sunshine_text_hook::helper {
   void leave_call();
 
   /**
-   * The published picture: premultiplied BGRA, top row first, shared with the host. Each part
-   * draws on a picture of its own and publishes from it, so the host never sees one half drawn.
+   * A picture of text: premultiplied BGRA, top row first. Each part draws on one of its own and
+   * publishes from it, so the host never sees one half drawn.
    */
   struct surface_t {
     std::uint32_t width = 0u;
     std::uint32_t height = 0u;
     const std::uint32_t *pixels = nullptr;  ///< Null while there is no picture.
   };
-  extern surface_t surface;
 
   /**
-   * Make the published picture this size. A new size starts empty and is announced to the host
-   * at once.
-   * @return false when there is no picture of this size, now or after an earlier failure.
+   * Publish the rows [top, bottom) of a part's picture, and the rows of it that hold text. The
+   * host is told nothing when nothing differs from what it has.
+   *
+   * The published picture is the part's whose text was drawn last. A part without text leaves
+   * it to another one whose text is in it, and one that takes it over publishes its own whole.
    */
-  bool ensure_surface(std::uint32_t width, std::uint32_t height);
-
-  /**
-   * Publish the rows [top, bottom) of `pixels`, a picture of the published size, and the rows
-   * that hold text. The host is told nothing when nothing differs from what it has.
-   */
-  void publish(const std::uint32_t *pixels, std::uint32_t top, std::uint32_t bottom, source_e source, std::uint32_t text_top, std::uint32_t text_bottom, HWND window);
+  void publish(const surface_t &picture, std::uint32_t top, std::uint32_t bottom, source_e source, std::uint32_t text_top, std::uint32_t text_bottom, HWND window);
 
   namespace d2d {
     /// Patch the Direct2D render-target vtables. False while the application has not loaded
     /// Direct2D and DirectWrite; worth calling again later.
     bool install();
-    /// True once the application has drawn text with Direct2D: the picture is then Direct2D's.
+    /// True while the application draws text with Direct2D, and for a moment after it. The other
+    /// parts rest meanwhile. Read without the lock, and again under it by whoever then acts on it.
     bool active();
-    /// Publish a batch that has seen no text draw for a while.
+    /// Publish a batch that has seen no text draw for a while, and tell when there is no text.
     void idle(std::uint64_t tick);
   }  // namespace d2d
 
@@ -87,6 +83,8 @@ namespace sunshine_text_hook::helper {
     bool install();
     /// The application took a glyph's bitmap or outline from GDI: text is being composed.
     void glyphs_taken();
+    /// Direct2D text has appeared: forget what goes stale while this part rests.
+    void forget();
   }  // namespace d3d11
 
   namespace gdi {
@@ -96,6 +94,6 @@ namespace sunshine_text_hook::helper {
     /// Publish changes to the window's text that no present-like call has published.
     void idle(std::uint64_t tick);
     /// Direct2D text has appeared: forget everything followed so far.
-    void retire();
+    void forget();
   }  // namespace gdi
 }  // namespace sunshine_text_hook::helper

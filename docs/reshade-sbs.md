@@ -8381,7 +8381,9 @@ of the text the game has drawn, and publishes that picture and the rows of it th
 through two named sections whose layout
 [`tools/text_hook/text_hook_shared.h`](../tools/text_hook/text_hook_shared.h) owns. It publishes a
 complete picture at a time, and nothing when a game draws the same text again. The helper ends
-with the process. It has three parts, and a game is served by whichever sees its text:
+with the process. It has three parts, and a game is served by whichever sees its text. While the
+game draws text with Direct2D, and for two seconds after, the other two rest; they then begin
+anew with the next text the game draws:
 
 - *Direct2D.* The helper replaces the `DrawText`, `DrawTextLayout`, shared `DrawGlyphRun`,
   `Clear` and `EndDraw` entries of the Direct2D render-target vtables and repeats each text draw,
@@ -8405,7 +8407,7 @@ with the process. It has three parts, and a game is served by whichever sees its
   its window, so the helper follows the text: each bitmap the game draws text on has a layer
   holding that text alone, every copy between bitmaps carries the same part of the layer along,
   every fill or opaque copy erases it, and what arrives in the game's largest visible window is
-  the published picture. It is used only while the game has drawn no text with Direct2D.
+  the published picture.
 
 - *Direct3D 11.* A game that composes its own text makes no text call, so the helper follows the
   text from the texture it is loaded into.

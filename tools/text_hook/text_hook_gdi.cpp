@@ -73,7 +73,6 @@ namespace sunshine_text_hook::helper::gdi {
     bool window_dirty = false;
     std::uint64_t dirty_since = 0u, last_change = 0u;
     std::uint64_t use_counter = 0u;
-    bool retired = false;
 
     bool any_text() {
       if (!empty(window_layer.bounds)) {
@@ -254,6 +253,9 @@ namespace sunshine_text_hook::helper::gdi {
 
     target_t resolve(const HDC dc, const std::uint64_t tick) {
       target_t target;
+      if (d2d::active()) {
+        return target;
+      }
       switch (GetObjectType(dc)) {
         case OBJ_MEMDC:
           {
@@ -486,7 +488,7 @@ namespace sunshine_text_hook::helper::gdi {
 
     /** A fill of a DC, or a copy into it from something that carries no text: erase. */
     void observe_fill(const HDC dc, const int x, const int y, const int width, const int height) {
-      if (retired || !any_text()) {
+      if (!any_text()) {
         return;
       }
       EnterCriticalSection(&state_lock);
@@ -505,7 +507,7 @@ namespace sunshine_text_hook::helper::gdi {
      * that an alpha copy carries, out of 255.
      */
     void observe_copy(const HDC dc, const int x, const int y, const int width, const int height, const HDC source_dc, const layer_t *source_layer, const int source_x, const int source_y, const int source_width, const int source_height, const blend_e blend, const std::uint32_t opacity) {
-      if (retired || !any_text()) {
+      if (!any_text()) {
         return;
       }
       EnterCriticalSection(&state_lock);
@@ -591,13 +593,6 @@ namespace sunshine_text_hook::helper::gdi {
       if (d2d::active() || !window_layer.pixels) {
         return;
       }
-      const bool resized = !surface.pixels || surface.width != static_cast<std::uint32_t>(window_layer.width) || surface.height != static_cast<std::uint32_t>(window_layer.height);
-      if (!ensure_surface(static_cast<std::uint32_t>(window_layer.width), static_cast<std::uint32_t>(window_layer.height))) {
-        return;
-      }
-      if (resized) {
-        published_top = published_bottom = 0;
-      }
       tighten(window_layer);
       // Two rows more than the text: the host leaves the outermost row of a scaled picture out.
       const RECT &text = window_layer.bounds;
@@ -607,7 +602,8 @@ namespace sunshine_text_hook::helper::gdi {
       const bool before = published_bottom > published_top;
       const LONG first = before && bottom > top ? min_of(top, published_top) : before ? published_top : top;
       const LONG end = max_of(bottom, published_bottom);
-      helper::publish(window_layer.pixels, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(end), source_gdi, static_cast<std::uint32_t>(top), static_cast<std::uint32_t>(bottom), root);
+      const surface_t picture {static_cast<std::uint32_t>(window_layer.width), static_cast<std::uint32_t>(window_layer.height), window_layer.pixels};
+      helper::publish(picture, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(end), source_gdi, static_cast<std::uint32_t>(top), static_cast<std::uint32_t>(bottom), root);
       published_top = top;
       published_bottom = bottom;
     }
@@ -655,9 +651,10 @@ namespace sunshine_text_hook::helper::gdi {
     template<class Call, class Replay>
     BOOL text_out(const HDC dc, Call call, Replay replay) {
       POINT position {};
-      const bool positioned = !retired && position_of(dc, position);
+      const bool observed = !d2d::active();
+      const bool positioned = observed && position_of(dc, position);
       const BOOL result = call(dc);
-      if (result && !retired) {
+      if (result && observed) {
         observe_text(dc, positioned ? &position : nullptr, nullptr, replay);
       }
       return result;
@@ -680,9 +677,10 @@ namespace sunshine_text_hook::helper::gdi {
     template<class Call>
     BOOL ext_text_out(const HDC dc, const UINT options, const RECT *rect, const UINT count, Call call) {
       POINT position {};
-      const bool positioned = !retired && position_of(dc, position);
+      const bool observed = !d2d::active();
+      const bool positioned = observed && position_of(dc, position);
       const BOOL result = call(dc, options);
-      if (result && !retired) {
+      if (result && observed) {
         const RECT *filled = (options & ETO_OPAQUE) != 0u ? rect : nullptr;
         if (count != 0u) {
           observe_text(dc, positioned ? &position : nullptr, filled, [&](const HDC to) {
@@ -713,9 +711,10 @@ namespace sunshine_text_hook::helper::gdi {
       // The call may move the rectangle it was given; the repeat needs the one it started with.
       RECT before = rect ? *rect : RECT {};
       POINT position {};
-      const bool positioned = !retired && position_of(dc, position);
+      const bool observed = !d2d::active();
+      const bool positioned = observed && position_of(dc, position);
       const int result = call(dc, const_cast<RECT *>(rect), format);
-      if (result != 0 && rect && !retired && (format & DT_CALCRECT) == 0u) {
+      if (result != 0 && rect && observed && (format & DT_CALCRECT) == 0u) {
         observe_text(dc, positioned ? &position : nullptr, nullptr, [&](const HDC to) {
           call(to, &before, format & ~static_cast<UINT>(DT_MODIFYSTRING));
         });
@@ -811,7 +810,7 @@ namespace sunshine_text_hook::helper::gdi {
      * on. Any other source carries no text the helper knows of, so the copy erases.
      */
     void observe_bits(const HDC dc, const int x, const int y, const int width, const int height, const void *bits, const BITMAPINFO *info, const int source_x, const int source_y, const int source_width, const int source_height) {
-      if (retired || !any_text()) {
+      if (!any_text()) {
         return;
       }
       EnterCriticalSection(&state_lock);
@@ -894,7 +893,7 @@ namespace sunshine_text_hook::helper::gdi {
 
     BOOL WINAPI delete_object_hook(HGDIOBJ object) {
       // Before the handle can name another bitmap.
-      if (!retired && object) {
+      if (object && !d2d::active()) {
         EnterCriticalSection(&state_lock);
         for (auto &layer : layers) {
           if (layer.pixels && layer.bitmap == object) {
@@ -1048,7 +1047,7 @@ namespace sunshine_text_hook::helper::gdi {
   }  // namespace
 
   void install() {
-    if (retired) {
+    if (d2d::active()) {
       return;
     }
     if (windows_directory_length == 0u) {
@@ -1103,8 +1102,7 @@ namespace sunshine_text_hook::helper::gdi {
     }
   }
 
-  void retire() {
-    retired = true;
+  void forget() {
     for (auto &layer : layers) {
       free_layer(layer);
     }

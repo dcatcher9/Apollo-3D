@@ -189,6 +189,7 @@ namespace sunshine_text_hook::helper::d3d11 {
     /// characters it already has is loaded without any glyph being taken.
     bool composes_from_glyphs = false;
     bool text_changed = false;  ///< A text texture was loaded since the mask was last read.
+    std::uint32_t mask_epoch = 1u;  ///< A mask that was active in an earlier one is not any more.
     std::uint32_t last_copy_frame = 0u;
     unsigned frame_text_draws = 0u, last_frame_text_draws = 0u;
 
@@ -285,11 +286,11 @@ namespace sunshine_text_hook::helper::d3d11 {
     bool flagged(ID3D11DeviceChild *object, const GUID &id) {
       std::uint32_t value = 0u;
       UINT size = sizeof(value);
-      return SUCCEEDED(object->GetPrivateData(id, &size, &value)) && size == sizeof(value) && value != 0u;
+      return SUCCEEDED(object->GetPrivateData(id, &size, &value)) && size == sizeof(value) && value == mask_epoch;
     }
 
     void flag(ID3D11DeviceChild *object, const GUID &id, const bool on) {
-      const std::uint32_t value = on ? 1u : 0u;
+      const std::uint32_t value = on ? mask_epoch : 0u;
       object->SetPrivateData(id, sizeof(value), &value);
     }
 
@@ -1290,9 +1291,6 @@ namespace sunshine_text_hook::helper::d3d11 {
     }
 
     bool ensure_own(const std::uint32_t width, const std::uint32_t height) {
-      if (!ensure_surface(width, height)) {
-        return false;
-      }
       if (own_pixels && own_width == width && own_height == height) {
         return true;
       }
@@ -1356,7 +1354,7 @@ namespace sunshine_text_hook::helper::d3d11 {
         mask_logged_tick = GetTickCount64();
         log_line("Direct3D 11: frame %u the mask has text rows %u to %u, %u%% covered", frame, top, bottom, static_cast<unsigned>(covered * 100u / (static_cast<std::uint64_t>(width) * height)));
       }
-      publish(own_pixels, from, to, unsure ? source_unsure : source_direct3d11, top, bottom, window);
+      publish({own_width, own_height, own_pixels}, from, to, unsure ? source_unsure : source_direct3d11, top, bottom, window);
       published_top = top;
       published_bottom = bottom;
     }
@@ -1549,6 +1547,13 @@ namespace sunshine_text_hook::helper::d3d11 {
       DestroyWindow(window);
     }
     return true;
+  }
+
+  void forget() {
+    // Which memory is mapped, and what is drawn over a mask, is not followed meanwhile.
+    std::memset(mapped, 0, sizeof(mapped));
+    ++mask_epoch;
+    copy_pending = false;
   }
 
   void glyphs_taken() {

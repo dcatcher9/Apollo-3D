@@ -45,7 +45,10 @@
  *                frame. It ends after four seconds; its exit code is the number of frames drawn in
  *                the last three, so that a helper loaded in the first is counted throughout
  * The window repaints ten times a second. WM_APP + 1 with wParam 0 or 1 hides or shows the
- * text, and with wParam 2 the d2d mode draws a second line under it; WM_CLOSE ends the program.
+ * text, and with wParam 2 the d2d mode draws a second line under it. With wParam 3 the line is
+ * drawn by another means than the mode's own: once with Direct2D on a small bitmap, or, in the
+ * d2d mode, with GDI on the window for the four seconds that its own drawing then rests.
+ * WM_CLOSE ends the program.
  * Not shipped.
  */
 #include <cwchar>
@@ -100,6 +103,7 @@ namespace {
   HANDLE second_thread = nullptr;
   HWND second_windows[2] {};
   volatile bool ending = false;
+  ULONGLONG resting_until = 0u;  ///< Until then GDI draws the line in the place of Direct2D.
 
   HWND hidden_window(int width, int height) {
     return CreateWindowExW(0u, L"STATIC", L"", WS_POPUP, 0, 0, width, height, nullptr, nullptr, nullptr, nullptr);
@@ -636,12 +640,49 @@ namespace {
     ValidateRect(window, nullptr);
   }
 
+  /**
+   * Draw the line by another means than the mode's own: once with Direct2D on a small bitmap,
+   * or, where the mode is Direct2D's, with GDI on the window while Direct2D rests.
+   */
+  void draw_otherwise() {
+    if (target) {
+      resting_until = GetTickCount64() + 4000u;
+      return;
+    }
+    const RECT bounds {0, 0, 480, 90};
+    void *unused = nullptr;
+    const HDC dc = memory_dc(nullptr, bounds.right, bounds.bottom, &unused);
+    const D2D1_RENDER_TARGET_PROPERTIES properties {
+      D2D1_RENDER_TARGET_TYPE_DEFAULT,
+      {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE},
+      96.0f, 96.0f, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT,
+    };
+    ID2D1Factory *factory = nullptr;
+    IDWriteFactory *dwrite = nullptr;
+    ID2D1DCRenderTarget *bitmap = nullptr;
+    D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void **>(&factory));
+    DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown **>(&dwrite));
+    if (!factory || !dwrite || FAILED(factory->CreateDCRenderTarget(&properties, &bitmap)) || FAILED(bitmap->BindDC(dc, &bounds))) {
+      return;
+    }
+    dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 32.0f, L"en-us", &format);
+    bitmap->CreateSolidColorBrush(D2D1::ColorF(240.0f / 255.0f, 232.0f / 255.0f, 224.0f / 255.0f, 1.0f), &brush);
+    const D2D1_RECT_F rect {20.0f, 20.0f, 460.0f, 80.0f};
+    bitmap->BeginDraw();
+    bitmap->DrawText(line, static_cast<UINT32>(std::wcslen(line)), format, &rect, brush, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+    bitmap->EndDraw();
+  }
+
   LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
       case WM_TIMER:
         InvalidateRect(window, nullptr, FALSE);
         return 0;
       case WM_APP + 1:
+        if (wparam == 3u) {
+          draw_otherwise();
+          return 0;
+        }
         show_text = wparam != 0u;
         second_line = wparam == 2u;
         InvalidateRect(window, nullptr, FALSE);
@@ -651,6 +692,11 @@ namespace {
       case WM_PAINT:
         if (mode == mode_e::d3d11_layer || mode == mode_e::d3d11_direct || mode == mode_e::d3d11_own || mode == mode_e::d3d11_parts || mode == mode_e::d3d11_cache || mode == mode_e::d3d11_atlas || mode == mode_e::d3d11_threads) {
           paint_d3d11(window);
+        } else if (GetTickCount64() < resting_until) {
+          const HDC dc = GetDC(window);
+          draw_line(dc, text_x, layer_y);
+          ReleaseDC(window, dc);
+          ValidateRect(window, nullptr);
         } else if (mode == mode_e::d2d || mode == mode_e::d2d_threads || mode == mode_e::d2d_busy) {
           paint_d2d(window);
         } else if (mode == mode_e::d3d11_devices) {

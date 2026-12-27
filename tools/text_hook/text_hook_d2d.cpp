@@ -27,8 +27,9 @@ namespace sunshine_text_hook::helper::d2d {
     /// A box drawn over one of an earlier batch that is older than this is new text replacing
     /// old text; a younger one is another pass over the same text.
     constexpr std::uint64_t replace_after_ms = 100u;
-    /// A render target smaller than the picture is taken for the new picture only once the
-    /// larger one has drawn no text for this long.
+    /// The application draws its text with Direct2D until none has been drawn on the picture for
+    /// this long. Only then is a render target smaller than the picture taken for the new one,
+    /// and do the other parts follow the application's text again.
     constexpr std::uint64_t rebind_after_ms = 2000u;
     /// Text drawn fainter than this is not on screen: a layout pass, or the first step of a fade.
     constexpr float least_visible_alpha = 1.0f / 16.0f;
@@ -102,16 +103,15 @@ namespace sunshine_text_hook::helper::d2d {
 
     ID2D1Factory *own_factory = nullptr;
     IDWriteFactory *own_dwrite = nullptr;
-    // The helper's own picture of the text, the size of the published one, and the render target
-    // that draws on it.
+    // The helper's own picture of the text, and the render target that draws on it.
     HDC own_dc = nullptr;
     HBITMAP own_bitmap = nullptr;
-    const std::uint32_t *own_pixels = nullptr;
+    surface_t own;
     ID2D1DCRenderTarget *own_target = nullptr;
     ID2D1SolidColorBrush *own_brush = nullptr;
     bool own_drawing = false;  ///< `own_target` is between its BeginDraw and EndDraw.
 
-    bool seen = false;  ///< The application has drawn text with Direct2D.
+    volatile bool drawing = false;  ///< Text was drawn on the picture within `rebind_after_ms`.
     // The render target the application last drew text on, and the bitmap that target drew on
     // then: a device context draws on whichever bitmap is set. Compared only, never used.
     ID2D1RenderTarget *text_target = nullptr;
@@ -329,7 +329,7 @@ namespace sunshine_text_hook::helper::d2d {
         DeleteObject(own_bitmap);
         own_bitmap = nullptr;
       }
-      own_pixels = nullptr;
+      own = {};
       own_drawing = false;
     }
 
@@ -353,15 +353,15 @@ namespace sunshine_text_hook::helper::d2d {
         bottom = max_of(bottom, boxes[index].box.bottom);
       }
       std::uint32_t first = 0u, end = 0u;
-      if (bottom > top && bottom > 0.0f && top < static_cast<float>(surface.height)) {
+      if (bottom > top && bottom > 0.0f && top < static_cast<float>(own.height)) {
         const float clipped_top = max_of(top - 2.0f, 0.0f);
-        const float clipped_end = min_of(bottom + 3.0f, static_cast<float>(surface.height));
+        const float clipped_end = min_of(bottom + 3.0f, static_cast<float>(own.height));
         first = static_cast<std::uint32_t>(clipped_top);
         end = static_cast<std::uint32_t>(clipped_end);
       }
       // The rows that held text before are published too: that text may be gone from them.
       const bool text = end > first, before = published_bottom > published_top;
-      publish(own_pixels, text && before ? min_of(first, published_top) : text ? first : published_top, max_of(end, published_bottom), source_direct2d, first, end, nullptr);
+      publish(own, text && before ? min_of(first, published_top) : text ? first : published_top, max_of(end, published_bottom), source_direct2d, first, end, nullptr);
       published_top = text ? first : 0u;
       published_bottom = text ? end : 0u;
       ++batch;
@@ -369,26 +369,27 @@ namespace sunshine_text_hook::helper::d2d {
     }
 
     bool fits(const D2D1_SIZE_U size) {
-      return surface.pixels && size.width == surface.width && size.height == surface.height;
+      return own.pixels && size.width == own.width && size.height == own.height;
     }
 
     /** Whether text on a render target of this size belongs in the picture: see bind(). */
-    bool takes(const D2D1_SIZE_U size, const std::uint64_t tick) {
-      return fits(size) || !own_target || !surface.pixels ||
-             static_cast<std::uint64_t>(size.width) * size.height >= static_cast<std::uint64_t>(surface.width) * surface.height ||
-             tick - last_draw_tick >= rebind_after_ms;
+    bool takes(const D2D1_SIZE_U size) {
+      if (size.width == 0u || size.height == 0u || size.width > max_surface_extent || size.height > max_surface_extent) {
+        return false;
+      }
+      return fits(size) || !own.pixels || !drawing || static_cast<std::uint64_t>(size.width) * size.height >= static_cast<std::uint64_t>(own.width) * own.height;
     }
 
     /**
-     * Make the published picture the one of a render target of this size. An application may
+     * Make the helper's picture the one of a render target of this size. An application may
      * also draw text on smaller targets of its own, which are not its picture; following each in
      * turn would rebuild the picture at every draw.
      */
-    bool bind(const D2D1_SIZE_U size, const std::uint64_t tick) {
-      if (fits(size) && own_target) {
+    bool bind(const D2D1_SIZE_U size) {
+      if (fits(size)) {
         return true;
       }
-      if (!takes(size, tick)) {
+      if (!takes(size)) {
         return false;
       }
       // The helper's render target must not be mid-draw when its picture is replaced.
@@ -396,20 +397,17 @@ namespace sunshine_text_hook::helper::d2d {
       forget_frame();
       release_own();
       box_count = 0u;
-      if (!ensure_surface(size.width, size.height)) {
-        return false;
-      }
       BITMAPINFO info {};
       info.bmiHeader.biSize = sizeof(info.bmiHeader);
-      info.bmiHeader.biWidth = static_cast<LONG>(surface.width);
-      info.bmiHeader.biHeight = -static_cast<LONG>(surface.height);  // top row first
+      info.bmiHeader.biWidth = static_cast<LONG>(size.width);
+      info.bmiHeader.biHeight = -static_cast<LONG>(size.height);  // top row first
       info.bmiHeader.biPlanes = 1;
       info.bmiHeader.biBitCount = 32;
       info.bmiHeader.biCompression = BI_RGB;
       void *bits = nullptr;
       own_dc = CreateCompatibleDC(nullptr);
       own_bitmap = own_dc ? CreateDIBSection(own_dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0u) : nullptr;
-      const RECT bounds {0, 0, static_cast<LONG>(surface.width), static_cast<LONG>(surface.height)};
+      const RECT bounds {0, 0, static_cast<LONG>(size.width), static_cast<LONG>(size.height)};
       const auto properties = own_properties();
       enter_call();
       const bool created = own_bitmap && bits && SelectObject(own_dc, own_bitmap) && own_factory &&
@@ -418,13 +416,11 @@ namespace sunshine_text_hook::helper::d2d {
                            SUCCEEDED(own_target->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), &own_brush));
       leave_call();
       if (!created) {
-        log_line("Direct2D render target %ux%u unavailable", surface.width, surface.height);
+        log_line("Direct2D render target %ux%u unavailable", size.width, size.height);
         release_own();
         return false;
       }
-      own_pixels = static_cast<const std::uint32_t *>(bits);
-      // Whatever another source left in the published picture is not this text.
-      publish(own_pixels, 0u, surface.height, source_direct2d, 0u, 0u, nullptr);
+      own = {size.width, size.height, static_cast<const std::uint32_t *>(bits)};
       published_top = published_bottom = 0u;
       frame_exact = true;  // an empty picture and no draws
       return true;
@@ -629,6 +625,20 @@ namespace sunshine_text_hook::helper::d2d {
       return box.right > box.left && box.bottom > box.top && box.right - box.left < 16384.0f && box.bottom - box.top < 16384.0f;
     }
 
+    /** Visible text was drawn on the picture: the application draws its text with Direct2D. */
+    void note_draw(const std::uint64_t tick) {
+      last_draw_tick = tick;
+      if (!drawing) {
+        drawing = true;
+        gdi::forget();
+        d3d11::forget();
+        // Another part may have published since. The picture is published again when this
+        // drawing ends, also where all of its text is only compared.
+        batch_open = true;
+        batch_tick = tick;
+      }
+    }
+
     /** The picture is about to change: open the batch and the helper's own drawing. */
     void open_batch(const std::uint64_t tick) {
       if (!batch_open) {
@@ -714,12 +724,6 @@ namespace sunshine_text_hook::helper::d2d {
      * while it presents its swap chain, as Direct2D asks it to, and wait for the helper's there.
      */
     void observe(ID2D1RenderTarget *target, ID2D1Brush *brush, draw_t &draw) {
-      if (!seen) {
-        EnterCriticalSection(&state_lock);
-        seen = true;
-        gdi::retire();
-        LeaveCriticalSection(&state_lock);
-      }
       // The brush's alpha is left out of the colour: whether faint text is on screen is the
       // host's finding, from the picture.
       draw.colour = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -748,10 +752,10 @@ namespace sunshine_text_hook::helper::d2d {
         ++match_index;
         ++draws_compared;
         match_ended = false;
-        last_draw_tick = tick;
+        note_draw(tick);
       }
       // Text on a target that is not the picture's is no part of the frame, nor its end.
-      const bool wanted = !repeats && takes(size, tick);
+      const bool wanted = !repeats && takes(size);
       LeaveCriticalSection(&state_lock);
       if (!wanted) {
         return;
@@ -765,8 +769,8 @@ namespace sunshine_text_hook::helper::d2d {
         settle_match(tick);
       }
       bool kept = false;
-      if (bind(size, tick)) {
-        last_draw_tick = tick;
+      if (bind(size)) {
+        note_draw(tick);
         text_target = target;
         text_bitmap = bitmap;
         enter_call();
@@ -999,10 +1003,13 @@ namespace sunshine_text_hook::helper::d2d {
   }
 
   bool active() {
-    return seen;
+    return drawing;
   }
 
   void idle(const std::uint64_t tick) {
+    if (drawing && tick - last_draw_tick >= rebind_after_ms) {
+      drawing = false;
+    }
     // The application wiped its surface, ended its drawing and has not drawn all its text
     // again since: the rest is gone. An application that draws in several steps continues at
     // once, and a slow frame has not ended its drawing, so neither is cut short here.

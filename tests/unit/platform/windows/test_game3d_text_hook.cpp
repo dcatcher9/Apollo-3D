@@ -384,6 +384,10 @@ namespace {
       PostMessageW(window_, WM_APP + 1u, 2u, 0);
     }
 
+    void draw_otherwise() const {
+      PostMessageW(window_, WM_APP + 1u, 3u, 0);
+    }
+
     bool read(hook::text_t &text) {
       return reader_.read(process_.dwProcessId, created_, text);
     }
@@ -708,6 +712,62 @@ namespace {
     Sources,
     Game3DTextHookDevicesSample,
     testing::Values(sample_case_t {32u, "d3d11-devices", 0u, 0u, false}, sample_case_t {64u, "d3d11-devices", 0u, 0u, false})
+  );
+
+  // A program may draw text by more than one means, if only one line while it loads. The picture
+  // goes to the means its text was drawn with last, and comes back whole once the program draws
+  // by its own again, which for Direct2D is a frame the helper already has.
+  class Game3DTextHookMixedSample: public Game3DTextHookSample {};
+
+  TEST_P(Game3DTextHookMixedSample, FollowsTheTextToAnotherMeansOfDrawingAndBack) {
+    const auto sample = GetParam();
+    if (!start(sample)) {
+      GTEST_SKIP() << "the text helper sample for this bitness is not built, or no window can be shown";
+    }
+    const auto loaded = hook::load(process_.dwProcessId, created_, fs::path {SUNSHINE_TEST_TEXT_HOOK_DIR});
+    ASSERT_EQ(loaded.state, hook::load_state_e::loaded) << loaded.detail;
+    hook::text_t text;
+    // Only Direct2D's text comes without a window.
+    const auto text_by = [&](const bool direct2d) {
+      return read(text) && text.bottom > text.top && (text.window == 0u) == direct2d;
+    };
+    const bool direct2d = !sample.has_window;
+    show_text(false);
+    std::this_thread::sleep_for(300ms);
+    show_text(true);
+    ASSERT_TRUE(wait_until([&] {
+      return text_by(direct2d);
+    }));
+    draw_otherwise();
+    ASSERT_TRUE(wait_until([&] {
+      return text_by(!direct2d);
+    }));
+    ASSERT_TRUE(wait_until([&] {
+      return text_by(direct2d);
+    }, 10000ms));
+    EXPECT_EQ(text.surface_width, 640u);
+    EXPECT_EQ(text.surface_height, 360u);
+    unsigned cores = 0u, coloured = 0u, outside = 0u;
+    ASSERT_TRUE(count_picture(text, cores, coloured, outside));
+    EXPECT_LE(text.top, sample.first_row);
+    EXPECT_GE(text.bottom, sample.last_row);
+    EXPECT_LE(text.bottom - text.top, 80u);
+    EXPECT_GT(cores, 500u);
+    EXPECT_EQ(coloured, cores);
+    EXPECT_EQ(outside, 0u);
+  }
+
+  INSTANTIATE_TEST_SUITE_P(
+    Sources,
+    Game3DTextHookMixedSample,
+    testing::Values(
+      sample_case_t {32u, "gdi-window", 76u, 98u, true},
+      sample_case_t {32u, "d3d11-layer", 76u, 98u, true},
+      sample_case_t {32u, "d2d", 76u, 98u, false},
+      sample_case_t {64u, "gdi-window", 76u, 98u, true},
+      sample_case_t {64u, "d3d11-layer", 76u, 98u, true},
+      sample_case_t {64u, "d2d", 76u, 98u, false}
+    )
   );
 
   TEST(Game3DTextHookSampleImports, AnExecutablesOwnImportsTellHowItDrawsText) {

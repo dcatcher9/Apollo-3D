@@ -17,10 +17,10 @@
 
 namespace sunshine_text_hook::helper {
   CRITICAL_SECTION state_lock;
-  surface_t surface;
 
   namespace {
     snapshot_t *shared = nullptr;
+    surface_t surface;  ///< The published picture, shared with the host.
     std::uint32_t *surface_pixels = nullptr;
     HANDLE surface_section = nullptr;
     // The size that could not be created, so that it is not tried again for every text draw.
@@ -105,52 +105,69 @@ namespace sunshine_text_hook::helper {
     }
   }
 
-  void publish(const std::uint32_t *pixels, std::uint32_t top, std::uint32_t bottom, const source_e source, std::uint32_t text_top, std::uint32_t text_bottom, const HWND window) {
-    if (!shared || !surface_pixels || !pixels) {
+  namespace {
+    /**
+     * Make the published picture this size. A new size starts empty and is announced to the host
+     * at once.
+     * @return false when there is no picture of this size, now or after an earlier failure.
+     */
+    bool ensure_surface(const std::uint32_t width, const std::uint32_t height) {
+      if (width == 0u || height == 0u || width > max_surface_extent || height > max_surface_extent) {
+        return false;
+      }
+      if (surface.pixels && width == surface.width && height == surface.height) {
+        return true;
+      }
+      if (width == failed_width && height == failed_height) {
+        return false;
+      }
+      // The host must not take the old size for the new picture, nor a cleared picture for a
+      // complete one: the change of size is a publication of its own.
+      begin_publication();
+      release_surface();
+      const bool created = create_surface(width, height);
+      if (!created) {
+        release_surface();
+        failed_width = width;
+        failed_height = height;
+      } else {
+        failed_width = failed_height = 0u;
+      }
+      end_publication(source_none, 0u, 0u, nullptr);
+      log_line("picture %ux%u %s", width, height, created ? "ready" : "unavailable");
+      return created;
+    }
+  }  // namespace
+
+  void publish(const surface_t &picture, std::uint32_t top, std::uint32_t bottom, const source_e source, std::uint32_t text_top, std::uint32_t text_bottom, const HWND window) {
+    if (!shared || !picture.pixels) {
+      return;
+    }
+    if (text_bottom <= text_top || text_bottom > picture.height) {
+      text_top = text_bottom = 0u;
+      if (shared->source != static_cast<std::uint32_t>(source) && source != source_unsure && shared->text_bottom > shared->text_top) {
+        return;  // another part's text
+      }
+    }
+    if (!ensure_surface(picture.width, picture.height)) {
       return;
     }
     bottom = min_of(bottom, surface.height);
     top = min_of(top, bottom);
-    if (text_bottom <= text_top || text_bottom > surface.height) {
-      text_top = text_bottom = 0u;
+    if (shared->source != static_cast<std::uint32_t>(source)) {
+      top = 0u;
+      bottom = surface.height;
     }
     const std::size_t offset = static_cast<std::size_t>(top) * surface.width;
     const std::size_t bytes = static_cast<std::size_t>(bottom - top) * surface.width * 4u;
     // An application that draws the same text again and again publishes it once.
     if (shared->source == static_cast<std::uint32_t>(source) && shared->text_top == text_top && shared->text_bottom == text_bottom &&
-        shared->window == reinterpret_cast<std::uintptr_t>(window) && std::memcmp(surface_pixels + offset, pixels + offset, bytes) == 0) {
+        shared->window == reinterpret_cast<std::uintptr_t>(window) && std::memcmp(surface_pixels + offset, picture.pixels + offset, bytes) == 0) {
       return;
     }
     begin_publication();
-    std::memcpy(surface_pixels + offset, pixels + offset, bytes);
+    std::memcpy(surface_pixels + offset, picture.pixels + offset, bytes);
     end_publication(source, text_top, text_bottom, window);
-  }
-
-  bool ensure_surface(const std::uint32_t width, const std::uint32_t height) {
-    if (!shared || width == 0u || height == 0u || width > max_surface_extent || height > max_surface_extent) {
-      return false;
-    }
-    if (surface.pixels && width == surface.width && height == surface.height) {
-      return true;
-    }
-    if (width == failed_width && height == failed_height) {
-      return false;
-    }
-    // The host must not take the old size for the new picture, nor a cleared picture for a
-    // complete one: the change of size is a publication of its own.
-    begin_publication();
-    release_surface();
-    const bool created = create_surface(width, height);
-    if (!created) {
-      release_surface();
-      failed_width = width;
-      failed_height = height;
-    } else {
-      failed_width = failed_height = 0u;
-    }
-    end_publication(source_none, 0u, 0u, nullptr);
-    log_line("picture %ux%u %s", width, height, created ? "ready" : "unavailable");
-    return created;
   }
 
   namespace {
