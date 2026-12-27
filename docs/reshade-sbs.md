@@ -5729,7 +5729,8 @@ clear-value evidence and Game 3D stays mono.
 A capture without its own camera between captures that have one does not switch placement to
 the raw controller. When the projection controller placed the preceding presentation from the same
 source (epoch, source and viewport) within the source age, the capture renders with that scene's
-coefficients, gain and zero plane, advances no calibration and carries no jitter. The Witcher 3
+coefficients, gain and zero plane and with its own depth rectangle, which changes with dynamic
+resolution; it advances no calibration and carries no jitter. The Witcher 3
 misses the camera of a few SR evaluations each second: each such frame previously rendered mono,
 because raw calibration never completed there, and restarted the 500 ms strength ramp on return.
 

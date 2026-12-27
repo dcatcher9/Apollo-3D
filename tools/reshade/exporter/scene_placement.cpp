@@ -33,6 +33,12 @@ namespace sunshine_exporter {
       proof.projection_B = depth.projection.B;
       return domain;
     }
+
+    // The part of the depth texture that the scene fills, as shares of it.
+    std::array<float, 4> active_rect(const sunshine_depth::frame_depth &depth) {
+      return {float(depth.x) / depth.width, float(depth.y) / depth.height,
+        float(depth.active_width) / depth.width, float(depth.active_height) / depth.height};
+    }
   }
 
   sunshine_projection_depth::sample placement_sample(const sunshine_game3d::depth_input::sample &measured) {
@@ -127,6 +133,9 @@ namespace sunshine_exporter {
         !sunshine_freshness::fresh_le(held, shown_until, sunshine_freshness::source_age_ms) || !frame.scene_source[0] ||
         !sunshine_game3d::depth_output::same_source_except_sequence(previous.scene_source, frame.scene_source)) return false;
     frame.scene = previous.scene;
+    // The placement is the previous frame's, the rectangle this copy's own: it
+    // changes with dynamic resolution.
+    if (depth.width && depth.height) frame.scene.rect = active_rect(depth);
     return true;
   }
 
@@ -235,8 +244,7 @@ namespace sunshine_exporter {
     using phase = sunshine_game3d::automatic_phase;
     // The render constants always carry the active rectangle and the bars around its picture.
     if (depth.ready && depth.width && depth.height) {
-      scene.rect = {float(depth.x) / depth.width, float(depth.y) / depth.height,
-        float(depth.active_width) / depth.width, float(depth.active_height) / depth.height};
+      scene.rect = active_rect(depth);
       scene.bars = sunshine_scene_depth::view_bars(depth.provided, {depth.x, depth.y, depth.active_width, depth.active_height},
         proof.width, proof.height);
     }

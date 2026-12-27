@@ -697,6 +697,10 @@ namespace sunshine_exporter {
       require(hold_projection_scene(frame, previous, depth, 1100) && frame.scene.scale == 12.f &&
           frame.scene.blend == .6f && frame.scene.projection == previous.scene.projection && frame.scene.projection_ms == 1000,
         "A capture without its own camera did not keep the projection scene");
+      depth.width = depth.height = 100;
+      depth.active_width = depth.active_height = 75;
+      require(hold_projection_scene(frame, previous, depth, 1100) && frame.scene.rect == std::array<float, 4>{0.f, 0.f, .75f, .75f},
+        "A capture rendered at another resolution was read with the previous one's rectangle");
       const auto refused = [&](auto change, std::uint64_t now, const char *message) {
         auto f = frame; auto p = previous; auto d = depth;
         f.scene = {};
