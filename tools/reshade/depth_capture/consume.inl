@@ -235,7 +235,7 @@ namespace sunshine_streamline::depth_capture {
           if (!rely_on_queue_order(relied, entry, diagnostic)) return result(consumer_status::capture_not_ready);
         } else if (diagnostic) diagnostic->read_order = 1;
         if (by_submission) entry.pending_immediate = submitted_list;
-        else { entry.consumers[i] = cookie; entry.consumer_recordings[i] = recording.life(); }
+        else { entry.consumers[i] = cookie; entry.consumer_recordings[i] = recording.life(); recording->captured = true; }
         entry.acquired = true;
         if (auxiliary) {
           entry.consumer_queue = value.queue;

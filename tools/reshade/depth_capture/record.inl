@@ -552,6 +552,7 @@ namespace sunshine_streamline::depth_capture {
       valid_nomination = nominate_source;
       nomination_command = cookie; nomination_source = reinterpret_cast<std::uint64_t>(checked_source.p);
       nomination_recording = owner.life();
+      owner->captured = true;
       // Without a frame that wants depth the nomination keeps its metadata
       // alone. Any copy needs the submission hook: one whose execution the
       // owner never sees counts as discarded at the list's Reset, which frees

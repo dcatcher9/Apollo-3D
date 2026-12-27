@@ -2337,6 +2337,7 @@ namespace sunshine_streamline::depth_capture {
       const auto restart_case = [&] {
         recording->restart(cookie, capture_observation.command_generation);
         recording->reported = true; // ReShade's lifecycle drives this recording.
+        recording->captured = true; // As record_impl marks it.
         recording.life()->cookie.store(cookie);
       };
       recording->reported = true;

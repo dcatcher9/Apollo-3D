@@ -3105,6 +3105,49 @@ namespace {
     require(record(list), "ReShade's created event did not cover the list");
     gpu.submit(); gpu.wait(); gpu.reset();
 
+    // Every game list Resets, Closes and runs render passes many times per
+    // frame. Only the Reset of a recording that a capture names (a copy, a
+    // nomination's metadata alone, or a read) takes the capture lock.
+    {
+      const auto locks = [] {
+        const auto values = capture::capture_lock_values();
+        return values.game.locks + values.present.locks;
+      };
+      const auto cycle = [&](std::uint64_t command) {
+        const auto before = locks();
+        for (const auto value : {event::pass_begin, event::pass_end, event::closed, event::reset})
+          capture::observe_list_event(command, value);
+        return locks() - before;
+      };
+      require(!cycle(list), "a recording without a capture took the capture lock at a render pass, its Close or its Reset");
+      require(record(list) && cycle(list) == 1, "the Reset of a recording with a copy did not retire it under the capture lock");
+      require(!cycle(list), "a recording kept the mark of the recording before it");
+      consumer_fixture reader(gpu);
+      auto snapshot = capture::record_local_texture(list, image.input);
+      require(bool(snapshot), "the snapshot to read was refused");
+      gpu.submit();
+      capture::finish_diagnostic_texture(snapshot, true);
+      auto output = destination(gpu.device.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+      require(capture::copy_local_texture(native(reader.list.Get()), native(gpu.queue.Get()), snapshot, native(output.Get()),
+          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, true) && cycle(native(reader.list.Get())) == 1,
+        "the Reset of a recording with a read did not retire it under the capture lock");
+      capture::release_diagnostic_texture(snapshot);
+      gpu.wait(); gpu.reset();
+      texture_case depth(gpu, DXGI_FORMAT_R32_FLOAT, 4);
+      fixture_clock().hitch(sunshine_freshness::association_ms + 20);
+      capture::present(native(gpu.queue.Get()), 0); // No frame wants depth any more: metadata alone.
+      auto nomination = evaluation_input(depth, 92, 103);
+      nomination.sequence = 1; nomination.tick = fixture_clock().now();
+      nomination.source_present_generation = capture::source_present_generation(nomination.source);
+      capture::record_diagnostic diagnostic;
+      const auto ticket = capture::nominate_evaluation(list, nomination, UINT64_MAX, &diagnostic);
+      capture::finish(ticket, true);
+      require(ticket && diagnostic.result == capture::status::inactive && cycle(list) == 1,
+        "the Reset of a recording with a nomination's metadata did not retire it under the capture lock");
+      capture::retire_source(nomination.provider, nomination.epoch, nomination.source_id);
+      gpu.submit(); gpu.wait(); gpu.reset();
+    }
+
     // A game list ReShade never reported is not covered, hooks or not.
     last = capture::list_coverage();
     {

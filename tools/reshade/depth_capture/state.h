@@ -131,6 +131,9 @@ namespace sunshine_streamline::depth_capture {
       // It recorded a legacy barrier while no frame wanted depth, which was
       // not followed (barriers): never observed either.
       bool unfollowed{};
+      // A capture may name this recording: a nomination, a copy or a read was
+      // recorded on it. Its Reset retires it there, under the capture lock.
+      bool captured{};
       // Simultaneous-access targets whose UI layer clear-boundary copy this
       // recording deferred (clear_copy_refusal::unproven), judged at its
       // Close (sample_dispatch).
@@ -141,7 +144,7 @@ namespace sunshine_streamline::depth_capture {
         aliases_sorted = false;
         clears.clear();
         promotion_clears.clear();
-        dispatch_gap = unfollowed = false;
+        dispatch_gap = unfollowed = captured = false;
         cookie = next_cookie; observation_generation = generation;
         native_barrier_calls = native_transition_count = last_barrier_command = 0;
         barrier_order = wildcard_alias = 0;

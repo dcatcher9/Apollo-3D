@@ -6170,7 +6170,9 @@ executed lists' observed states update the per-resource last proven state that t
 end-of-frame copy uses, and the aliasing barriers the hooks note (which change no state on the
 recording, so captures at an API call ignore them) revoke it. A list's observed states live
 in its own recording state and are read and written only by the thread recording it (its lifecycle
-events, its captures and these hooks), so a barrier takes no capture lock; a list ReShade never
+events, its captures and these hooks), so a barrier, a render pass's begin and end and a Close take
+no capture lock, and a Reset takes it only to retire a recording that carried a copy, a nomination or
+a read; a list ReShade never
 reported is not tracked at all, since it cannot admit a capture. A consumer copy is recorded after
 its read lease is registered, outside the capture lock.
 

@@ -198,13 +198,18 @@ namespace sunshine_streamline::depth_capture {
             value.consumer_recordings[i]->cookie.load(std::memory_order_acquire) != value.consumers[i])
           retire_recording(value, value.consumers[i]);
     }
-    // reported: ReShade's lifecycle started the new recording.
+    // Every game list arrives here and in close and render_pass, several
+    // times per frame. A recording's payload belongs to the thread recording
+    // it (barriers), so only a recording a capture may name takes the capture
+    // lock, to be retired there. reported: ReShade's lifecycle started the
+    // new recording.
     void reset(std::uint64_t native, std::uint64_t old, HRESULT result, bool reported = false) {
       if (FAILED(result)) return;
-      std::lock_guard lock(mutex);
-      for_each_capture([&](auto &value) { retire_recording(value, old); });
-      if (!native) return;
       auto owner = command_storage::acquire(reinterpret_cast<ID3D12Object *>(native), true);
+      if (!owner || owner->cookie != old || owner->captured) {
+        std::lock_guard lock(mutex);
+        for_each_capture([&](auto &value) { retire_recording(value, old); });
+      }
       if (!owner) return;
       owner.life()->cookie.store(0, std::memory_order_release);
       const auto cookie = ++serial;
@@ -216,12 +221,13 @@ namespace sunshine_streamline::depth_capture {
       owner.life()->cookie.store(cookie, std::memory_order_release);
     }
     void close(std::uint64_t native, std::uint64_t cookie, HRESULT result) {
-      std::lock_guard lock(mutex);
       if (auto value = command(native, cookie, true)) {
         value->closed = SUCCEEDED(result);
         if (FAILED(result)) invalidate(*value, recording_loss::close_failed);
       }
-      if (FAILED(result)) for_each_capture([&](auto &value) {
+      if (SUCCEEDED(result)) return;
+      std::lock_guard lock(mutex);
+      for_each_capture([&](auto &value) {
         if (value.command == cookie) invalidate(value, capture_failure::close_failed);
       });
     }
@@ -347,7 +353,6 @@ namespace sunshine_streamline::depth_capture {
       return chosen.used_contract ? state_basis::contract : state_basis::declared;
     }
     void render_pass(std::uint64_t native, std::uint64_t cookie, bool inside) {
-      std::lock_guard lock(mutex);
       if (auto owner = command(native, cookie, true)) owner->render_pass = inside;
     }
     // Requires mutex. An aliasing barrier on the recording named source after
