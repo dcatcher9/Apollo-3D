@@ -2,6 +2,7 @@
 #include "src/platform/windows/game3d_anti_cheat.h"
 #include "src/platform/windows/game3d_setup.h"
 #include "src/platform/windows/game3d_win32_util.h"
+#include "tests/fixtures/game3d_reshade_version.h"
 
 #include <algorithm>
 #include <array>
@@ -160,6 +161,36 @@ namespace {
     EXPECT_EQ(outcome.state, published::declined);
     EXPECT_EQ(outcome.installation.state, state::missing_addon);
     EXPECT_EQ(game_files(), before);
+  }
+
+  // A folder that cannot be set up is reported with a notification. Whoever declined the game
+  // asked not to hear of it, and hears the reason after choosing to set it up.
+  TEST_F(Game3DSetup, ADeclinedGameStaysDeclinedWhereItsFolderCannotBeSetUp) {
+    game3d::detail::setup_decisions decisions {choices};
+    const auto proxy = game.parent_path() / "dxgi.dll";
+    const auto configuration = game.parent_path() / "ReShade.ini";
+    for (const std::string reason : {"ReShade 6.7.1", "dxgi.dll"}) {
+      SCOPED_TRACE(reason);
+      if (reason == "dxgi.dll") {
+        write(proxy, "an upscaler mod's proxy");
+        fs::remove(configuration);
+      } else {
+        game3d_fixture::write_reshade(proxy, 6, 7, 1);
+        write(configuration, "[GENERAL]\n");
+      }
+      const auto before = game_files();
+      ASSERT_TRUE(decisions.record(game, {}, decision::never));
+      auto outcome = apply(decisions);
+      EXPECT_EQ(outcome.state, published::declined);
+      EXPECT_EQ(outcome.identity, game3d::file_identity(game));
+      ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::install));
+      outcome = apply(decisions);
+      EXPECT_EQ(outcome.state, published::installation);
+      EXPECT_EQ(outcome.installation.state, state::unavailable);
+      EXPECT_NE(outcome.installation.detail.find(reason), std::string::npos) << outcome.installation.detail;
+      EXPECT_TRUE(progress.empty());
+      EXPECT_EQ(game_files(), before);
+    }
   }
 
   TEST_F(Game3DSetup, ConfirmedExecutableInstallsOnceAndConsumesTheConfirmation) {

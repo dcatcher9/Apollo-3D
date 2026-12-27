@@ -304,11 +304,10 @@ namespace platf::game3d {
       if (status.addon_present) {
         decisions.remember_installation(status.executable);
       }
-      if (status.state == installation_state_e::anti_cheat || status.state == installation_state_e::unavailable) {
-        return outcome;
-      }
       const bool writes = status.state == installation_state_e::missing_reshade || status.state == installation_state_e::missing_addon || status.state == installation_state_e::update_available;
-      if (!writes) {
+      // A folder that cannot be set up is no reason to bring a declined game up again.
+      const bool declined = status.state == installation_state_e::unavailable && decisions.lookup(status.executable, {}) == setup_decision_e::never;
+      if (!writes && !declined) {
         return outcome;
       }
       outcome.identity = file_identity(status.executable);

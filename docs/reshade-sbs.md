@@ -841,7 +841,9 @@ persist across host restarts in `game3d_setup.json` in the host's configuration 
 that cannot be read holds no choices, so it can only cause an offer, and is read again on its next
 use; the next choice saved first moves it aside as `game3d_setup.json.bad-<time>` instead of
 replacing it, and is not saved while it cannot be moved. A declined path is not offered or written
-again, also after a game update, until **Set up this game** is chosen. The same file lists the
+again, also after a game update, until **Set up this game** is chosen. Where its folder cannot be
+set up, the card also stays at **Not set up**, without a notification, and names the reason after
+that choice. The same file lists the
 executables seen with the add-on (`installed`), for the host's next start. An install confirmation
 applies only while the executable file is unchanged; a game update makes setup ask again. A failed
 confirmed installation retries on the game's next launch, and a completed one consumes the

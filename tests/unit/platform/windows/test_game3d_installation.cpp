@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "src/platform/windows/game3d_anti_cheat.h"
 #include "src/platform/windows/game3d_installation.h"
+#include "tests/fixtures/game3d_reshade_version.h"
 #include "tests/tests_log_checker.h"
 
 #include <algorithm>
@@ -72,16 +73,8 @@ namespace {
       write(bundle / "install.ps1", "param([string] $GameExecutable, [string] $AddonDirectory, [switch] $AllowRunningGame)\n$directory = Split-Path -Parent $GameExecutable\n" + addon_body + "\n");
     }
 
-    // The fixture's ReShade with another version in its file.
     void reshade(const WORD major, const WORD minor, const WORD patch) {
-      auto image = read(SUNSHINE_TEST_RESHADE_DLL);
-      const DWORD signature = VS_FFI_SIGNATURE;
-      const auto info = image.find(std::string(reinterpret_cast<const char *>(&signature), sizeof(signature)));
-      ASSERT_NE(info, std::string::npos);
-      const DWORD version[] {MAKELONG(minor, major), MAKELONG(0, patch)};
-      static_assert(offsetof(VS_FIXEDFILEINFO, dwFileVersionLS) == offsetof(VS_FIXEDFILEINFO, dwFileVersionMS) + sizeof(DWORD));
-      image.replace(info + offsetof(VS_FIXEDFILEINFO, dwFileVersionMS), sizeof(version), reinterpret_cast<const char *>(version), sizeof(version));
-      write(game.parent_path() / "dxgi.dll", image);
+      game3d_fixture::write_reshade(game.parent_path() / "dxgi.dll", major, minor, patch);
     }
 
     // Every file below the fixture root, so a test can prove that nothing was written.
