@@ -568,6 +568,12 @@ unordered). The fence is created on first use, one per device and queue (at most
 from the queue's own device; a record is reused only once no live or census copy names it and its
 last signal ran.
 
+ReShade 6.9's `finish_execute_command_list`, raised after the native call, is not used and cannot
+replace the submission hook. It needs add-on API 21 ([ReShade versions](#reshade-versions)). It
+comes only for a list with a ReShade proxy on a queue with one, so never for ReShade's own immediate
+list, whose submissions the capture owner needs too. ReShade holds no lock between the native call
+and the event, so it proves no order that the hook does not.
+
 The D3D12 provider fixture (`reshade_game3d_native_provider_runtime_test` with the
 frame-generation interposer) reproduces that schedule, each frame's copy run on a second queue
 behind a signal the presenting queue queues after its Present and the next frame waiting for the
@@ -1562,9 +1568,7 @@ or reported recording of the clearing list: one on another list of an earlier
 `ExecuteCommandLists` call (the advanced model needs none within a call) or on a recording the
 hooks do not track goes unseen, and the copy then reads undefined memory (validation does not flag
 it). A simultaneous-access target its observed list names in `COMMON` stays refused
-(`simultaneous`): the same documentation admits it, but no cell has validated it on an observed
-list; an unobserved clearing list cannot show that it named `COMMON`, which its device cell (the
-review's probe F) records.
+(`simultaneous`): the same documentation admits it, but no cell validates it.
 
 Since C12 a clear is `ClearRenderTargetView` or, on D3D12, a render pass whose render-target entry
 begins with a CLEAR to exactly (0, 0, 0, 0): ReShade reports `begin_render_pass` before the native
@@ -1573,6 +1577,11 @@ requires, so it is observed exactly as a whole clear without rectangles. A resum
 may come between it and the pass it resumes) records nothing, an entry whose view resolves to no
 resource is skipped, each target counts once per pass, and nothing is recorded at the pass's end or
 inside it.
+
+ReShade 6.9.1 raises no event for the three clears of `ID3D12GraphicsCommandList12`
+(`ClearBoundRenderTargetViews`, `ClearTextureSubresources`, `ClearBoundDepthStencilView`). A layer
+that a game clears only through them is never copied, so its UI gets no protection from the layer,
+and Generic does not see a depth cleared through them as cleared. No known game uses them.
 
 The copy's format follows the view the game cleared (`ui_layer::layer_format`): the
 RTV's or render-pass entry's format, or for a view without one the typed resource's own; only a
@@ -6161,7 +6170,11 @@ capture uses the state the game declared on its tag. ReShade's own
 its subresource (Dead Space transitions the stencil plane of its R32G8X24 depth separately), drops
 split flags, and reports an aliasing barrier as a completed transition of its "after" resource.
 The hooks skip a buffer's transitions, since a buffer is never a captured source.
-
+They do not follow `WaitBarrier` and `SignalBarrier` of `ID3D12GraphicsCommandList11`, which
+take the same barrier groups: a list that calls them still counts as covered, so a capture that uses
+its observed state can name an old layout. No known game calls them. For one that does, block every
+texture they name until the list's next Reset. A list that only offers the interface is no less
+covered, since a runtime that has the interface offers it on every list, used or not.
 The queue's ExecuteCommandLists hook stays and reports submissions; after each one returns, the
 executed lists' observed states update the per-resource last proven state that the Generic
 end-of-frame copy uses, and the aliasing barriers the hooks note (which change no state on the
