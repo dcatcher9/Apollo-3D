@@ -364,6 +364,13 @@ namespace sunshine_streamline {
       // frame, which used to withdraw its FG source each time.
       if (snapshot.tag_boundary && depth_untag(snapshot)) return 0;
       const bool fg_boundary = snapshot.tag_boundary && snapshot.frame_generation_input;
+      // The provider's status line names an ordinary call's refusal
+      // (query_depth_refusals); an FG tag call's has a line of its own.
+      const auto refused = [&](const char *reason) {
+        if (fg_boundary) return;
+        newest_refusal.store(reason, std::memory_order_relaxed);
+        refusals.fetch_add(1, std::memory_order_release);
+      };
       if (const auto rejected = source_rejection(snapshot)) {
         if (fg_boundary) {
           report_fg_refusal(snapshot, rejected, withdraws, route == fg_route::owned);
@@ -376,8 +383,10 @@ namespace sunshine_streamline {
         // OnlyValidNow tag after the tag call is no newer attempt either: it
         // keeps that call's outcome (tag_call_decided).
         if (!(snapshot.status == evidence_status::missing_depth && !snapshot.tag_boundary &&
-            tag_call_decided(snapshot, version_one)))
+            tag_call_decided(snapshot, version_one))) {
+          refused(rejected);
           withdraw_invalid_attempt();
+        }
         return 0;
       }
       // The adapter defines semantic priority; the capture owner tries this
@@ -453,11 +462,14 @@ namespace sunshine_streamline {
           count_tag_call_copy(candidates.data(), count, diagnostic);
         else if (fg_boundary)
           miss_frame_generation(snapshot.epoch, snapshot.viewport, snapshot.sequence, evaluation_supplies(snapshot.epoch, snapshot.viewport));
-#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
         // A metadata-only nomination keeps the source; its copy was refused.
-        if (diagnostic.result != depth_capture::status::recorded)
+        if (diagnostic.result != depth_capture::status::recorded) {
+          // While no frame wants depth, no copy was to be made.
+          if (diagnostic.stage != depth_capture::record_stage::inactive) refused(depth_capture::name(diagnostic.stage));
+#ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
           remember_refusal(snapshot, sunshine_depth_refusal::gate::capture, nullptr, &diagnostic);
 #endif
+        }
         return ticket;
       }
       const bool attempted = count || awaits_evaluate;
@@ -487,6 +499,7 @@ namespace sunshine_streamline {
       // lifetime (S3) is no newer attempt than their tag call (S1): it keeps
       // that call's copy, or its refusal, as the frame's.
       const bool kept = !attempted && tag_call_decided(snapshot, version_one);
+      if (!kept) refused(attempted ? depth_capture::name(diagnostic.stage) : candidate_rejection(snapshot));
       if (!supplied && !kept) withdraw_invalid_attempt();
       return 0;
     }

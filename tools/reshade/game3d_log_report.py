@@ -110,6 +110,9 @@ LOSS_SDK = re.compile(r'sampled_only=\{[^}]*?\bsdk_known=1 sdk_result=(-?\d+)')
 # budget and the call still ran): the add-on accepts them (streamline_camera_data.h) and counts them on the camera
 # availability line.
 SL_VRAM_WARNINGS = re.compile(r'Sunshine Streamline camera availability: .*\bvram_warnings=(\d+)')
+# The depth provider's status lines end with the Streamline SR/RR evaluations and ordinary depth tag calls that gave no
+# depth since the last such line, and the newest one's reason.
+SL_REFUSALS = re.compile(r'\blast_refusal=(\S+) refusals_since_last_line=(\d+)')
 # The evidence line's own tick: a loss sampled with a later depth loss happened tick_ms earlier than its line.
 SAMPLED_TICK = re.compile(r'\bsampled_tick_ms=(\d+)')
 READINESS = re.compile(r'Sunshine depth readiness: (lost|recovered) reason=(\w+)')
@@ -856,6 +859,8 @@ class Session:
     losses: dict[int, tuple[float, str, str]] = field(default_factory=dict)
     loss_sdk: dict[int, int] = field(default_factory=dict)  # Per loss revision: the SDK result it carried.
     sl_vram_warnings: int = 0  # Streamline calls answered eWarnOutOfVRAM (cumulative).
+    # Refused Streamline SR/RR evaluations and depth tag calls, each line's under the one reason it names.
+    sl_refusals: Counter = field(default_factory=Counter)
     readiness: Counter = field(default_factory=Counter)  # Losses while the export streamed.
     # Loss episodes the add-on did not log while the export streamed (its readiness trace logs at most four a second
     # and counts the rest on its next line as suppressed_episodes).
@@ -1051,6 +1056,8 @@ def parse(lines) -> Session:
             s.losses.setdefault(int(revision), (at, cause, site))
             if sdk := LOSS_SDK.search(text):
                 s.loss_sdk.setdefault(int(revision), int(sdk.group(1)))
+        if (found := SL_REFUSALS.search(text)) and int(found.group(2)):
+            s.sl_refusals[found.group(1)] += int(found.group(2))
         if found := READINESS.search(text):
             named = PROVIDER.search(text)
             if named and named.group(1) != 'unknown':
@@ -1573,6 +1580,10 @@ def evaluate(s: Session) -> list[Check]:
     elif settling:
         add(Check('INFO', 'Capture status', ', '.join(f'{k} {v}' for k, v in sorted(settling.items()))
                   + f' within {SETTLE_S:g} s of an export start, FG switch or reset (settling)'))
+    if s.sl_refusals:
+        add(Check('INFO', 'Streamline depth refusals', 'SR/RR evaluations and depth tag calls that gave no depth, by '
+                  'the newest reason of their status line: '
+                  + ', '.join(f'{k} {v}' for k, v in s.sl_refusals.most_common())))
     # Evaluations while Streamline FG owned depth copy nothing by design.
     if s.ngx and s.ngx[0] > s.ngx[4] and not s.ngx[2] and not s.ngx[3]:
         add(Check('WARN', 'NGX depth', f'{s.ngx[0] - s.ngx[4]} DLSS evaluations recorded no depth copy'))
@@ -1736,7 +1747,10 @@ def dlssg_checks(s: Session, add) -> None:
     refused, ui_refused = refusal_counts(depth_text), refusal_counts(ui_text)
     # Per kind, a Streamline UI tag that copied its frame first keeps precedence: that input adds nothing.
     ui_tagged = ui_refused.pop('tag_copied', 0)
-    real = evaluations - inner
+    # While no frame wants depth (Game 3D off, or its renderer still being built), no copy was to be made.
+    real = evaluations - inner - refused.pop('inactive', 0)
+    if not real:
+        return
     ui = (f'; UI inputs captured {captured} of {offered}'
           + (f' (refused {", ".join(f"{k} {v}" for k, v in ui_refused.most_common())})' if ui_refused else '')
           if offered or ui_refused else '' if ui_tagged else '; no UI input offered')

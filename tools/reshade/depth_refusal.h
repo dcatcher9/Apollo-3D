@@ -7,8 +7,8 @@
 // maps each to the REFUSE class the contract oracle
 // (test_game3d_api_contract_oracle.h) gives the input that produces it, or to
 // a class outside the contract. Only the TEST add-on records refusals, for
-// SunshineDepthTestLastRefusal; the production add-on records and exports
-// nothing, and no decision reads a class.
+// SunshineDepthTestLastRefusal; the production add-on only names the newest
+// ones in its log, and no decision reads a class.
 #include "presentation_scope.h"
 #include "streamline_depth_capture.h"
 

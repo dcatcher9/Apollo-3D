@@ -105,6 +105,7 @@ namespace {
     sunshine_scene_depth::jitter_offset jitter {0.25f, -0.375f, 2400, 1350, true};
     provider::append_selection(text, sizeof(text), sl_capture(), fresh, 16, jitter);
     provider::append_loss(text, sizeof(text), false, {}, 0, 0);
+    provider::append_refusals(text, sizeof(text), {});
     emit("settled Streamline SR fresh copy", text);
   }
 
@@ -129,6 +130,7 @@ namespace {
     sunshine_game3d::depth_output::display_decision hold {sunshine_game3d::depth_output::display_action::hold, "retained_copy"};
     provider::append_selection(text, sizeof(text), c, hold, 31, {});
     provider::append_loss(text, sizeof(text), true, unpinned_loss(), 1200, 2);
+    provider::append_refusals(text, sizeof(text), {4, "incomplete_state"});
     emit("NGX pending successor held", text);
   }
 
@@ -139,8 +141,10 @@ namespace {
     c.failure = depth_capture::capture_failure::none;
     char text[768] {};
     provider::format_unassociated(text, sizeof(text), c.result, c, false, 250);
+    provider::append_refusals(text, sizeof(text), {600, "untracked_frame"});
     emit("released to Generic", text);
     provider::format_unassociated(text, sizeof(text), c.result, c, true, 250);
+    provider::append_refusals(text, sizeof(text), {0, "untracked_frame"});
     emit("provider handoff hold", text);
   }
 

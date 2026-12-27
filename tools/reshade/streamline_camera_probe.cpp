@@ -190,6 +190,10 @@ namespace sunshine_streamline {
     std::atomic<std::uint64_t> depth_untags{};
     // FG tag boundaries that named no capturable depth.
     std::atomic<std::uint64_t> fg_refusals{};
+    // Ordinary evaluations and tag calls that gave no depth, since the last
+    // take, and the newest one's reason (query_depth_refusals).
+    std::atomic<std::uint64_t> refusals{};
+    std::atomic<const char *> newest_refusal{"none"};
     // Next tick each bounded tag line may be written (5 s apart).
     std::atomic<std::uint64_t> next_compatibility_report{}, next_untag_report{}, next_fg_refusal_report{};
 #include "presentation_scope_supply.inl"
@@ -645,6 +649,10 @@ namespace sunshine_streamline {
   std::uint64_t depth_observation_revision() { return loss_revision.load(std::memory_order_acquire); }
   bool query_depth_observation_loss(std::uint64_t revision, loss_diagnostics::event &out) {
     return loss_journal.query(revision, out);
+  }
+  depth_refusals query_depth_refusals(bool take) {
+    const auto count = take ? refusals.exchange(0, std::memory_order_acquire) : refusals.load(std::memory_order_acquire);
+    return {count, newest_refusal.load(std::memory_order_relaxed)};
   }
   void shutdown() {
     sunshine_ngx_hooks::shutdown();

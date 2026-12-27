@@ -425,3 +425,9 @@
       known ? loss.line : 0u, static_cast<unsigned long long>(age_ms),
       static_cast<unsigned long long>(losses_since));
   }
+
+  void append_refusals(char *text, std::size_t size, const depth_refusals &refused) {
+    const auto tail = std::strlen(text);
+    std::snprintf(text + tail, size - tail, "; last_refusal=%s refusals_since_last_line=%llu", refused.newest,
+      static_cast<unsigned long long>(refused.count));
+  }

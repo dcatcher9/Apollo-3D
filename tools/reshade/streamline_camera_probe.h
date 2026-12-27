@@ -26,6 +26,15 @@ namespace sunshine_streamline {
   std::uint64_t depth_observation_revision();
   // Exact-revision diagnostics only; absence never changes observation validity.
   bool query_depth_observation_loss(std::uint64_t revision, loss_diagnostics::event &out);
+  // The SR/RR evaluations and ordinary depth tag calls that gave no depth
+  // since the last take, and why the newest one of the process gave none (a
+  // static name; "none" before the first). Diagnostic only. A frame-generation
+  // tag call's refusal has a log line of its own.
+  struct depth_refusals {
+    std::uint64_t count{};
+    const char *newest{"none"};
+  };
+  depth_refusals query_depth_refusals(bool take);
   // The adapter owns the poll lock and all installation state. The hook host
   // holds this guard across the whole per-Present maintenance sequence.
   class poll_guard {

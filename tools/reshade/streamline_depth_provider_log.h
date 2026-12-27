@@ -121,4 +121,7 @@ namespace sunshine_streamline::provider {
     const sunshine_scene_depth::jitter_offset &jitter);
   void append_loss(char *text, std::size_t size, bool known, const loss_diagnostics::event &loss, std::uint64_t age_ms,
     std::uint64_t losses_since);
+  // Every status line, the "Sunshine API depth" one included, ends with the
+  // ordinary Streamline calls refused since the last one (query_depth_refusals).
+  void append_refusals(char *text, std::size_t size, const depth_refusals &refused);
 }

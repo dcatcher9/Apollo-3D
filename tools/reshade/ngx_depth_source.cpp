@@ -210,6 +210,8 @@ namespace sunshine_ngx {
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
       remember_refusal(sunshine_depth_refusal::gate::capture, nullptr, value, &diagnostic);
 #endif
+      // While no frame wants depth, no copy was to be made.
+      if (diagnostic.stage == sunshine_streamline::depth_capture::record_stage::inactive) return;
       if (value.epoch != active_epoch.load(std::memory_order_acquire)) return;
       ++rejected_captures;
       if (!TryAcquireSRWLockExclusive(&rejection_lock)) return;

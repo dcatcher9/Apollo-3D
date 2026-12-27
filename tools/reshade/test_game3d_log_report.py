@@ -669,6 +669,22 @@ class ReadinessReport(unittest.TestCase):
         for name in report.CAPTURE_OK:
             self.assertNotIn('Capture status', run(BASE + [status('10:00:12', name)]), name)
 
+    def test_refused_streamline_calls_are_named_by_reason(self):
+        def status(t, reason, count):
+            return line(t, '[Sunshine 3D] Sunshine API depth: unavailable; capture=0; using generic depth fallback; '
+                           f'last_refusal={reason} refusals_since_last_line={count}')
+        refused = run(BASE + [status('10:00:06', 'untracked_frame', 40), status('10:00:16', 'missing-depth', 3),
+                              status('10:00:26', 'untracked_frame', 600), status('10:00:36', 'untracked_frame', 0)])
+        refused = refused['Streamline depth refusals']
+        self.assertEqual((refused.status, refused.detail.split(': ')[-1]),
+                         ('INFO', 'untracked_frame 640, missing-depth 3'))
+        self.assertNotIn('Streamline depth refusals', run(BASE + [status('10:00:06', 'none', 0)]))
+        # The fields as the add-on writes them.
+        lines = Path(__file__).with_name('provider_log_goldens') / 'status_lines.txt'
+        self.assertEqual(report.SL_REFUSALS.findall(lines.read_text(encoding='utf-8')),
+                         [('none', '0'), ('incomplete_state', '4'), ('untracked_frame', '600'),
+                          ('untracked_frame', '0')])
+
     def test_observation_losses_warn_by_origin_and_rate(self):
         def loss(t, revision, cause):
             return line(t, '[Sunshine 3D] Sunshine depth observation evidence: lost runtime=0x1 loss_present=1 '
@@ -970,6 +986,11 @@ class ReadinessReport(unittest.TestCase):
         self.assertEqual(intermittent['DLSS-G inputs'].status, 'WARN')
         self.assertIn('supplied 10 FG-scope depth copies in 300 real-frame', intermittent['DLSS-G inputs'].detail)
         self.assertIn('more were refused than copied', intermittent['DLSS-G inputs'].detail)
+        # Evaluations while no frame wanted depth (Game 3D off) are no refusals and are not counted.
+        unwanted = run(BASE + [ngx('copied=60 inner_frames=0 refused=inactive:240',
+                                   'offered=0 captured=0 refused=none')])
+        self.assertEqual(unwanted['DLSS-G inputs'].status, 'INFO')
+        self.assertIn('supplied 60 FG-scope depth copies in 60 real-frame', unwanted['DLSS-G inputs'].detail)
         # No DLSS-G evaluation: no check.
         self.assertNotIn('DLSS-G inputs', run(BASE + [ngx('copied=0 inner_frames=0 refused=none',
                                                           'offered=0 captured=0 refused=none', 0)]))

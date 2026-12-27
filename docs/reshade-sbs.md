@@ -5011,7 +5011,12 @@ long-lived FG tag goes on to matching instead.
 It also gives the call's first depth tag (`tag_type`, `scope`, `lifecycle`, `native`), its
 `command`, the frame identity kind, the evidence `status`, `fg_scope=live|silent`, `withdrawn=1|0`,
 `dlssg_supplied=1|0` and the running `refusals` count. Either way the frame has no FG copy, so the
-scope owns no depth for it and turns silent (below). `dlssg_supplied=1` marks a command-less
+scope owns no depth for it and turns silent (below). An SR/RR evaluation or an ordinary tag call
+that gave no depth has no line of its own: every status line of the depth provider
+(`Sunshine Streamline|NGX|API depth: <status>;`) ends with the newest one's reason, a gate as above
+or a capture stage, and their number since the line before
+(`last_refusal=<reason> refusals_since_last_line=<n>`), and with no API depth such refusals repeat
+the line at most every 10 s. `dlssg_supplied=1` marks a command-less
 boundary with no copy point of a live scope whose copies DLSS-G's own evaluation records (below):
 it withdraws nothing,
 since that evaluation, not the tag, is where the frame's depth is copied, and a withdrawal would

@@ -564,6 +564,8 @@ layer whose signature was not yet proven the pre-UI scene image by matching pixe
 for each layer proof key (`pre_ui:<format>:<space>`) restored,
 earned, lapsed or forgotten ([hidden-scene evidence](../../docs/reshade-sbs.md#setup) defines it);
 observation losses, capture statuses and export pauses, each judged by its origin (below);
+the reasons why Streamline SR/RR evaluations and depth tag calls gave no depth, counted
+(`Streamline depth refusals`);
 present-thread hitches, named by their step, and, from each timing line, a window whose slowest Present took the hitch threshold
 (8 ms) or more with no hitch line in it, named by its slowest section (no step named; before 10-22 the
 render section had none): its time within the window is unknown, so it is expected, and listed with
@@ -803,7 +805,8 @@ UI inputs the game's own Streamline UI tags copied first (`dlssg_ui` `tag_copied
 the refusals when DLSS-G evaluated with no copy (`missing_state`: DLSS-G's command list observed no
 state for its depth; `observer_coverage`: ReShade does not cover that list), and when it copied but
 refused more evaluations than it copied (other than for a tag's copy): each refused frame turns the
-FG scope silent, so FG depth came and went.
+FG scope silent, so FG depth came and went. Evaluations made while no frame wanted depth
+(`inactive`: Game 3D off, or its renderer still being built) are left out.
 
 `Capture lock` (11-01) applies the owner's capture-lock
 split rule (Q5, docs/reshade-sbs.md, Capture lock waits) to each `Sunshine depth capture lock` window:

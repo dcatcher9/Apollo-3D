@@ -59,6 +59,7 @@
           data->logged_loss_revision = revision;
           append_loss(text, sizeof(text), known, loss, known ? sunshine_game3d::clock::game_now() - loss.tick : 0, since);
         }
+        append_refusals(text, sizeof(text), sunshine_streamline::query_depth_refusals(true));
         sunshine_log::message(reshade::log::level::info, text);
         data->last_status = status;
         data->last_selection = capture_info.selection;

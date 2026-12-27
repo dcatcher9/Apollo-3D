@@ -625,12 +625,16 @@ namespace sunshine_streamline::provider {
       data->presentations.reset();
       data->presentation_source = {};
       if (!hold) data->associated_tick = 0;
-      if (data->logging.due(sunshine_game3d::clock::game_now(), status != data->last_status, previously_owned)) {
+      // Refused Streamline calls alone repeat the line, at most every 10 s:
+      // their reason is why the game has no API depth.
+      if (data->logging.due(sunshine_game3d::clock::game_now(), status != data->last_status, previously_owned,
+          sunshine_streamline::query_depth_refusals(false).count != 0)) {
         // The initial failure needs the same handoff evidence as an established
         // provider. Otherwise a valid captured depth rejected on another queue
         // looks indistinguishable from an absent API or an unknown queue.
         char text[768]{};
         format_unassociated(text, sizeof(text), status, capture_info, hold, handoff_ms);
+        append_refusals(text, sizeof(text), sunshine_streamline::query_depth_refusals(true));
         sunshine_log::message(reshade::log::level::info, text);
         data->last_status = status;
       }

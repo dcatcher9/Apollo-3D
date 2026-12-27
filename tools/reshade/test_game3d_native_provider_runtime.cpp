@@ -2778,6 +2778,7 @@ namespace {
       fg_dlssg_evaluation();
       fg_silent_scope_without_api_source();
       fg_linear_rr();
+      sl_refused_evaluation();
       fg_other_queue();
       // Below 4K only: the handover across resets does not depend on the
       // extent, and the 4K FG run (fg4k) is already about 133 s. The sub-4K
@@ -4210,6 +4211,31 @@ namespace {
           render_tracked_depth = [this] { evaluated_frame(); };
           settle("SL-recovered-after-linear-RR");
           std::puts("PASS native linear RR provider: public tag49 and feature1001, no camera matrix, actual capture/acquire/calibration and reciprocal moments excluding zero/negative/NaN/Inf; no FX");
+        }});
+    }
+
+    // SR evaluations refused with FG off, here for a depth tag whose extent
+    // lies outside its allocation: the provider's status line names the reason
+    // and counts them.
+    void sl_refused_evaluation() {
+      run_script({"refused-sr-evaluation", 30000, {},
+        [&] {
+          render_tracked_depth = [this] {
+            using namespace sunshine_streamline;
+            auto &token = begin_fg_frame("Refused SR SDK did not supply a frame token");
+            const auto resource = depth_resource();
+            const abi_v2::resource_tag tag{{nullptr, tag_guid, 1}, &resource, 0, 1, {0, 0, selected->width + 1, selected->height}};
+            const base_structure *inputs[]{&fg_viewport.base, &tag.base};
+            require(sl.evaluate(0, token, inputs, 2, reinterpret_cast<void *>(game_native_command)) == 0,
+              "Refused SR evaluation changed the SDK result");
+          };
+          require(reshade_log_number_above("; last_refusal=invalid-extent ", "refusals_since_last_line=", 0, 15000),
+            "No status line of the provider named why the SR evaluations gave no depth");
+        },
+        [&] {
+          render_tracked_depth = [this] { evaluated_frame(); };
+          settle("SL-recovered-after-refused-SR");
+          std::puts("PASS native SL refused SR evaluation: the provider's status line names the reason and counts the refused calls; no FX");
         }});
     }
 
