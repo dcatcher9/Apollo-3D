@@ -3603,14 +3603,16 @@ namespace {
     options.mode = 1; set_options(view, options);
     require(!query_frame_generation(view.value, fg), "fixed FG On admitted a zero generated-frame count");
     options.mode = 2; options.generated_frames = 3;
-    // S13: a newer options version keeps its known mode/count prefix; a
-    // chained structure is still refused.
+    // S13: a newer options version keeps its known mode/count prefix, and so
+    // do options with an unknown structure chained behind them.
     options.base.version = 6; set_options(view, options);
     require(query_frame_generation(view.value, fg) && fg.enabled && fg.mode == 2 && fg.generated_frames == 3,
       "a newer FG options version lost its known prefix");
-    options.base.next = &options.base; set_options(view, options);
-    require(!query_frame_generation(view.value, fg), "a newer FG options version with a chained structure retained a known state");
-    options.base.next = nullptr;
+    const base_structure extension{nullptr, {0x5a5a5a5a, 1, 2, {3, 4, 5, 6, 7, 8, 9, 10}}, 1};
+    options.base.next = &extension; options.generated_frames = 2; set_options(view, options);
+    require(query_frame_generation(view.value, fg) && fg.enabled && fg.mode == 2 && fg.generated_frames == 2,
+      "FG options with an unknown structure chained behind them lost their mode and count");
+    options.base.next = nullptr; options.generated_frames = 3;
     options.base.version = 3; set_options(view, options);
     auto second_view = viewport(12); set_options(second_view, options);
     frame_generation_query_status ambiguous_status;

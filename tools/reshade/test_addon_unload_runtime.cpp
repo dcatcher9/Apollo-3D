@@ -765,6 +765,17 @@ int main(int argc, char **argv) {
     // Game 3D renders (no depth yet).
     fixture.require_renders("first game device");
     {
+      // Its renderer compiled into the empty store for seconds, which the
+      // game's Streamline calls must not wait for.
+      const auto lines = fixture.reshade_log_lines({"Sunshine"});
+      const auto first = [&lines](const char *text) {
+        return std::find_if(lines.begin(), lines.end(), [text](const std::string &line) {
+          return line.find(text) != std::string::npos;
+        });
+      };
+      require(first("Sunshine Streamline: observing 2.x") < first("add-on GPU renderer ready"), "The Streamline hooks were installed only once the renderer was ready");
+    }
+    {
       auto work = fixture.hold_pool_work();
       fixture.end_device("first game device");
       fixture.after_unload(*work, "first game device");

@@ -19,9 +19,10 @@ namespace sunshine_streamline {
       fg_options_prefix copy{};
       std::uint32_t id{};
       const bool valid_viewport = sample && viewport_value(viewport, id);
+      // A structure chained behind the options only adds to them (sl_struct.h).
       const bool valid = valid_viewport && read(&options, copy) &&
         same(copy.base.type, fg_options_guid) && copy.base.version >= 1 &&
-        !copy.base.next && copy.mode <= 3 && (!copy.mode || copy.mode == 3 || copy.generated_frames != 0);
+        copy.mode <= 3 && (!copy.mode || copy.mode == 3 || copy.generated_frames != 0);
       SetLastError(incoming);
       const auto options_loss = fg_loss_revision.load(std::memory_order_acquire);
       ++fg_forwarding_depth;

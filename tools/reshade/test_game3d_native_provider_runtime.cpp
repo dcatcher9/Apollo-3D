@@ -823,6 +823,10 @@ namespace {
       // What completed before a real Present's decision (judge::before_present).
       before_present = [] { if (!continuity_log.generated) continuity_log.judge.before_present(continuity_log.pending); };
       for (const auto until = clock.now() + 300; clock.now() < until;) { step(); no_effects(); }
+      // The renderer is built off the Present; in an empty store its shaders
+      // compile first (test_addon_unload_runtime.cpp): 3 s idle, over 15 s on
+      // a busy machine.
+      require(reshade_log_contains({"add-on GPU renderer ready"}, 60000), "The add-on's renderer never became ready");
       matched_lines = provider_lines().size();
     }
 

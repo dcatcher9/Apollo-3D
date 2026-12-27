@@ -393,6 +393,12 @@ namespace sunshine_exporter {
         if (adapter) adapter->Release();
       }
       if (gap.log) log_present_gap(runtime, gap);
+      // Not behind the renderer's build below: the game may set options, such
+      // as frame generation On, only once and early.
+      {
+        const sunshine_game3d::slow_step step("depth input observation");
+        sunshine_game3d::hook_host::poll();
+      }
       sunshine_game3d::ui_input::request(runtime, backbuffer, source_alpha, settings, swapchain->get_color_space());
       sunshine_game3d::renderer *renderer = nullptr;
       api::resource_view rtv{};
@@ -754,10 +760,6 @@ namespace sunshine_exporter {
 #ifdef SUNSHINE_SBS_RUNTIME_TEST_ADDON
       proof.test_depth = depth;
 #endif
-      {
-        const sunshine_game3d::slow_step step("depth input observation");
-        sunshine_game3d::hook_host::poll();
-      }
       const auto now = sunshine_game3d::clock::game_now();
       frame_decision_t frame;
       decide_scene_frame(runtime, proof, frame, previous_frame, depth, now);

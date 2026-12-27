@@ -1352,8 +1352,8 @@ reshade_ngx_depth_runtime_test.exe <ReShade64.dll> <bootShaders> <SunshineSBSTes
 ```
 
 Its phases begin at the first native render and every judged present must reach native depth
-preparation: the renderer is built off the Present and the game stays 2D, acquiring no depth,
-until it is ready, which takes seconds on a cold shader cache (a new `d3dcompiler_47.dll`, size or
+preparation: the hooks are installed from the first Present on, but the renderer is built off the
+Present and the game stays 2D, acquiring no depth, until it is ready, which takes seconds on a cold shader cache (a new `d3dcompiler_47.dll`, size or
 colour; until 10-29 the phases began at once, and on a cold cache the first valid evaluation always
 met a renderer still preparing; a fresh empty `LOCALAPPDATA` for the run reproduces a cold cache).
 Failed and invalid-extent evaluations must not take ownership from Generic. A valid evaluation
@@ -3557,7 +3557,8 @@ timelines' fixture and drives one process, one hidden window and these devices:
    would hook it within the startup device's lifetime, and a hook pins the add-on as its owner,
    leaving AddonInit's own pin untested. Held, it is in flight at the unload as in Assassin's Creed
    Shadows, and the module stays mapped only through AddonInit's pin;
-2. the game's first device, through the FX boot and Streamline discovery until Game 3D renders;
+2. the game's first device, through the FX boot and Streamline discovery until Game 3D renders. Its
+   Streamline calls must be hooked before its renderer, compiled into an empty store, is ready;
 3. a device of another swapchain size, destroyed while its shader entries compile on the pool (the
    add-on's shader store is isolated in the output directory, so each size compiles);
 4. a device destroyed while its renderer builds on the pool (the test add-on carries the renderer's

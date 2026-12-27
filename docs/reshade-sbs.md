@@ -284,7 +284,9 @@ bytecode is ready, one pool task now builds the whole renderer, including what i
 used to create: the detection, scene-evidence and adaptive-probe passes with their resources and
 the 10-bit PQ export target. The game stays 2D with the same overlay status until the build is
 ready, and the Present that finds it ready only adopts it (once the renderer it replaces is
-idle). The build only creates device objects (no command list, queue or runtime call, and no
+idle). The hooks do not wait for it: each Present polls them first (`hook_host::poll`), so the
+game's early Streamline calls, such as a frame generation On it sets only once, are observed
+during the build. The build only creates device objects (no command list, queue or runtime call, and no
 initial data), which ReShade and both APIs allow from any thread; on a device created with
 `D3D11_CREATE_DEVICE_SINGLETHREADED`, `configure` runs the same steps itself, about 4 ms of them
 per Present.
@@ -3985,7 +3987,7 @@ zero-header Resource variant and 1.x resources read it as 0.
 
 The observer still refuses a wrong
 GUID, version 0 outside the zero-header Resource variant, a chained structure other than
-PrecisionInfo, a PrecisionInfo with its own extension or an unknown formula, a lifecycle above 2,
+PrecisionInfo (behind DLSSGOptions it is ignored), a PrecisionInfo with its own extension or an unknown formula, a lifecycle above 2,
 and resource types other than eTex2d and eUnknown, and eUnknown (8) itself where the hooked
 release's header does not declare it: it does from 2.7.2 (`sl_core_types.h`, "castable to
 IUnknown"), 2.4.x ends the enumeration at eHostFence with eCount 8, and no surveyed header decides
@@ -4742,8 +4744,8 @@ video-memory budget and still runs the call. Battlefield 6 got it on every DLSS 
 and DLSS-G kept running. Warned game calls are counted as `vram_warnings` on the `Streamline camera
 availability` line, and the `Streamline frame generation` options line logs `sdk_result`.
 
-The consumed `DLSSGOptions` mode/count prefix is read for any structure version from 1 (S13); a
-chained structure is still refused. Off, On,
+The consumed `DLSSGOptions` mode/count prefix is read for any structure version from 1 (S13), with
+or without a structure chained behind it: an extension only adds options (`sl_struct.h`). Off, On,
 Auto and Dynamic modes are recognized; Auto/Dynamic describe an enabled policy, not proof that
 a particular presentation was generated. The requested count is diagnostic metadata, not an
 observed fixed frame-generation multiplier. On or Auto with `numFramesToGenerate` 0 is refused as
