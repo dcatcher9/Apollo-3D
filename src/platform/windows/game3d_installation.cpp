@@ -3,10 +3,12 @@
 #include "game3d_installation.h"
 
 #include "game3d_anti_cheat.h"
+#include "src/logging.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <ctime>
 #include <fstream>
 #include <optional>
 #include <span>
@@ -236,6 +238,25 @@ namespace platf::game3d {
         }
       }
       return left.eof() && right.eof() ? std::optional<bool>(true) : std::nullopt;
+    }
+
+    // When a DLL was built, for the log: its own version says nothing. The linker leaves the time
+    // in the file's header.
+    std::string build_time(const fs::path &file) {
+      std::ifstream input(file, std::ios::binary);
+      IMAGE_DOS_HEADER dos {};
+      DWORD signature {};
+      IMAGE_FILE_HEADER header {};
+      if (!input.read(reinterpret_cast<char *>(&dos), sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE || !input.seekg(dos.e_lfanew) || !input.read(reinterpret_cast<char *>(&signature), sizeof(signature)) || signature != IMAGE_NT_SIGNATURE || !input.read(reinterpret_cast<char *>(&header), sizeof(header))) {
+        return "at an unknown time";
+      }
+      const std::time_t built = header.TimeDateStamp;
+      std::tm local {};
+      std::array<char, 32> text {};
+      if (localtime_s(&local, &built) != 0 || !std::strftime(text.data(), text.size(), "%Y-%m-%d %H:%M:%S", &local)) {
+        return "at an unknown time";
+      }
+      return text.data();
     }
 
     bool path_exists(const fs::path &path) {
@@ -633,6 +654,7 @@ namespace platf::game3d {
           return pending("The add-on is in use or cannot be replaced. Close the game to retry automatically.");
         }
       }
+      const auto replaced = build_time(status.addon);
       // Publish the accompanying licenses before the DLL, retaining the old DLL
       // with ReplaceFileW's backup. ReShade.ini and presets are never rewritten.
       if (!MoveFileExW(staged_license.path.c_str(), license.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
@@ -641,6 +663,7 @@ namespace platf::game3d {
       if (!ReplaceFileW(status.addon.c_str(), staged.path.c_str(), backup.c_str(), 0, nullptr, nullptr)) {
         return pending("The add-on could not be replaced. Close the game or run the bundled installer manually.");
       }
+      BOOST_LOG(info) << "Game 3D setup: replaced the add-on built " << replaced << " with this host's, built " << build_time(status.addon) << ", for \"" << utf8(status.executable) << '"';
       status.state = installation_state_e::updated;
       status.detail = "Sunshine 3D updated the installed add-on. Start the game to use the matching version.";
       return status;

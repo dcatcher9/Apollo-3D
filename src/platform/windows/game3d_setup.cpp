@@ -41,6 +41,7 @@ namespace platf::game3d {
         return;
       }
       entries_.clear();
+      installations_.clear();
       std::error_code error;
       const bool present = !file_.empty() && std::filesystem::exists(file_, error);
       if (!error && !present) {
@@ -83,7 +84,15 @@ namespace platf::game3d {
           }
           entries.push_back(std::move(entry));
         }
+        std::vector<std::filesystem::path> installations;
+        for (const auto &item : document.value("installed", nlohmann::json::array())) {
+          installations.push_back(win32::path_from_utf8(item.get<std::string>()));
+          if (!installations.back().is_absolute() || installations.size() > max_decisions) {
+            throw std::runtime_error("invalid installation");
+          }
+        }
         entries_ = std::move(entries);
+        installations_ = std::move(installations);
         loaded_ = true;
         unreadable_ = false;
       } catch (const std::exception &failure) {
@@ -112,13 +121,17 @@ namespace platf::game3d {
         return false;
       }
       entries_.clear();
+      installations_.clear();
       loaded_ = true;
       unreadable_ = false;
       return true;
     }
 
-    bool setup_decisions::save_locked(const std::vector<entry_t> &entries, std::string *error_out) const {
-      auto document = nlohmann::json {{"version", 1}, {"executables", nlohmann::json::array()}};
+    bool setup_decisions::save_locked(const std::vector<entry_t> &entries, const std::vector<std::filesystem::path> &installations, std::string *error_out) const {
+      auto document = nlohmann::json {{"version", 1}, {"executables", nlohmann::json::array()}, {"installed", nlohmann::json::array()}};
+      for (const auto &executable : installations) {
+        document["installed"].push_back(utf8(executable));
+      }
       for (const auto &entry : entries) {
         nlohmann::json item {
           {"path", utf8(entry.executable)},
@@ -222,7 +235,7 @@ namespace platf::game3d {
         // Only a standing approval makes an application a game; a refusal needs no such mark.
         entries.push_back({executable.lexically_normal(), std::string {identity}, decision, chosen && decision == setup_decision_e::install});
       }
-      if (!save_locked(entries, error_out)) {
+      if (!save_locked(entries, installations_, error_out)) {
         return false;
       }
       entries_ = std::move(entries);
@@ -230,6 +243,28 @@ namespace platf::game3d {
         error_out->clear();
       }
       return true;
+    }
+
+    std::vector<std::filesystem::path> setup_decisions::installations() {
+      std::lock_guard lock(mutex_);
+      load_locked();
+      return installations_;
+    }
+
+    void setup_decisions::remember_installation(const std::filesystem::path &executable) {
+      std::lock_guard lock(mutex_);
+      load_locked();
+      const bool known = std::any_of(installations_.begin(), installations_.end(), [&](const auto &candidate) {
+        return same_executable(candidate, executable);
+      });
+      if (unreadable_ || known || !executable.is_absolute() || installations_.size() >= max_decisions) {
+        return;
+      }
+      auto installations = installations_;
+      installations.push_back(executable.lexically_normal());
+      if (save_locked(entries_, installations, nullptr)) {
+        installations_ = std::move(installations);
+      }
     }
 
     setup_outcome apply_setup(
@@ -240,6 +275,9 @@ namespace platf::game3d {
     ) {
       setup_outcome outcome {inspect_installation(executable, bundle_directory)};
       auto &status = outcome.installation;
+      if (status.addon_present) {
+        decisions.remember_installation(status.executable);
+      }
       if (status.state == installation_state_e::anti_cheat || status.state == installation_state_e::unavailable) {
         return outcome;
       }
@@ -279,8 +317,11 @@ namespace platf::game3d {
         status = fresh ? install_reshade_and_addon_for_next_launch(status.executable, bundle_directory) : install_addon_for_next_launch(status.executable, bundle_directory);
         // The confirmation covered this installation. A failure keeps it, so the next launch
         // retries; success consumes it, so a later removal is offered again.
-        if (status.state == installation_state_e::installed && !decisions.record(status.executable, {}, setup_decision_e::none)) {
-          BOOST_LOG(warning) << "Game 3D setup: could not clear the completed install confirmation for \"" << utf8(status.executable) << '"';
+        if (status.state == installation_state_e::installed) {
+          decisions.remember_installation(status.executable);
+          if (!decisions.record(status.executable, {}, setup_decision_e::none)) {
+            BOOST_LOG(warning) << "Game 3D setup: could not clear the completed install confirmation for \"" << utf8(status.executable) << '"';
+          }
         }
         return outcome;
       }
@@ -291,6 +332,19 @@ namespace platf::game3d {
       }
       status = update_existing_addon(status.executable, bundle_directory);
       return outcome;
+    }
+
+    installation_status update_remembered_installation(
+      const std::filesystem::path &executable,
+      setup_decisions &decisions,
+      const std::filesystem::path &bundle_directory
+    ) {
+      auto status = inspect_installation(executable, bundle_directory);
+      std::filesystem::path marker;
+      if (status.state != installation_state_e::update_available || decisions.lookup(status.executable, {}) == setup_decision_e::never || find_anti_cheat(status.executable, marker) != anti_cheat_e::absent) {
+        return status;
+      }
+      return update_existing_addon(status.executable, bundle_directory);
     }
 
     setup_outcome apply_text_hook_setup(
@@ -411,6 +465,13 @@ namespace platf::game3d {
         changed_ = true;
         wake_.notify_one();
         return token;
+      }
+
+      void update_installed_games() {
+        std::lock_guard lock(mutex_);
+        if (!stopping_) {
+          start_locked();
+        }
       }
 
       void unwatch(std::uint64_t token) {
@@ -766,11 +827,14 @@ namespace platf::game3d {
       }
 
       void run() {
+        // The installations of earlier host runs, each checked once: after that a game's add-on
+        // is updated when the game is seen or has closed.
+        auto remembered = decisions_.installations();
         std::unique_lock lock(mutex_);
         std::uint64_t observed_watch_revision = 0;
         while (!stopping_) {
           // A text game shown as being converted is watched until it closes, stream or not.
-          if (watches_.empty() && pending_.empty() && requests_.empty() && !converting_) {
+          if (watches_.empty() && pending_.empty() && requests_.empty() && !converting_ && remembered.empty()) {
             wake_.wait(lock, [this]() {
               return stopping_ || !watches_.empty() || !requests_.empty();
             });
@@ -789,14 +853,22 @@ namespace platf::game3d {
           changed_ = false;
           lock.unlock();
           try {
+            // One each round, so that a stream or a choice made meanwhile does not wait for all.
+            if (!remembered.empty()) {
+              const auto executable = std::move(remembered.back());
+              remembered.pop_back();
+              (void) detail::update_remembered_installation(executable, decisions_);
+            }
             tick(rect, std::move(requests));
           } catch (const std::exception &error) {
             BOOST_LOG(warning) << "Game 3D setup check failed: " << error.what();
           }
           lock.lock();
-          wake_.wait_for(lock, 2s, [this]() {
-            return stopping_ || changed_;
-          });
+          if (remembered.empty()) {
+            wake_.wait_for(lock, 2s, [this]() {
+              return stopping_ || changed_;
+            });
+          }
         }
       }
 
@@ -836,6 +908,10 @@ namespace platf::game3d {
       service().unwatch(*token);
       delete token;
     });
+  }
+
+  void update_installed_games() {
+    service().update_installed_games();
   }
 
   setup_status_t setup_status() {

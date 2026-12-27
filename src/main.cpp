@@ -817,6 +817,7 @@ int main(int argc, char *argv[]) {
   std::thread httpThread {nvhttp::start};
   std::thread configThread {confighttp::start};
   std::thread rtspThread {rtsp_stream::start};
+  platf::game3d::update_installed_games();
 
   if (config::sunshine.system_tray) {
     BOOST_LOG(info) << "Starting system tray"sv;

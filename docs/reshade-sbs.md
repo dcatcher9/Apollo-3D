@@ -840,7 +840,8 @@ persist across host restarts in `game3d_setup.json` in the host's configuration 
 that cannot be read holds no choices, so it can only cause an offer, and is read again on its next
 use; the next choice saved first moves it aside as `game3d_setup.json.bad-<time>` instead of
 replacing it, and is not saved while it cannot be moved. A declined path is not offered or written
-again, also after a game update, until **Set up this game** is chosen. An install confirmation
+again, also after a game update, until **Set up this game** is chosen. The same file lists the
+executables seen with the add-on (`installed`), for the host's next start. An install confirmation
 applies only while the executable file is unchanged; a game update makes setup ask again. A failed
 confirmed installation retries on the game's next launch, and a completed one consumes the
 confirmation, so a later removal of ReShade or the add-on is offered again rather than reinstalled.
@@ -945,7 +946,17 @@ Fresh files can be installed while the game stays open and load on its next laun
 Sunshine add-on that differs from this host's bundled DLL is queued for replacement after the
 game exits, with the previous DLL retained as a backup. The worker continues pending work after
 leaving Game 3D or disconnecting, while Sunshine remains running. It never hot-loads ReShade or
-replaces an in-use DLL. The overview card shows the detected executable, its offer or anti-cheat
+replaces an in-use DLL.
+
+When the host starts, the worker also replaces the add-on of every closed game in the `installed`
+list where it differs, so that a game's first session after a host update runs the matching one. It
+leaves a declined game alone. A game that runs, or that has anti-cheat software beside it (or a
+folder that cannot be checked for it), gets its update after its next session instead. A game set up
+earlier enters the list when it is next detected. A game's add-on is always the one of the host that
+runs, not the newest: an older host puts its own back, and an add-on copied in by hand is replaced at
+the next start. The log names when the replaced add-on and the new one were built.
+
+The overview card shows the detected executable, its offer or anti-cheat
 refusal, progress, next-launch readiness or an actionable failure. Setup logs include the full
 executable path and process lifetime, so games with identically named executables in separate
 directories remain distinguishable.

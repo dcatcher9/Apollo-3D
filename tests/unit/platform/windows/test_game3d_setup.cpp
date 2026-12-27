@@ -4,6 +4,7 @@
 #include "src/platform/windows/game3d_win32_util.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cwctype>
 #include <filesystem>
@@ -80,6 +81,12 @@ namespace {
         progress.push_back(detail);
       };
       return game3d::detail::apply_setup(game, decisions, record, bundle);
+    }
+
+    void installed_addon(const std::string &content) {
+      fs::copy_file(SUNSHINE_TEST_RESHADE_DLL, game.parent_path() / "dxgi.dll");
+      write(game.parent_path() / "ReShade.ini", "[GENERAL]\n");
+      write(game.parent_path() / "SunshineSBS.addon64", content);
     }
   };
 
@@ -240,13 +247,86 @@ namespace {
 
   TEST_F(Game3DSetup, InstalledAddonUpdatesWithoutAConfirmation) {
     game3d::detail::setup_decisions decisions {choices};
-    fs::copy_file(SUNSHINE_TEST_RESHADE_DLL, game.parent_path() / "dxgi.dll");
-    write(game.parent_path() / "ReShade.ini", "[GENERAL]\n");
-    write(game.parent_path() / "SunshineSBS.addon64", "old addon");
+    installed_addon("old addon");
     const auto outcome = apply(decisions);
     EXPECT_EQ(outcome.installation.state, state::updated) << outcome.installation.detail;
     EXPECT_EQ(read(game.parent_path() / "SunshineSBS.addon64"), "matching bundled addon");
-    EXPECT_FALSE(fs::exists(choices));
+    // The installation is remembered for the host's next start; it is no choice of the owner's.
+    EXPECT_EQ(decisions.installations(), std::vector {game});
+    EXPECT_EQ(decisions.lookup(game, game3d::file_identity(game)), decision::none);
+  }
+
+  TEST_F(Game3DSetup, TheHostsStartBringsARememberedInstallationToItsVersion) {
+    const auto addon = game.parent_path() / "SunshineSBS.addon64";
+    {
+      game3d::detail::setup_decisions decisions {choices};
+      ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::install));
+      ASSERT_EQ(apply(decisions).installation.state, state::installed);
+      // Seen again, it is remembered once.
+      ASSERT_EQ(apply(decisions).installation.state, state::current);
+    }
+    write(bundle / "SunshineSBS.addon64", "addon of the next host");
+    game3d::detail::setup_decisions restarted {choices};
+    ASSERT_EQ(restarted.installations(), std::vector {game});
+    const auto status = game3d::detail::update_remembered_installation(game, restarted, bundle);
+    EXPECT_EQ(status.state, state::updated) << status.detail;
+    EXPECT_EQ(read(addon), "addon of the next host");
+    EXPECT_EQ(read(fs::path(addon) += ".previous"), "matching bundled addon");
+    EXPECT_EQ(game3d::detail::update_remembered_installation(game, restarted, bundle).state, state::current);
+    // Choices saved later keep the list.
+    ASSERT_TRUE(restarted.record(game, {}, decision::never));
+    game3d::detail::setup_decisions again {choices};
+    EXPECT_EQ(again.installations(), std::vector {game});
+    EXPECT_EQ(again.lookup(game, {}), decision::never);
+  }
+
+  TEST_F(Game3DSetup, TheHostsStartLeavesEveryOtherGameAlone) {
+    const auto addon = game.parent_path() / "SunshineSBS.addon64";
+    installed_addon("old addon");
+    game3d::detail::setup_decisions decisions {choices};
+    const auto update = [&](const fs::path &executable) {
+      return game3d::detail::update_remembered_installation(executable, decisions, bundle).state;
+    };
+    const auto before = game_files();
+
+    ASSERT_TRUE(decisions.record(game, game3d::file_identity(game), decision::never));
+    EXPECT_EQ(update(game), state::update_available) << "declined";
+    ASSERT_TRUE(decisions.record(game, {}, decision::none));
+
+    // Where the owner installed ReShade beside anti-cheat software, the add-on is updated only
+    // around a session of the game.
+    const auto marker = game.parent_path().parent_path() / "EasyAntiCheat";
+    fs::create_directory(marker);
+    EXPECT_EQ(update(game), state::update_available) << "anti-cheat";
+    fs::remove(marker);
+
+    const auto locked = CreateFileW(addon.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    ASSERT_NE(locked, INVALID_HANDLE_VALUE);
+    EXPECT_EQ(update(game), state::update_pending) << "locked";
+    CloseHandle(locked);
+
+    // Any program can stand in for the running game; this one is stopped before it does a thing.
+    std::array<wchar_t, MAX_PATH> system {};
+    ASSERT_NE(GetSystemDirectoryW(system.data(), system.size()), 0u);
+    fs::copy_file(fs::path(system.data()) / "cmd.exe", game, fs::copy_options::overwrite_existing);
+    STARTUPINFOW startup {.cb = sizeof(startup)};
+    PROCESS_INFORMATION running {};
+    ASSERT_TRUE(CreateProcessW(game.c_str(), nullptr, nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr, &startup, &running));
+    EXPECT_EQ(update(game), state::update_pending) << "running";
+    TerminateProcess(running.hProcess, 0);
+    WaitForSingleObject(running.hProcess, 10000);
+    CloseHandle(running.hThread);
+    CloseHandle(running.hProcess);
+
+    EXPECT_EQ(read(addon), "old addon");
+    EXPECT_EQ(game_files(), before);
+
+    // An add-on its owner removed does not come back, and a game that is gone is no failure.
+    fs::remove(addon);
+    EXPECT_EQ(update(game), state::missing_addon);
+    EXPECT_FALSE(fs::exists(addon));
+    EXPECT_EQ(update(root / "drive" / "uninstalled" / "game.exe"), state::unavailable);
+    EXPECT_FALSE(fs::exists(root / "drive" / "uninstalled"));
   }
 
   TEST_F(Game3DSetup, ChoicesPersistAcrossRestartsByPathAndIdentity) {
@@ -408,6 +488,9 @@ namespace {
     {
       game3d::detail::setup_decisions decisions {choices};
       EXPECT_EQ(decisions.lookup(other, {}), decision::none);
+      // A remembered installation is no reason to start a new file.
+      decisions.remember_installation(game);
+      EXPECT_EQ(read(choices), torn);
       ASSERT_TRUE(decisions.record(game, identity, decision::never));
     }
     std::vector<fs::path> aside;

@@ -181,7 +181,9 @@ confirms that executable, and Sunshine never installs ReShade itself for a game 
 anti-cheat. Where ReShade is already installed only the add-on is offered, and an installed
 add-on is kept matched to the host automatically. ReShade downloads are verified and cached for
 reuse, fresh installations take effect on the next game launch, and existing add-on updates wait
-for the game to exit. See [setup, consent and its discovery limits](../../docs/reshade-sbs.md#setup).
+for the game to exit. A test build copied into a game folder by hand is replaced by the host's own
+add-on at that exit, or when the host next starts. See
+[setup, consent and its discovery limits](../../docs/reshade-sbs.md#setup).
 The instructions below also cover manual setup and standalone add-on development.
 
 For a troubleshooting capture, use the client's **Dump 3D** action while in Game 3D. See the

@@ -71,6 +71,11 @@ namespace platf::game3d {
   // Returns an error message when the offer no longer matches or the choice cannot be saved.
   [[nodiscard]] std::optional<std::string> decide_setup(std::string_view executable, std::string_view identity, std::string_view decision);
 
+  // At the host's start: the setup worker brings the add-on of every closed game known to have
+  // one to this host's version, so that a game's first session after a host update runs the
+  // matching add-on. Returns at once.
+  void update_installed_games();
+
   // Join before the host's logging and tray services stop. Pending updates survive
   // mode switches/disconnects within this host process, but never host shutdown.
   void shutdown_setup();
@@ -102,6 +107,12 @@ namespace platf::game3d {
       // none removes the executable's choice. False when the file cannot be written.
       [[nodiscard]] bool record(const std::filesystem::path &executable, std::string_view identity, setup_decision_e decision, bool chosen = false, std::string *error_out = nullptr);
 
+      // The executables seen with the Sunshine add-on installed. The file keeps them beside the
+      // choices for the host's next start; none of them is a choice, so an unreadable file is
+      // left as it is for one.
+      [[nodiscard]] std::vector<std::filesystem::path> installations();
+      void remember_installation(const std::filesystem::path &executable);
+
     private:
       struct entry_t {
         std::filesystem::path executable;
@@ -112,13 +123,14 @@ namespace platf::game3d {
 
       void load_locked();
       [[nodiscard]] bool set_aside_locked();
-      [[nodiscard]] bool save_locked(const std::vector<entry_t> &entries, std::string *error_out) const;
+      [[nodiscard]] bool save_locked(const std::vector<entry_t> &entries, const std::vector<std::filesystem::path> &installations, std::string *error_out) const;
 
       std::mutex mutex_;
       std::filesystem::path file_;
       bool loaded_ {};
       bool unreadable_ {};
       std::vector<entry_t> entries_;
+      std::vector<std::filesystem::path> installations_;
     };
 
     // The applications an owner may choose for conversion: those lately in front on the
@@ -186,6 +198,15 @@ namespace platf::game3d {
       const std::filesystem::path &executable,
       setup_decisions &decisions,
       const std::function<void(const std::string &detail)> &progress,
+      const std::filesystem::path &bundle_directory = bundled_addon_directory()
+    );
+
+    // An installation remembered from before, at the host's start: the same update as after the
+    // game has closed. A game that was declined, one that runs, one without the add-on and one
+    // beside anti-cheat software, or whose folders cannot be checked for it, are left alone.
+    [[nodiscard]] installation_status update_remembered_installation(
+      const std::filesystem::path &executable,
+      setup_decisions &decisions,
       const std::filesystem::path &bundle_directory = bundled_addon_directory()
     );
 

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "src/platform/windows/game3d_anti_cheat.h"
 #include "src/platform/windows/game3d_installation.h"
+#include "tests/tests_log_checker.h"
 
 #include <algorithm>
 #include <atomic>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iomanip>
 #include <regex>
 #include <sstream>
 #include <vector>
@@ -384,6 +387,32 @@ namespace {
     write(bundle / "SunshineSBS.addon64", "next matching bundled addon");
     EXPECT_EQ(game3d::update_existing_addon(game, bundle).state, state::updated);
     EXPECT_EQ(read(game.parent_path() / "SunshineSBS.addon64.previous"), "matching bundled addon");
+  }
+
+  // Two hosts in turn, or an older one started again, give a game one add-on after the other.
+  // The files carry no version, so the log names when each was built.
+  TEST_F(Game3DInstallation, TheLogNamesWhenBothAddonsWereBuilt) {
+    const auto built = [](const std::time_t when) {
+      IMAGE_DOS_HEADER dos {.e_magic = IMAGE_DOS_SIGNATURE, .e_lfanew = sizeof(IMAGE_DOS_HEADER)};
+      const DWORD signature = IMAGE_NT_SIGNATURE;
+      const IMAGE_FILE_HEADER header {.TimeDateStamp = static_cast<DWORD>(when)};
+      std::string file(reinterpret_cast<const char *>(&dos), sizeof(dos));
+      file.append(reinterpret_cast<const char *>(&signature), sizeof(signature));
+      return file.append(reinterpret_cast<const char *>(&header), sizeof(header));
+    };
+    const auto text = [](const std::time_t when) {
+      std::ostringstream out;
+      out << std::put_time(std::localtime(&when), "%Y-%m-%d %H:%M:%S");
+      return out.str();
+    };
+    constexpr std::time_t newer = 1798089953, older = 1793655160;
+    installed(built(newer));
+    write(bundle / "SunshineSBS.addon64", built(older));
+    ASSERT_EQ(game3d::update_existing_addon(game, bundle).state, state::updated);
+    EXPECT_TRUE(log_checker::line_contains("test_sunshine.log", "replaced the add-on built " + text(newer) + " with this host's, built " + text(older) + ", for \"" + game.string() + '"'));
+    write(game.parent_path() / "SunshineSBS.addon64", "no DLL");
+    ASSERT_EQ(game3d::update_existing_addon(game, bundle).state, state::updated);
+    EXPECT_TRUE(log_checker::line_contains("test_sunshine.log", "replaced the add-on built at an unknown time with this host's, built " + text(older)));
   }
 
   TEST_F(Game3DInstallation, ReplacesAnInstalledAddonOfAnySize) {

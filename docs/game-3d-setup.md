@@ -276,8 +276,9 @@ launch the game is an add-on game. See [Text games](reshade-sbs.md#text-games).
 
 ## Updates
 
-An installed add-on is kept matched to the host. Sunshine replaces it after the game exits and
-keeps the previous DLL as a backup. Updating the add-on always needs a game restart.
+An installed add-on is kept matched to the host. When Sunshine starts, it replaces the add-on of
+the closed games it has seen before; otherwise it replaces it after the game exits. It keeps the
+previous DLL as a backup. Updating the add-on always needs a game restart.
 
 ## Turn it off or remove it
 
