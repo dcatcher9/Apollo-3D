@@ -63,8 +63,9 @@ namespace sunshine_game3d {
     // depth's window (ui_evidence::generated_in_window; the reported
     // generated count where that Present's presenting floor was 0), or one
     // that re-offers exactly the last detecting Present's snapshots under FG
-    // (ui_evidence::same_snapshot_inputs). It never detects: it shows the
-    // last real decision, or has no mask
+    // (ui_evidence::same_snapshot_inputs); also a real one that nobody sees
+    // while no status sample is due (ui_input::acquire). It never detects: it
+    // shows the last real decision, or has no mask
     // (ui_temporal::detection_state::arbitrate).
     bool hold_previous = false;
     // The game's own final color from the HUD-less image's tag batch (Streamline

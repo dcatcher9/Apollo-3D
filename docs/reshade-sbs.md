@@ -1888,7 +1888,9 @@ the renderer and the sequence replay follow:
   reported too low leaves the later generated Presents to the grace below, and 6x frame generation
   holds every generated Present.
 
-- A real Present always detects from its own offered candidates, accepted bits and layer flags.
+- A real Present always detects from its own offered candidates, accepted bits and layer flags,
+  except one that nobody sees while no status sample is due ([UI protection](#ui-protection)): it
+  keeps the last mask like a generated one.
   The CPU pushes `0x200000` when this chain has no previous real decision (the first detection, an
   identity scope change, an inactive frame or a `held.none` Present since), else `0x100000` when an accepted
   candidate that the last adopting real frame offered is missing now. A frame flagged `0x100000`
