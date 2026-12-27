@@ -662,6 +662,41 @@ namespace {
     )
   );
 
+  // A program may draw its picture only when something in it changes. The line is then drawn once,
+  // and no later frame brings the helper to look at it again.
+  class Game3DTextHookStillSample: public Game3DTextHookSample {};
+
+  TEST_P(Game3DTextHookStillSample, FollowsALineThatIsDrawnOnlyOnce) {
+    const auto sample = GetParam();
+    if (!start(sample)) {
+      GTEST_SKIP() << "the text helper sample for this bitness is not built, or no window can be shown";
+    }
+    const auto loaded = hook::load(process_.dwProcessId, created_, fs::path {SUNSHINE_TEST_TEXT_HOOK_DIR});
+    ASSERT_EQ(loaded.state, hook::load_state_e::loaded) << loaded.detail;
+    hook::text_t text;
+    for (int change = 0; change < 3; ++change) {
+      show_text(true);
+      ASSERT_TRUE(wait_until([&] {
+        return read(text) && text.top < text.bottom && text.top <= sample.first_row && text.bottom >= sample.last_row;
+      })) << "change " << change;
+      show_text(false);
+      ASSERT_TRUE(wait_until([&] {
+        return read(text) && text.bottom == text.top;
+      })) << "change " << change;
+    }
+  }
+
+  INSTANTIATE_TEST_SUITE_P(
+    Sources,
+    Game3DTextHookStillSample,
+    testing::Values(
+      sample_case_t {32u, "gdi-window still", 76u, 98u, true},
+      sample_case_t {32u, "d2d still", 76u, 98u, false},
+      sample_case_t {64u, "gdi-window still", 76u, 98u, true},
+      sample_case_t {64u, "d2d still", 76u, 98u, false}
+    )
+  );
+
   // A program may draw with two threads, and one of them may hold Direct2D's or Direct3D's own
   // lock while it copies or presents. Both go through the helper, which must never leave them
   // waiting for each other.

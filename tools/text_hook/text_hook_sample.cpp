@@ -3,7 +3,7 @@
  * @file tools/text_hook/text_hook_sample.cpp
  * @brief A window that draws one line of text the way a text game may, for testing the helper.
  *
- * usage: text_hook_sample <mode>
+ * usage: text_hook_sample <mode> [still]
  *   gdi-window   text drawn straight onto the window
  *   gdi-buffer   text drawn on a back buffer that is copied to the window
  *   gdi-layer    text drawn once on a keyed layer, laid over the back buffer every frame
@@ -49,11 +49,11 @@
  *                glyph with an outline, as a visual novel draws its dialogue: 810 text draws a
  *                frame. It ends after four seconds; its exit code is the number of frames drawn in
  *                the last three, so that a helper loaded in the first is counted throughout
- * The window repaints ten times a second. WM_APP + 1 with wParam 0 or 1 hides or shows the
- * text, and with wParam 2 the d2d and d2d-layout modes draw a second line under it. With wParam 3
- * the line is drawn by another means than the mode's own: once with Direct2D on a small bitmap,
- * or, in the d2d mode, with GDI on the window for the four seconds that its own drawing then
- * rests. WM_CLOSE ends the program.
+ * The window repaints ten times a second, or with `still` only when it is told to show something
+ * else. WM_APP + 1 with wParam 0 or 1 hides or shows the text, and with wParam 2 the d2d and
+ * d2d-layout modes draw a second line under it. With wParam 3 the line is drawn by another means
+ * than the mode's own: once with Direct2D on a small bitmap, or, in the d2d mode, with GDI on the
+ * window for the four seconds that its own drawing then rests. WM_CLOSE ends the program.
  * Not shipped.
  */
 #include <cwchar>
@@ -784,6 +784,10 @@ namespace {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
+  wchar_t *const still = std::wcsstr(arguments, L" still");
+  if (still) {
+    *still = L'\0';
+  }
   if (std::wcscmp(arguments, L"gdi-buffer") == 0) {
     mode = mode_e::gdi_buffer;
   } else if (std::wcscmp(arguments, L"gdi-layer") == 0) {
@@ -858,7 +862,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
   if (mode == mode_e::d3d11_devices) {
     return show_two_devices(window);
   }
-  SetTimer(window, 1u, 100u, nullptr);
+  if (!still) {
+    SetTimer(window, 1u, 100u, nullptr);
+  }
   MSG message {};
   while (GetMessageW(&message, nullptr, 0u, 0u) > 0) {
     TranslateMessage(&message);
