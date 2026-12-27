@@ -100,9 +100,9 @@ namespace sunshine_game3d {
     // own heap: each timestamp is resolved into the readback buffer on the
     // command list that recorded it, and the frame's completion fence alone
     // decides readiness. Where the runtime offers ID3D12Device15 (Agility SDK
-    // 1.619 in The Witcher 3), ReShade 6.8 cannot read its own heap, and 6.9
-    // creates it with D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE, which D3D12 does not
-    // let a command list resolve.
+    // 1.619 in The Witcher 3), ReShade creates its heap with
+    // D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE, which D3D12 does not let a command
+    // list resolve.
     api::query_heap profile_heap{};
     api::resource profile_readback{};
     // Each slot's last resolved render tick: an unchanged value is a copy that

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Run after installing ReShade 6.8 or later with full add-on support for the game.
+# Run after installing ReShade 6.9.1 or later with full add-on support for the game.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $GameExecutable,
@@ -135,7 +135,7 @@ $runningGame = Get-CimInstance Win32_Process | Where-Object {
 }
 if ($runningGame -and -not $AllowRunningGame) { throw 'Close the game before installing Sunshine 3D, then run this command again.' }
 $iniPath = Join-Path $gameDirectory 'ReShade.ini'
-if (-not (Test-Path -LiteralPath $iniPath -PathType Leaf)) { throw 'Install ReShade 6.8 or later with full add-on support for this game first.' }
+if (-not (Test-Path -LiteralPath $iniPath -PathType Leaf)) { throw 'Install ReShade 6.9.1 or later with full add-on support for this game first.' }
 $iniBefore = [IO.File]::ReadAllText($iniPath)
 Assert-UnambiguousIni $iniBefore $iniPath
 $addonSearch = Get-IniScalarValue $iniBefore 'ADDON' 'AddonPath'

@@ -67,7 +67,7 @@ removed, including its extra capture, fitting worker, controls and build option.
 depth sampler and shared gain/zero-plane policy serve both remaining paths.
 
 The implementation supports **64-bit Windows games, Direct3D 11 or Direct3D 12, SDR and HDR**, and
-ReShade **6.8 or 6.9 with full add-on support**. It requires native NT texture sharing and shared fences
+ReShade **6.9.1 with full add-on support**. It requires native NT texture sharing and shared fences
 on the same GPU as Sunshine. OpenGL, Vulkan, Direct3D 9, Direct3D 10, 32-bit games and legacy VR
 exporter modes are not supported: on another device API the add-on tracks no depth, changes none
 of the game's resources and exports nothing, and the panel says so
@@ -83,8 +83,8 @@ diagnostic metadata. Its license is included in the add-on package.
 Build this directory separately from the host. CMake downloads the official ReShade source,
 pinned to `v6.8.0`, commit `18deaa52de0c425a78b329e9cb3c497281cd00ec`, and its exact ImGui headers
 at `3912b3d9a9c1b3f17431aebafd86d2f40ee6e59c` (19250). Both are used only through ReShade's
-public SDK/function table; no second ImGui runtime is linked. These are the oldest supported
-versions, not the installed one: see
+public SDK/function table; no second ImGui runtime is linked. They are what the add-on is built
+for, not the ReShade 6.9.1 it runs in: see
 [ReShade versions](../../docs/reshade-sbs.md#reshade-versions). An offline build may pass
 `-DRESHADE_SDK_DIR=<checkout-of-that-commit>` and `-DRESHADE_IMGUI_DIR=<pinned-imgui-headers>`.
 The build checks the ImGui header hashes because callback structures are part of the ABI.
@@ -219,7 +219,7 @@ for the new-game workflow, `--ui-report`, `--write-ui-review` and `--ui-review` 
 Snapshot review JSON records optional offline evidence and never changes live behavior.
 Normal automatic UI detection requires neither a review file nor a panel approval.
 
-1. Install ReShade **6.8 or 6.9 with full add-on support** for the game's actual executable, then close it.
+1. Install ReShade **6.9.1 with full add-on support** for the game's actual executable, then close it.
 2. Run the installer from the add-on build/package directory:
 
    ```powershell

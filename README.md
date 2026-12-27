@@ -97,7 +97,7 @@ including Alt-Tab or a resolution change, duplicates the desktop into both eyes 
 the packed stream. ReShade's settings overlay appears over both stereo eyes so depth adjustments
 can be viewed live.
 
-Streamed Game 3D requires compatible host/client Game provider support, ReShade 6.8 or later with full
+Streamed Game 3D requires compatible host/client Game provider support, ReShade 6.9.1 or later with full
 add-on support, and `SunshineSBS.addon64`. No external FX shader or Depth3D checkout is required.
 While Game 3D is active, the host's **Game 3D setup** card offers to install both for the detected
 fullscreen game. Nothing is written into a game folder until you confirm that game there, and Sunshine

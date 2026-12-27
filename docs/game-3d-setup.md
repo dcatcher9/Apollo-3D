@@ -31,7 +31,8 @@ A 2D text game, such as a visual novel, has no depth buffer. It takes a differen
   The general host requirements are in the [README](../README.md).
 - A game that renders with Direct3D 11 or Direct3D 12. Vulkan, OpenGL, Direct3D 9 and Direct3D 10
   games stay 2D ([scene-depth selection limits](reshade-sbs.md#scene-depth-selection-limits)).
-- ReShade 6.8 or later **with full add-on support**. Sunshine can install 6.9.1 for you, as described below.
+- ReShade 6.9.1 or later **with full add-on support**. Sunshine can install 6.9.1 for you, as described
+  below. For a game that still has an older ReShade, see [ReShade versions](reshade-sbs.md#reshade-versions).
 - The game in fullscreen or borderless fullscreen on Sunshine's virtual display. Its window must
   cover the whole display. A windowed game is not offered and cannot show 3D.
 - ReShade and Sunshine on the same GPU.
@@ -88,7 +89,8 @@ another graphics proxy DLL. The card then shows a message. See
 
 **The folder already has ReShade.** Sunshine installs only its add-on. It never creates a proxy
 DLL there. It turns off ReShade's own Generic Depth add-on, turns on Game 3D, and keeps the files
-it changes in a `Sunshine3D-backups` folder in the game folder. See
+it changes in a `Sunshine3D-backups` folder in the game folder. It does not update ReShade itself: see
+[ReShade versions](reshade-sbs.md#reshade-versions). See also
 [Confirmed setup of a folder with ReShade](reshade-sbs.md#confirmed-setup-of-a-folder-with-reshade).
 
 **The add-on is already installed.** Sunshine keeps it matched to the host without asking again.
@@ -121,7 +123,7 @@ The list of markers and the exact folders are in
 
 Use manual setup when the card cannot set up the game, or when you build the add-on yourself.
 
-1. Install ReShade with full add-on support for the game's executable. Close the game.
+1. Install ReShade 6.9.1 or later with full add-on support for the game's executable. Close the game.
 2. Run the add-on package's `install.ps1` with `-GameExecutable <game.exe>`.
 3. Start the game in fullscreen on Sunshine's virtual display at its normal resolution.
 4. Choose **Game 3D** on the client.
@@ -164,7 +166,7 @@ Your changes are saved automatically for that game.
 
 1. **The card.** The **Game 3D setup** card shows next-launch readiness and no failure message.
 2. **The panel.** After a restart of the game, **ReShade → Add-ons → Sunshine 3D** exists. If it
-   is missing, check that this ReShade build has full add-on support.
+   is missing, check that this ReShade is 6.9.1 or later and has full add-on support.
 3. **Status.** The **Status** tab shows an active output and a depth source. The **Depth** row
    names the source: **Streamline** or **NGX** (provided by the game) or **Generic** (fallback).
 4. **Depth view.** In **Troubleshooting**, turn on **Depth view**. You should see the shape of the
@@ -200,12 +202,15 @@ failed confirmed installation is tried again at the game's next launch. The caus
 
 - Restart the game. New files load only at the next launch.
 - Open the ReShade panel. If **Sunshine 3D** is missing under **Add-ons**, this ReShade has no
-  add-on support. A ReShade runtime in the folder does not prove that add-on support is active.
+  add-on support or is too old to load the add-on. A ReShade runtime in the folder does not prove
+  that add-on support is active.
 - Check that **Enable Game 3D** is on and that strength is not zero.
 - Check that the game is fullscreen on the streamed display and uses the same GPU as Sunshine.
 - Alt-Tab, a resolution change or leaving the game shows the desktop in both eyes for a moment.
   3D returns when the game is in front again.
 - Read the **Status** tab. It names the reason when depth or output is not available.
+- A ReShade older than 6.9.1 can keep a game in 2D, and Sunshine does not update it: see
+  [ReShade versions](reshade-sbs.md#reshade-versions).
 
 ### Windows display scaling
 

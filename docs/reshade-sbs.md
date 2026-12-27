@@ -174,10 +174,9 @@ completion fence passed), `dropped_unresolved` (the fence passed but the results
 readable) and `incomplete` (render or conditioning marks missing). On D3D12 the renderer has its own
 query heap and resolves each timestamp into its own readback buffer on the command list that
 recorded it, so its completion fence alone decides readiness. ReShade's heaps cannot serve that
-where the game's D3D12 runtime offers `ID3D12Device15` (The Witcher 3 ships Agility SDK 1.619): 6.8
-reads them through a call its heaps were not created for, so every frame there was
-`dropped_unresolved`, and 6.9 creates them with `D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE`, which D3D12 does
-not let a command list resolve. D3D11 reads ReShade's results.
+where the game's D3D12 runtime offers `ID3D12Device15` (The Witcher 3 ships Agility SDK 1.619):
+ReShade creates them there with `D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE`, which D3D12 does not let a
+command list resolve. D3D11 reads ReShade's results.
 
 The line ends with the offscreen UI layer's
 live copies over the same 10 s (`ui_layer={copies skipped offers presents_since_copy={mean max}
@@ -888,30 +887,35 @@ stays 2D.
 
 ### ReShade versions
 
-The add-on supports ReShade 6.8 and 6.9; new installations get the pinned 6.9.1. It is built for
-add-on API 20, that of 6.8.0, because ReShade refuses an add-on built for a newer API than its own:
-one built for 6.9's API 21 would not load in a game that still has 6.8, while the host reports its
-file as current. API 21 changed `dispatch_rays`, the acceleration structure inputs and
-`get_resource_view_gpu_address` in place, so an add-on built for API 20 must not call those three on
-6.9 (this one never did), and appended `finish_execute_command_list`, whose registration 6.8
-ignores. The panel uses the Dear ImGui 1.92.5 function table, which both versions serve. One event
-changed its meaning without a new API version: 6.8 names a destination box for `copy_texture_region`
-only when the copy has an offset, 6.9 for every copy with a source box, so Generic depth judges a
-copy whole or partial by the box's extent, not by its presence.
+The add-on runs in ReShade 6.9.1, the pinned version that new installations get, and is tested with
+no other one (owner 12-26: 6.8 is no longer needed). A newer one may work.
 
-6.9 matters most to games on a recent Agility SDK. ReShade 6.8 knows `ID3D12GraphicsCommandList` up
-to version 10 and `ID3D12Device` up to 15, and hands a game that asks for a newer interface the
-native object: what the game records through it reaches neither ReShade nor the add-on, and the game
-stays 2D. 6.9.1 wraps command lists up to version 13 and devices up to 17. Its FX compiler applies
+It is still built for add-on API 20, that of 6.8.0. ReShade refuses an add-on built for a newer API
+than its own: one built for 6.9's API 21 would not load in a game folder that still has 6.8, and the
+host, which installs new add-on builds by itself but does not check the version of an installed
+ReShade, would report its file as current. The add-on needs nothing of API 21, which changed
+`dispatch_rays`, the acceleration structure inputs and `get_resource_view_gpu_address` in place, so
+an add-on built for API 20 must not call those three on 6.9 (this one never did), and appended
+`finish_execute_command_list`. The panel uses the Dear ImGui 1.92.5 function table, which 6.9 still
+serves. One event changed its meaning without a new API version: 6.8 names a destination box for
+`copy_texture_region` only when the copy has an offset, 6.9 for every copy with a source box, so
+Generic depth judges a copy whole or partial by the box's extent, not by its presence.
+
+A ReShade older than 6.8 does not load the add-on at all, and 6.8 can keep a game on a recent
+Agility SDK in 2D. It knows `ID3D12GraphicsCommandList` up to version 10 and `ID3D12Device` up to
+15, and hands a game that asks for a newer interface the native object: what the game records
+through it reaches neither ReShade nor the add-on. 6.9.1 wraps command lists up to version 13 and
+devices up to 17. Its FX compiler applies
 a vector condition of `?:` per component, so an old copy of `SuperDepth3D.fx` in a game folder,
 which chooses a scalar with one, fails to compile (X3014): ReShade reports that for a few seconds at
 start, and Game 3D, which needs no effect, is not affected.
 
 Sunshine never replaces an installed ReShade by itself. `install-runtime.ps1 -GameExecutable
-<game.exe> -Upgrade` replaces a `dxgi.dll` that is the unmodified official file of an earlier pinned
-version (its SHA-256, whoever put it there) with the current one. The game must be closed. The
-earlier file stays beside it as `dxgi.dll.previous`; `ReShade.ini`, presets and the add-on are not
-touched. Any other ReShade is the user's to update with its own setup.
+<game.exe> -Upgrade` (in `tools\reshade` beside `sunshine.exe`, and in the add-on package) replaces a
+`dxgi.dll` that is the unmodified official file of an earlier pinned version (its SHA-256, whoever
+put it there) with the current one. The game must be closed. The earlier file stays beside it as
+`dxgi.dll.previous`; `ReShade.ini`, presets and the add-on are not touched. Any other ReShade is the
+user's to update with its own setup.
 
 ### Kernel anti-cheat refusal
 
