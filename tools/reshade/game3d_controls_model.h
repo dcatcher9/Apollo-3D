@@ -275,4 +275,12 @@ namespace sunshine_game3d {
     if (settings.depth_view == 1) return "Depth preview: stereo depth";
     return "3D active";
   }
+
+  // What Sunshine does with a game that shows no 3D of its own (docs/reshade-sbs.md,
+  // A game without 3D of its own). The add-on does not know whether it does so now.
+  inline const char *host_conversion_text(const automatic_status &status, const render_settings &settings) {
+    if (!settings.wants_stereo() || status.phase == automatic_phase::ready) return nullptr;
+    return "This game shows no 3D of its own now. When Sunshine 3D streams it full screen in Game 3D, the picture is "
+      "converted with Host AI 3D after a short wait. The game's own 3D takes over by itself when its depth works.";
+  }
 }  // namespace sunshine_game3d

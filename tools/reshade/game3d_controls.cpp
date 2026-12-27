@@ -409,6 +409,7 @@ namespace sunshine_game3d {
       ImGui::TextWrapped("%s", unsupported_api_warning);
       ImGui::PopStyleColor();
     }
+    if (const auto text = host_conversion_text(automatic, data->values)) ImGui::TextWrapped("%s", text);
     if (!data->values.enabled)
       ImGui::TextUnformatted("UI protection: inactive while Game 3D is disabled");
     else if (data->values.ui_protection == source_alpha_mode::off)

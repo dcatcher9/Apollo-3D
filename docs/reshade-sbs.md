@@ -3331,6 +3331,8 @@ The panel controls native `Strength`, `DepthView`, `Enabled` and `SourceAlphaUIM
 and provides the optional UI source selector and automatic-detection status described above.
 Opening the panel does not rewrite values. Edits apply immediately and are saved automatically,
 independently of shader preset Auto Save. Each reset changes only its own parameter.
+While the settings ask for 3D and the game shows none, the **Status** tab says what Sunshine does
+with [a game without 3D of its own](#a-game-without-3d-of-its-own).
 These controls remain independent of shader enablement, Performance Mode and preset transitions.
 Source-owned camera/raw inputs determine depth decoding, coordinate transforms and screen plane;
 no `SUNSHINE_GAME3D_AUTOMATIC`, `SUNSHINE_GAME3D_CAMERA_DEPTH` or

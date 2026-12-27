@@ -631,8 +631,14 @@ namespace {
       for (int view = 0; view < 3; ++view) {
         settings.depth_view = view;
         check(label().substr(0, 3) == "2D:", "Unavailable depth reported active stereo or a usable preview");
+        check(bool(host_conversion_text(status, settings)) == (view == 0),
+          "The panel did not say what the host does with a game without its own 3D, or said it of a preview");
       }
     }
+    for (const render_settings &flat : {render_settings {.strength = 0.f}, render_settings {.enabled = false}})
+      check(!host_conversion_text(status, flat), "The panel announced a conversion that the player's settings rule out");
+    status.phase = automatic_phase::ready;
+    check(!host_conversion_text(status, render_settings {}), "The panel announced a conversion of a game that shows its own 3D");
     // A source above 3840 x 3840 stays 2D; the panel warning names the game's
     // size, what is off and the fix (Battlefield 6 10-22 at 4800x2700).
     const auto warning = unsupported_resolution_warning(4800, 2700);
