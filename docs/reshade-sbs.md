@@ -172,12 +172,10 @@ the former two-pass renderer was removed). Eyes is zero on frames nothing consum
 queries started (`no_timestamp_frequency` and `no_query_heap` name a failed start), and frames
 that did not count are split into `dropped_fence_pending` (the slot was reused before the frame's
 completion fence passed), `dropped_unresolved` (the fence passed but the results were not
-readable) and `incomplete` (render or conditioning marks missing). On D3D12 the renderer has its own
-query heap and resolves each timestamp into its own readback buffer on the command list that
-recorded it, so its completion fence alone decides readiness. ReShade's heaps cannot serve that
-where the game's D3D12 runtime offers `ID3D12Device15` (The Witcher 3 ships Agility SDK 1.619):
-ReShade creates them there with `D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE`, which D3D12 does not let a
-command list resolve. D3D11 reads ReShade's results.
+readable) and `incomplete` (render or conditioning marks missing). The timestamps are ReShade's
+queries on both APIs. A game that still runs ReShade 6.8.0 and whose D3D12 runtime offers
+`ID3D12Device15` (Agility SDK 1.619) gets no stage times: 6.8.0 cannot read its own query heap there,
+so every frame counts as `dropped_unresolved`.
 
 The line ends with the offscreen UI layer's
 live copies over the same 10 s (`ui_layer={copies skipped offers presents_since_copy={mean max}

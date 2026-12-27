@@ -203,8 +203,7 @@ namespace sunshine_game3d {
     // Why marked frames did not count. The profile may never have started,
     // or the Diagnostics switch is off (disabled: no timestamps are recorded);
     // a frame's slot can be reused before its completion fence passed, or
-    // after it passed with results never readable (a resolve copy that had not
-    // executed, or, on D3D11, results ReShade did not return); or a read frame
+    // after it passed with results ReShade never returned; or a read frame
     // lacked its render mark.
     enum class profile_state : std::uint8_t { not_started, ready, no_timestamp_frequency, no_query_heap, disabled };
     profile_state state = profile_state::not_started;

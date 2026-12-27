@@ -96,18 +96,7 @@ namespace sunshine_game3d {
       mark_vertical, mark_conditioning, mark_eyes, mark_pack, mark_count };
     static constexpr uint32_t profile_frames = 4;
     struct profile_frame { uint64_t fence{}; uint32_t written{}; };
-    // D3D11 uses ReShade's heap and reads its results. D3D12 has the add-on's
-    // own heap: each timestamp is resolved into the readback buffer on the
-    // command list that recorded it, and the frame's completion fence alone
-    // decides readiness. Where the runtime offers ID3D12Device15 (Agility SDK
-    // 1.619 in The Witcher 3), ReShade creates its heap with
-    // D3D12_QUERY_HEAP_FLAG_CPU_RESOLVE, which D3D12 does not let a command
-    // list resolve.
     api::query_heap profile_heap{};
-    api::resource profile_readback{};
-    // Each slot's last resolved render tick: an unchanged value is a copy that
-    // has not executed yet, never a new frame.
-    std::array<uint64_t, profile_frames> profile_resolved_render{};
     bool profile_attempted{}, profile_ready{}, profile_open{};
     gpu_timing::profile_state profile_state = gpu_timing::profile_state::not_started;
     double profile_ticks_per_ms{};
@@ -300,7 +289,6 @@ namespace sunshine_game3d {
     }
     ~impl() {
       if (profile_heap.handle) device->destroy_query_heap(profile_heap);
-      if (profile_readback.handle) device->destroy_resource(profile_readback);
       for (auto &[resource, view] : backbuffers) device->destroy_resource_view(view);
       for (auto &[resource, view] : export_views) device->destroy_resource_view(view);
       for (auto &t : textures) {
@@ -599,18 +587,8 @@ namespace sunshine_game3d {
         profile_state = gpu_timing::profile_state::no_timestamp_frequency;
         return false;
       }
-      constexpr uint32_t count = profile_frames * mark_count;
-      if (device->get_api() == api::device_api::d3d12) {
-        const D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, count, 0};
-        ID3D12QueryHeap *heap = nullptr;
-        const api::resource_desc readback(count * sizeof(uint64_t), api::memory_heap::gpu_to_cpu, api::resource_usage::copy_dest);
-        if (!device->create_resource(readback, nullptr, api::resource_usage::copy_dest, &profile_readback)) profile_readback = {};
-        else if (SUCCEEDED(reinterpret_cast<ID3D12Device *>(device->get_native())->CreateQueryHeap(&desc, IID_PPV_ARGS(&heap))))
-          profile_heap = {reinterpret_cast<uint64_t>(heap)};
-      } else if (!device->create_query_heap(api::query_type::timestamp, count, &profile_heap)) {
+      if (!device->create_query_heap(api::query_type::timestamp, profile_frames * mark_count, &profile_heap)) {
         profile_heap = {};
-      }
-      if (!profile_heap.handle) {
         profile_state = gpu_timing::profile_state::no_query_heap;
         return false;
       }
@@ -622,7 +600,6 @@ namespace sunshine_game3d {
     void collect_profile() {
       if (!profile_ready) return;
       const auto completed = device->get_completed_fence_value(completion);
-      void *resolved = nullptr;
       for (uint32_t i = 0; i != profile_frames; ++i) {
         auto &frame = profile_ring[i];
         if (!frame.written || completed == UINT64_MAX || completed < frame.fence) continue;
@@ -630,24 +607,13 @@ namespace sunshine_game3d {
         const auto has = [written](unsigned mark) { return (written >> mark & 1u) != 0; };
         std::array<uint64_t, mark_count> ticks{};
         bool read = true;
-        if (profile_readback.handle) {
-          if (!resolved && !device->map_buffer_region(profile_readback, 0, UINT64_MAX, api::map_access::read_only, &resolved))
-            resolved = nullptr;
-          read = resolved != nullptr;
-          if (read) {
-            std::memcpy(ticks.data(), static_cast<const uint64_t *>(resolved) + i * mark_count, sizeof(ticks));
-            read = !has(mark_render) || ticks[mark_render] > profile_resolved_render[i];
-          }
-        } else {
-          // ReShade refuses a range containing a query this frame never wrote,
-          // so read each written timestamp on its own.
-          for (unsigned m = 0; m != mark_count; ++m)
-            if (has(m))
-              read = read && device->get_query_heap_results(profile_heap, api::query_type::timestamp,
-                i * mark_count + m, 1, &ticks[m], sizeof(uint64_t));
-        }
+        // ReShade refuses a range containing a query this frame never wrote,
+        // so read each written timestamp on its own.
+        for (unsigned m = 0; m != mark_count; ++m)
+          if (has(m))
+            read = read && device->get_query_heap_results(profile_heap, api::query_type::timestamp,
+              i * mark_count + m, 1, &ticks[m], sizeof(uint64_t));
         if (!read) continue; // Not resolved yet; retry on a later collection.
-        if (has(mark_render)) profile_resolved_render[i] = ticks[mark_render];
         frame.written = 0;
         // Packed-eye frames mark their conditioning and eyes only when the
         // side-by-side target is recorded; without a consumer the frame ends
@@ -669,7 +635,6 @@ namespace sunshine_game3d {
           profile_window.max_ms[s] = std::max(profile_window.max_ms[s], ms[s]);
         }
       }
-      if (resolved) device->unmap_buffer_region(profile_readback);
     }
     void mark(api::command_list *cmd, profile_mark which) {
       if (!profile_open) {
@@ -687,11 +652,7 @@ namespace sunshine_game3d {
         profile_open = true;
       }
       profile_ring[profile_slot].written |= 1u << which;
-      const uint32_t index = profile_slot * mark_count + which;
-      cmd->end_query(profile_heap, api::query_type::timestamp, index);
-      if (profile_readback.handle)
-        cmd->copy_query_heap_results(profile_heap, api::query_type::timestamp, index, 1, profile_readback,
-          uint64_t(index) * sizeof(uint64_t), sizeof(uint64_t));
+      cmd->end_query(profile_heap, api::query_type::timestamp, profile_slot * mark_count + which);
     }
     bool prepare_retention() {
       if (retention_attempted) return retention_ready;
