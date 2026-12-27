@@ -839,7 +839,7 @@ namespace {
     const std::filesystem::path path {std::getenv("APOLLO_SBS_DUMP")};
     dump_detail::captured_dump_job job;
     auto &e = job.completed.actual_draw;
-    e.captured = e.requested = e.game_layers = e.native_input = true;
+    e.captured = e.requested = e.game_layers = true;
     e.model_frame = 5073;
     e.conversion_frame = 5074;
     for (const auto i : {dump_detail::game_original_index, dump_detail::game_ink_index, dump_detail::game_kind_index}) {
@@ -848,7 +848,7 @@ namespace {
       plane.desc.Height = 1;
       if (i == dump_detail::game_kind_index) {
         plane.desc.Format = DXGI_FORMAT_R8_UINT;
-        plane.bytes = {1, 0, 2, 2};
+        plane.bytes = {1, 0, 1, 3};
       } else {
         plane.desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         plane.bytes.assign(16, i == dump_detail::game_ink_index ? 42 : 127);
@@ -860,9 +860,10 @@ namespace {
     dump_detail::describe_game_layers(job, conditioning);
     EXPECT_EQ(conditioning["mode"], "game-text-layers-v2");
     EXPECT_EQ(conditioning["protection"], "ink-p95-overlay");
-    EXPECT_EQ(conditioning["background_pixels"]["native"], 2);
-    EXPECT_EQ(conditioning["background_pixels"]["estimated"], 1);
-    EXPECT_EQ(conditioning["background_pixels"]["unresolved"], 0);
+    EXPECT_EQ(conditioning["native_input"], false);
+    EXPECT_EQ(conditioning["background_pixels"]["native"], 0);
+    EXPECT_EQ(conditioning["background_pixels"]["estimated"], 2);
+    EXPECT_EQ(conditioning["background_pixels"]["unresolved"], 1);
     dump_detail::write_actual_draw_evidence(job, path, artifacts);
     const auto evidence = nlohmann::json::parse(std::ifstream(path / "actual_draw_evidence.json"));
     EXPECT_EQ(evidence["model_frame"], 5073);

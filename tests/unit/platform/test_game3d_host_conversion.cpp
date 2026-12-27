@@ -319,14 +319,12 @@ TEST_F(Game3DHostConversion, SeparatesVisibleGameInkAndRestoresBothEyesWithoutFr
   const float zero = 0;
   auto base = make_texture(1, 1, DXGI_FORMAT_R32_FLOAT, &zero, 4);
   constexpr auto bgra = DXGI_FORMAT_B8G8R8A8_UNORM;
-  std::array<UINT, w * h> ink {}, mask {}, native {};
+  std::array<UINT, w * h> ink {}, mask {};
   ink[index] = ink[index + 6] = 0xffffffffu;  // the second glyph hasn't appeared yet
   ink[index + 1] = 0x80808080u;
   mask[index] = mask[index + 1] = 1;
-  native[index] = 0xff151515u;
   auto coverage = make_texture(w, h, bgra, ink.data(), w * 4);
   auto matte = make_texture(w, 4, DXGI_FORMAT_R32_UINT, mask.data() + 4 * w, w * 4);
-  auto before = make_texture(w, h, bgra, native.data(), w * 4);
   models::given_text_mask_t text {
     .coverage = coverage.view.Get(),
     .rect = {0, 0, 1.0f / w, 1.0f / h},
@@ -345,11 +343,11 @@ TEST_F(Game3DHostConversion, SeparatesVisibleGameInkAndRestoresBothEyesWithoutFr
     src[index + 1] = 0xff000000u | ((128 + level / 2) * 0x010101u);
     auto source = make_texture(w, h, bgra, src.data(), w * 4);
     auto output = make_texture(2 * w, h, bgra, nullptr, 0, true);
-    ASSERT_NE(pass.split(device.Get(), context.Get(), vs.Get(), sampler.Get(), source.texture.Get(), source.view.Get(), matte.view.Get(), frame == 1 ? before.view.Get() : nullptr, text, models::input_color_space::srgb, 1, 1, frame, pair), nullptr);
+    ASSERT_NE(pass.split(device.Get(), context.Get(), vs.Get(), sampler.Get(), source.texture.Get(), source.view.Get(), matte.view.Get(), text, 1, 1, frame, pair), nullptr);
     EXPECT_EQ(pair.frame, frame);
     const auto clean = read(pair.scene.image.Get());
     for (UINT i = 0; i < w * h; ++i) {
-      EXPECT_EQ(clean[i * 4], i == index && frame == 1 ? 21u : level) << i;
+      EXPECT_EQ(clean[i * 4], level) << i;
     }
     // A different background in each eye makes any opaque row or rectangular patch visible.
     const float black[4] {0, 0, 0, 1};
@@ -374,7 +372,7 @@ TEST_F(Game3DHostConversion, SeparatesVisibleGameInkAndRestoresBothEyesWithoutFr
   hdr[index] = {exact_half(2), exact_half(2), exact_half(2), exact_half(1)};
   auto source = make_texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, hdr.data(), w * 8);
   auto output = make_texture(2 * w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, nullptr, 0, true);
-  ASSERT_NE(pass.split(device.Get(), context.Get(), vs.Get(), sampler.Get(), source.texture.Get(), source.view.Get(), matte.view.Get(), nullptr, text, models::input_color_space::scrgb_hdr, 1, 1, 4, pair), nullptr);
+  ASSERT_NE(pass.split(device.Get(), context.Get(), vs.Get(), sampler.Get(), source.texture.Get(), source.view.Get(), matte.view.Get(), text, 1, 1, 4, pair), nullptr);
   const float clear[4] {};
   context->ClearRenderTargetView(output.target.Get(), clear);
   pass.composite(context.Get(), vs.Get(), sampler.Get(), viewport, output.target.Get(), pair, base.view.Get(), matte.view.Get(), {0, 0, 1, 1});
@@ -384,7 +382,7 @@ TEST_F(Game3DHostConversion, SeparatesVisibleGameInkAndRestoresBothEyesWithoutFr
     std::memcpy(result.data(), packed.data() + ((row * 2 + eye) * w + x) * 8, 8);
     EXPECT_EQ(half_value(result[0]), 2.0f);
   }
-  EXPECT_EQ(pass.split(device.Get(), context.Get(), vs.Get(), sampler.Get(), source.texture.Get(), source.view.Get(), nullptr, nullptr, text, models::input_color_space::scrgb_hdr, 1, 1, 5, pair), nullptr);
+  EXPECT_EQ(pass.split(device.Get(), context.Get(), vs.Get(), sampler.Get(), source.texture.Get(), source.view.Get(), nullptr, text, 1, 1, 5, pair), nullptr);
   EXPECT_EQ(pair.frame, 0u);
 }
 
@@ -419,8 +417,7 @@ TEST_F(Game3DHostConversion, DenseGameInkLeavesNoStrokesBehindTheMovingTextPlane
       .top = top, .rows = end - top, .text_first = top, .text_end = end, .sdr_white = 1
     };
     ASSERT_NE(pass.split(device.Get(), context.Get(), vs.Get(), sampler.Get(), source.texture.Get(),
-                         source.view.Get(), matte.view.Get(), nullptr, text, models::input_color_space::srgb,
-                         1, 1, 1, pair, {}, true), nullptr);
+                         source.view.Get(), matte.view.Get(), text, 1, 1, 1, pair, {}, true), nullptr);
     const auto clean = read(pair.scene.image.Get());
     const auto ink = read(pair.ink.image.Get());
     const auto kind = read(pair.background_kind.image.Get());
@@ -465,7 +462,7 @@ TEST_F(Game3DHostConversion, DialogueUsesSignedInkP95WithNoFloorAndNoHistory) {
     .top = 0, .rows = h, .text_first = 0, .text_end = h, .sdr_white = 1
   };
   ASSERT_NE(pass.split(device.Get(), context.Get(), vs.Get(), sampler.Get(), source.texture.Get(), source.view.Get(),
-                       matte.view.Get(), nullptr, text, models::input_color_space::srgb, 1, 1, 1, pair), nullptr);
+                       matte.view.Get(), text, 1, 1, 1, pair), nullptr);
   for (int shift : {2, -2, 0}) {
     // 18 farther samples, one at the requested rank, one nearer outlier. All blank space is near.
     std::array<float, w * h> depths;
@@ -490,7 +487,7 @@ TEST_F(Game3DHostConversion, DialogueUsesSignedInkP95WithNoFloorAndNoHistory) {
   }
 }
 
-TEST_F(Game3DHostConversion, OffsetGameWindowKeepsMaskUnderlayAndDumpInTheirOwnCoordinates) {
+TEST_F(Game3DHostConversion, OffsetGameWindowKeepsMaskAndDumpInTheirOwnCoordinates) {
   namespace layers = platf::dxgi::game_text_layers;
   layers::pass_t pass;
   layers::pair_t pair;
@@ -500,11 +497,10 @@ TEST_F(Game3DHostConversion, OffsetGameWindowKeepsMaskUnderlayAndDumpInTheirOwnC
   constexpr UINT w = 3840, h = 2160, left = 1083, top = 719, cw = 1920, ch = 1080;
   constexpr UINT x = 42, y = 836, at = (top + y) * w + left + x, local = y * cw + x;
   constexpr auto format = DXGI_FORMAT_B8G8R8A8_UNORM;
-  std::vector<UINT> pixels(w * h, 0xff242424u), ink(cw * ch), native(cw * ch), mask(cw * 64);
+  std::vector<UINT> pixels(w * h, 0xff242424u), ink(cw * ch), mask(cw * 64);
   pixels[at] = pixels[at + 5] = 0xffffffffu;
   ink[local] = ink[local + 5] = 0xffffffffu;
   mask[(y - 817) * cw + x] = mask[(y - 817) * cw + x + 5] = 1u;
-  native[local] = 0xff161616u;
   for (UINT edge : {2u, cw - 3u}) {
     pixels[(top + y) * w + left + edge] = 0xffffffffu;
     ink[y * cw + edge] = 0xffffffffu;
@@ -512,7 +508,6 @@ TEST_F(Game3DHostConversion, OffsetGameWindowKeepsMaskUnderlayAndDumpInTheirOwnC
   }
   auto source = make_texture(w, h, format, pixels.data(), w * 4);
   auto coverage = make_texture(cw, ch, format, ink.data(), cw * 4);
-  auto before = make_texture(cw, ch, format, native.data(), cw * 4);
   auto matte = make_texture(cw, 64, DXGI_FORMAT_R32_UINT, mask.data(), cw * 4);
   const models::given_text_mask_t text {
     .coverage = coverage.view.Get(),
@@ -534,17 +529,17 @@ TEST_F(Game3DHostConversion, OffsetGameWindowKeepsMaskUnderlayAndDumpInTheirOwnC
     .authority = models::depth_analysis_authority_e::foreground_client
   };
   const auto split = [&](bool diagnostic) {
-    return pass.split(device.Get(), context.Get(), vs.Get(), sampler.Get(), source.texture.Get(), source.view.Get(), matte.view.Get(), before.view.Get(), text, models::input_color_space::srgb, 1, 1, 5073, pair, region, diagnostic);
+    return pass.split(device.Get(), context.Get(), vs.Get(), sampler.Get(), source.texture.Get(), source.view.Get(), matte.view.Get(), text, 1, 1, 5073, pair, region, diagnostic);
   };
   ASSERT_NE(split(false), nullptr);
   const auto live = read(pair.scene.image.Get());
-  EXPECT_EQ(live[at * 4], 22);
+  EXPECT_EQ(live[at * 4], 36);
   EXPECT_EQ(live[(at + 5) * 4], 36);
   ASSERT_NE(split(true), nullptr);
   EXPECT_EQ(read(pair.scene.image.Get()), live);
   ASSERT_NE(pair.background_kind.image.Get(), nullptr);
   const auto kind = read(pair.background_kind.image.Get());
-  EXPECT_EQ(kind[at], 2);
+  EXPECT_EQ(kind[at], 1);
   EXPECT_EQ(kind[at + 5], 1);
   EXPECT_EQ(std::count(kind.begin(), kind.end(), 0), w * h - 4);
   const auto overlay = read(pair.ink.image.Get());

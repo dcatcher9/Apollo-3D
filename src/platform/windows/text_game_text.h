@@ -94,28 +94,17 @@ namespace platf::dxgi {
      * @param captured The captured picture about to be analysed.
      * @param sdr_white What SDR white is in an HDR capture, in scRGB units.
      * @param now When the frame is submitted; it ages the rows the mask keeps.
-     * @param content_time Desktop picture timestamp, independent of cursor-only updates.
      */
     std::optional<models::given_text_mask_t> give_text(
       ID3D11Device *device,
       ID3D11DeviceContext *context,
       const D3D11_TEXTURE2D_DESC &captured,
       float sdr_white,
-      time_point_t now,
-      time_point_t content_time = {}
+      time_point_t now
     );
 
-    ID3D11ShaderResourceView *underlay() noexcept {
-      return underlay_current_ ? underlay_srv_.get() : nullptr;
-    }
-
-    void note_layers(bool separated, bool native) {
-      if (separated) {
-        ++separated_draws_;
-        native_draws_ += native;
-      } else {
-        ++ordinary_draws_;
-      }
+    void note_layers(bool separated) {
+      ++(separated ? separated_draws_ : ordinary_draws_);
     }
 
     /** The rows the mask covers for this picture so far: the first row and how many. */
@@ -204,10 +193,7 @@ namespace platf::dxgi {
     bool helper_loaded_ = false;  ///< The helper's own record exists in the game in front.
     platf::game3d::text_hook::reader_t reader_;
     texture2d_t coverage_texture_;
-    texture2d_t underlay_texture_;
-    shader_res_t underlay_srv_;
-    bool underlay_current_ = false;
-    unsigned separated_draws_ = 0, native_draws_ = 0, ordinary_draws_ = 0;
+    unsigned separated_draws_ = 0, ordinary_draws_ = 0;
     shader_res_t coverage_srv_;
     std::uint32_t coverage_sequence_ = 0u;
     bool coverage_uploaded_ = false;

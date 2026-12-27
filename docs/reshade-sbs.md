@@ -8478,8 +8478,8 @@ route: with a text game in front the button produces the Host package, as for an
 the mask the host's own network makes for a video. On supported live frames, the host
 separates visible ink from the scene. After stereo rendering it overlays the dialogue at
 the signed P95 of the scene disparity behind its visible glyphs.
-The [game text layers](host-sbs.md#game-text-layers) section describes the optional
-Direct2D background, the current-frame estimate for other sources and the fallback
+The [game text layers](host-sbs.md#game-text-layers) section describes the
+current-frame estimate of the background behind the glyphs and the fallback
 to ordinary group protection. Dump 3D records the selected path, including the
 post-warp overlay on separated frames.
 

@@ -546,21 +546,11 @@ before either eye samples the shifted ink. Luma and chroma both come from the re
 Text leaves the scene's eye fields intact.
 The matte is
 local to the analysed rectangle and its clipped row band. Both layer surfaces stay in
-desktop coordinates. The helper's underlay uses client coordinates, so moving a window
+desktop coordinates. The helper's picture uses client coordinates, so moving a window
 changes its origin without changing its texture dimensions. Sample searches stop at the
 client and analysis boundaries. A Chromium video region cannot select this path.
 
-The optional Direct2D underlay covers a recent opaque redraw at 1:1 scale. The helper
-copies the previous text rows with a small margin before the first draw after a clear
-and publishes only pixels under ink after a successful EndDraw. The next EndDraw on
-that target invalidates the previous copy before presentation even if glyphs repeat. The host
-checks process creation time, dimensions, row bounds, freshness and both sequence
-counters. Each redraw may supply a single desktop content timestamp at or after EndDraw submission
-and within 50 ms of it. A cursor-only repeat with the same content timestamp can share it.
-An older helper without the timestamp still supplies the mask for local reconstruction.
-The shader tests the candidate colour against
-the captured composite. Opaque ink hides its background completely, so this test cannot
-prove the two frames coincide. Where the underlay is missing or rejected, the shader
+Opaque ink hides the background behind it completely, so the shader
 estimates the hidden colour from the current frame. It searches along eight directions
 for two consecutive clear samples within the game client and analysis rectangle, then
 combines the nearest valid colour on each ray with inverse squared distance weights.

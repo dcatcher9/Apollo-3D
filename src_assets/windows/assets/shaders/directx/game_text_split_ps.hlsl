@@ -4,13 +4,10 @@
 Texture2D<float4> Picture : register(t0);
 Texture2D<uint> Visible : register(t1);
 Texture2D<float4> Coverage : register(t2);
-Texture2D<float4> Before : register(t3);
 SamplerState LinearClamp : register(s0);
 cbuffer Layer : register(b6) {
     float4 rect;
-    uint top, first, endRow, haveBefore;
-    float white;
-    uint linearCapture;
+    uint top, first, endRow;
     float2 fit;
     uint4 region; // left, top, right, bottom in desktop pixels
 };
@@ -18,7 +15,7 @@ cbuffer Layer : register(b6) {
 struct Pair {
     float4 scene : SV_Target0;
     float4 ink : SV_Target1;
-    uint backgroundKind : SV_Target2; // dump only: 0 unchanged, 1 estimated, 2 native, 3 unresolved
+    uint backgroundKind : SV_Target2; // dump only: 0 unchanged, 1 estimated, 3 unresolved
 };
 
 float4 Glyph(int2 p) {
@@ -27,17 +24,12 @@ float4 Glyph(int2 p) {
     return Coverage.SampleLevel(LinearClamp, uv, 0);
 }
 
-float3 CaptureColour(float3 code) {
-    if (!linearCapture) return code;
-    return white * ((code <= 0.04045f) ? code / 12.92f : pow((code + 0.055f) / 1.055f, 2.4f));
-}
-
 bool Marked(int2 p) {
     return Visible.Load(int3(p.x - int(region.x), p.y - int(top), 0)) != 0;
 }
 
 // Find clean samples past the stroke and its AA edge. Prefer nearby samples, always
-// from this picture. Cached sprites and flattened blits may have no pre-draw surface.
+// from this picture.
 bool Inside(int2 p) {
     float2 uv = (p + 0.5f - rect.xy) * rect.zw;
     return all(p >= int2(region.xy)) && all(p < int2(region.zw)) && all(uv >= 0) && all(uv < 1);
@@ -100,23 +92,11 @@ Pair main_ps(float4 position : SV_Position) {
         !(Marked(p + int2(-1,0)) || Marked(p + int2(1,0)) ||
           Marked(p + int2(0,-1)) || Marked(p + int2(0,1))))) return o;
 
-    float3 bg = 0;
     if (!all(isfinite(src.rgb))) { o.backgroundKind = 3; return o; }
-    if (haveBefore) {
-        float4 prior = Before.Load(int3(p - int2(rect.xy),0));
-        float3 candidate = CaptureColour(prior.rgb);
-        float3 projected = CaptureColour(fg.rgb + (1.0f - fg.a) * prior.rgb);
-        if (prior.a > 0.99f && all(abs(projected - src.rgb) < 0.035f * white)) {
-            bg = candidate;
-            o.backgroundKind = 2;
-        }
-    }
-    if (!o.backgroundKind) {
-        float4 sum = EstimateBackground(p);
-        if (sum.a <= 0 || !all(isfinite(sum))) { o.backgroundKind = 3; return o; }
-        bg = sum.rgb / sum.a;
-        o.backgroundKind = 1;
-    }
+    float4 sum = EstimateBackground(p);
+    if (sum.a <= 0 || !all(isfinite(sum))) { o.backgroundKind = 3; return o; }
+    float3 bg = sum.rgb / sum.a;
+    o.backgroundKind = 1;
 
     // Derive premultiplied colour from the actual frame. Increase opacity as needed
     // at high-contrast edges so subtracting the background cannot create dark halos.

@@ -26,11 +26,12 @@ the render source's transfer and native format. The latter stores premultiplied
 RGBA in that format, including coverage. The corresponding PNGs preview the original
 capture and text over black. The helper's visible matte stays in band coordinates.
 `game_background_kind.u8` has one byte per full-source pixel in row-major order.
-Zero means unchanged, one estimated from nearby scene pixels, two recovered using
-the game's pre-text copy, and three left unresolved. The GPU counts are reported
+Zero means unchanged, one estimated from nearby scene pixels, and three left
+unresolved. The GPU counts are reported
 under `background_pixels` in `subtitle_conditioning.json`. A null count means
-the map could not be collected. `native_input` alone says the helper offered a
-copy, even if no pixels passed validation. Check artifact availability in
+the map could not be collected. Only an older package can hold two, recovered using
+a pre-text copy that the game's helper offered, or a true `native_input`, which alone says
+that it offered one. Check artifact availability in
 `actual_draw_evidence.json` before reading optional files.
 
 ## Current package

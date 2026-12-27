@@ -1891,8 +1891,7 @@ namespace platf::dxgi {
                     // The matched slot owns both the analysis SRV and its cached texture description.
                     if (auto text = text_game_text.give_text(
                           device.get(), device_ctx.get(), matched_candidate_slot->texture.description(),
-                          default_source_sdr_white_scrgb, std::chrono::steady_clock::now(),
-                          current_content_timestamp.value_or(current_source_timestamp.value_or(std::chrono::steady_clock::time_point {})))) {
+                          default_source_sdr_white_scrgb, std::chrono::steady_clock::now())) {
                       given_text = *text;
                       text_given = true;
                       if (host_sbs_pass.subtitles_ready() &&
@@ -1901,9 +1900,8 @@ namespace platf::dxgi {
                           auto &slot = *matched_candidate_slot;
                           return layer_pass.split(device.get(), device_ctx.get(), sbs_reprojection_vs.get(),
                                                   sampler_linear.get(), slot.texture.get(), slot.srv.get(),
-                                                  matte, text_game_text.underlay(), *given_text, input_color_space,
-                                                  sbs_content_scale_x, sbs_content_scale_y, frame_id, slot.layers,
-                                                  region, snapshot_debug_inputs);
+                                                  matte, *given_text, sbs_content_scale_x, sbs_content_scale_y,
+                                                  frame_id, slot.layers, region, snapshot_debug_inputs);
                         };
                       }
                     }
@@ -2745,7 +2743,7 @@ namespace platf::dxgi {
               }
             }
             if (text_game_text.uses_host_depth() && diagnostics_enabled) {
-              text_game_text.note_layers(layers != nullptr, layers && layers->native);
+              text_game_text.note_layers(layers != nullptr);
             }
             if (presentation_output != presentation_output_e::flat) {
               v2_live_warp_seen = true;
@@ -3024,7 +3022,6 @@ namespace platf::dxgi {
                 if (dump_layers) {
                   auto &e = dump_frame.actual_draw;
                   e.game_layers = true;
-                  e.native_input = dump_layers->native;
                   e.game_original = draw_colour.srv;
                   // Only dump submissions initialize all rows and emit pixel provenance.
                   if (dump_layers->diagnostic) {

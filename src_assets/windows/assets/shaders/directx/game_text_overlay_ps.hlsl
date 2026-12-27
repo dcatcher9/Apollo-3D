@@ -6,9 +6,7 @@ Buffer<uint> Plane : register(t1);
 SamplerState LinearClamp : register(s0);
 cbuffer Layer : register(b6) {
     float4 rect;
-    uint top, first, endRow, haveBefore;
-    float white;
-    uint linearCapture;
+    uint top, first, endRow;
     float2 fit;
     uint4 region;
 };

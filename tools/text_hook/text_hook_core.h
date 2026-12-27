@@ -55,9 +55,6 @@ namespace sunshine_text_hook::helper {
     const std::uint32_t *pixels = nullptr;  ///< Null while there is no picture.
   };
   extern surface_t surface;
-  bool underlay_requested();
-  void invalidate_underlay();
-  void publish_underlay(const BYTE *pixels, UINT pitch, UINT first, UINT end, std::int64_t completed_qpc);
 
   /**
    * Make the published picture this size. A new size starts empty and is announced to the host

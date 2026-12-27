@@ -35,7 +35,6 @@ namespace platf::dxgi::game_text_layers {
     plane_t scene, ink, background_kind;
     ComPtr<ID3D11Buffer> constants;
     std::uint64_t frame = 0;
-    bool native = false;
     bool diagnostic = false;
     UINT width = 0, rows = 0;
 
@@ -145,8 +144,7 @@ namespace platf::dxgi::game_text_layers {
     ID3D11ShaderResourceView *split(
       ID3D11Device *device, ID3D11DeviceContext *ctx, ID3D11VertexShader *vs,
       ID3D11SamplerState *sampler, ID3D11Texture2D *picture, ID3D11ShaderResourceView *source,
-      ID3D11ShaderResourceView *matte, ID3D11ShaderResourceView *before,
-      const models::given_text_mask_t &text, models::input_color_space space,
+      ID3D11ShaderResourceView *matte, const models::given_text_mask_t &text,
       float fit_x, float fit_y, std::uint64_t frame, pair_t &pair,
       const models::depth_input_region_t &region = {}, bool diagnostic = false
     ) {
@@ -178,14 +176,10 @@ namespace platf::dxgi::game_text_layers {
       }
       struct {
         std::array<float, 4> rect;
-        UINT top, first, end, native;
-        float white;
-        UINT linear;
-        float fit_x, fit_y;
+        UINT top, first, end, padding;
+        float fit_x, fit_y, padding_x, padding_y;
         UINT left, top_edge, right, bottom;
-      } data {text.rect, std::max(top, text.top), first, end, before ? 1u : 0u,
-              space == models::input_color_space::scrgb_hdr ? text.sdr_white : 1.0f,
-              models::input_color_space_is_linear(space) ? 1u : 0u, fit_x, fit_y, left, top, right, bottom};
+      } data {text.rect, std::max(top, text.top), first, end, 0u, fit_x, fit_y, 0.0f, 0.0f, left, top, right, bottom};
 
       static_assert(sizeof(data) == 64);
       ctx->UpdateSubresource(pair.constants.Get(), 0, nullptr, &data, 0, 0);
@@ -205,10 +199,9 @@ namespace platf::dxgi::game_text_layers {
         targets[2] = pair.background_kind.rtv.Get();
         if (targets[2]) ctx->ClearRenderTargetView(targets[2], clear);
       }
-      ID3D11ShaderResourceView *inputs[] {source, matte, text.coverage, before};
-      draw(ctx, vs, split_.Get(), pair.constants.Get(), sampler, rows, targets, targets[2] ? 3 : 2, inputs, 4, nullptr);
+      ID3D11ShaderResourceView *inputs[] {source, matte, text.coverage};
+      draw(ctx, vs, split_.Get(), pair.constants.Get(), sampler, rows, targets, targets[2] ? 3 : 2, inputs, 3, nullptr);
       pair.frame = frame;
-      pair.native = before != nullptr;
       pair.diagnostic = diagnostic;
       return pair.scene.srv.Get();
     }

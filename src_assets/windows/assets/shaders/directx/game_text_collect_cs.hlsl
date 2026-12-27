@@ -8,9 +8,7 @@ RWBuffer<uint> Keys : register(u0);
 RWBuffer<uint> Plane : register(u1);
 cbuffer Layer : register(b6) {
     float4 rect;
-    uint top, first, endRow, haveBefore;
-    float white;
-    uint linearCapture;
+    uint top, first, endRow;
     float2 fit;
     uint4 region;
 };

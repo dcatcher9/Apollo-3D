@@ -932,7 +932,7 @@ namespace platf::sbs_debug {
       if (!job.completed.actual_draw.game_layers) return;
       subtitle_conditioning["mode"] = "game-text-layers-v2";
       subtitle_conditioning["protection"] = "ink-p95-overlay";
-      subtitle_conditioning["native_input"] = job.completed.actual_draw.native_input;
+      subtitle_conditioning["native_input"] = false;
       auto &files = subtitle_conditioning["artifacts"];
       files["clean_scene"] = "render_source.bin";
       files["original"] = "game_original.bin";
@@ -1047,7 +1047,6 @@ namespace platf::sbs_debug {
         metadata["observation_point"] = "Matched game layer split, scene warp and ink P95 overlay on the same immediate context";
         metadata["group_shader_sha256"] = "";
         metadata["game_text_layers"] = true;
-        metadata["native_input"] = e.native_input;
         for (const auto &[index, name] : std::array<std::pair<std::size_t, const char *>, 2> {{
                {detail::game_original_index, "game_original.png"}, {detail::game_ink_index, "game_ink.png"}
              }}) {

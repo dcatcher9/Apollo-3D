@@ -168,12 +168,12 @@ namespace {
     }
 
     ~fake_helper_t() {
-      for (auto *view : {static_cast<void *>(state), static_cast<void *>(pixels), static_cast<void *>(underlay)}) {
+      for (auto *view : {static_cast<void *>(state), static_cast<void *>(pixels)}) {
         if (view) {
           UnmapViewOfFile(view);
         }
       }
-      for (const HANDLE handle : {section_, coverage_, underlay_section}) {
+      for (const HANDLE handle : {section_, coverage_}) {
         if (handle) {
           CloseHandle(handle);
         }
@@ -190,8 +190,6 @@ namespace {
     }
 
     static constexpr std::uint64_t created = 0x01dc0000'12345678ull;
-    shared::underlay_t *underlay = nullptr;
-    HANDLE underlay_section = nullptr;
     shared::snapshot_t *state = nullptr;
     std::uint8_t *pixels = nullptr;
 
@@ -200,55 +198,6 @@ namespace {
     HANDLE section_ = nullptr;
     HANDLE coverage_ = nullptr;
   };
-
-  TEST(Game3DTextHook, UnderlayBindsToOneContentTimestampAndRejectsIncompleteRedraws) {
-    constexpr std::uint32_t process = 0x7ffffff5u;
-    fake_helper_t helper(process);
-    ASSERT_NE(helper.state, nullptr);
-    helper.picture(64u, 32u, 64u * 32u * 4u);
-    helper.state->source = shared::source_direct2d;
-    helper.state->text_top = 4u;
-    helper.state->text_bottom = 20u;
-    helper.state->sequence = 2u;
-    const auto name = std::wstring {shared::underlay_prefix} + std::to_wstring(process);
-    helper.underlay_section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(shared::underlay_t), name.c_str());
-    ASSERT_NE(helper.underlay_section, nullptr);
-    auto *plane = helper.underlay = static_cast<shared::underlay_t *>(
-      MapViewOfFile(helper.underlay_section, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(shared::underlay_t)));
-    ASSERT_NE(plane, nullptr);
-    hook::reader_t reader;
-    hook::text_t text;
-    ASSERT_TRUE(reader.read(process, helper.created, text));
-    plane->sequence = 2u;
-    plane->mask_sequence = text.sequence;
-    plane->width = 64u;
-    plane->height = 32u;
-    plane->top = 4u;
-    plane->bottom = 20u;
-    plane->process_created = helper.created;
-    LARGE_INTEGER now {}, frequency {};
-    QueryPerformanceFrequency(&frequency);
-    QueryPerformanceCounter(&now);
-    plane->completed_qpc = now.QuadPart - frequency.QuadPart / 100;
-    plane->drawn_ms = GetTickCount();
-    const auto captured = std::chrono::steady_clock::now() - 2ms;
-    unsigned uploads = 0;
-    const auto sample = [&](auto stamp) {
-      return reader.read_underlay(text, helper.created, stamp, [&](const void *) { ++uploads; });
-    };
-    EXPECT_FALSE(sample(captured - 20ms));
-    ASSERT_NE(plane->requested_ms, 0u);
-    EXPECT_TRUE(sample(captured));
-    EXPECT_TRUE(sample(captured));
-    EXPECT_FALSE(sample(captured + 1ms));
-    plane->sequence = 4u;
-    plane->completed_qpc = 0;
-    EXPECT_FALSE(sample(captured + 1ms));
-    plane->sequence = 6u;
-    plane->completed_qpc = now.QuadPart - frequency.QuadPart / 200;
-    EXPECT_TRUE(sample(captured + 1ms));
-    EXPECT_EQ(uploads, 3u);
-  }
 
   // A helper that does not take what it follows for text publishes no rows and says so; the
   // reader hands that on, so the capture path falls back at once instead of waiting.
@@ -386,14 +335,13 @@ namespace {
       }
     }
 
-    static bool wait_until(const std::function<bool()> &condition, const std::chrono::milliseconds limit = 5000ms,
-                           const std::chrono::milliseconds interval = 30ms) {
+    static bool wait_until(const std::function<bool()> &condition, const std::chrono::milliseconds limit = 5000ms) {
       const auto end = std::chrono::steady_clock::now() + limit;
       while (std::chrono::steady_clock::now() < end) {
         if (condition()) {
           return true;
         }
-        std::this_thread::sleep_for(interval);
+        std::this_thread::sleep_for(30ms);
       }
       return condition();
     }
@@ -640,41 +588,6 @@ namespace {
   // adds a line draws that line alone, and one that drops it again is redone from what the
   // helper kept of the lines that stayed, which the sample has by then drawn only for comparison.
   class Game3DTextHookDirect2DSample: public Game3DTextHookSample {};
-
-  TEST_P(Game3DTextHookDirect2DSample, RepeatedTextPublishesOnlyTheBackgroundBehindInk) {
-    if (!start(GetParam())) {
-      GTEST_SKIP() << "Direct2D sample requires an interactive desktop";
-    }
-    const auto loaded = hook::load(process_.dwProcessId, created_, fs::path {SUNSHINE_TEST_TEXT_HOOK_DIR});
-    ASSERT_EQ(loaded.state, hook::load_state_e::loaded) << loaded.detail;
-    hook::text_t text;
-    show_text(true);
-    ASSERT_TRUE(wait_until([&] { return read(text) && text.bottom > text.top; }));
-    unsigned seen_colours = 0;
-    ASSERT_TRUE(wait_until([&] {
-      if (!read(text) || text.bottom <= text.top) return false;
-      unsigned first = 0, second = 0, outside = 0;
-      if (!reader_.read_underlay(text, created_, std::chrono::steady_clock::now(), [&](const void *data) {
-        const auto *pixels = static_cast<const std::uint32_t *>(data);
-        for (auto y = text.top; y < text.bottom; ++y) {
-          for (unsigned x = 0; x < text.surface_width; ++x) {
-            const auto colour = pixels[(y - text.top) * text.surface_width + x];
-            if (!text.pixels[(y * text.surface_width + x) * 4 + 3]) {
-              outside += colour != 0;
-            } else {
-              first += colour == 0xff182040u;
-              second += colour == 0xff302040u;
-            }
-          }
-        }
-      })) return false;
-      EXPECT_EQ(outside, 0u);
-      if (first > 500u) seen_colours |= 1;
-      if (second > 500u) seen_colours |= 2;
-      return seen_colours == 3;
-    }, 5000ms, 5ms)) << "Alternating background colours seen: " << seen_colours;
-    EXPECT_FALSE(reader_.read_underlay(text, created_ + 1, std::chrono::steady_clock::now(), [](const void *) { FAIL(); }));
-  }
 
   TEST_P(Game3DTextHookDirect2DSample, FollowsALineAddedToARepeatedFrameAndTakenAwayAgain) {
     const auto sample = GetParam();

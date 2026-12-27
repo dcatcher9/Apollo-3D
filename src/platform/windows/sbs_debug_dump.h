@@ -55,7 +55,7 @@ namespace platf::sbs_debug {
     bool focus_requested = false;
     std::string focus_text_context;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> focus_routes, focus_stats;
-    bool game_layers = false, native_input = false;
+    bool game_layers = false;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> game_original, game_ink, game_background_kind;
 
     void release_resources() noexcept {
