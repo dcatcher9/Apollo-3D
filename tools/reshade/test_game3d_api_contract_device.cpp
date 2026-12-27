@@ -25,11 +25,10 @@
 //   the clearing list's enhanced layout; a refused cell records nothing, and
 //   its reason must be the one its target names (named_refusal: simultaneous
 //   for a simultaneous-access target its clearing list names in COMMON,
-//   unobserved for a recording the barrier hooks lost after an enhanced
-//   barrier of the process, discarded for a content-discarding enhanced
-//   barrier, latched for a layout an earlier list latched). A
-//   simultaneous-access target whose clearing list names no state, or whose
-//   lost recording shares no process with an enhanced barrier, is copied
+//   unobserved for a recording the barrier hooks lost, discarded for a
+//   content-discarding enhanced barrier, latched for a layout an earlier list
+//   latched). A
+//   simultaneous-access target whose clearing list names no state is copied
 //   from RENDER_TARGET (option 2) once an earlier whole observed recording of
 //   its clear named it in no enhanced barrier: its option-2 cells also record
 //   the game's real clear after the copy and must leave no D3D12 message of
@@ -565,16 +564,15 @@ namespace {
       out.boundary("UI clear boundary", format, rt | simultaneous, device_point::ui_clear, common, ui_clear_boundary::simultaneous_common);
       out.boundary("UI clear boundary", format, rt | simultaneous, device_point::ui_clear, common, ui_clear_boundary::simultaneous_render_target);
       out.boundary("UI clear boundary", format, rt | simultaneous, device_point::ui_clear, common, ui_clear_boundary::simultaneous_named_common);
+      out.boundary("UI clear boundary", format, rt | simultaneous, device_point::ui_clear, common, ui_clear_boundary::simultaneous_unobserved);
       if (enhanced_barriers) {
-        out.boundary("UI clear boundary", format, rt | simultaneous, device_point::ui_clear, common, ui_clear_boundary::simultaneous_unobserved);
         out.boundary("UI clear boundary", format, rt, device_point::ui_clear, common, ui_clear_boundary::enhanced_undefined);
         out.boundary("UI clear boundary", format, rt, device_point::ui_clear, common, ui_clear_boundary::enhanced_discard);
         out.boundary("UI clear boundary", format, rt, device_point::ui_clear, common, ui_clear_boundary::latched_render_target);
       }
       // Option 2's legality cells (owner ruling 11-03).
       for (const auto clear : {ui_clear_boundary::simultaneous_cleared, ui_clear_boundary::simultaneous_promoted,
-                               ui_clear_boundary::simultaneous_promoted_earlier_list, ui_clear_boundary::simultaneous_unobserved_unmixed,
-                               ui_clear_boundary::simultaneous_aliased, ui_clear_boundary::simultaneous_unobserved_named_common}) {
+                               ui_clear_boundary::simultaneous_promoted_earlier_list, ui_clear_boundary::simultaneous_aliased}) {
         out.boundary("UI clear boundary", format, rt | simultaneous, device_point::ui_clear, common, clear);
       }
       // Its refusals before a later enhanced barrier in the clearing list.
@@ -824,8 +822,7 @@ namespace {
   // whole observed recording of its clear proves first.
   bool option2_admitting(ui_clear_boundary clear) {
     return clear == ui_clear_boundary::simultaneous_common || clear == ui_clear_boundary::simultaneous_cleared ||
-           clear == ui_clear_boundary::simultaneous_promoted || clear == ui_clear_boundary::simultaneous_promoted_earlier_list ||
-           clear == ui_clear_boundary::simultaneous_unobserved_unmixed || clear == ui_clear_boundary::simultaneous_unobserved_named_common;
+           clear == ui_clear_boundary::simultaneous_promoted || clear == ui_clear_boundary::simultaneous_promoted_earlier_list;
   }
 
   // Option 2's legality cells, admitting or refusing with the game's work
@@ -880,27 +877,6 @@ namespace {
       ComPtr<ID3D12Resource> out;
       check(gpu.device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, &transparent, IID_PPV_ARGS(&out)), "UI clear boundary render target");
       return out;
-    }
-
-    // An earlier executed list of the process records an enhanced barrier
-    // (into the RENDER_TARGET layout of a texture of its own, which it then
-    // clears: a list of barriers alone is the debug layer's warning 1356),
-    // which a lost clearing recording's copy must then refuse
-    // (native_observer::enhanced_barrier_use: used).
-    void earlier_enhanced_barrier(run &out) {
-      const auto other = layer_target(false);
-      const float transparent[4] {};
-      enter_layout(earlier_direct.list.Get(), other.Get(), true, D3D12_BARRIER_LAYOUT_RENDER_TARGET, D3D12_BARRIER_ACCESS_RENDER_TARGET);
-      earlier_direct.list->ClearRenderTargetView(render_target_view(other.Get()), transparent, 0, nullptr);
-      check(close_list(earlier_direct.list.Get()), "earlier enhanced barrier close");
-      execute(gpu.queue.Get(), earlier_direct.list.Get());
-      gpu.wait();
-      earlier_direct.reset();
-      const auto errors = debug_errors(gpu, true);
-      if (!errors.empty()) {
-        out.debug_clean = false;
-        out.trouble += " D3D12 at the earlier enhanced barrier: " + errors + ";";
-      }
     }
 
     // Negative controls (validation live): the debug layer flags a wrong
@@ -1346,9 +1322,7 @@ namespace {
             // ExecuteCommandLists call (both clear to transparent black, the
             // copy then reads those bytes).
             const bool option2 = clear == ui_clear_boundary::simultaneous_cleared || clear == ui_clear_boundary::simultaneous_promoted ||
-                                 clear == ui_clear_boundary::simultaneous_promoted_earlier_list ||
-                                 clear == ui_clear_boundary::simultaneous_unobserved_unmixed ||
-                                 clear == ui_clear_boundary::simultaneous_unobserved_named_common;
+                                 clear == ui_clear_boundary::simultaneous_promoted_earlier_list;
             // Option 2's refusals record the game's own clear after the
             // refused boundary (and, for the first one, its enhanced barrier
             // on the target after it). The interop cell records its decision
@@ -1369,32 +1343,14 @@ namespace {
               alias.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
               list->ResourceBarrier(1, &alias);
             }
-            // A lost recording's copy rests on the process's enhanced-barrier
-            // use: each such cell starts as a fresh session's, and the refused
-            // one has an earlier executed list record an enhanced barrier.
-            const bool named_common = clear == ui_clear_boundary::simultaneous_unobserved_named_common;
-            const bool lost = clear == ui_clear_boundary::simultaneous_unobserved || clear == ui_clear_boundary::simultaneous_unobserved_unmixed ||
-                              named_common;
-            if (lost) {
-              sunshine_streamline::native_observer::forget_enhanced_barrier_use();
-              if (clear == ui_clear_boundary::simultaneous_unobserved) {
-                earlier_enhanced_barrier(out);
-              }
-            }
+            const bool lost = clear == ui_clear_boundary::simultaneous_unobserved;
             if (clear == ui_clear_boundary::simultaneous_promoted) {
               list->ClearRenderTargetView(view, transparent, 0, nullptr);
             } else if (clear == ui_clear_boundary::simultaneous_promoted_earlier_list) {
               earlier.list->ClearRenderTargetView(view, transparent, 0, nullptr);
             }
-            out.expect_cleared = clear == ui_clear_boundary::simultaneous_promoted || clear == ui_clear_boundary::simultaneous_promoted_earlier_list ||
-                                 named_common;
-            if (named_common) {
-              // The game's explicit RENDER_TARGET, its clear, and its explicit
-              // COMMON before the layer's next clear boundary.
-              transition_barrier(list, resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, common, render_target);
-              list->ClearRenderTargetView(view, transparent, 0, nullptr);
-              transition_barrier(list, resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, render_target, common);
-            } else if (clear == ui_clear_boundary::enhanced_render_target) {
+            out.expect_cleared = clear == ui_clear_boundary::simultaneous_promoted || clear == ui_clear_boundary::simultaneous_promoted_earlier_list;
+            if (clear == ui_clear_boundary::enhanced_render_target) {
               enter_layout(list, resource, true, D3D12_BARRIER_LAYOUT_RENDER_TARGET, D3D12_BARRIER_ACCESS_RENDER_TARGET);
             } else if (clear == ui_clear_boundary::enhanced_undefined) {
               texture_barrier(list, resource, true, D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_ACCESS_RENDER_TARGET, D3D12_BARRIER_LAYOUT_UNDEFINED, D3D12_BARRIER_LAYOUT_RENDER_TARGET);

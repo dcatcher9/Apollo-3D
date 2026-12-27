@@ -88,10 +88,6 @@ namespace sunshine_streamline::native_observer {
     // found there, where notify drops every notification): delivered at the
     // next install_pending, so no loss is ever dropped.
     std::atomic<bool> invalidation_pending{};
-    // enhanced_barrier_use's evidence, sticky: a Barrier call entered a
-    // Barrier hook; an executed list's recording may have recorded barriers
-    // past the hooks.
-    std::atomic<bool> enhanced_used{}, barrier_blind{};
     thread_local unsigned suppression_depth{};
     thread_local unsigned own_flush_depth{};
     struct invocation;
@@ -313,22 +309,17 @@ namespace sunshine_streamline::native_observer {
       // dispatches through: a module slot first seen is discovered, and an
       // object-owned table gets the hook (cover), before the owner judges
       // this execution (which began before any write here) from the verdict
-      // each identity now carries (command_identity::covered). A list whose
-      // recording the barrier hooks may have missed part of leaves the
-      // process's enhanced-barrier use unknown (enhanced_barrier_use).
+      // each identity now carries (command_identity::covered).
       for (UINT i = 0; i != count; ++i) {
         auto &identity = identities.data()[i];
         identity.covered = identity.recording_cookie ? cover(identity.native_command, identity.recording_cookie) :
           cookieless_covered(identity.native_command);
-        if (!identity.covered && !barrier_blind.load(std::memory_order_relaxed)) barrier_blind.store(true, std::memory_order_relaxed);
       }
       notify(submitted_callback.load(std::memory_order_acquire), reinterpret_cast<std::uintptr_t>(queue), count, identities.data());
       listen(reinterpret_cast<std::uintptr_t>(queue), count, identities.data());
     }
     template<unsigned Index> void STDMETHODCALLTYPE enhanced_detour(ID3D12GraphicsCommandList7 *command, UINT32 count, const D3D12_BARRIER_GROUP *groups) {
       const DWORD incoming = GetLastError();
-      // Any call, whatever it names (enhanced_barrier_use).
-      if (!enhanced_used.load(std::memory_order_relaxed)) enhanced_used.store(true, std::memory_order_relaxed);
       auto &slot = targets[static_cast<unsigned>(method::enhanced)][Index];
       invocation call(method::enhanced, slot.status.load(std::memory_order_acquire));
       last_error_guard outgoing{incoming}; // Restore after snapshot storage is freed.
@@ -722,7 +713,7 @@ namespace sunshine_streamline::native_observer {
     // a recording that begins later (a greater cookie) is covered. Whether
     // the hooks saw every barrier of the executed recording (cookie) before
     // any write here: its slots hold module hooks, or hooks written into its
-    // own table before that recording began (enhanced_barrier_use).
+    // own table before that recording began.
     bool cover(std::uint64_t command, std::uint64_t cookie) {
       const last_error_guard incoming{GetLastError()};
       auto *object = live_interface<ID3D12GraphicsCommandList>(command, IID_ID3D12GraphicsCommandList);
@@ -886,14 +877,6 @@ namespace sunshine_streamline::native_observer {
     return result;
   }
   bool states_ready(std::uint64_t command) { return states_coverage(command).kind == dispatch::hooked; }
-  enhanced_use enhanced_barrier_use() {
-    if (enhanced_used.load(std::memory_order_relaxed)) return enhanced_use::used;
-    if (!enabled() || barrier_blind.load(std::memory_order_relaxed)) return enhanced_use::unknown;
-    return enhanced_use::unused;
-  }
-  void note_dispatch_gap() {
-    if (!barrier_blind.load(std::memory_order_relaxed)) barrier_blind.store(true, std::memory_order_relaxed);
-  }
   void note_uncovered(std::uint64_t command) {
     if (sunshine_addon_lifetime::stopping() || !command) return;
     const last_error_guard incoming{GetLastError()};
@@ -1046,7 +1029,6 @@ namespace sunshine_streamline::native_observer {
 
 #ifdef SUNSHINE_STREAMLINE_NATIVE_OBSERVER_TEST
   std::uint64_t checked_reads_for_testing() { return checked_reads.load(); }
-  void forget_enhanced_barrier_use() { enhanced_used = false; barrier_blind = false; }
   void own_table_for_testing(std::uint64_t object, const void *table) {
     test_own_object = table ? object : 0;
     test_own_table = reinterpret_cast<std::uintptr_t>(table);
@@ -1081,7 +1063,6 @@ namespace sunshine_streamline::native_observer {
     calls = observed = unreadable = dropped = installed = rejected = nested = suppressed = checked_reads = 0;
     barrier_overflow = submission_overflow = discovery_contention = written = 0;
     invalidation_pending = false;
-    forget_enhanced_barrier_use();
     uncovered::reports = {}; uncovered::count = uncovered::read = 0;
     uncovered::logged_written = uncovered::log_due = 0;
     barrier_callback = nullptr; submitted_callback = nullptr; invalidated_callback = nullptr;

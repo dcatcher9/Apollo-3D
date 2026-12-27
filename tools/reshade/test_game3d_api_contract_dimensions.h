@@ -656,8 +656,7 @@ namespace game3d_contract {
   // capture owner names (clear_copy_refusal): a simultaneous-access target
   // its clearing list transitioned back to COMMON, which the clear promotes
   // (simultaneous); one its list transitioned to RENDER_TARGET on a
-  // recording the barrier hooks lost, after an earlier executed list of the
-  // process recorded an enhanced barrier (unobserved); an enhanced barrier
+  // recording the barrier hooks lost (unobserved); an enhanced barrier
   // into the RENDER_TARGET layout on the clearing list that discards the
   // content, from UNDEFINED or with the DISCARD flag (discarded); and a
   // target an earlier executed list's enhanced barrier put in the
@@ -669,11 +668,9 @@ namespace game3d_contract {
   // (owner ruling 11-03), each with the game's real clear after the copy: a
   // simultaneous-access target in COMMON (simultaneous_cleared); one the
   // clearing list's own earlier clear promoted to RENDER_TARGET
-  // (simultaneous_promoted); one an earlier list of the same
-  // ExecuteCommandLists call promoted (simultaneous_promoted_earlier_list);
-  // and the lost recording of simultaneous_unobserved where no list of the
-  // process recorded an enhanced barrier (simultaneous_unobserved_unmixed,
-  // copied). Each admitting option-2 cell's target was first cleared on an
+  // (simultaneous_promoted); and one an earlier list of the same
+  // ExecuteCommandLists call promoted (simultaneous_promoted_earlier_list).
+  // Each admitting option-2 cell's target was first cleared on an
   // earlier whole observed recording that named it in no enhanced barrier
   // (the layer's deferred first clear). Option 2's refusals, each with the
   // game's real clear: a target's first such clear, followed on its list by
@@ -683,11 +680,7 @@ namespace game3d_contract {
   // decision alone, since the game's own barrier-free clear after that
   // enhanced barrier fails validation); and one an
   // aliasing barrier with no resource precedes on the clearing list, which
-  // may have activated it (simultaneous_aliased: discarded). And the lost
-  // recording whose list transitioned the target to RENDER_TARGET, cleared it
-  // and transitioned it back to COMMON before the copy, which an unobserved
-  // list cannot show (simultaneous_unobserved_named_common: copied from
-  // RENDER_TARGET, a legal BeforeState in COMMON).
+  // may have activated it (simultaneous_aliased: discarded).
   enum class ui_clear_boundary {
     none,
     legacy_render_target,
@@ -702,11 +695,9 @@ namespace game3d_contract {
     simultaneous_cleared,
     simultaneous_promoted,
     simultaneous_promoted_earlier_list,
-    simultaneous_unobserved_unmixed,
     simultaneous_unproven,
     simultaneous_interop,
-    simultaneous_aliased,
-    simultaneous_unobserved_named_common
+    simultaneous_aliased
   };
 
   // What a UI tag call's own list records of its input before the call

@@ -550,9 +550,7 @@ namespace sunshine_streamline::depth_capture {
     // where D3D12Core dispatches through a table of its own (no barrier may be
     // recorded in a render pass, so none is missed there; a table a
     // suspending pass moved the list to is sampled at the next begin or at
-    // Close). At Close
-    // the recording is complete: a gap on a reported, valid one leaves the
-    // process's enhanced-barrier use unknown, and each simultaneous-access
+    // Close). At Close the recording is complete: each simultaneous-access
     // target it deferred (option 2: unproven) is proven unless an enhanced
     // barrier named it, where the hooks saw all of it.
     void sample_dispatch(std::uint64_t native, std::uint64_t cookie, list_event event, const native_observer::states_dispatch &dispatch) {
@@ -560,7 +558,6 @@ namespace sunshine_streamline::depth_capture {
       if (!owner) return;
       if (!dispatch_covers(*owner, dispatch)) owner->dispatch_gap = true;
       if (event != list_event::closed) return;
-      if (owner->dispatch_gap && owner->reported && !owner->invalid) native_observer::note_dispatch_gap();
       const bool whole = owner->reported && !owner->invalid && !owner->missed_reset && !owner->dispatch_gap;
       for (const auto identity : owner->promotion_clears) {
         if (!whole) break;
@@ -771,16 +768,6 @@ namespace sunshine_streamline::depth_capture {
     // Reset ReShade did not report, whose payload is an earlier recording's).
     const bool tracked = owner && owner->reported && !owner->closed;
     facts.observed = tracked && !owner->invalid && recording_observed(*owner, dispatch);
-    // A simultaneous-access target on an unobserved list (option 2): a
-    // recording invalidated by a loss of its own whose barriers all reached
-    // the hooks (its dispatch covered it at each of its lifecycle events and
-    // now, and no coverage change came between: one would have changed the
-    // generation), while the process recorded no enhanced barrier the hooks
-    // could miss.
-    if (facts.simultaneous && !facts.observed)
-      facts.unmixed = tracked && recording_observed(*owner, dispatch) &&
-        owner->observation_generation == capture_observation.command_generation.load() &&
-        native_observer::enhanced_barrier_use() == native_observer::enhanced_use::unused;
     // An aliasing barrier the hooks marked on this recording before the clear
     // that named the target, or no resource (aliased_after on an open
     // recording reads only this thread's marks).

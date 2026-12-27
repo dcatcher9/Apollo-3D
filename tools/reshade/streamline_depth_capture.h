@@ -350,9 +350,6 @@ namespace sunshine_streamline::depth_capture {
   //   recording (the capture owner inactive, the list's hooks not ready at
   //   one of its lifecycle events or now, its recording not reported, closed
   //   or invalid), where the decision needs it: a simultaneous-access target,
-  //   unless its reported recording was invalidated by a loss of its own while
-  //   the hooks saw all of it and the process recorded no enhanced barrier
-  //   (copy_state::clear_facts unmixed: native_observer::enhanced_barrier_use),
   //   or one an earlier list latched into an enhanced layout;
   // - discarded: an enhanced barrier on the clearing list discarded the
   //   target's content (LayoutBefore UNDEFINED or the DISCARD flag), or an
@@ -431,8 +428,7 @@ namespace sunshine_streamline::depth_capture {
   //   whole observed recording of its clear closed without one naming it
   //   (proven; a deferred clear's recording is judged at its Close): a later
   //   enhanced barrier on it in the clearing list would fail validation after
-  //   the copy. An unobserved clearing list qualifies only unmixed
-  //   (copy_state::clear_facts).
+  //   the copy. An unobserved clearing list never qualifies.
   // Anything else is refused with its reason (clear_copy_refusal); so is any
   // target an aliasing barrier on the clearing list may have activated
   // (discarded). A target is watched for the latch from its first query

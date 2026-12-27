@@ -359,10 +359,8 @@ int main() try {
   // names for each refusal (clear_copy_refusal): what the recording names,
   // whether the hooks observe it, a discarded content, an aliasing barrier
   // that may have activated the target (aliased: discarded), a latched
-  // layout, the list type and, for a simultaneous-access target on an
-  // unobserved list, whether an enhanced barrier could share its
-  // ExecuteCommandLists (unmixed). A simultaneous-access target with nothing
-  // on its list is copied from its implicit promotion (option 2, promoted)
+  // layout and the list type. A simultaneous-access target with nothing on
+  // its observed list is copied from its implicit promotion (option 2, promoted)
   // once a whole observed recording of its clear showed no enhanced barrier
   // on it (proven; before: unproven) and never once one named it (interop).
   // The device layer runs every legal one on a real list
@@ -379,7 +377,7 @@ int main() try {
     // proven (a whole observed recording of the target's clear named it in
     // no enhanced barrier) unless a row says otherwise.
     const auto facts = [&](bool simultaneous, bool observed, const copy_state::observation &entry, bool discarded = false,
-                           bool latched = false, bool compute = false, bool unmixed = false, bool proven = true,
+                           bool latched = false, bool compute = false, bool proven = true,
                            bool interop = false, bool aliased = false) {
       copy_state::clear_facts out;
       out.simultaneous = simultaneous;
@@ -389,7 +387,6 @@ int main() try {
       out.discarded = discarded;
       out.latched = latched;
       out.compute = compute;
-      out.unmixed = unmixed;
       out.proven = proven;
       out.interop = interop;
       out.aliased = aliased;
@@ -415,20 +412,11 @@ int main() try {
            clear_row{facts(true, true, nothing), refusal::none, false, "a simultaneous-access target its observed list names nothing about", true},
            clear_row{facts(true, true, nothing, false, false, true), refusal::no_state, false,
              "a simultaneous-access target its observed COMPUTE list names nothing about"},
-           clear_row{facts(true, false, nothing), refusal::unobserved, false,
-             "a simultaneous-access target on an unobserved list an enhanced barrier could share an ExecuteCommandLists with"},
-           clear_row{facts(true, false, nothing, false, false, false, true), refusal::none, false,
-             "a simultaneous-access target on an unobserved list no enhanced barrier can share an ExecuteCommandLists with", true},
-           clear_row{facts(true, false, nothing, false, false, true, true), refusal::unobserved, false,
-             "a simultaneous-access target on an unobserved unmixed COMPUTE list"},
-           clear_row{facts(false, true, nothing, false, false, false, true), refusal::none, false,
-             "nothing on an observed list (unmixed changes nothing for a non-simultaneous target)"},
+           clear_row{facts(true, false, nothing), refusal::unobserved, false, "a simultaneous-access target on an unobserved list"},
+           clear_row{facts(true, false, nothing, false, false, true), refusal::unobserved, false,
+             "a simultaneous-access target on an unobserved COMPUTE list"},
            clear_row{facts(false, true, nothing, false, true), refusal::latched, false, "a latched layout with nothing on the list"},
            clear_row{facts(false, false, nothing, false, true), refusal::unobserved, false, "a latched layout on an unobserved list"},
-           clear_row{facts(false, false, nothing, false, true, false, true), refusal::unobserved, false,
-             "a latched layout on an unobserved unmixed list"},
-           clear_row{facts(true, true, legacy_common, false, false, false, true), refusal::simultaneous, false,
-             "a simultaneous-access target its observed list set to COMMON (unmixed changes nothing)"},
            clear_row{facts(false, true, target_layout, true), refusal::discarded, false, "a discarded enhanced RENDER_TARGET layout"},
            clear_row{facts(false, true, legacy_target, true), refusal::discarded, false, "a legacy RENDER_TARGET after a discard"},
            clear_row{facts(true, true, legacy_target, true), refusal::discarded, false, "a simultaneous-access target after a discard"},
@@ -444,34 +432,32 @@ int main() try {
            // clear (unproven), and never copies a target an enhanced barrier
            // named (interop): the copy would make a later enhanced barrier on
            // it in the clearing list fail validation.
-           clear_row{facts(true, true, nothing, false, false, false, false, false), refusal::unproven, false,
+           clear_row{facts(true, true, nothing, false, false, false, false), refusal::unproven, false,
              "a simultaneous-access target its observed list names nothing about, before its clear was proven"},
-           clear_row{facts(true, true, nothing, false, false, false, false, true, true), refusal::interop, false,
+           clear_row{facts(true, true, nothing, false, false, false, true, true), refusal::interop, false,
              "a simultaneous-access target its observed list names nothing about, that an enhanced barrier named"},
-           clear_row{facts(true, true, nothing, false, false, false, false, false, true), refusal::interop, false,
+           clear_row{facts(true, true, nothing, false, false, false, false, true), refusal::interop, false,
              "an unproven simultaneous-access target an enhanced barrier named"},
-           clear_row{facts(true, false, nothing, false, false, false, true, false), refusal::unproven, false,
-             "an unproven simultaneous-access target on an unobserved unmixed list"},
-           clear_row{facts(true, false, nothing, false, false, false, true, true, true), refusal::interop, false,
-             "a simultaneous-access target an enhanced barrier named, on an unobserved unmixed list"},
-           clear_row{facts(true, false, nothing, false, false, false, false, true, true), refusal::unobserved, false,
+           clear_row{facts(true, false, nothing, false, false, false, false), refusal::unobserved, false,
+             "an unproven simultaneous-access target on an unobserved list"},
+           clear_row{facts(true, false, nothing, false, false, false, true, true), refusal::unobserved, false,
              "a simultaneous-access target an enhanced barrier named, on an unobserved list"},
-           clear_row{facts(true, true, nothing, false, false, true, false, true, true), refusal::no_state, false,
+           clear_row{facts(true, true, nothing, false, false, true, true, true), refusal::no_state, false,
              "a simultaneous-access target an enhanced barrier named, on an observed COMPUTE list"},
-           clear_row{facts(true, true, legacy_target, false, false, false, false, false, true), refusal::none, false,
+           clear_row{facts(true, true, legacy_target, false, false, false, false, true), refusal::none, false,
              "a simultaneous-access target its list set to RENDER_TARGET (interop and proven concern promotion alone)"},
            // An aliasing barrier on the clearing list that may have activated
            // the target: its content is undefined, whatever the list names.
-           clear_row{facts(false, true, legacy_target, false, false, false, false, true, false, true), refusal::discarded, false,
+           clear_row{facts(false, true, legacy_target, false, false, false, true, false, true), refusal::discarded, false,
              "a legacy RENDER_TARGET after an aliasing barrier"},
-           clear_row{facts(false, true, nothing, false, false, false, false, true, false, true), refusal::discarded, false,
+           clear_row{facts(false, true, nothing, false, false, false, true, false, true), refusal::discarded, false,
              "nothing on an observed list after an aliasing barrier"},
-           clear_row{facts(false, true, target_layout, false, false, false, false, true, false, true), refusal::discarded, false,
+           clear_row{facts(false, true, target_layout, false, false, false, true, false, true), refusal::discarded, false,
              "the enhanced RENDER_TARGET layout after an aliasing barrier"},
-           clear_row{facts(true, true, nothing, false, false, false, false, true, false, true), refusal::discarded, false,
+           clear_row{facts(true, true, nothing, false, false, false, true, false, true), refusal::discarded, false,
              "a proven simultaneous-access target after an aliasing barrier"},
-           clear_row{facts(true, false, nothing, false, false, false, true, true, false, true), refusal::discarded, false,
-             "a simultaneous-access target on an unobserved unmixed list after an aliasing barrier"},
+           clear_row{facts(true, false, nothing, false, false, false, true, false, true), refusal::discarded, false,
+             "a simultaneous-access target on an unobserved list after an aliasing barrier"},
          }) {
       const auto basis = copy_state::clear_copy(row.facts);
       require(basis.refused == row.named && basis.admitted() == (row.named == refusal::none) && basis.enhanced == row.enhanced &&

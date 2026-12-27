@@ -2198,9 +2198,8 @@ ReShade, or the owner's enhanced barriers from the clearing list's enhanced layo
 a legacy `RENDER_TARGET`, an enhanced `RENDER_TARGET` layout, and a simultaneous-access target its
 list transitions to `RENDER_TARGET` (all copied), and each legal refusal with no barrier: a
 simultaneous-access target its list transitions back to `COMMON` (`simultaneous`) or one on a
-recording the hooks lost after an earlier executed list of the process recorded an enhanced barrier
-(`unobserved`; a clearing list in its own method table, and one whose recording began in a table no
-hook covers, are
+recording the hooks lost (`unobserved`; a clearing list in its own method table, and one whose
+recording began in a table no hook covers, are
 `reshade_diagnostic_texture_capture_test`'s `moved_table_clear_boundary`), an enhanced barrier into
 `RENDER_TARGET` from `UNDEFINED` or with the `DISCARD` flag (`discarded`), and a layout an earlier
 executed list latched after the layer first asked (`latched`); a cell's refusal reason must be its
@@ -2211,10 +2210,8 @@ observed recording of its clear named it in no enhanced barrier, and its legalit
 the game's real clear after the copy and must leave no D3D12 message of any severity, under the
 debug layer and `--gpu-validation`: the target in `COMMON`, promoted to `RENDER_TARGET` by an
 earlier clear on the clearing list, or by an earlier list of the same `ExecuteCommandLists` call
-(both copy the cleared bytes), the lost recording where no list of the process recorded an enhanced
-barrier, and the lost recording whose list named `COMMON` explicitly before the copy (each
-lost-recording cell starts as a fresh session's, `native_observer::forget_enhanced_barrier_use`;
-each admitting cell's target is proven by the layer's deferred first clear on its earlier list).
+(both copy the cleared bytes; each admitting cell's target is proven by the layer's deferred first
+clear on its earlier list).
 Its refusals record the game's own work without a copy and must leave no message either: a
 target's first clear (`unproven`) and one an earlier recording's enhanced barrier named
 (`interop`; its decision alone, since the game's own barrier-free clear after that enhanced barrier
@@ -3884,13 +3881,8 @@ serial is 30 there); each Present establishes any selected copy, as
   `install_pending`; an own table holding that retired slot's hook is written again with an
   installed one at its next execution; a per-object CommandList7 table is neither registered nor
   refused at discovery; and the coverage line names each uncovered table class once, then the
-  written count. Its enhanced-barrier use rows (`enhanced_barrier_use`, option 2 of 11-03): a fresh
-  session's is `unused`, any `Barrier` call through a hook (a global barrier alone too) makes it
-  `used`, an executed recording no hook covered since it began (its own table before the write, a
-  list without a cookie and no hooked module table) and the capture owner's dispatch gap
-  (`note_dispatch_gap`) make it `unknown`, while a recording after its list's stamp and a
-  cookie-less list in a hooked module table keep it `unused`. It also runs the order family's hooks on COM-shaped fixtures: the method table; Signal and Wait
-  discovered by `observe_queue`; a fence recorded only once its CPU Signal slot is installed and
+  written count. It also runs the order family's hooks on COM-shaped fixtures: the method table;
+  Signal and Wait discovered by `observe_queue`; a fence recorded only once its CPU Signal slot is installed and
   every verdict refused while it is pending (with no capture evidence revoked); a real edge; a
   suppressed `ExecuteCommandLists` taking its own ticket; the quiet bit for two threads on one
   queue; a failed Wait not logged; a shared fence; a failing CPU Signal poisoning its fence, which

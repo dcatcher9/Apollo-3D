@@ -421,16 +421,6 @@ namespace sunshine_streamline::depth_capture::copy_state {
   //   latched the target's layout (proven_state.h; never asked for a
   //   simultaneous-access target, which is never watched);
   // compute: the clearing list is a COMPUTE list (list_basis);
-  // unmixed: asked only for a simultaneous-access target on an unobserved
-  //   list (its recording reported and open, but invalidated by a loss of its
-  //   own): the hooks saw every barrier that recording made (its barrier
-  //   methods dispatched through them at each of its lifecycle events and now,
-  //   and no coverage change came between) and no list of the process
-  //   recorded an enhanced barrier (native_observer::enhanced_barrier_use:
-  //   unused). It adds no legality a game the debug layer passes needs (an
-  //   enhanced barrier on the target on an earlier or later list of the same
-  //   call fails validation for the game alone); it keeps the unobserved path
-  //   to sessions the hooks fully cover until the owner rules otherwise;
   // aliased: an aliasing barrier on the clearing list's recording named the
   //   target, or named no resource (any placed or reserved one), before the
   //   clear: it may have activated the target, whose clear is then its
@@ -453,7 +443,7 @@ namespace sunshine_streamline::depth_capture::copy_state {
     std::uint32_t flags{};
     bool observed{};
     observation entry{};
-    bool discarded{}, latched{}, compute{}, unmixed{};
+    bool discarded{}, latched{}, compute{};
     bool aliased{}, interop{}, proven{};
   };
 
@@ -481,11 +471,12 @@ namespace sunshine_streamline::depth_capture::copy_state {
       // target in the same list (interop): never for a target an enhanced
       // barrier named, nor before one whole observed recording of its clear
       // showed none (proven; promoted, never enhanced: the clear itself fails
-      // validation after the add-on's enhanced barriers). An observed list
-      // naming nothing qualifies; an unobserved one only unmixed. A COMPUTE
-      // list holds no RENDER_TARGET, so it never clears one.
+      // validation after the add-on's enhanced barriers). An unobserved list
+      // may name it unseen. A COMPUTE list holds no RENDER_TARGET, so it
+      // never clears one.
       if (facts.simultaneous) {
-        if (facts.compute || !(facts.observed || facts.unmixed)) return {facts.observed ? refusal::no_state : refusal::unobserved};
+        if (!facts.observed) return {refusal::unobserved};
+        if (facts.compute) return {refusal::no_state};
         if (facts.interop) return {refusal::interop};
         if (!facts.proven) return {refusal::unproven};
         return {refusal::none, false, 0, 0, true};

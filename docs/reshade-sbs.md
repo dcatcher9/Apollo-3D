@@ -1477,22 +1477,11 @@ resolves it with `clear_contract`):
   game's barrier-free clear fail validation (error 1334), and after a legacy promotion the spec
   forbids them.
 
-  An observed clearing list qualifies; an unobserved one only `unmixed`: its reported
-  recording was invalidated by a loss of its own while the hooks saw all of it (its barrier methods
-  dispatched through them at each of its lifecycle events and at the clear, and no coverage change
-  came between) and no list of the process recorded an enhanced barrier
-  (`native_observer::enhanced_barrier_use`: `unused`; any `Barrier` call through one of the
-  observer's hooks makes it `used`, and an executed list whose recording the hooks may have missed
-  part of, a closed recording that dispatched past them, or an inactive observer, makes it
-  `unknown`, both for the rest of the session). That process-wide rule adds no legality a game the
-  debug layer passes needs (an enhanced barrier on the target on an earlier or a later list of the
-  same call fails validation for the game alone, errors 1334 and 1350); it keeps the unobserved
-  path to fully covered sessions until the owner rules otherwise. The contract matrix's device
-  layer (D12) records it on real lists under the debug layer and GPU-based validation: the game's
-  real clear after the copy, a target an earlier clear on the clearing list or an earlier list of
-  the same call promoted, the lost recording with and without an earlier enhanced barrier on the
-  process, and the lost recording whose list named `COMMON` explicitly before the copy (the
-  review's probe F), each of a target an earlier recording proved; a target's deferred first clear,
+  An unobserved clearing list never qualifies: the target is refused for that recording
+  (`unobserved`). The contract matrix's device layer (D12) records option 2 on real lists under the
+  debug layer and GPU-based validation: the game's real clear after the copy, and a target an
+  earlier clear on the clearing list or an earlier list of the same call promoted, each of a target
+  an earlier recording proved; a target's deferred first clear,
   followed by the game's clear and its enhanced barrier on the target (no message of any severity
   without the copy), and the decision alone for one an earlier recording's enhanced barrier named
   (the debug layer tracks the COMMON layout that barrier left across `ExecuteCommandLists` calls, so
@@ -1520,7 +1509,7 @@ not installed yet, the recording during which a runtime moved the list to its ow
 during which a third party replaced a hook, or one that began in a table no hook covers;
 [native command observation](#streamline-depth-selection)), or its recording is unreported, closed
 or invalid; it is named where the decision needs the list, for a latched target or a
-simultaneous-access one outside the unobserved path's `unmixed` case, as above.
+simultaneous-access one, as above.
 Until 11-03 every recording of The Witcher 3 was unobserved, since D3D12Core 1.619 moves
 each list to its own method table: its FG-off layer refused every clear, about one per Present, and
 was never copied. The execution hook now writes the hooks into such a table, so a clearing list is
@@ -6140,8 +6129,7 @@ replacement in its module table before a suspending pass moved it to a hooked on
 and uncovered whatever table it executes from. A pass's end is not sampled: ReShade reports it
 inside the pass, where D3D12Core dispatches through a table of its own, and no barrier may be
 recorded inside a render pass (the touched-test hold of 11-03 found every recording with a render
-pass uncovered when it was); a closed reported recording with a gap leaves the
-process's enhanced-barrier use unknown.
+pass uncovered when it was).
 
 The execution hook's verdict travels with each executed
 list's identity (`command_identity::covered`), so the executed-list proof reads no table again
