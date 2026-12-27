@@ -5950,7 +5950,8 @@ as a GPU copy nothing could read, until a place frees or turns idle (since the S
 review; before, such a copy was recorded on every evaluate and discarded at its recording's Reset).
 
 A capture refused at the queue places, the source table or a snapshot pool is reported once per
-bound (`Sunshine capture capacity`, a warning). Such a copy is its FG scope's accepted
+bound (`Sunshine capture capacity`, a warning). Such a copy is
+its FG scope's accepted
 copy (`frame_generation_scope_live`) only once the Present queue can read it, so a copy never
 submitted or never reset keeps no other depth out of its viewport, and an FG copy whose producer
 fails later leaves its frame missed (`frame_generation_missed`); a direct-list copy is accepted at
@@ -6178,7 +6179,8 @@ during present/effects events, open outside any render pass, and resets it right
 submission without replay. The add-on registers that list before Generic depth's end-of-frame copy
 and before the provider's reads; each submission the queue hook observes then ends its recording
 and begins the next, so it is covered like a game list. A ReShade event for the same object proves
-a game list reused the address and ends the registration. Copies into any covered list use the
+a game list reused the address and ends the registration; so does the end of the list's queue, which
+ReShade destroys it with. Copies into any covered list use the
 recording-based lease, whose checks also prove the list is open and outside a render pass. An
 unregistered runtime list falls back to the runtime's contract for consumer reads: the read lease
 is released at the list's next observed submission, followed by the private queue fence; until

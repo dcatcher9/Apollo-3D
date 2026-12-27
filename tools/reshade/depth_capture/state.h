@@ -495,9 +495,11 @@ namespace sunshine_streamline::depth_capture {
       // Advanced under mutex (invalidate_all); read without it by the barrier
       // hooks, which keep their recording's payload without the capture lock.
       std::atomic<std::uint64_t> command_generation{1};
-      // ReShade's own immediate lists, which its list events never report.
+      // ReShade's own immediate lists, which its list events never report,
+      // each with the queue it is destroyed with.
       SRWLOCK runtime_lock = SRWLOCK_INIT;
-      std::array<std::uint64_t, 8> runtime_lists{}; // Guarded by runtime_lock.
+      struct runtime_list_entry { std::uint64_t list{}, queue{}; };
+      std::array<runtime_list_entry, 8> runtime_lists{}; // Guarded by runtime_lock.
       std::atomic<bool> runtime_lists_known{};
       // Option 2's simultaneous-access UI layer targets by identity
       // (copy_state::clear_facts proven and interop), guarded by

@@ -426,6 +426,7 @@ namespace sunshine_streamline::depth_capture {
           const auto queue = reinterpret_cast<std::uint64_t>(owner->queue.p);
           natives[places++] = queue;
           forget_queue_execution(queue);
+          forget_runtime_list(0, queue);
           places_held.push_back(std::move(owner));
         }
         const auto of_device = [&](const slot &value) {

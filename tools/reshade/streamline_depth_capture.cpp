@@ -486,6 +486,7 @@ namespace sunshine_streamline::depth_capture {
     void count_admission(list_view view, bool states_observed);
     // Part declarations (depth_capture/observation.inl), in this namespace.
     bool runtime_list(std::uint64_t native);
+    void forget_runtime_list(std::uint64_t native, std::uint64_t queue = 0);
     void lifecycle_recording(std::uint64_t native, list_event event);
     // Part declarations (depth_capture/queues.inl), in this namespace.
     queue_execution *find_queue_execution(std::uint64_t queue);

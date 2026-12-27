@@ -3155,6 +3155,38 @@ namespace {
       capture::observe_list_event(list_native, event::destroyed);
     }
 
+    // ReShade destroys an immediate list with its queue, so a retired queue
+    // frees its lists' places: a game that creates its presenting queue again
+    // and again (frame generation switched on and off) keeps each new list
+    // covered.
+    {
+      std::vector<std::pair<ComPtr<ID3D12CommandAllocator>, ComPtr<ID3D12GraphicsCommandList>>> lists; // Each at its own address.
+      const auto covered = [&](ID3D12CommandQueue *queue) {
+        auto &[allocator, immediate] = lists.emplace_back();
+        check(gpu.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)), "immediate allocator");
+        check(gpu.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&immediate)),
+          "immediate list");
+        capture::observe_runtime_list(native(immediate.Get()), native(queue));
+        const bool recorded = record(native(immediate.Get()));
+        check(immediate->Close(), "immediate list close");
+        return recorded;
+      };
+      const auto presenting = [&] {
+        D3D12_COMMAND_QUEUE_DESC desc{}; desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        ComPtr<ID3D12CommandQueue> queue;
+        check(gpu.device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)), "presenting queue");
+        capture::observe_queue(native(queue.Get()));
+        return queue;
+      };
+      const auto old = presenting();
+      while (lists.size() != 9 && covered(old.Get())) {}
+      require(lists.size() > 1, "the table of immediate lists took no list");
+      capture::retire_queue(native(old.Get()));
+      const auto next = presenting();
+      require(covered(next.Get()), "the immediate lists of a retired queue kept their places: a new presenting queue's list was not covered");
+      capture::retire_queue(native(next.Get()));
+    }
+
     // A list in a table of its own (as after a D3D12Core 1.619 Reset) that no
     // execution has written the hooks into (copied from the hooked table, so
     // it holds them, but unstamped) is covered by ReShade's lifecycle with its

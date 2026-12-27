@@ -704,6 +704,7 @@ namespace sunshine_streamline::depth_capture {
   }
   void retire_queue(std::uint64_t native) {
     pooled_storage discard;
+    forget_runtime_list(0, native);
     std::lock_guard lock(mutex);
     if (auto *owner = queue(native)) {
       owner->retiring = true;

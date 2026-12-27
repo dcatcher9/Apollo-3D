@@ -516,16 +516,19 @@ namespace sunshine_streamline::depth_capture {
     bool runtime_list(std::uint64_t native) {
       if (!native || !capture_observation.runtime_lists_known.load(std::memory_order_acquire)) return false;
       AcquireSRWLockShared(&capture_observation.runtime_lock);
-      const bool found = std::find(capture_observation.runtime_lists.begin(), capture_observation.runtime_lists.end(), native) != capture_observation.runtime_lists.end();
+      const bool found = std::any_of(capture_observation.runtime_lists.begin(), capture_observation.runtime_lists.end(),
+        [native](const auto &value) { return value.list == native; });
       ReleaseSRWLockShared(&capture_observation.runtime_lock);
       return found;
     }
     // ReShade reports only game lists, so a reported list at a runtime list's
-    // address is a game list that reused it.
-    void forget_runtime_list(std::uint64_t native) {
-      if (!runtime_list(native)) return;
+    // address is a game list that reused it. A queue that goes (0: none)
+    // takes its immediate list with it.
+    void forget_runtime_list(std::uint64_t native, std::uint64_t queue) {
+      if (!queue && !runtime_list(native)) return;
       AcquireSRWLockExclusive(&capture_observation.runtime_lock);
-      for (auto &value : capture_observation.runtime_lists) if (value == native) value = 0;
+      for (auto &value : capture_observation.runtime_lists)
+        if (value.list && (value.list == native || value.queue == queue)) value = {};
       ReleaseSRWLockExclusive(&capture_observation.runtime_lock);
     }
     // A lifecycle event's sample of how the recording's barrier methods
@@ -610,10 +613,11 @@ namespace sunshine_streamline::depth_capture {
     if (!native_observer::queue_ready(queue)) return;
     com_ptr<ID3D12GraphicsCommandList> checked;
     if (!query_native(native, IID_ID3D12GraphicsCommandList, checked) || reinterpret_cast<std::uint64_t>(checked.p) != native) return;
-    bool added = false;
+    bool added = false, known = false;
     AcquireSRWLockExclusive(&capture_observation.runtime_lock);
-    if (std::find(capture_observation.runtime_lists.begin(), capture_observation.runtime_lists.end(), native) == capture_observation.runtime_lists.end())
-      for (auto &value : capture_observation.runtime_lists) if (!value) { value = native; added = true; break; }
+    for (const auto &value : capture_observation.runtime_lists) known = known || value.list == native;
+    if (!known)
+      for (auto &value : capture_observation.runtime_lists) if (!value.list) { value = {native, queue}; added = true; break; }
     if (added) capture_observation.runtime_lists_known.store(true, std::memory_order_release);
     ReleaseSRWLockExclusive(&capture_observation.runtime_lock);
     // Registered while ReShade records it: its current recording is open.
