@@ -729,11 +729,13 @@ static void check_won_challenger_takeover()
     "A won challenger whose probe visit tracks its backup did not take over on its rendered Present");
 }
 
-static void check_created_depth_textures(); // Defined after the device stand-in it needs.
+static void check_created_depth_textures(); // Defined after the device stand-in they need.
+static void check_ticket_release();
 
 static void check_depth_snapshot_contract()
 {
   check_created_depth_textures();
+  check_ticket_release();
   check_candidate_shape_table();
   check_unsupported_candidates();
   check_capture_extent();
@@ -1011,6 +1013,39 @@ static void check_created_depth_textures()
   require_snapshot(on_create_resource(creator, desc, nullptr, resource_usage::depth_stencil) &&
     desc.usage == (asked.usage | resource_usage::shader_resource) && desc.texture.format == format::r32_typeless,
     "A D3D11 depth texture was not made readable by shaders");
+}
+
+// A capture ticket can be the last owner of its snapshot (its queue was closed
+// after the device was lost), and ReShade reports that texture's release to
+// on_destroy_resource on the same thread: no handler may drop a ticket while it
+// holds the depth lock.
+static void check_ticket_release()
+{
+  draw_test_device stand_in;
+  draw_test_list list(stand_in, true);
+  auto *const queue = static_cast<command_queue *>(static_cast<device_object *>(&list));
+  stand_in.data.queues.push_back(queue);
+  stand_in.data.generic_capture_users.store(1);
+  unsigned released = 0, locked = 0;
+  const auto give_ticket = [&](resource depth) {
+    auto &ticket = stand_in.data.depth_stencil_resources[depth].last_frame_stats.capture_ticket;
+    ticket.id = 1;
+    ticket.ownership = {reinterpret_cast<const sunshine_streamline::depth_capture::texture_reference *>(&released),
+      [&](const void *) {
+        ++released;
+        if (s_mutex.try_lock()) s_mutex.unlock();
+        else ++locked;
+      }};
+  };
+  const resource working = list.state.current_depth_stencil, idle {0x2000};
+  give_ticket(working);
+  give_ticket(idle);
+  on_draw(static_cast<command_list *>(static_cast<device_object *>(&list)), 3, 1, 0, 0);
+  on_present(queue, static_cast<swapchain *>(static_cast<device_object *>(&list)), nullptr, nullptr, 0, nullptr);
+  require_snapshot(released == 2 && !locked, "A Present kept a passed frame's capture ticket or dropped it under the depth lock");
+  give_ticket(idle);
+  on_destroy_resource(static_cast<device *>(static_cast<api_object *>(&stand_in)), idle);
+  require_snapshot(released == 3 && !locked, "A destroyed depth texture kept its capture ticket or dropped it under the depth lock");
 }
 
 extern "C" __declspec(dllexport) BOOL SunshineDepthTestDrawEvents(unsigned draws, sunshine_depth_draw_test_result *output)

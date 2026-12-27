@@ -1583,6 +1583,8 @@ must take over (since 11-01; before, only the policy predicate was tested, with 
 The policy has no `choose` without that readiness predicate, so a call site cannot drop it and
 still compile; the policy tests' always-ready form is named `choose_assuming_ready` (the 11-01 fix
 review of F87).
+It also checks that a Present and the destruction of a depth texture drop capture tickets only after
+the depth state's lock is released.
 Its synthetic workload timings include construction, consumption and destruction; reported value
 bytes exclude allocator overhead. Its `DRAW` row times the add-on's own draw handler per draw event:
 on a D3D11 immediate context, where every draw takes the shared state's lock, and on a recording

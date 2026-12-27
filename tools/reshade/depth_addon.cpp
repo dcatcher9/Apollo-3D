@@ -333,7 +333,7 @@ static void on_init_device(device *device)
 }
 static void on_destroy_device(device *device)
 {
-  const generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
+  generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
   if (device_data == nullptr)
     return;
   // Destroy any remaining resources
@@ -344,7 +344,12 @@ static void on_destroy_device(device *device)
   if (device_data->deferred_copy_marker != 0)
     device->destroy_query_heap(device_data->deferred_copy_marker);
 
-  device->destroy_private_data<generic_depth_device_data>();
+  {
+    // Dropped once the data is gone: a source's capture ticket can be the last
+    // owner of its snapshot (on_present).
+    const auto sources = std::exchange(device_data->depth_stencil_resources, {});
+    device->destroy_private_data<generic_depth_device_data>();
+  }
 
   // The capture owner's sources and snapshots of this device go while ReShade
   // still has it (each of its resources calls into it as it is destroyed).
@@ -539,7 +544,7 @@ static void on_init_resource(device *device, const resource_desc &desc, const su
   }
   device_data->depth_stencil_resources.emplace(resource, std::move(info));
 }
-static void on_destroy_resource(device *device, resource resource)
+SUNSHINE_DEPTH_ADDON_INTERNAL void on_destroy_resource(device *device, resource resource)
 {
   generic_depth_device_data *const device_data = device->get_private_data<generic_depth_device_data>();
 
@@ -548,6 +553,8 @@ static void on_destroy_resource(device *device, resource resource)
   if (device_data == nullptr)
     return;
 
+  // Dropped after the lock (on_present).
+  sunshine_streamline::depth_capture::preservation_ticket ticket;
   std::unique_lock lock(s_mutex);
 
   // Remove this destroyed resource from the list of tracked depth-stencil resources
@@ -558,6 +565,7 @@ static void on_destroy_resource(device *device, resource resource)
     // tracked it under this native identity).
     if (it->second.api_identity)
       capture_inputs::resource_destroyed(it->second.identity);
+    ticket = std::move(it->second.last_frame_stats.capture_ticket);
     device_data->depth_stencil_resources.erase(it);
 
     // A backup resource is always created, so to find out if an effect runtime references this depth-stencil resource, can simply check if a backup resource was created for it
@@ -615,7 +623,7 @@ static void submit_deferred_copies(command_queue *queue, command_list *immediate
   queue->flush_immediate_command_list();
 }
 
-static void on_present(command_queue *presenting_queue, swapchain *swapchain, const rect *, const rect *, uint32_t, const rect *)
+SUNSHINE_DEPTH_ADDON_INTERNAL void on_present(command_queue *presenting_queue, swapchain *swapchain, const rect *, const rect *, uint32_t, const rect *)
 {
   if (!supported_api(swapchain->get_device()))
     return;
@@ -665,6 +673,19 @@ static void on_present(command_queue *presenting_queue, swapchain *swapchain, co
   device_data->frame_index++;
   device_data->native_depth_present_index = device_data->native_present_index;
 
+  // An end-of-frame capture ticket belongs to its depth frame: only that
+  // frame's copy can be current (capture_record, publish_preserved_depth), so
+  // every source drops its ticket now, also one that did not work on this
+  // frame. Kept, that one's would hold its capture snapshot, and through it
+  // the game's depth-stencil, so a buffer the game stops using or destroys
+  // would stay alive and selectable. Dropped after the lock: a ticket can be
+  // its snapshot's last owner, and ReShade reports that texture's release to
+  // on_destroy_resource, which takes the lock, on this thread.
+  std::vector<sunshine_streamline::depth_capture::preservation_ticket> passed_tickets;
+  for (auto &[depth_stencil, info] : device_data->depth_stencil_resources)
+    if (info.last_frame_stats.capture_ticket)
+      passed_tickets.push_back(std::exchange(info.last_frame_stats.capture_ticket, {}));
+
   for (const auto &[depth_stencil, frame_stats] : queue_state.stats_per_used_depth_stencil)
   {
     if (const auto it = device_data->depth_stencil_resources.find(depth_stencil);
@@ -677,18 +698,6 @@ static void on_present(command_queue *presenting_queue, swapchain *swapchain, co
       info.observe_frame(frame_stats, device_data->frame_index);
     }
   }
-  // An end-of-frame capture ticket belongs to its depth frame: only that
-  // frame's copy can be current (capture_record, publish_preserved_depth).
-  // A source that did not work on this frame drops its ticket now, as a
-  // working one does in observe_frame. Kept, the ticket would hold its
-  // capture snapshot, and through it the game's depth-stencil, so a buffer
-  // the game stops using or destroys would stay alive and selectable.
-  // Released after the lock.
-  std::vector<sunshine_streamline::depth_capture::preservation_ticket> passed_tickets;
-  for (auto &[depth_stencil, info] : device_data->depth_stencil_resources)
-    if (info.last_used_in_frame != device_data->frame_index && info.last_frame_stats.capture_ticket)
-      passed_tickets.push_back(std::exchange(info.last_frame_stats.capture_ticket, {}));
-
   // Destroy resources that were enqueued for delayed destruction and have reached the targeted number of passed frames.
   // Erase them under the lock and destroy them after it: game-thread depth clears wait for this exclusive section.
   std::vector<resource> expired;
