@@ -3830,8 +3830,11 @@ namespace {
     // no evaluation for the association window, so device_release finds the
     // queue unowned, as after the cases before.
     capture::frame_generation_restored(epoch, 0);
+    const auto decision_tick = fixture_clock().now();
     fixture_clock().hitch(sunshine_freshness::association_ms + 20);
-    require(!capture::provider_active(native(gpu.foreign_queue.Get())),
+    require(capture::provider_active(native(gpu.foreign_queue.Get()), decision_tick),
+      "retired FG storage: the association ended on another clock read than its Present's decisions");
+    require(!capture::provider_active(native(gpu.foreign_queue.Get()), fixture_clock().now()),
       "retired FG storage: the foreign queue stayed associated past the association window");
     capture::poll();
     gpu.check_debug_errors();

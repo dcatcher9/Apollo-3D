@@ -794,7 +794,7 @@ namespace {
       }
       sunshine_scene_depth::provider_kind provider{};
       std::uint64_t source_id{};
-      require(lineage || (capture::provider_identity(gpu.consumer.native(), provider, source_id) &&
+      require(lineage || (capture::provider_identity(gpu.consumer.native(), GetTickCount64(), provider, source_id) &&
         provider == input.provider && source_id == input.source_id),
         "Foreign allocation changed the established SL provider identity");
     };

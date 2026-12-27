@@ -248,7 +248,9 @@ namespace sunshine_streamline::depth_capture {
   // SL cannot displace working NGX. An established SL source keeps priority
   // through a bounded pending interval, then usable NGX may replace it. Each
   // packet keeps its own camera/encoding. Explicit FG still requires SL FG.
-  bool provider_active(std::uint64_t queue);
+  // now: the tick this Present's acquire selected at (selection_tick_ms), so
+  // the association ends on the same clock read as its other decisions.
+  bool provider_active(std::uint64_t queue, std::uint64_t now);
   // Handoff evidence only (provider hysteresis): some API provider began a
   // real evaluation (a nonzero epoch; Streamline SR's source 0 included, the
   // malformed-input marker's epoch 0 not) within window_ms. Grants nothing.
@@ -293,7 +295,8 @@ namespace sunshine_streamline::depth_capture {
   // observation sequence (its tag call's, or the evaluation's): an accepted
   // copy of a newer frame keeps the scope live, one of an older frame does not.
   void frame_generation_missed(std::uint64_t epoch, std::uint32_t viewport, std::uint64_t sequence);
-  bool provider_identity(std::uint64_t queue, sunshine_scene_depth::provider_kind &provider,
+  // The established provider; now as for provider_active.
+  bool provider_identity(std::uint64_t queue, std::uint64_t now, sunshine_scene_depth::provider_kind &provider,
     std::uint64_t &source_id);
   // An explicit feature release or authority revocation differs from a missing frame.
   // It removes only this logical source, retaining in-flight GPU allocations

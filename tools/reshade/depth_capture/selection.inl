@@ -755,9 +755,10 @@ namespace sunshine_streamline::depth_capture {
       const auto &current = evaluations[provider_index(owner.provider)];
       // The owner's own evaluations: its source and epoch, so the malformed-
       // input marker (epoch 0, source 0) never keeps a Streamline SR owner
-      // (source 0) associated.
+      // (source 0) associated. One a game thread began after the Present's
+      // decision tick (now) is live too.
       const auto within = [&](std::uint64_t tick) {
-        return tick && sunshine_freshness::fresh_le(tick, now, sunshine_freshness::association_ms);
+        return tick && sunshine_freshness::ahead_tolerant_le(tick, now, sunshine_freshness::association_ms);
       };
       const auto recent = [&](const evaluation_head &head) {
         return head.source_id == owner.source_id && head.epoch == owner.nominated_epoch && within(head.tick) &&
@@ -771,12 +772,12 @@ namespace sunshine_streamline::depth_capture {
     }
   }
 
-  bool provider_active(std::uint64_t native) {
+  bool provider_active(std::uint64_t native, std::uint64_t now) {
     if (!requested.load() || !native) return false;
     std::lock_guard lock(mutex);
     auto *owner = queue(native);
     if (!requested.load() || !owner || owner->retiring) return false;
-    expire_association(*owner, sunshine_game3d::clock::game_now());
+    expire_association(*owner, now);
     return owner->provider_established;
   }
 
@@ -795,13 +796,13 @@ namespace sunshine_streamline::depth_capture {
     return false;
   }
 
-  bool provider_identity(std::uint64_t native, provider_kind &provider, std::uint64_t &source_id) {
+  bool provider_identity(std::uint64_t native, std::uint64_t now, provider_kind &provider, std::uint64_t &source_id) {
     source_id = 0;
     if (!requested.load() || !native) return false;
     std::lock_guard lock(mutex);
     auto *owner = queue(native);
     if (!owner || owner->retiring) return false;
-    expire_association(*owner, sunshine_game3d::clock::game_now());
+    expire_association(*owner, now);
     if (!owner->provider_established) return false;
     provider = owner->provider;
     source_id = owner->source_id;

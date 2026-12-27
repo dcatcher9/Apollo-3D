@@ -2538,7 +2538,7 @@ namespace sunshine_streamline::depth_capture {
         consumer_diagnostics.result == consumer_status::capture_not_ready && object.queries == prior_queries;
       consumer.pixel_ready = true; // Exercise exact QI rejection, not the earlier readiness gate.
       const bool rejected_consumer = !mark_consumer(native, consumer);
-      const bool rejected_owner = !provider_active(native);
+      const bool rejected_owner = !provider_active(native, fixture_clock().now());
       SetLastError(731);
       const bool rejected_identity = !sunshine_native_identity::identify_resource(native) && GetLastError() == 731;
       shutdown();

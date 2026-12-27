@@ -558,12 +558,15 @@ namespace sunshine_streamline::provider {
     // So does a live scope's ordinary stand-in for its pending input
     // (lineage_snapshot): it never replaces the scope's own held copy.
     // The retained copy's age is judged on one clock read per Present: the FG
-    // hold, the queue's retention, the display decision and the cache's
-    // reuse. Until 11-01 each read its own clock, so a copy judged inside the
-    // source age by the FG hold (which shuts out the readable ordinary
-    // candidate) could be judged expired by the cache a tick later, and that
-    // Present was mono (F84, F53).
-    const auto decision_tick = sunshine_game3d::clock::game_now();
+    // hold, the queue's association and retention, the display decision and
+    // the cache's reuse. Until 11-01 each read its own clock, so a copy judged
+    // inside the source age by the FG hold (which shuts out the readable
+    // ordinary candidate) could be judged expired by the cache a tick later,
+    // and that Present was mono (F84, F53). It is the acquisition's own read,
+    // taken under the capture lock: to one from before that lock, a frame
+    // evaluated during the wait for it would lie in the future.
+    const auto decision_tick = capture_info.selection_tick_ms ? capture_info.selection_tick_ms :
+      sunshine_game3d::clock::game_now();
     const char *fg_hold = nullptr;
     if ((fg_silent || (selection.require_frame_generation && acquisition.source_selected)) &&
         !(acquisition.source_selected && data->frame.metadata.frame_generation_input) &&
@@ -590,7 +593,7 @@ namespace sunshine_streamline::provider {
     // copy: the queue stays the API's while that copy is younger than the
     // source age (frame_generation_retained), so it is held as any source's
     // missing frame is.
-    const bool associated = policy.require_frame_generation || depth_capture::provider_active(runtime->get_command_queue()->get_native()) ||
+    const bool associated = policy.require_frame_generation || depth_capture::provider_active(runtime->get_command_queue()->get_native(), decision_tick) ||
       depth_capture::frame_generation_retained(data->cache.reference(), policy, decision_tick);
     std::uint32_t frame_width{}, frame_height{};
     runtime->get_screenshot_width_and_height(&frame_width, &frame_height);
@@ -662,7 +665,7 @@ namespace sunshine_streamline::provider {
     // diagnostic falls back to the established owner.
     if (!available && (capture_info.capture_id || capture_info.sequence)) kind = capture_info.provider;
     else if (!available && !selection.require_frame_generation)
-      depth_capture::provider_identity(runtime->get_command_queue()->get_native(), kind, established_source);
+      depth_capture::provider_identity(runtime->get_command_queue()->get_native(), decision_tick, kind, established_source);
     if (!available && !recorded.reported) {
       // Nothing reported this Present: the source H holds the queue for.
       recorded.source = {sunshine_scene_depth::reporting_api(kind), data->source_metadata.viewport,
@@ -891,7 +894,8 @@ namespace sunshine_streamline::provider {
     out.provider = data->source_metadata.provider;
     std::uint64_t source{};
     if (!data->owns_pass)
-      depth_capture::provider_identity(runtime->get_command_queue()->get_native(), out.provider, source);
+      depth_capture::provider_identity(runtime->get_command_queue()->get_native(), sunshine_game3d::clock::game_now(),
+        out.provider, source);
     out.ready = out.selected && data->output.ready && data->output.frame_index == present;
     out.reused_depth = out.ready && data->output.reused_depth;
     out.frame_generation_input = out.ready && data->output.provided.frame_generation_input;

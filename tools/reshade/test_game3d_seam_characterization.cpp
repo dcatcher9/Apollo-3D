@@ -1267,7 +1267,7 @@ namespace sunshine_streamline::depth_capture {
         {"An owner that delivered past the source age ago is not", e::owner_delivery, limit + 1, "S ready current_capture"},
         {"An owner's view exactly the association timeout old keeps it", e::association_view, timeout, "kept"},
         {"An owner's view past the association timeout expires it", e::association_view, timeout + 1, "expired"},
-        {"An owner's view ahead of the clock does not keep it", e::association_view, -1, "expired"},
+        {"An owner's view ahead of the Present's decision tick keeps it", e::association_view, -1, "kept"},
         {"A run of rejections exactly the association timeout long keeps it", e::association_rejected, timeout, "kept"},
         {"A run of rejections past the association timeout expires it", e::association_rejected, timeout + 1, "expired"},
         {"An owner's pending nomination exactly the association timeout old keeps it", e::association_pending, timeout, "kept"},

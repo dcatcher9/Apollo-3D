@@ -3741,7 +3741,8 @@ serial is 30 there); each Present establishes any selected copy, as
   `decide_display`. Its freshness table
   pins each age limit one millisecond either side against the game clock: the source age at
   every selection site, the association timeout of `expire_association` and `evaluation_live`, an
-  FG scope's enabled and accepted ticks, which also admit a tick ahead of the clock, and the
+  FG scope's enabled and accepted ticks, which like the association also admit a tick ahead of the
+  clock, and the
   provider's handoff limit in `provider::handoff_hold` and the `evaluation_live` window it passes.
   Each limit is named once in [`freshness.h`](freshness.h). The test engages the probe view's
   game clock and never moves it, so a row's clock, the stamps its setup makes and every read the
