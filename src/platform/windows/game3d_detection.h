@@ -33,6 +33,8 @@ namespace platf::game3d {
     bool text_helper {};
     /// A text game because its owner chose it on the setup card, where no rule says it is one.
     bool chosen {};
+    /// 64-bit: the add-on can run in it, whatever the rules took it for.
+    bool native {};
   };
 
   /** The foreground application on the captured display, as the rules read it. */
@@ -98,6 +100,7 @@ namespace platf::game3d {
       bool direct2d_text {};  ///< Direct2D and DirectWrite: it draws its picture and text with them.
       bool gdi_text {};  ///< A GDI function that draws text.
       bool gdi_glyphs {};  ///< `GetGlyphOutline`: it takes glyph bitmaps from GDI and composes its text itself.
+      bool direct3d12 {};  ///< Direct3D 12, or Streamline in its place: what a modern 3D game draws with.
     };
 
     // Reads the import table of an executable file, 32-bit or 64-bit, without loading it. A file
@@ -113,8 +116,9 @@ namespace platf::game3d {
     //   such a game draws its dialogue;
     // - 32-bit, its executable importing a GDI text or glyph function, with a game library loaded;
     // - 64-bit, its executable itself importing Direct2D and DirectWrite, or the GDI glyph
-    //   function, with a game library loaded. Loaded modules alone say nothing there: many 64-bit
-    //   programs load Direct2D, and ordinary 3D games import a GDI text function too.
+    //   function without Direct3D 12, with a game library loaded. Loaded modules alone say nothing
+    //   there: many 64-bit programs load Direct2D, and an overlay may load Direct3D 12. Ordinary
+    //   3D games import a GDI text function too, and Direct3D 12 ones even the glyph function.
     [[nodiscard]] bool is_text_game_candidate(
       const std::filesystem::path &executable,
       std::span<const std::filesystem::path> loaded_modules,

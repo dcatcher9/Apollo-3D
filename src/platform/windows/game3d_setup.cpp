@@ -581,6 +581,7 @@ namespace platf::game3d {
             .kind = game.kind,
             .text_helper = game.text_helper,
             .chosen = game.chosen,
+            .native = game.native,
             .state = state_name,
             .detail = installation.detail,
             .reshade_present = installation.reshade_present,

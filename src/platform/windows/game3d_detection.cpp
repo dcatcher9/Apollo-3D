@@ -305,7 +305,7 @@ namespace platf::game3d {
         return {};
       }
       constexpr std::array<std::string_view, 4> gdi_text {"TextOut", "ExtTextOut", "DrawText", "DrawTextEx"};
-      bool direct2d = false, directwrite = false, gdi = false, glyphs = false;
+      bool direct2d = false, directwrite = false, gdi = false, glyphs = false, direct3d12 = false;
       const std::size_t descriptors = std::min<std::size_t>(directory.Size / sizeof(IMAGE_IMPORT_DESCRIPTOR), 4096);
       for (std::size_t index = 0; index < descriptors; ++index) {
         const auto *descriptor = image.at<IMAGE_IMPORT_DESCRIPTOR>(directory.VirtualAddress + index * sizeof(IMAGE_IMPORT_DESCRIPTOR));
@@ -315,6 +315,7 @@ namespace platf::game3d {
         const auto library = image.name(descriptor->Name);
         direct2d = direct2d || equal_ascii(library, "d2d1.dll");
         directwrite = directwrite || equal_ascii(library, "dwrite.dll");
+        direct3d12 = direct3d12 || equal_ascii(library, "d3d12.dll") || equal_ascii(library, "sl.interposer.dll");
         if ((gdi && glyphs) || (!equal_ascii(library, "gdi32.dll") && !equal_ascii(library, "user32.dll"))) {
           continue;
         }
@@ -350,7 +351,7 @@ namespace platf::game3d {
           glyphs = glyphs || function == "GetGlyphOutline";
         }
       }
-      return {direct2d && directwrite, gdi, glyphs};
+      return {direct2d && directwrite, gdi, glyphs, direct3d12};
     }
 
     using win32::starts_with_name;
@@ -409,7 +410,7 @@ namespace platf::game3d {
       return false;
     }
     if (native) {
-      return (imports.direct2d_text || imports.gdi_glyphs) && game_library_loaded(loaded_modules);
+      return (imports.direct2d_text || (imports.gdi_glyphs && !imports.direct3d12)) && game_library_loaded(loaded_modules);
     }
     // Direct2D text drawing always goes through DirectWrite.
     return (module_loaded(loaded_modules, L"dwrite.dll") && module_loaded(loaded_modules, L"d2d1.dll")) ||
@@ -584,7 +585,7 @@ namespace platf::game3d {
       }
       const bool serves = detail::text_helper_serves(*modules, native, imports);
       return foreground_application {
-        detected_game {*executable, foreground.process_id, creation_time, display_name(*executable), foreground.window, text ? game_kind_e::text_hook : game_kind_e::addon, text && serves},
+        detected_game {*executable, foreground.process_id, creation_time, display_name(*executable), foreground.window, text ? game_kind_e::text_hook : game_kind_e::addon, text && serves, false, native},
         text || addon,
         choosable,
         serves,

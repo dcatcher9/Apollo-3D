@@ -30,6 +30,7 @@ namespace platf::game3d {
       game_kind_e kind {};
       bool text_helper {};
       bool chosen {};
+      bool native {};  ///< 64-bit: the add-on can be installed for a text game by hand as well.
       std::string state;  ///< detail::published_state_name of the outcome shown.
       std::string detail;
       bool reshade_present {};

@@ -8294,8 +8294,10 @@ game, when one of these marks it as a text game:
 - a 64-bit process whose executable itself imports `d2d1.dll` and `dwrite.dll`, or the GDI glyph
   function, and that has loaded one of those libraries. Loaded modules alone mark nothing there,
   since many 64-bit programs load Direct2D, and neither does a GDI text function, which ordinary
-  3D games import too. Such a process is offered as a text game even where it also qualifies as
-  an add-on game, unless the add-on is already loaded in it.
+  3D games import too. The glyph function marks nothing in an executable that also imports
+  Direct3D 12 (`d3d12.dll`, or Streamline's `sl.interposer.dll` in its place): it is a 3D game, and
+  the helper could not follow its text. Such a process is offered as a text game even where it
+  also qualifies as an add-on game, unless the add-on is already loaded in it.
 
 The imports are read from the executable's file, so a game whose protector hides its import table
 is not recognized by the import rules. None of the rules proves what a program is: they decide
@@ -8491,8 +8493,9 @@ access views. Text drawn before the helper was loaded is known from the
 next time the game draws it. Text hidden by a clip the helper does not see is reported, and so is
 text the game paints over instead of clearing; whether reported text is on screen is the host's
 finding, from the picture, taken once for all the text reported. A 64-bit 3D game that
-imports the glyph function and is not yet set up for the add-on is offered as a text game; the
-add-on can still be installed for it with the bundled script, after which it is an add-on game.
+imports the glyph function but not Direct3D 12, and is not yet set up for the add-on, is offered as
+a text game. The card of a 64-bit text game therefore also shows the commands that install the
+add-on by hand (**Manual setup**), after which it is an add-on game.
 
 ## Streamed Game provider contract
 

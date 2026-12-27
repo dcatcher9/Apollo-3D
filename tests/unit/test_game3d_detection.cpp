@@ -2,7 +2,11 @@
 #include "src/platform/windows/game3d_detection.h"
 
 #include <array>
+#include <cstring>
+#include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
+#include <string>
 
 namespace {
   using platf::game3d::detail::is_game_candidate;
@@ -331,6 +335,40 @@ namespace {
     // process it marks nothing.
     EXPECT_TRUE(text_helper_serves(direct_write, false, glyphs));
     EXPECT_FALSE(text_helper_serves(direct_write, true, glyphs));
+  }
+
+  // A 3D game's executable can import the glyph function as well, for a font tool or a message
+  // box of its own. Taken for a text game it would never be offered the add-on.
+  TEST(Game3dDetection, TheGlyphFunctionMarksNoTextGameInADirect3D12Executable) {
+    const std::filesystem::path game = LR"(D:\Games\Example\Example.exe)";
+    const platf::game3d::detail::executable_imports_t glyphs {.gdi_glyphs = true}, direct3d12 {.gdi_text = true, .gdi_glyphs = true, .direct3d12 = true}, direct2d {.direct2d_text = true, .direct3d12 = true};
+    const std::array<std::filesystem::path, 3> loaded {L"d3d12.dll", L"gdi32.dll", L"xinput1_4.dll"};
+    EXPECT_FALSE(is_text_game_candidate(game, loaded, game_window(), capture, true, direct3d12));
+    EXPECT_TRUE(is_game_candidate(game, loaded, game_window(), capture));
+    // An overlay can load Direct3D 12 into a text game that draws by other means.
+    EXPECT_TRUE(is_text_game_candidate(game, loaded, game_window(), capture, true, glyphs));
+    // Direct2D text stays a text game's mark, and a 32-bit process can never run the add-on.
+    EXPECT_TRUE(is_text_game_candidate(game, loaded, game_window(), capture, true, direct2d));
+    EXPECT_TRUE(is_text_game_candidate(game, loaded, game_window(), capture, false, direct3d12));
+  }
+
+  TEST(Game3dDetection, AnImportTableNamesDirect3D12OrStreamlineInItsPlace) {
+    const auto file = std::filesystem::temp_directory_path() / ("sunshine-game3d-imports-" + std::to_string(GetCurrentProcessId()) + ".exe");
+    std::ifstream input(SUNSHINE_TEST_RESHADE_DLL, std::ios::binary);
+    const std::string image {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    // One name of the image's import table is replaced; every other byte stays.
+    const auto imported = image.find("api-ms-win-crt-");
+    ASSERT_NE(imported, std::string::npos);
+    for (const auto &[library, expected] : {std::pair {"d3d12.dll", true}, std::pair {"D3D12.dll", true}, std::pair {"sl.interposer.dll", true}, std::pair {"d3d11.dll", false}}) {
+      SCOPED_TRACE(library);
+      auto changed = image;
+      ASSERT_LT(std::strlen(library), std::strlen(changed.c_str() + imported));
+      changed.replace(imported, std::strlen(library) + 1, library, std::strlen(library) + 1);
+      std::ofstream(file, std::ios::binary | std::ios::trunc) << changed;
+      EXPECT_EQ(platf::game3d::detail::inspect_imports(file).direct3d12, expected);
+    }
+    std::error_code error;
+    std::filesystem::remove(file, error);
   }
 
   TEST(Game3dDetection, AKindChangeRestartsConfirmation) {

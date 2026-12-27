@@ -112,7 +112,10 @@
 
       <details v-if="showManualSetup" class="game3d-instructions">
         <summary>{{ $t('game3d_setup.manual_setup') }}</summary>
-        <p v-if="!needsReShade && !needsAddon">
+        <p v-if="isTextGame">
+          {{ $t('game3d_setup.manual_text_game') }}
+        </p>
+        <p v-else-if="!needsReShade && !needsAddon">
           {{ $t('game3d_setup.manual_close_game') }}
         </p>
         <p v-if="showRuntimeFallback">
@@ -239,14 +242,16 @@ export default {
       return this.setup?.detected && states.includes(this.setup.state) && Boolean(this.setup.identity)
     },
     showManualSetup() {
+      // The rules can take a 3D game for a text game. A 64-bit one can still get the add-on by
+      // hand, which makes it an add-on game from its next start.
+      if (this.isTextGame) return Boolean(this.setup.native) && this.canDecide
       return (
         this.setup?.detected &&
-        !this.isTextGame &&
         ['ready_to_install', 'declined', 'missing_addon', 'update_pending', 'unavailable'].includes(this.setup.state)
       )
     },
     showRuntimeFallback() {
-      return this.setup?.detected && (this.needsReShade || this.setup.state === 'unavailable')
+      return this.setup?.detected && (this.isTextGame || this.needsReShade || this.setup.state === 'unavailable')
     },
     gameDirectory() {
       return this.setup?.detected && this.setup.executable ? this.setup.executable.replace(/[\\/][^\\/]+$/, '') : ''
@@ -262,7 +267,7 @@ export default {
     installCommand() {
       const quote = value => `'${String(value).replace(/'/g, "''")}'`
       const script = this.setup?.install_script || '<hostdir>\\tools\\reshade\\install.ps1'
-      const allowRunning = this.needsReShade || this.needsAddon ? ' -AllowRunningGame' : ''
+      const allowRunning = this.isTextGame || this.needsReShade || this.needsAddon ? ' -AllowRunningGame' : ''
       return `& ${quote(script)} -GameExecutable ${quote(this.setup?.executable || '')}${allowRunning}`
     },
     status() {

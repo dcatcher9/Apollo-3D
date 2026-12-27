@@ -31,6 +31,7 @@ namespace confighttp {
         {"kind", card.kind == game_kind_e::text_hook ? "text_hook" : "addon"},
         {"text_helper", card.text_helper},
         {"chosen", card.chosen},
+        {"native", card.native},
         {"state", card.state},
         {"detail", card.detail},
         {"reshade_present", card.reshade_present},

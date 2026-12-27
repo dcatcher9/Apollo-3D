@@ -270,8 +270,9 @@ frame ([Dump 3D diagnostics](reshade-sbs.md#dump-3d-diagnostics)). For a new gam
 A 2D text game cannot use the add-on. Game 3D still handles it: after you confirm the game on the
 same **Game 3D setup** card, the host converts its picture and keeps the game's own text
 readable. Nothing is loaded and nothing is converted before you confirm. A 2D game that the
-detection rules do not recognise can be chosen by the owner. See
-[Text games](reshade-sbs.md#text-games).
+detection rules do not recognise can be chosen by the owner. If the card takes a 64-bit 3D game for
+a text game, install the add-on with the commands under **Manual setup** on the card; from its next
+launch the game is an add-on game. See [Text games](reshade-sbs.md#text-games).
 
 ## Updates
 
