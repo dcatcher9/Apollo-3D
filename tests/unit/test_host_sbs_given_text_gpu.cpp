@@ -211,7 +211,7 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
 
   const auto assets = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets";
   models::video_depth_estimator estimator {
-    device, context, assets, config::video_t::sbs_t {.volume = true}, video::host_sbs_v2_depth_model()
+    device, context, assets, config::video_t::sbs_t {}, video::host_sbs_v2_depth_model()
   };
   ASSERT_TRUE(estimator.is_valid());
   namespace host = platf::dxgi::host_sbs_pipeline;
@@ -320,18 +320,11 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
     ASSERT_TRUE(SUCCEEDED(pass.upload_subtitle_constants(device.Get(), context.Get(), constants)));
     const auto inputs = host::subtitle_inputs(observation);
     auto draw = pass.command({.sampler = sampler.Get()}, {input, observation.final_parallax(), observation.v2_state.Get()}, &inputs);
-    const auto grid = pass.prepare_group_field(context.Get(), draw, constants, inputs);
-    ASSERT_TRUE(grid.groups && grid.coverage && draw.eye_field);
-    // The borrowed row view names only this crop, even when a populated
-    // frame is immediately followed by a helper with no visible glyphs.
-    const auto rows = models::host_sbs_eye_field::companion(draw.eye_field);
-    ASSERT_TRUE(rows);
-    D3D11_SHADER_RESOURCE_VIEW_DESC row_desc {};
-    rows->GetDesc(&row_desc);
-    ASSERT_EQ(row_desc.Buffer.NumElements, height);
-    const auto scratch = words_of(rows.Get(), unused_width, unused_height);
-    ASSERT_GE(scratch.size(), row_desc.Buffer.FirstElement + height);
-    std::vector<std::uint32_t> expected_rows(height);
+    const auto grid = pass.prepare_letters(context.Get(), draw, constants, inputs);
+    ASSERT_TRUE(grid.groups && grid.coverage);
+    for (auto *const letters : draw.letters) {
+      ASSERT_TRUE(letters);
+    }
     const auto bits = words_of(grid.coverage, unused_width, unused_height);
     ASSERT_EQ(bits.size(), grid.columns * grid.rows);
     std::vector<std::uint32_t> expected(bits.size());
@@ -340,7 +333,6 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
       const int line = line_of(seen.result.observation.text_rows_top + row);
       for (UINT x = 0u; x < seen.matte_width; ++x) {
         if (matte[static_cast<std::size_t>(row) * seen.matte_width + x] == 1u) {
-          expected_rows[observation.text_rows_top + row] = 1u;
           const UINT dx = content.left + (2u * x + 1u) * content.width() / (2u * width);
           const UINT dy = content.top + (2u * (row + rows_top) + 1u) * content.height() / (2u * height);
           expected[(dy / 4u) * grid.columns + dx / 4u] |= 1u << (4u * (dy % 4u) + dx % 4u);
@@ -349,9 +341,6 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
       }
     }
     EXPECT_EQ(bits, expected);
-    for (UINT y = 0u; y < height; ++y) {
-      EXPECT_EQ(scratch[row_desc.Buffer.FirstElement + y], expected_rows[y]) << "row " << y;
-    }
   };
   const auto held = [](const seen_t &seen) {
     return seen.identity.size() == v2::text_identity_word_count && seen.identity[26] && seen.identity[27];
@@ -437,19 +426,19 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
   EXPECT_TRUE(held(seen));
   EXPECT_TRUE(seen.receipt->text_protected);
 
-  // Establish the independent Game pad protocol first. A Volume edit on
-  // this paused scene must keep raw depth and still publish fresh text.
-  estimator.set_pop_strength(2.8f, .8f, true, 100);
+  // A changed depth setting on this paused scene keeps the raw depth and still publishes
+  // fresh text.
+  estimator.set_depth({5.0f, 0.0f}, true);
   observe(first_only.Get(), lines[0][1], false, seen);
   ASSERT_FALSE(HasFatalFailure());
   const auto paused_owner = seen.receipt->depth_owner_frame_id;
-  for (const int volume : {350, 0, 100}) {
-    estimator.set_pop_strength(2.8f, .8f, true, volume);
+  for (const stereo_depth::setting_t setting : {stereo_depth::setting_t {8.0f, 0.0f}, {3.0f, 1.7f}, {5.0f, 0.0f}}) {
+    estimator.set_depth(setting, true);
     observe(first_only.Get(), lines[0][1], true, seen);
     ASSERT_FALSE(HasFatalFailure());
     EXPECT_EQ(seen.receipt->depth, receipt::depth_disposition_e::reuse);
     EXPECT_EQ(seen.receipt->depth_owner_frame_id, paused_owner);
-    EXPECT_EQ(seen.result.observation.parallax_v2_volume_percent, volume);
+    EXPECT_EQ(seen.result.observation.depth_setting, setting);
     EXPECT_EQ(seen.receipt->subtitle_frame_id, frame_id);
     EXPECT_TRUE(seen.receipt->text_protected);
     EXPECT_EQ(seen.on_line[0], bar_pixels_per_line);

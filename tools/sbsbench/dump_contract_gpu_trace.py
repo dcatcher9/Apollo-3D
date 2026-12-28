@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import math
+import json
 import struct
 from typing import Any, Dict
 
@@ -23,12 +23,10 @@ try:
         GPU_TRACE_RING_WORD_COUNT, GPU_TRACE_SHADER_SPEC, GPU_TRACE_SOURCE_CLOSURE_SHA256,
         GPU_TRACE_TOKEN_HIGH_COOKIE, GPU_TRACE_TOKEN_LOW_COOKIE, GPU_TRACE_WORK_FLAGS_COOKIE, GPU_TRACE_WORK_NONE,
         GPU_TRACE_WORK_OPTIONAL_TEXT_MASK, GPU_TRACE_WORK_SUBTITLE_OBSERVATION, SUBTITLE_IDENTITY_SCHEMA,
-        SUBTITLE_IDENTITY_TAG, SUBTITLE_IDENTITY_WORD_COUNT, _float32_bits, _is_sha256_hex, _uint32,
-        _uint32_words, _uint64, _uint64_words,
+        SUBTITLE_IDENTITY_TAG, SUBTITLE_IDENTITY_WORD_COUNT, _uint32, _uint32_words, _uint64, _uint64_words,
+        require_artifact,
     )
-    from .dump_contract_subtitle import (
-        _manifest_given_text_rows, _read_hashed_artifact, validate_subtitle_identity_words,
-    )
+    from .dump_contract_subtitle import manifest_given_text_rows, validate_subtitle_identity_words
 except ImportError:  # Direct script/module loading from tools/sbsbench.
     from dump_contract_schema import (  # type: ignore
         GPU_TRACE_CAPACITY, GPU_TRACE_CONTRACT_SCHEMA, GPU_TRACE_DECISION_COOKIE, GPU_TRACE_DECODED_SCHEMA,
@@ -41,12 +39,10 @@ except ImportError:  # Direct script/module loading from tools/sbsbench.
         GPU_TRACE_RING_WORD_COUNT, GPU_TRACE_SHADER_SPEC, GPU_TRACE_SOURCE_CLOSURE_SHA256,
         GPU_TRACE_TOKEN_HIGH_COOKIE, GPU_TRACE_TOKEN_LOW_COOKIE, GPU_TRACE_WORK_FLAGS_COOKIE, GPU_TRACE_WORK_NONE,
         GPU_TRACE_WORK_OPTIONAL_TEXT_MASK, GPU_TRACE_WORK_SUBTITLE_OBSERVATION, SUBTITLE_IDENTITY_SCHEMA,
-        SUBTITLE_IDENTITY_TAG, SUBTITLE_IDENTITY_WORD_COUNT, _float32_bits, _is_sha256_hex, _uint32,
-        _uint32_words, _uint64, _uint64_words,
+        SUBTITLE_IDENTITY_TAG, SUBTITLE_IDENTITY_WORD_COUNT, _uint32, _uint32_words, _uint64, _uint64_words,
+        require_artifact,
     )
-    from dump_contract_subtitle import (  # type: ignore
-        _manifest_given_text_rows, _read_hashed_artifact, validate_subtitle_identity_words,
-    )
+    from dump_contract_subtitle import manifest_given_text_rows, validate_subtitle_identity_words  # type: ignore
 
 _GPU_TRACE_ARTIFACTS = {
     "gpu_trace_ring.u32": "diagnostic GPU accepted-root completion history",
@@ -55,26 +51,14 @@ _GPU_TRACE_ARTIFACTS = {
 }
 
 
-def _validate_gpu_trace_manifest(
-        document: Dict[str, Any], artifacts: Dict[str, Any]) -> Dict[str, Any]:
-    summary = document.get("gpu_trace")
+def validate_gpu_trace_manifest(document: Dict[str, Any], artifacts: Dict[str, Any]) -> None:
+    """Check the trace's short form in the manifest and the entries of its three files."""
+    summary = document["gpu_trace"]
     if not isinstance(summary, dict) or not isinstance(summary.get("available"), bool):
         raise ValueError("dump_manifest.json has an invalid GPU trace summary")
     available = summary["available"]
     for name, stage in _GPU_TRACE_ARTIFACTS.items():
-        descriptor = artifacts.get(name)
-        expected_keys = {"available", "required", "stage", "description"}
-        if available:
-            expected_keys.add("sha256")
-        if (not isinstance(descriptor, dict) or set(descriptor) != expected_keys or
-                descriptor.get("available") is not available or
-                descriptor.get("required") is not False or
-                descriptor.get("stage") != stage or
-                not isinstance(descriptor.get("description"), str) or
-                not descriptor["description"] or
-                (available and not _is_sha256_hex(descriptor.get("sha256")))):
-            raise ValueError(
-                f"dump_manifest.json has an invalid optional GPU trace artifact {name}")
+        require_artifact(artifacts, name, stage, required=False, available=available)
     if not available:
         expected = {
             "available": False,
@@ -86,7 +70,7 @@ def _validate_gpu_trace_manifest(
         }
         if summary != expected:
             raise ValueError("unavailable GPU trace summary is not canonical")
-        return {"available": False}
+        return
 
     expected_keys = {
         "available", "required", "rendering_authority", "raw_artifact",
@@ -109,13 +93,6 @@ def _validate_gpu_trace_manifest(
     if (count == 0 or count > GPU_TRACE_CAPACITY or oldest == 0 or
             next_sequence != oldest + count or not oldest <= matched < next_sequence):
         raise ValueError("available GPU trace summary has impossible chronology")
-    return {
-        "available": True,
-        "record_count": count,
-        "oldest_sequence": oldest,
-        "next_sequence": next_sequence,
-        "matched_sequence": matched,
-    }
 
 
 # The retired subtitle disposition of a reuse that held the earlier frame's text. The values
@@ -383,11 +360,6 @@ _GPU_TRACE_WORK_NAMES = {
 }
 
 
-def _gpu_trace_json_float(word: int) -> float | None:
-    value = _float32_bits(word)
-    return value if math.isfinite(value) else None
-
-
 def validate_gpu_trace_ring(
         payload: Any, *, matched_frame_id: int,
         analysis_generation: int, source_width: int, source_height: int,
@@ -552,39 +524,30 @@ def validate_gpu_trace_ring(
     }
 
 
-def _verify_gpu_trace_artifacts(
-        dump_dir: Any, manifest: Dict[str, Any], *,
-        input_region: Dict[str, Any], field_width: int, field_height: int) -> Dict[str, Any]:
-    import json
-
+def verify_gpu_trace_files(
+        files: Dict[str, bytes], manifest: Dict[str, Any], region: Dict[str, Any]) -> Dict[str, Any]:
+    """Check that a trace is complete, belongs to this package, and was decoded from its ring."""
     summary = manifest["gpu_trace"]
     if summary["available"] is not True:
         return {"available": False}
-    artifacts = manifest["artifacts"]
-    raw = _read_hashed_artifact(dump_dir, artifacts, "gpu_trace_ring.u32")
-    decoded_payload = _read_hashed_artifact(dump_dir, artifacts, "gpu_trace.json")
-    contract_payload = _read_hashed_artifact(
-        dump_dir, artifacts, "gpu_trace_contract.json")
     try:
-        decoded_document = json.loads(decoded_payload.decode("utf-8"))
-        contract_document = json.loads(contract_payload.decode("utf-8"))
+        decoded_document = json.loads(files["gpu_trace.json"].decode("utf-8"))
+        contract_document = json.loads(files["gpu_trace_contract.json"].decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError("GPU trace JSON artifact is malformed") from error
     validate_gpu_trace_contract_document(contract_document)
-    expected_domain = _gpu_trace_domain_tag(
-        input_region, manifest.get("color_mode"), field_width, field_height)
     ring = validate_gpu_trace_ring(
-        raw,
-        matched_frame_id=_uint64(
-            manifest.get("matched_frame_id"), "dump manifest matched frame id"),
-        analysis_generation=input_region["analysis_generation"],
-        source_width=input_region["inference_width"],
-        source_height=input_region["inference_height"],
-        field_width=field_width,
-        field_height=field_height,
-        expected_domain_tag=expected_domain,
-        input_domain_reset=input_region["input_domain_reset"],
-        matched_text_given=_manifest_given_text_rows(manifest) is not None,
+        files["gpu_trace_ring.u32"],
+        matched_frame_id=manifest["matched_frame_id"],
+        analysis_generation=region["analysis_generation"],
+        source_width=region["inference_width"],
+        source_height=region["inference_height"],
+        field_width=region["tensor_width"],
+        field_height=region["tensor_height"],
+        expected_domain_tag=_gpu_trace_domain_tag(
+            region, manifest["color_mode"], region["tensor_width"], region["tensor_height"]),
+        input_domain_reset=region["input_domain_reset"],
+        matched_text_given=manifest_given_text_rows(manifest) is not None,
     )
     if decoded_document != ring["decoded"]:
         raise ValueError("gpu_trace.json disagrees with the authenticated raw ring")
@@ -608,7 +571,7 @@ def _verify_gpu_trace_artifacts(
     }
 
 
-def _gpu_trace_depth_owner(
+def gpu_trace_depth_owner(
         records: Any, matched: Dict[str, Any]) -> Dict[str, Any] | None:
     """Return the record whose depth a matched reuse keeps, when the ring still proves it.
 

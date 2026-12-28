@@ -15,7 +15,7 @@
 namespace models::host_sbs_subtitle_publication {
   using Microsoft::WRL::ComPtr;
 
-  // These are the six GPU operands of one completed subtitle draw. Current source RGB
+  // These are the GPU operands of one completed subtitle draw. Current source RGB
   // still comes from the converter on every draw and is compared with this display band.
   enum operand : std::size_t { base, state, matte, display_band, identity, count };
   using inputs_t = std::array<ID3D11ShaderResourceView *, count>;
@@ -31,7 +31,7 @@ namespace models::host_sbs_subtitle_publication {
     struct slot_t {
       std::shared_ptr<views_t> views;
       std::array<resource_copy_t, count> operands;
-      resource_copy_t eye_field;
+      resource_copy_t eyes, rows;
     };
     // On the converter thread one publication may still be retained while its successor is
     // completed. A reader holding its lease keeps that slot out of the writer's rotation.
@@ -93,17 +93,13 @@ namespace models::host_sbs_subtitle_publication {
           if (!prepare(device, slot.operands[i], sources[i])) return {};
           slot.views->srv[i] = slot.operands[i].view;
         }
-        // The companion is private data on the Base SRV. CopyResource only copies texels.
-        // Snapshot both fields before the producer can advance to another frame.
-        const auto eye = host_sbs_eye_field::companion(sources[base]);
-        if (eye) {
-          if (!prepare(device, slot.eye_field, eye.Get()) ||
-              !host_sbs_eye_field::attach(slot.views->srv[base].Get(), slot.eye_field.view.Get())) return {};
-          context->CopyResource(slot.eye_field.copy.Get(), slot.eye_field.original.Get());
-        } else if (slot.eye_field.view) {
-          if (!host_sbs_eye_field::attach(slot.views->srv[base].Get(), nullptr)) return {};
-          slot.eye_field = {};
-        }
+        // The companions are private data on the Base SRV. CopyResource only copies texels.
+        // Snapshot all three fields before the producer can advance to another frame.
+        const auto field = host_sbs_eye_field::companions(sources[base]);
+        if (!field || !prepare(device, slot.eyes, field.eyes.Get()) || !prepare(device, slot.rows, field.rows.Get()) ||
+            !host_sbs_eye_field::attach(slot.views->srv[base].Get(), slot.eyes.view.Get(), slot.rows.view.Get())) return {};
+        context->CopyResource(slot.eyes.copy.Get(), slot.eyes.original.Get());
+        context->CopyResource(slot.rows.copy.Get(), slot.rows.original.Get());
         // Ordered on the same immediate context as the producer's writes. No CPU wait,
         // query, flush, or transfer across the PCIe bus is required to close a publication.
         for (const auto &operand : slot.operands) context->CopyResource(operand.copy.Get(), operand.original.Get());

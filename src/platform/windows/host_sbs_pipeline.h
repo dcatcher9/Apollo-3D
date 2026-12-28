@@ -2,8 +2,8 @@
  * @file src/platform/windows/host_sbs_pipeline.h
  * @brief The production Host SBS V2 pass shared by live Host 3D and the offline native pass.
  *
- * Live Host 3D, text games and Convert Video prepare the per-eye scene grid and use the
- * same ordinary V2 draw.
+ * Live Host 3D, text games and Convert Video prepare a picture's texts here and use the same
+ * ordinary V2 draw.
  */
 #pragma once
 
@@ -82,15 +82,16 @@ namespace platf::dxgi::host_sbs_pipeline {
 
   /** The completed subtitle operands one observation publishes for the draw. */
   struct subtitle_inputs_t {
+    std::uint64_t clock_us = 0u;  ///< when the observed picture was taken; texts move by this clock
     ID3D11ShaderResourceView *text_matte = nullptr;  ///< t3 during compute
     ID3D11ShaderResourceView *display_band = nullptr;  ///< t4: the text band of the completed observation
     ID3D11ShaderResourceView *text_identity = nullptr;  ///< t5: text identity words
     models::depth_tensor_shape_t field {};
     models::depth_tensor_content_rect_t content {};
 
-    /** All three inputs are required for group preparation. */
+    /** All of them are required to prepare the letters. */
     [[nodiscard]] bool complete() const noexcept {
-      return text_matte && display_band && text_identity;
+      return clock_us && text_matte && display_band && text_identity;
     }
   };
 
@@ -99,8 +100,8 @@ namespace platf::dxgi::host_sbs_pipeline {
   /** The colour and geometry one draw samples. */
   struct frame_t {
     ID3D11ShaderResourceView *source = nullptr;  ///< t0: the colour actually drawn
-    ID3D11ShaderResourceView *base = nullptr;  ///< t1: Base (or a replay's encoded field)
-    ID3D11ShaderResourceView *state = nullptr;  ///< t2: ParallaxState (or the replay's health state)
+    ID3D11ShaderResourceView *base = nullptr;  ///< t1: Base with its two attached fields
+    ID3D11ShaderResourceView *state = nullptr;  ///< t2: the depth field's state
   };
 
   /** Where and with which programs one draw renders. */
@@ -164,16 +165,17 @@ namespace platf::dxgi::host_sbs_pipeline {
 
     // ---- Per-frame dispatch ----
 
-    /** Both network and game text change only the scene grid consumed by the ordinary draw. */
-    [[nodiscard]] models::host_sbs_text_groups::view_t prepare_group_field(
+    /** Cut this picture's texts out and place them, so that `draw` lays them over the scene.
+     * Network masks and given masks take the same way; the scene's fields are only read.
+     * Returns the groups for a dump, empty when the draw gets no letters. */
+    [[nodiscard]] models::host_sbs_text_groups::view_t prepare_letters(
       ID3D11DeviceContext *context, host_sbs_v2_draw_command_t &draw,
-      const models::host_sbs_subtitle_render_constants_t &constants, const subtitle_inputs_t &inputs,
-      bool export_dense = false
+      const models::host_sbs_subtitle_render_constants_t &constants, const subtitle_inputs_t &inputs
     );
 
     models::host_sbs_text_groups::pass_t &groups() noexcept { return groups_; }
 
-    /** t0..t2 and b2 for the ordinary draw, plus b3 for optional group preparation. */
+    /** t0..t2 and b2 for the ordinary draw, plus b3 for its texts. */
     [[nodiscard]] host_sbs_v2_draw_command_t command(
       const output_t &output,
       const frame_t &frame,

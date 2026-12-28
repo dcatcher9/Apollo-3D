@@ -747,7 +747,8 @@ namespace offline_sbs::wire {
       {"model", runtime.model},
       {"frame_transport", runtime.frame_transport},
       {"model_url", runtime.model_url},
-      {"pop_strength", runtime.pop_strength},
+      {"depth_front", runtime.depth_front},
+      {"depth_behind", runtime.depth_behind},
       {"depth_width", runtime.depth_width},
       {"depth_height", runtime.depth_height},
       {"depth_reuse_interval", runtime.depth_reuse_interval},
@@ -899,8 +900,8 @@ namespace offline_sbs::wire {
     require_exact_keys(
       runtime,
       std::array {
-        "model"sv, "frame_transport"sv, "model_url"sv, "pop_strength"sv, "depth_width"sv,
-        "depth_height"sv, "depth_reuse_interval"sv, "cuda_graph"sv,
+        "model"sv, "frame_transport"sv, "model_url"sv, "depth_front"sv, "depth_behind"sv,
+        "depth_width"sv, "depth_height"sv, "depth_reuse_interval"sv, "cuda_graph"sv,
         "cuda_graph_captured"sv, "input_color_space"sv, "input_frame_format"sv,
         "input_texture_format"sv, "input_transfer"sv, "input_primaries"sv,
         "input_reference_white_nits"sv, "packed_texture_format"sv,
@@ -922,7 +923,11 @@ namespace offline_sbs::wire {
     }
     typed_runtime.model = required_string(runtime, "model", "whole-clip resolved runtime");
     typed_runtime.model_url = required_string(runtime, "model_url", "whole-clip resolved runtime");
-    typed_runtime.pop_strength = finite_number(runtime, "pop_strength", "whole-clip resolved runtime");
+    typed_runtime.depth_front = finite_number(runtime, "depth_front", "whole-clip resolved runtime");
+    typed_runtime.depth_behind = finite_number(runtime, "depth_behind", "whole-clip resolved runtime");
+    if (!stereo_depth::valid(typed_runtime.depth_front, typed_runtime.depth_behind)) {
+      throw contract_error("whole-clip resolved runtime depth is out of range");
+    }
     typed_runtime.depth_width = signed_integer<int>(runtime, "depth_width", "whole-clip resolved runtime");
     typed_runtime.depth_height = signed_integer<int>(runtime, "depth_height", "whole-clip resolved runtime");
     typed_runtime.depth_reuse_interval = signed_integer<int>(runtime, "depth_reuse_interval", "whole-clip resolved runtime");

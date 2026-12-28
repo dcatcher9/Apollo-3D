@@ -21,24 +21,22 @@ namespace {
     return time_point {ms};
   }
 
-  // One converter's view of the publisher: its settings, its collector, and the event a control
-  // thread would read. take() removes what was raised, so an empty take() is "nothing published".
+  // One converter's view of the publisher: its collector, and the event a control thread would
+  // read. take() removes what was raised, so an empty take() is "nothing published".
   struct session_t {
     std::shared_ptr<safe::mail_raw_t> mail = std::make_shared<safe::mail_raw_t>();
     host_sbs_telemetry_publisher_t::event_t event = mail->event<video::sbs_telemetry_snapshot_t>("test_sbs_telemetry");
     std::shared_ptr<video::sbs_telemetry_subscription_t> subscription = std::make_shared<video::sbs_telemetry_subscription_t>();
-    config::video_t::sbs_t settings {};
     std::shared_ptr<models::host_sbs_telemetry::collector> performance = std::make_shared<models::host_sbs_telemetry::collector>();
     host_sbs_telemetry_publisher_t publisher;
 
     explicit session_t(const std::uint32_t generation = 7u) {
-      settings.pop_strength = 1.25;
       subscription->update(true, true, 50);
       publisher.reset(event, subscription, generation);
     }
 
     [[nodiscard]] host_sbs_telemetry_publisher_t::context_t context() const {
-      return {settings, performance};
+      return {performance};
     }
 
     [[nodiscard]] std::optional<video::sbs_telemetry_snapshot_t> take() {
@@ -54,7 +52,6 @@ namespace {
     models::depth_telemetry_sample sample;
     sample.depth_width = 518;
     sample.depth_height = 294;
-    sample.pop_strength = 1.5f;
     sample.edge_fraction = 0.125f;
     sample.zero_anchor_shift_px = 3.0f;
     sample.subject_depth = 0.25f;
@@ -119,7 +116,7 @@ TEST(HostSbsTelemetryPublisherTest, AttemptsAreLimitedToTheSubscriptionInterval)
   EXPECT_TRUE(session.publisher.attempt_due(at(1111ms)));
 }
 
-TEST(HostSbsTelemetryPublisherTest, AReadySnapshotCarriesTheSampleTheSettingsAndTheCollector) {
+TEST(HostSbsTelemetryPublisherTest, AReadySnapshotCarriesTheSampleAndTheCollector) {
   session_t session;
   auto result = sampled((1ull << 32) + 42u, at(5ms));
   result.sample->profile_initialized = true;
@@ -132,17 +129,13 @@ TEST(HostSbsTelemetryPublisherTest, AReadySnapshotCarriesTheSampleTheSettingsAnd
   EXPECT_EQ(snapshot->sequence, 1u);
   EXPECT_EQ(
     snapshot->valid_fields,
-    video::sbs_telemetry_valid_field::config | video::sbs_telemetry_valid_field::effective_pop |
-      video::sbs_telemetry_valid_field::valid_fraction | video::sbs_telemetry_valid_field::faults
+    video::sbs_telemetry_valid_field::config | video::sbs_telemetry_valid_field::valid_fraction |
+      video::sbs_telemetry_valid_field::faults
   );
   EXPECT_EQ(snapshot->runtime_flags, video::sbs_telemetry_runtime_flag::profile_initialized);
   EXPECT_EQ(snapshot->depth_width, 518u);
   EXPECT_EQ(snapshot->depth_height, 294u);
   EXPECT_EQ(snapshot->zero_plane_mode, 2u);
-  // The sample's strength replaces the configured one in all three fields.
-  EXPECT_EQ(snapshot->pop_floor, 1.5f);
-  EXPECT_EQ(snapshot->pop_ceiling, 1.5f);
-  EXPECT_EQ(snapshot->effective_pop, 1.5f);
   EXPECT_EQ(snapshot->edge_fraction, 0.125f);
   EXPECT_EQ(snapshot->zero_anchor_shift_px, 3.0f);
   EXPECT_EQ(snapshot->subject_depth, 0.25f);
@@ -238,7 +231,6 @@ TEST(HostSbsTelemetryPublisherTest, AnInactiveProducerPublishesOneFailureUntilIt
   EXPECT_EQ(failed->generation, 7u);
   EXPECT_EQ(failed->sequence, 2u);
   EXPECT_EQ(failed->valid_fields, video::sbs_telemetry_valid_field::config);
-  EXPECT_EQ(failed->pop_floor, 1.25f) << "a failure carries the configured strength";
   EXPECT_EQ(failed->performance, session.performance);
   for (int output = 0; output < 3; ++output) {
     session.publisher.publish_inactive_producer(session.context());

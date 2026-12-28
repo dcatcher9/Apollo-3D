@@ -4,6 +4,7 @@
 #include "foreground_window_region.h"
 #include "src/reshade_bridge_protocol.h"
 #include "src/reshade_bridge_window.h"
+#include "src/stereo_depth.h"
 
 #include <chrono>
 #include <cstdint>
@@ -91,11 +92,11 @@ namespace platf::reshade_bridge {
     // so a change while attached requests the connection again under a new nonce.
     void set_stream_pq(bool stream_pq);
 
-    // The presenter's Game 3D strength (config::host_sbs_pop_strength's range): the producer
-    // multiplies the game's own strength by strength / 1.75 while this consumer is attached. A
-    // value outside the range asks for nothing. Cheap to call for every frame; a change needs no
-    // new connection.
-    void set_strength(float strength, int volume_percent = -1);
+    // The depth setting of the screen that shows the game. The add-on makes the depth itself and
+    // takes only a strength and a Volume percent: it gets a strength that grows with In front and
+    // Behind together, 2.0 at 5 percent, and 100 percent Volume. Cheap to call for every frame; a
+    // change needs no new connection.
+    void set_depth(stereo_depth::setting_t setting);
 
     // Calls `wake` from a thread-pool thread each time the attached export's ready fence advances,
     // so the owner converts a finished frame when it completes instead of at its next poll. The

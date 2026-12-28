@@ -4,6 +4,8 @@
  */
 #include "test_video_support.h"
 
+#include <src/host_sbs/eye_field.h>
+
 TEST(ParallaxV2ContractTest, LiveModelResolverPinsAuthenticatedProductionIdentity) {
   namespace v2 = models::depth_coordinate_v2;
   ASSERT_EQ(v2::model_calibrations.size(), 1u);
@@ -14,166 +16,48 @@ TEST(ParallaxV2ContractTest, LiveModelResolverPinsAuthenticatedProductionIdentit
   EXPECT_EQ(live.url, production.depth_model_url);
 }
 
-TEST(ParallaxV2ContractTest, SerializedRendererStateFailsClosedOnAnyBrokenSeal) {
+TEST(ParallaxV2ContractTest, OnlyACompleteStateRecordIsValid) {
   namespace v2 = models::depth_coordinate_v2;
-  const float raw_scale = v2::model_calibrations.front().raw_coordinate_scale;
+  const auto state = host_sbs_test::depth_state({4.5f, 1.0f}, 0x1'0000'0002u, 1.25f);
+  ASSERT_TRUE(v2::state_words_are_valid(state));
+  EXPECT_TRUE(v2::state_is_authorised(state));
+  EXPECT_EQ(v2::state_clock(state), 0x1'0000'0002u);
 
-  auto empty = v2::state_initial_words;
-  EXPECT_TRUE(v2::parallax_state_words_are_authenticated(empty, raw_scale));
+  // A record without a depth is well formed: the renderer shows the picture flat.
+  v2::state_words_t empty {};
+  EXPECT_FALSE(v2::state_words_are_valid(empty));
+  empty[v2::state_tag] = v2::contract_tag;
+  EXPECT_TRUE(v2::state_words_are_valid(empty));
+  EXPECT_FALSE(v2::state_is_authorised(empty));
 
-  auto initialized = empty;
-  initialized[v2::center] = std::bit_cast<std::uint32_t>(0.25f);
-  // Exercise the tightest valid divisor, including a seed at maximum strength.
-  initialized[v2::inverse_scale] =
-    std::bit_cast<std::uint32_t>(1.0f / (raw_scale * v2::host_floor_min_ratio));
-  initialized[v2::calibration_revision] = 1u;
-  initialized[v2::frame_valid] = std::bit_cast<std::uint32_t>(1.0f);
-  initialized[v2::renderer_authorization_bits] = v2::contract_tag;
-  host_sbs_test::seal_adaptive_camera(initialized);
-  ASSERT_TRUE(v2::parallax_state_words_are_authenticated(initialized, raw_scale));
-
-  for (const auto index : {
-         v2::contract_tag_bits,
-         v2::camera_center_integrity_bits,
-         v2::renderer_authorization_bits,
-         v2::joint_plane_mode_bits,
-       }) {
-    auto corrupt = initialized;
+  for (const auto index : {v2::state_tag, v2::state_authorised}) {
+    auto corrupt = state;
     corrupt[index] ^= 1u;
-    EXPECT_FALSE(v2::parallax_state_words_are_authenticated(corrupt, raw_scale))
-      << "state word " << index << " was not authenticated";
+    EXPECT_FALSE(v2::state_words_are_valid(corrupt)) << "state word " << index;
   }
-  EXPECT_FALSE(v2::parallax_state_words_are_authenticated(initialized, raw_scale * 1.01f));
-}
-
-TEST(ParallaxV2ContractTest, AdaptiveStateBindsModeClockAndModelScaleFloor) {
-  namespace v2 = models::depth_coordinate_v2;
-  const float raw_scale = v2::model_calibrations.front().raw_coordinate_scale;
-  auto state = v2::state_initial_words;
-  const auto seal = [](v2::state_words_t &words) {
-    words[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(words);
+  for (std::size_t index = v2::state_far_end; index < state.size(); ++index) {
+    for (const float value : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+      auto corrupt = state;
+      corrupt[index] = std::bit_cast<std::uint32_t>(value);
+      EXPECT_FALSE(v2::state_words_are_valid(corrupt)) << "state word " << index;
+    }
+  }
+  const auto rejects = [&state](const std::size_t index, const float value) {
+    auto wrong = state;
+    wrong[index] = std::bit_cast<std::uint32_t>(value);
+    EXPECT_FALSE(v2::state_words_are_valid(wrong)) << "state word " << index << " = " << value;
   };
-  ASSERT_TRUE(v2::parallax_state_words_are_authenticated(state, raw_scale, v2::adaptive_policy_id));
-  EXPECT_FALSE(v2::parallax_state_words_are_authenticated(state, raw_scale, 0u));
-  state[v2::center] = std::bit_cast<std::uint32_t>(2.4f);
-  state[v2::inverse_scale] = std::bit_cast<std::uint32_t>(1.0f / raw_scale);
-  state[v2::calibration_revision] = 2u;
-  state[v2::frame_valid] = std::bit_cast<std::uint32_t>(1.0f);
-  state[v2::renderer_authorization_bits] = v2::contract_tag;
-  state[v2::gain_last_observation_low] = 100000u;
-  state[v2::gain_clock_armed] = 1u;
-  state[v2::gain_seed_count] = 1u;
-  state[v2::gain_target_zero] = state[v2::center];
-  state[v2::gain_target_inverse_scale] = state[v2::inverse_scale];
-  state[v2::gain_target_nearest] = std::bit_cast<std::uint32_t>(raw_scale);
-  state[v2::gain_display_limit] = std::bit_cast<std::uint32_t>(v2::direct_container_limit);
-  state[v2::gain_seed_first_low] = state[v2::gain_seed_last_low] = 100000u;
-  state[v2::gain_seed_mean_nearest] = state[v2::gain_target_nearest];
-  state[v2::gain_seed_mean_zero] = state[v2::center];
-  seal(state);
-  ASSERT_TRUE(v2::parallax_state_words_are_authenticated(state, raw_scale, 3u));
-  for (const std::uint32_t mode : {0u, 1u, 2u, 4u}) {
-    auto corrupt = state;
-    corrupt[v2::joint_plane_mode_bits] = mode;
-    seal(corrupt);
-    EXPECT_FALSE(v2::parallax_state_words_are_authenticated(corrupt, raw_scale));
-  }
-  for (const float inverse : {0.0f, -1.0f, 1.0f,
-         std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
-    auto corrupt = state;
-    corrupt[v2::inverse_scale] = std::bit_cast<std::uint32_t>(inverse);
-    seal(corrupt);
-    EXPECT_FALSE(v2::parallax_state_words_are_authenticated(corrupt, raw_scale));
-  }
-  for (std::size_t word = v2::gain_last_observation_low; word < state.size(); ++word) {
-    auto corrupt = state;
-    corrupt[word] ^= 1u;
-    EXPECT_FALSE(v2::parallax_state_words_are_authenticated(corrupt, raw_scale)) << word;
-  }
-  // An unavailable observation retains the complete sealed camera but removes render authority.
-  state[v2::frame_valid] = std::bit_cast<std::uint32_t>(0.0f);
-  state[v2::renderer_authorization_bits] = 0u;
-  EXPECT_TRUE(v2::parallax_state_words_are_authenticated(state, raw_scale, 3u));
-  state[v2::center] = state[v2::inverse_scale] = 0u;
-  std::fill(state.begin() + v2::gain_last_observation_low, state.end(), 0u);
-  seal(state);
-  EXPECT_TRUE(v2::parallax_state_words_are_authenticated(state, raw_scale, 3u));
+  rejects(v2::state_scale, 0.0f);
+  rejects(v2::state_in_front, -0.1f);
+  rejects(v2::state_in_front, 7.1f);  // more than 8 % together with 1 % behind
+  rejects(v2::state_behind, 3.2f);
+  rejects(v2::state_window, 0.9f);
+  rejects(v2::state_window, 1.6f);
+  EXPECT_FALSE(v2::state_words_are_valid(host_sbs_test::depth_state({}, 0u)));
 }
 
-TEST(ParallaxV2ContractTest, VerticalMotionRefreshesOnceWithoutChangingGain) {
-  models::depth_coordinate_v2::live_pop_t pad {2.f};
-  const auto gain = pad.gain();
-  for (float y : {0.2f, 0.21f, 0.4f, -0.2f, 0.f}) {
-    pad.request(2.f, y);
-    EXPECT_TRUE(pad.admit_root());
-    EXPECT_EQ(pad.adjustment(), y);
-    EXPECT_EQ(pad.gain(), gain);
-    EXPECT_FALSE(pad.admit_root());
-  }
-  pad.request(3.f, .81f);
-  EXPECT_FALSE(pad.admit_root());
-  pad.request(3.f, -.21f);
-  EXPECT_FALSE(pad.admit_root());
-  pad.request(3.f, -.12f);
-  EXPECT_TRUE(pad.admit_root());
-  EXPECT_EQ(pad.adjustment(), -.12f);
-  EXPECT_EQ(pad.strength(), 3.f);
-}
-
-TEST(ParallaxV2ContractTest, AChangedStrengthStartsWithAnAdmittedRootAndAsksForItOnce) {
+TEST(ParallaxV2ContractTest, ShaderProvenanceFailsClosed) {
   namespace v2 = models::depth_coordinate_v2;
-  v2::live_pop_t pop {1.75f};
-  EXPECT_FLOAT_EQ(pop.strength(), 1.75f);
-  EXPECT_FLOAT_EQ(pop.gain(), v2::requested_gain_for_config(1.75f));
-  // The same strength again changes nothing, however often it is handed in.
-  pop.request(1.75f);
-  EXPECT_FALSE(pop.admit_root());
-
-  // A new strength waits for a root: an observation that completes before one is admitted
-  // still reports what its field was mapped with.
-  pop.request(2.5f);
-  EXPECT_FLOAT_EQ(pop.strength(), 1.75f);
-  EXPECT_TRUE(pop.admit_root());
-  EXPECT_FLOAT_EQ(pop.strength(), 2.5f);
-  EXPECT_FLOAT_EQ(pop.gain(), v2::requested_gain_for_config(2.5f));
-  EXPECT_TRUE(v2::parallax_runtime_constants_are_valid(v2::model_calibrations.front().raw_coordinate_scale, pop.strength(), pop.gain()));
-  EXPECT_FALSE(pop.admit_root());
-
-  // Only the last of several values handed in between two roots is taken.
-  pop.request(1.5f);
-  pop.request(2.0f);
-  EXPECT_TRUE(pop.admit_root());
-  EXPECT_FLOAT_EQ(pop.strength(), 2.0f);
-  // Going back to the active strength before a root is admitted asks for nothing.
-  pop.request(2.25f);
-  pop.request(2.0f);
-  EXPECT_FALSE(pop.admit_root());
-
-  // A value no gain can be made from leaves the strength alone.
-  for (const float invalid : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
-    pop.request(invalid);
-    EXPECT_FALSE(pop.admit_root()) << invalid;
-    EXPECT_FLOAT_EQ(pop.strength(), 2.0f);
-  }
-}
-
-TEST(ParallaxV2ContractTest, RuntimeConstantsAndShaderProvenanceFailClosed) {
-  namespace v2 = models::depth_coordinate_v2;
-  const float raw_scale = v2::model_calibrations.front().raw_coordinate_scale;
-  constexpr float pop = 1.75f;
-  const float gain = v2::requested_gain_for_config(pop);
-
-  EXPECT_TRUE(v2::parallax_runtime_constants_are_valid(raw_scale, pop, gain));
-  EXPECT_FALSE(v2::parallax_runtime_constants_are_valid(0.0f, pop, gain));
-  EXPECT_FALSE(v2::parallax_runtime_constants_are_valid(raw_scale, 0.0f, 0.0f));
-  EXPECT_FALSE(v2::parallax_runtime_constants_are_valid(raw_scale, -pop, gain));
-  EXPECT_FALSE(v2::parallax_runtime_constants_are_valid(raw_scale, pop, gain * 2.0f));
-  EXPECT_FALSE(v2::parallax_runtime_constants_are_valid(
-    raw_scale,
-    std::numeric_limits<float>::quiet_NaN(),
-    gain
-  ));
-
   models::parallax_v2_shader_provenance_t identity {
     .source_closure_schema = v2::shader_source_closure_schema,
     .source_compile_flags = v2::shader_source_compile_flags,
@@ -447,11 +331,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   ASSERT_TRUE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)));
   ASSERT_TRUE(SUCCEEDED(device->CreateShaderResourceView(texture.Get(), nullptr, &view)));
 
-  const auto create_r32_float_view = [&device](
-    const UINT width,
-    const UINT height,
-    ComPtr<ID3D11ShaderResourceView> &created_view
-  ) {
+  const auto create_r32_float_view = [&device](const UINT width, const UINT height) {
     D3D11_TEXTURE2D_DESC field_desc {};
     field_desc.Width = width;
     field_desc.Height = height;
@@ -462,38 +342,32 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     field_desc.Usage = D3D11_USAGE_DEFAULT;
     field_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     ComPtr<ID3D11Texture2D> field_texture;
-    return SUCCEEDED(device->CreateTexture2D(
-             &field_desc, nullptr, &field_texture
-           )) &&
-           SUCCEEDED(device->CreateShaderResourceView(
-             field_texture.Get(), nullptr, &created_view
-           ));
-  };
-  const auto create_field_views = [&create_r32_float_view](
-    const UINT width,
-    const UINT height,
-    std::array<ComPtr<ID3D11ShaderResourceView>, 4u> &views
-  ) {
-    for (auto &field_view : views) {
-      if (!create_r32_float_view(width, height, field_view)) {
-        return false;
-      }
+    ComPtr<ID3D11ShaderResourceView> created_view;
+    EXPECT_TRUE(SUCCEEDED(device->CreateTexture2D(&field_desc, nullptr, &field_texture)));
+    if (field_texture) {
+      EXPECT_TRUE(SUCCEEDED(device->CreateShaderResourceView(field_texture.Get(), nullptr, &created_view)));
     }
-    return true;
+    return created_view;
   };
-
-  // The candidate, the vertical majorant, the vertical share and Base, each its own texture.
-  std::array<ComPtr<ID3D11ShaderResourceView>, 4u> coarse_field_views;
-  ASSERT_TRUE(create_field_views(770u, 434u, coarse_field_views));
+  // Base with the two fields that the renderer looks a picture up through. The rows cover the
+  // picture itself, which is smaller than the field where a video window is padded.
+  const auto create_field = [&create_r32_float_view](const UINT width, const UINT height, models::depth_tensor_content_rect_t picture = {}) {
+    auto base = create_r32_float_view(width, height);
+    if (!picture.width()) {
+      picture = {0u, 0u, width, height};
+    }
+    EXPECT_TRUE(models::host_sbs_eye_field::attach(
+      base.Get(),
+      create_r32_float_view(width, height * 2u).Get(),
+      create_r32_float_view((picture.width() + 3u) / 4u, (picture.height() + 3u) / 4u).Get()
+    ));
+    return base;
+  };
 
   const auto &calibration = v2::model_calibrations.front();
   models::depth_observation_views_t result;
-  result.v2_candidate_parallax = coarse_field_views[0];
-  result.v2_vertical_majorant = coarse_field_views[1];
-  result.v2_vertical_conditioned = coarse_field_views[2];
-  result.v2_base_final_parallax = coarse_field_views[3];
+  result.v2_base_final_parallax = create_field(770u, 434u);
   result.v2_state = view;
-  result.v2_frame_stats = view;
   result.text_identity = view;
   result.raw_model_provenance =
     std::make_shared<const models::raw_model_provenance_t>(
@@ -523,9 +397,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   result.completed_frame_valid = true;
   result.completed_frame_id = 1;
   result.parallax_v2_producer_active = true;
-  result.parallax_v2_raw_coordinate_scale = calibration.raw_coordinate_scale;
-  result.parallax_v2_requested_pop_strength = 2.0f;
-  result.parallax_v2_requested_gain = v2::requested_gain_for_config(2.0f);
+  result.depth_setting = {4.5f, 1.0f};
   result.input_region = {
     .source_width = 1920u,
     .source_height = 1080u,
@@ -535,9 +407,8 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     .bottom = 1080u,
     .tensor_content = {0u, 0u, 770u, 434u},
   };
-  EXPECT_FALSE(result.v2_coordinate);
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(result))
-    << "a coarse DAV2 result without the required composite is no longer production authority";
+    << "a coarse DAV2 result without the required composite is no production authority";
   EXPECT_TRUE(models::subtitle_evidence_is_exact_frame(result));
 
   using namespace models::prod_zipdepth_convex2x;
@@ -565,13 +436,8 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   fused_result.refined_width = 1540;
   fused_result.refined_height = 868;
 
-  std::array<ComPtr<ID3D11ShaderResourceView>, 4u> refined_field_views;
-  ASSERT_TRUE(create_field_views(1540u, 868u, refined_field_views));
   auto refined_result = fused_result;
-  refined_result.v2_candidate_parallax = refined_field_views[0];
-  refined_result.v2_vertical_majorant = refined_field_views[1];
-  refined_result.v2_vertical_conditioned = refined_field_views[2];
-  refined_result.v2_base_final_parallax = refined_field_views[3];
+  refined_result.v2_base_final_parallax = create_field(1540u, 868u);
   refined_result.raw_width = 1540;
   refined_result.raw_height = 868;
   refined_result.field_width = 1540;
@@ -594,7 +460,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
 
     // A substituted view with the same numeric frame/publication identity is a new selection.
     auto wrong_view = refined_result;
-    wrong_view.v2_base_final_parallax = refined_result.v2_vertical_conditioned;
+    wrong_view.v2_base_final_parallax = create_r32_float_view(1540u, 868u);
     EXPECT_FALSE(selection.accept_submission({.observation = std::move(wrong_view)}, true));
     EXPECT_FALSE(selection.has_authenticated_structure());
     EXPECT_FALSE(selection.authenticate_structure());
@@ -609,15 +475,6 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     EXPECT_FALSE(selection.authenticate_structure());
   }
 
-  auto adaptive_result = refined_result;
-  adaptive_result.parallax_v2_joint_plane_mode = 3u;
-  EXPECT_TRUE(models::parallax_v2_result_is_authenticated(adaptive_result));
-  for (const std::uint32_t mode : {0u, 1u, 2u, 4u, 0xffffffffu}) {
-    auto unknown_mode = refined_result;
-    unknown_mode.parallax_v2_joint_plane_mode = mode;
-    EXPECT_FALSE(models::parallax_v2_result_is_authenticated(unknown_mode)) << mode;
-  }
-
   const models::depth_source_rect_t video_rect {100u, 80u, 1460u, 980u};
   const auto coarse_video_plan = models::plan_host_sbs_v2_adaptive_video_region(
     video_rect, 1920u, 1080u
@@ -628,13 +485,8 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     coarse_video_plan->tensor_content, coarse_video_plan->tensor_shape
   );
   ASSERT_TRUE(high_video_content);
-  std::array<ComPtr<ID3D11ShaderResourceView>, 4u> video_field_views;
-  ASSERT_TRUE(create_field_views(1316u, 868u, video_field_views));
   auto refined_video_region = refined_result;
-  refined_video_region.v2_candidate_parallax = video_field_views[0];
-  refined_video_region.v2_vertical_majorant = video_field_views[1];
-  refined_video_region.v2_vertical_conditioned = video_field_views[2];
-  refined_video_region.v2_base_final_parallax = video_field_views[3];
+  refined_video_region.v2_base_final_parallax = create_field(1316u, 868u, *high_video_content);
   refined_video_region.raw_width = 1316;
   refined_video_region.field_width = 1316;
   refined_video_region.guidance_width = 1316;
@@ -653,6 +505,9 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   refined_video_region.field_content = *high_video_content;
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(refined_video_region));
   ASSERT_GT(high_video_content->left, 0u);
+  auto rows_of_the_padding = refined_video_region;
+  rows_of_the_padding.v2_base_final_parallax = create_field(1316u, 868u);
+  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(rows_of_the_padding));
 
   // An internally consistent old capture-sized ROI is still the wrong profile for this window.
   const auto capture_plan = models::plan_host_sbs_v2_video_region(video_rect, 1920u, 1080u, {770, 434});
@@ -666,34 +521,6 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   stale_capture_profile.input_region.tensor_content = *capture_content;
   stale_capture_profile.field_content = *capture_content;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(stale_capture_profile));
-  for (const bool omitted : {false, true}) {
-    for (unsigned present = 0u; present < 8u; ++present) {
-      auto roi = refined_video_region;
-      roi.base_diagnostics_omitted = omitted;
-      if ((present & 1u) == 0u) {
-        roi.v2_candidate_parallax.Reset();
-      }
-      if ((present & 2u) == 0u) {
-        roi.v2_vertical_majorant.Reset();
-      }
-      if ((present & 4u) == 0u) {
-        roi.v2_vertical_conditioned.Reset();
-      }
-      EXPECT_EQ(models::parallax_v2_result_is_authenticated(roi), present == (omitted ? 0u : 7u)) << "omitted=" << omitted << ", present=" << present;
-    }
-  }
-
-  auto invalid_vertical_view = refined_video_region;
-  invalid_vertical_view.v2_vertical_conditioned = video_field_views[3];
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(invalid_vertical_view));
-
-  auto omitted_without_base = refined_video_region;
-  omitted_without_base.base_diagnostics_omitted = true;
-  omitted_without_base.v2_candidate_parallax.Reset();
-  omitted_without_base.v2_vertical_majorant.Reset();
-  omitted_without_base.v2_vertical_conditioned.Reset();
-  omitted_without_base.v2_base_final_parallax.Reset();
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(omitted_without_base));
 
   auto coarse_content_on_high_grid = refined_video_region;
   coarse_content_on_high_grid.input_region.tensor_content =
@@ -701,13 +528,8 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   coarse_content_on_high_grid.field_content = coarse_video_plan->tensor_content;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(coarse_content_on_high_grid));
 
-  std::array<ComPtr<ID3D11ShaderResourceView>, 4u> portrait_field_views;
-  ASSERT_TRUE(create_field_views(868u, 1540u, portrait_field_views));
   auto fused_portrait_fallback = fused_result;
-  fused_portrait_fallback.v2_candidate_parallax = portrait_field_views[0];
-  fused_portrait_fallback.v2_vertical_majorant = portrait_field_views[1];
-  fused_portrait_fallback.v2_vertical_conditioned = portrait_field_views[2];
-  fused_portrait_fallback.v2_base_final_parallax = portrait_field_views[3];
+  fused_portrait_fallback.v2_base_final_parallax = create_field(868u, 1540u);
   fused_portrait_fallback.raw_width = 868;
   fused_portrait_fallback.raw_height = 1540;
   fused_portrait_fallback.field_width = 868;
@@ -775,7 +597,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(aliased_snapshots));
   auto duplicated_compatibility_snapshot = aliased_snapshots;
   duplicated_compatibility_snapshot.guidance_model_input_snapshot =
-    refined_field_views[0];
+    refined_result.v2_base_final_parallax;
   EXPECT_FALSE(
     models::parallax_v2_result_is_authenticated(duplicated_compatibility_snapshot)
   );
@@ -798,8 +620,25 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   EXPECT_FALSE(missing_base.final_parallax());
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_base));
 
+  // Without both of its companions the renderer has nothing to look the picture up through.
+  auto base_without_companions = refined_result;
+  base_without_companions.v2_base_final_parallax = create_r32_float_view(1540u, 868u);
+  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(base_without_companions));
+
+  // Companions of another size belong to another Base.
+  for (const auto &[eyes_height, rows_width] : {std::pair {868u, 385u}, std::pair {1736u, 384u}}) {
+    auto foreign_companions = refined_result;
+    foreign_companions.v2_base_final_parallax = create_r32_float_view(1540u, 868u);
+    ASSERT_TRUE(models::host_sbs_eye_field::attach(
+      foreign_companions.v2_base_final_parallax.Get(),
+      create_r32_float_view(1540u, eyes_height).Get(),
+      create_r32_float_view(rows_width, 217u).Get()
+    ));
+    EXPECT_FALSE(models::parallax_v2_result_is_authenticated(foreign_companions));
+  }
+
   auto wrong_field_extent = refined_result;
-  wrong_field_extent.v2_candidate_parallax = view;
+  wrong_field_extent.v2_base_final_parallax = create_field(770u, 434u);
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_field_extent));
 
   D3D11_TEXTURE2D_DESC wrong_format_desc {};
@@ -820,7 +659,10 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     wrong_format_texture.Get(), nullptr, &wrong_format_view
   )));
   auto wrong_field_format = refined_result;
-  wrong_field_format.v2_candidate_parallax = wrong_format_view;
+  const auto companions = models::host_sbs_eye_field::companions(refined_result.v2_base_final_parallax.Get());
+  ASSERT_TRUE(companions);
+  ASSERT_TRUE(models::host_sbs_eye_field::attach(wrong_format_view.Get(), companions.eyes.Get(), companions.rows.Get()));
+  wrong_field_format.v2_base_final_parallax = wrong_format_view;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_field_format));
 
   auto wrong_field_shape = refined_result;
@@ -843,15 +685,6 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   --wrong_refined_field_content.field_content.right;
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_refined_field_content));
 
-  auto refined_field_uses_coarse_texture = refined_result;
-  refined_field_uses_coarse_texture.v2_candidate_parallax = coarse_field_views[0];
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(refined_field_uses_coarse_texture));
-
-  auto refined_field_aliases_stage = refined_result;
-  refined_field_aliases_stage.v2_base_final_parallax =
-    refined_field_aliases_stage.v2_vertical_conditioned;
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(refined_field_aliases_stage));
-
   auto split_grid_portrait = fused_portrait_fallback;
   split_grid_portrait.raw_width = 434;
   split_grid_portrait.raw_height = 770;
@@ -861,31 +694,9 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   missing_input_region.input_region = {};
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_input_region));
 
-  auto dump_augmented = refined_result;
-  ComPtr<ID3D11ShaderResourceView> coordinate_view;
-  ASSERT_TRUE(create_r32_float_view(1540u, 868u, coordinate_view));
-  dump_augmented.v2_coordinate = coordinate_view;
-  EXPECT_TRUE(models::parallax_v2_result_is_authenticated(dump_augmented));
-
-  auto coordinate_aliases_field = dump_augmented;
-  coordinate_aliases_field.v2_coordinate = coordinate_aliases_field.v2_candidate_parallax;
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(coordinate_aliases_field));
-
-  auto wrong_coordinate_extent = dump_augmented;
-  wrong_coordinate_extent.v2_coordinate = view;
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_coordinate_extent));
-
   auto missing_resource = refined_result;
   missing_resource.v2_state.Reset();
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_resource));
-
-  auto missing_vertical_majorant = refined_result;
-  missing_vertical_majorant.v2_vertical_majorant.Reset();
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_vertical_majorant));
-
-  auto missing_vertical_conditioned = refined_result;
-  missing_vertical_conditioned.v2_vertical_conditioned.Reset();
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(missing_vertical_conditioned));
 
   auto missing_subtitle_state = refined_result;
   missing_subtitle_state.text_identity.Reset();
@@ -926,17 +737,8 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     supported_shape_t {1080u, 1080u, 868, 868},
   };
   for (const auto &[source_width, source_height, width, height] : supported_shapes) {
-    std::array<ComPtr<ID3D11ShaderResourceView>, 4u> supported_field_views;
-    ASSERT_TRUE(create_field_views(
-      static_cast<UINT>(width),
-      static_cast<UINT>(height),
-      supported_field_views
-    ));
     auto supported_shape = refined_result;
-    supported_shape.v2_candidate_parallax = supported_field_views[0];
-    supported_shape.v2_vertical_majorant = supported_field_views[1];
-    supported_shape.v2_vertical_conditioned = supported_field_views[2];
-    supported_shape.v2_base_final_parallax = supported_field_views[3];
+    supported_shape.v2_base_final_parallax = create_field(static_cast<UINT>(width), static_cast<UINT>(height));
     supported_shape.raw_width = width;
     supported_shape.raw_height = height;
     supported_shape.field_width = width;
@@ -1005,9 +807,15 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
     std::make_shared<const models::parallax_v2_shader_provenance_t>(shader);
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_shader));
 
-  auto wrong_gain = refined_result;
-  wrong_gain.parallax_v2_requested_gain *= 2.0f;
-  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_gain));
+  auto wrong_setting = refined_result;
+  wrong_setting.depth_setting = {7.5f, 1.0f};
+  EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_setting));
+
+  for (const float multiplier : {0.9f, 1.6f, std::numeric_limits<float>::quiet_NaN()}) {
+    auto wrong_multiplier = refined_result;
+    wrong_multiplier.window_multiplier = multiplier;
+    EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_multiplier)) << multiplier;
+  }
 }
 
 TEST(HostSbsGpuTraceContractTest, ProductionTraceWorkIsDiagnosticsOnly) {
@@ -1234,14 +1042,15 @@ TEST(ParallaxV2ContractTest, GpuTimerKeepsEveryNotReadyTimestampPending) {
     EXPECT_EQ(body.find(blocking), std::string::npos) << blocking;
   }
 
-  std::size_t nonflushing_queries = 0;
-  for (std::size_t offset = 0;
-       (offset = body.find("D3D11_ASYNC_GETDATA_DONOTFLUSH", offset)) !=
-       std::string::npos;
-       offset += 1) {
-    ++nonflushing_queries;
-  }
-  EXPECT_EQ(nonflushing_queries, 7u);
+  const auto count = [&body](const std::string_view text) {
+    std::size_t found = 0;
+    for (auto at = body.find(text); at != std::string::npos; at = body.find(text, at + 1u)) {
+      ++found;
+    }
+    return found;
+  };
+  EXPECT_GT(count("GetData("), 0u);
+  EXPECT_EQ(count("D3D11_ASYNC_GETDATA_DONOTFLUSH"), count("GetData("));
 
   const auto prepare_function = display.find("bool prepare_matched_frame(");
   const auto copy_start = display.find(
@@ -1315,16 +1124,4 @@ TEST(ParallaxV2ContractTest, DebugDumpAcceptsAdvertisedWindowsCaptureColorFormat
     dump.find("case DXGI_FORMAT_B8G8R8X8_UNORM:\n            case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:"),
     std::string::npos
   );
-}
-
-TEST(ParallaxV2ContractTest, CalibrationRevisionRejectsReservedSentinel) {
-  namespace v2 = models::depth_coordinate_v2;
-  EXPECT_TRUE(v2::calibration_revision_word_is_valid(0u));
-  EXPECT_TRUE(v2::calibration_revision_word_is_valid(1u));
-  EXPECT_FALSE(v2::calibration_revision_word_is_valid(v2::reserved_calibration_revision));
-  EXPECT_FALSE(v2::acquired_calibration_revision_is_valid(0u));
-  EXPECT_TRUE(v2::acquired_calibration_revision_is_valid(1u));
-  EXPECT_FALSE(v2::acquired_calibration_revision_is_valid(
-    v2::reserved_calibration_revision
-  ));
 }

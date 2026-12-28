@@ -143,7 +143,6 @@ def _find_real_edge(source):
 
 def _shape(width, height, scale_x, scale_y):
     return {
-        "schema": 1,
         "width": 2 * width,
         "height": height,
         "eye_width": width,

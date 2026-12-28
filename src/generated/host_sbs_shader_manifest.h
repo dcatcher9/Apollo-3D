@@ -18,23 +18,58 @@ namespace models::host_sbs_shader_cache {
     constexpr bool operator==(const shader_spec &) const = default;
   };
 
-  inline constexpr shader_spec buffer_to_tex {"buffer_to_tex_cs.hlsl", "domain_main", "cs_5_0"};
-  inline constexpr shader_spec buffer_to_tex_pad {"buffer_to_tex_cs.hlsl", "domain_pad_main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_moments {"depth_coordinate_v2_moments_cs.hlsl", "domain_main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_frame_resolve {"depth_coordinate_v2_frame_resolve_cs.hlsl", "main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_histogram {"depth_coordinate_v2_histogram_cs.hlsl", "domain_main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_quantiles {"depth_coordinate_v2_quantiles_cs.hlsl", "main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_publish {"depth_coordinate_v2_quantiles_cs.hlsl", "publish_main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_pad {"depth_coordinate_v2_state_resolve_cs.hlsl", "pad_main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_state_resolve {"depth_coordinate_v2_state_resolve_cs.hlsl", "main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_map {"depth_coordinate_v2_map_cs.hlsl", "domain_main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_map_compact {"depth_coordinate_v2_map_cs.hlsl", "compact_domain_main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_coordinate_diagnostic {"depth_coordinate_v2_map_cs.hlsl", "domain_coordinate_main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_relief {"depth_coordinate_v2_relief_cs.hlsl", "main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_vertical_limit {"depth_coordinate_v2_vertical_limit_cs.hlsl", "main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_limit {"depth_coordinate_v2_limit_cs.hlsl", "main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_vertical_limit_compact {"depth_coordinate_v2_vertical_limit_cs.hlsl", "compact_main", "cs_5_0"};
-  inline constexpr shader_spec depth_coordinate_v2_limit_compact {"depth_coordinate_v2_limit_cs.hlsl", "compact_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_cut_picture {"depth_field_cut_cs.hlsl", "picture_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_cut_match {"depth_field_cut_cs.hlsl", "match_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_cut_decide {"depth_field_cut_cs.hlsl", "decide_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_range_change {"depth_field_range_cs.hlsl", "change_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_range_moved {"depth_field_range_cs.hlsl", "moved_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_range_calm {"depth_field_range_cs.hlsl", "calm_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_range_tails {"depth_field_range_cs.hlsl", "tails_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_range_state {"depth_field_range_cs.hlsl", "state_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_slopes {"depth_field_shape_cs.hlsl", "slopes_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_blur {"depth_field_shape_cs.hlsl", "blur_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_rims {"depth_field_shape_cs.hlsl", "rims_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_spread {"depth_field_shape_cs.hlsl", "spread_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_wish {"depth_field_shape_cs.hlsl", "wish_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_depth {"depth_field_shape_cs.hlsl", "depth_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_relax {"depth_field_shape_solve_cs.hlsl", "relax_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_residual {"depth_field_shape_solve_cs.hlsl", "residual_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_restrict {"depth_field_shape_solve_cs.hlsl", "restrict_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_restrict_wish {"depth_field_shape_solve_cs.hlsl", "restrict_wish_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_coarsen {"depth_field_shape_solve_cs.hlsl", "coarsen_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_small {"depth_field_shape_solve_cs.hlsl", "small_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_shape_pair {"depth_field_shape_solve_cs.hlsl", "pair_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_limit {"depth_field_limit_cs.hlsl", "main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_gaps {"depth_field_pull_cs.hlsl", "gaps_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_sides {"depth_field_pull_cs.hlsl", "sides_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_equation {"depth_field_pull_cs.hlsl", "equation_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_coarser {"depth_field_pull_cs.hlsl", "coarser_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_raise {"depth_field_pull_cs.hlsl", "raise_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_system {"depth_field_pull_cs.hlsl", "system_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_add {"depth_field_pull_cs.hlsl", "add_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_relax {"depth_field_pull_cs.hlsl", "relax_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_rest {"depth_field_pull_cs.hlsl", "rest_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_small {"depth_field_pull_cs.hlsl", "small_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_pair {"depth_field_pull_cs.hlsl", "pair_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_flags {"depth_field_pull_cs.hlsl", "flags_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_finish {"depth_field_pull_cs.hlsl", "finish_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_sweep {"depth_field_pull_cs.hlsl", "sweep_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_pool {"depth_field_height_cs.hlsl", "pool_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_links {"depth_field_height_cs.hlsl", "links_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_rows {"depth_field_height_cs.hlsl", "rows_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_relax {"depth_field_height_solve_cs.hlsl", "relax_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_residual {"depth_field_height_solve_cs.hlsl", "residual_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_restrict {"depth_field_height_solve_cs.hlsl", "restrict_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_restrict_wish {"depth_field_height_solve_cs.hlsl", "restrict_wish_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_coarsen {"depth_field_height_solve_cs.hlsl", "coarsen_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_inverse {"depth_field_height_solve_cs.hlsl", "inverse_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_small {"depth_field_height_solve_cs.hlsl", "small_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_height_pair {"depth_field_height_solve_cs.hlsl", "pair_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_eyes {"depth_field_eyes_cs.hlsl", "main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_plan_dispatch {"depth_field_plan_cs.hlsl", "dispatch_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_plan_begin {"depth_field_plan_cs.hlsl", "begin_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_plan_done {"depth_field_plan_cs.hlsl", "done_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_history {"depth_field_history_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_mask_preprocess {"host_sbs_text_mask_preprocess_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_identity {"host_sbs_text_identity_cs.hlsl", "begin_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_mask_resolve {"host_sbs_text_mask_cs.hlsl", "main_cs", "cs_5_0"};
@@ -42,7 +77,6 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec host_sbs_near_identical_tiled_preprocess {"rgb_to_nchw_near_identical_cs.hlsl", "fused_tiled_domain_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_near_identical_resolve {"host_sbs_near_identical_detector_cs.hlsl", "resolve_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_near_identical_finalize {"host_sbs_near_identical_detector_cs.hlsl", "finalize_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_near_identical_reuse_depth {"host_sbs_near_identical_detector_cs.hlsl", "reuse_depth_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_gpu_trace {"host_sbs_gpu_trace_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec parallax_v2_live_renderer {"sbs_reprojection_v2_live_ps.hlsl", "main_ps", "ps_5_0"};
   inline constexpr shader_spec parallax_v2_p010_y_renderer {"sbs_reprojection_v2_p010_y_ps.hlsl", "main_p010_y_ps", "ps_5_0"};
@@ -50,20 +84,26 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec parallax_v2_live_mask {"sbs_reprojection_v2_diagnostics_ps.hlsl", "mask_ps", "ps_5_0"};
   inline constexpr shader_spec sbs_reprojection_vertex {"sbs_reprojection_vs.hlsl", "main_vs", "vs_5_0"};
   inline constexpr shader_spec sbs_flat_identity {"sbs_flat_identity_ps.hlsl", "main_ps", "ps_5_0"};
+  inline constexpr shader_spec host_sbs_letters_begin {"host_sbs_letters_memory_cs.hlsl", "begin_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_rows {"host_sbs_text_groups_cs.hlsl", "rows_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_rows_unchecked {"host_sbs_text_groups_cs.hlsl", "rows_unchecked_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_group_seed {"host_sbs_text_groups_cs.hlsl", "seed_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_group_seed_large {"host_sbs_text_groups_cs.hlsl", "seed_large_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_group_link {"host_sbs_text_groups_cs.hlsl", "link_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_group_flatten {"host_sbs_text_groups_cs.hlsl", "flatten_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_group_filter {"host_sbs_text_groups_cs.hlsl", "filter_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_group_draw_seed {"host_sbs_group_planes_cs.hlsl", "seed_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_group_draw_seed_large {"host_sbs_group_planes_cs.hlsl", "seed_large_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_group_draw_flatten {"host_sbs_group_planes_cs.hlsl", "flatten_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_group_draw_filter {"host_sbs_group_planes_cs.hlsl", "filter_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_group_rows {"host_sbs_group_planes_cs.hlsl", "rows_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_group_collect {"host_sbs_group_planes_cs.hlsl", "collect_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_group_histogram {"host_sbs_group_planes_cs.hlsl", "histogram_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_group_quantiles {"host_sbs_group_planes_cs.hlsl", "quantiles_main", "cs_5_0"};
-  inline constexpr shader_spec host_sbs_group_field {"host_sbs_group_planes_cs.hlsl", "field_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_group_order {"host_sbs_group_planes_cs.hlsl", "order_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_letters_list {"host_sbs_letters_cs.hlsl", "list_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_letters_compare {"host_sbs_letters_memory_cs.hlsl", "compare_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_letters_decide {"host_sbs_letters_memory_cs.hlsl", "decide_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_letters_settle {"host_sbs_letters_memory_cs.hlsl", "settle_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_letters_remember {"host_sbs_letters_memory_cs.hlsl", "remember_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_letters_wipe {"host_sbs_letters_cs.hlsl", "wipe_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_letters_edge {"host_sbs_letters_cs.hlsl", "edge_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_letters_fill {"host_sbs_letters_cs.hlsl", "fill_main", "cs_5_0"};
+  inline constexpr shader_spec host_sbs_letters_fill_linear {"host_sbs_letters_cs.hlsl", "fill_linear_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_given_mask_observe {"host_sbs_text_given_mask_cs.hlsl", "given_observe_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_given_mask_judge {"host_sbs_text_given_mask_cs.hlsl", "given_judge_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_given_mask_matte {"host_sbs_text_given_mask_cs.hlsl", "given_matte_main", "cs_5_0"};
@@ -73,45 +113,73 @@ namespace models::host_sbs_shader_cache {
     host_sbs_near_identical_tiled_preprocess,
   };
   inline constexpr std::string_view preprocess_source_closure_sha256 =
-    "e3c2d621aa2d66c6a663680d4b348b69647c0598b0ce77083eecda6f4340bfe3";
+    "4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427";
 
   inline constexpr std::array parallax_v2_producer_specs {
     host_sbs_near_identical_fused_preprocess,
     host_sbs_near_identical_tiled_preprocess,
-    buffer_to_tex,
-    buffer_to_tex_pad,
-    depth_coordinate_v2_moments,
-    depth_coordinate_v2_frame_resolve,
-    depth_coordinate_v2_histogram,
-    depth_coordinate_v2_publish,
-    depth_coordinate_v2_pad,
-    depth_coordinate_v2_map,
-    depth_coordinate_v2_map_compact,
-    depth_coordinate_v2_relief,
-    depth_coordinate_v2_vertical_limit,
-    depth_coordinate_v2_limit,
-    depth_coordinate_v2_vertical_limit_compact,
-    depth_coordinate_v2_limit_compact,
+    depth_field_cut_picture,
+    depth_field_cut_match,
+    depth_field_cut_decide,
+    depth_field_range_change,
+    depth_field_range_moved,
+    depth_field_range_calm,
+    depth_field_range_tails,
+    depth_field_range_state,
+    depth_field_shape_slopes,
+    depth_field_shape_blur,
+    depth_field_shape_rims,
+    depth_field_shape_spread,
+    depth_field_shape_wish,
+    depth_field_shape_depth,
+    depth_field_shape_relax,
+    depth_field_shape_residual,
+    depth_field_shape_restrict,
+    depth_field_shape_restrict_wish,
+    depth_field_shape_coarsen,
+    depth_field_shape_small,
+    depth_field_shape_pair,
+    depth_field_limit,
+    depth_field_pull_gaps,
+    depth_field_pull_sides,
+    depth_field_pull_equation,
+    depth_field_pull_coarser,
+    depth_field_pull_raise,
+    depth_field_pull_system,
+    depth_field_pull_add,
+    depth_field_pull_relax,
+    depth_field_pull_rest,
+    depth_field_pull_small,
+    depth_field_pull_pair,
+    depth_field_pull_flags,
+    depth_field_pull_finish,
+    depth_field_pull_sweep,
+    depth_field_height_pool,
+    depth_field_height_links,
+    depth_field_height_rows,
+    depth_field_height_relax,
+    depth_field_height_residual,
+    depth_field_height_restrict,
+    depth_field_height_restrict_wish,
+    depth_field_height_coarsen,
+    depth_field_height_inverse,
+    depth_field_height_small,
+    depth_field_height_pair,
+    depth_field_eyes,
+    depth_field_plan_dispatch,
+    depth_field_plan_begin,
+    depth_field_plan_done,
+    depth_field_history,
     host_sbs_text_mask_preprocess,
     host_sbs_text_identity,
     host_sbs_text_mask_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "924a2026fdae912cd6733f629bf790145e6c7a029758e3e2913b87ecc02b9bd2";
-
-  inline constexpr std::array parallax_v2_replay_resolve_specs {
-    depth_coordinate_v2_quantiles,
-    depth_coordinate_v2_state_resolve,
-  };
-
-  inline constexpr std::array parallax_v2_coordinate_diagnostic_specs {
-    depth_coordinate_v2_coordinate_diagnostic,
-  };
+    "7867e88c672266b14c4dc95cfd57ebca33159403fa5a065e503a985b4239ed53";
 
   inline constexpr std::array near_identical_detector_specs {
     host_sbs_near_identical_resolve,
     host_sbs_near_identical_finalize,
-    host_sbs_near_identical_reuse_depth,
   };
 
   inline constexpr std::array gpu_trace_specs {
@@ -123,7 +191,7 @@ namespace models::host_sbs_shader_cache {
     sbs_reprojection_vertex,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "2540435a165bf464d4a97359f0b0a2e688fbbb44a9f79578bce20fce37571301";
+    "1f5f080f8c690364de180271dd7991e881bcc4115e28ee95eaa78248be54cf78";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,
@@ -140,20 +208,26 @@ namespace models::host_sbs_shader_cache {
   };
 
   inline constexpr std::array text_group_planes_specs {
+    host_sbs_letters_begin,
+    host_sbs_group_rows,
+    host_sbs_group_rows_unchecked,
     host_sbs_group_seed,
-    host_sbs_group_seed_large,
     host_sbs_group_link,
     host_sbs_group_flatten,
     host_sbs_group_filter,
-    host_sbs_group_draw_seed,
-    host_sbs_group_draw_seed_large,
-    host_sbs_group_draw_flatten,
-    host_sbs_group_draw_filter,
-    host_sbs_group_rows,
     host_sbs_group_collect,
     host_sbs_group_histogram,
     host_sbs_group_quantiles,
-    host_sbs_group_field,
+    host_sbs_group_order,
+    host_sbs_letters_list,
+    host_sbs_letters_compare,
+    host_sbs_letters_decide,
+    host_sbs_letters_settle,
+    host_sbs_letters_remember,
+    host_sbs_letters_wipe,
+    host_sbs_letters_edge,
+    host_sbs_letters_fill,
+    host_sbs_letters_fill_linear,
   };
 
   inline constexpr std::array text_given_mask_specs {

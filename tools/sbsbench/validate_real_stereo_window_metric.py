@@ -42,10 +42,6 @@ CONTRAST_LEVELS = (0.15, 0.35, 0.65, 1.0)
 def mapping_shape(eye_width, eye_height, source_width, source_height,
                   scale_x=1.0, scale_y=1.0):
     return {
-        "schema": 1,
-        "dtype": "float32-le",
-        "layout": "row-major",
-        "channels": ["raw_reproject_source_u_normalized"],
         "width": 2 * int(eye_width),
         "height": int(eye_height),
         "eye_width": int(eye_width),
@@ -66,7 +62,7 @@ def identity_eye(shape):
 
 
 def signed_maps(shape, disparity_pct, *, x0=0.0, x1=1.0, y0=0.0, y1=1.0):
-    """Return packed raw inverse maps with actual binocular disparity xR-xL."""
+    """Return the source columns of both eyes for an actual binocular disparity xR-xL."""
     base = identity_eye(shape)
     left, right = base.copy(), base.copy()
     height, width = base.shape

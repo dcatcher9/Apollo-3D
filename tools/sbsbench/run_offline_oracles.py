@@ -27,12 +27,14 @@ try:
     import isqoe_oracle
     import raft_stereo_oracle
     import sea_raft_temporal_oracle
+    from sbsbench_io import load_warp_mapping
 except ImportError:  # pragma: no cover - package import used by unittest discovery
     from .oracle_common import ORACLE_FILES as OUTPUT_NAMES
     from . import flip_appearance_oracle
     from . import isqoe_oracle
     from . import raft_stereo_oracle
     from . import sea_raft_temporal_oracle
+    from .sbsbench_io import load_warp_mapping
 
 
 SCHEMA = 1
@@ -287,12 +289,10 @@ def _run_flip(run_dir: Path, clips_root: Path, clips: list[str], ppd: float,
                     if sbs.shape[1] % 2:
                         raise ValueError(f"SBS width must be even, got {sbs.shape[1]}")
                     eye_width = sbs.shape[1] // 2
-                    packed = np.fromfile(map_path, dtype=np.float32)
-                    expected_count = sbs.shape[0] * sbs.shape[1]
-                    if packed.size != expected_count:
+                    packed = load_warp_mapping(map_path, shape)
+                    if packed.shape[:2] != sbs.shape[:2]:
                         raise ValueError(
-                            f"warp map has {packed.size} floats, expected {expected_count}")
-                    packed = packed.reshape(sbs.shape[:2])
+                            f"warp map {packed.shape} does not match SBS {sbs.shape}")
                     measured = flip_appearance_oracle.measure_flip_appearance(
                         source, sbs[:, :eye_width], sbs[:, eye_width:],
                         packed[:, :eye_width], packed[:, eye_width:], shape,
@@ -355,7 +355,7 @@ def _run_flip(run_dir: Path, clips_root: Path, clips: list[str], ppd: float,
         "qualification": "experimental_diagnostic_only",
         "pixels_per_degree": ppd,
         "area_threshold": area_threshold,
-        "registration": "production exact source-U maps; unique mutual source support",
+        "registration": "exact production maps; unique mutual source support",
         "hdr_contract": "LDR sRGB PNGs only; HDR needs raw calibrated evidence",
         "training_label_eligible": False,
     }

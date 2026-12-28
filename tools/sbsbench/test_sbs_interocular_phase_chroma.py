@@ -10,6 +10,7 @@ import numpy as np
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import sbs_interocular_phase_chroma as phase_chroma  # noqa: E402
+from sbs_mapping_shape import with_straight_rows  # noqa: E402
 
 
 def color_scene(width=192, height=96):
@@ -39,13 +40,14 @@ def stereo_maps(width, height, disparity_pct=2.0):
     right = left.copy()
     left += 0.5 * disparity[:, None]
     right -= 0.5 * disparity[:, None]
-    return left.astype(np.float32), right.astype(np.float32)
+    return with_straight_rows(left), with_straight_rows(right)
 
 
-def sample_horizontal(source, source_u):
+def sample_horizontal(source, mapping):
     source_height, source_width = source.shape[:2]
-    if source_u.shape[0] != source_height:
+    if mapping.shape[0] != source_height:
         raise ValueError("test sampler requires equal source/output heights")
+    source_u = mapping[..., 0]
     x = np.clip(source_u * source_width - 0.5, 0.0, source_width - 1.0)
     lo = np.floor(x).astype(np.int32)
     hi = np.minimum(lo + 1, source_width - 1)
@@ -90,15 +92,45 @@ class InterocularPhaseOrientationTests(unittest.TestCase):
             "interocular_phase_orientation_evidence_sufficient",
         })
 
+    def test_rows_are_taken_from_the_map(self):
+        # Both eyes show a row that lies up to three rows higher or lower, by the source's column.
+        moved = [mapping.copy() for mapping in (self.left_map, self.right_map)]
+        for mapping in moved:
+            mapping[..., 1] += 3.0 / 96 * np.sin(2.0 * np.pi * mapping[..., 0])
+        eyes = [phase_chroma._sample_source(self.source, mapping) for mapping in moved]
+        metrics, evidence = measure(self.source, *eyes, *moved, return_maps=True)
+        self.assertEqual(
+            metrics["interocular_phase_orientation_evidence_sufficient"], 100.0)
+        self.assertLess(metrics["interocular_phase_orientation_burden_pct"], 0.5)
+        # The mono picture that both are compared with is moved as well.
+        seen = evidence["phase_orientation_support"]
+        for side in ("left", "right"):
+            difference = np.abs(
+                evidence[f"registered_{side}_rgb"] - evidence["registered_source_rgb"])[seen]
+            self.assertLess(float(difference.max()), 0.02)
+        straight = measure(self.source, *eyes, self.left_map, self.right_map, return_maps=True)[1]
+        self.assertGreater(float(np.abs(
+            straight["registered_left_rgb"] - straight["registered_source_rgb"])[
+                straight["phase_orientation_support"]].max()), 0.05)
+
+    def test_sampler_matches_an_independent_one_and_moves_by_whole_rows(self):
+        np.testing.assert_allclose(
+            phase_chroma._sample_source(self.source, self.left_map), self.left, atol=1e-6)
+        mapping = self.left_map.copy()
+        mapping[..., 1] += 2.0 / 96
+        lower = sample_horizontal(np.roll(self.source, -2, axis=0), self.left_map)
+        np.testing.assert_allclose(
+            phase_chroma._sample_source(self.source, mapping)[:-2], lower[:-2], atol=2e-5)
+
     def test_multichannel_registration_matches_scalar_reference(self):
         combined = np.concatenate((self.left, self.right), axis=2)
         target_u = (np.arange(200, dtype=np.float32) + 0.5) / 200.0
         content = np.ones(combined.shape[1], dtype=bool)
         registered, valid = phase_chroma._invert_row_channels(
-            combined[48], self.left_map[48], content, target_u)
+            combined[48], self.left_map[48, :, 0], content, target_u)
         for channel in range(combined.shape[2]):
             scalar, scalar_valid = phase_chroma._registration._invert_row(
-                combined[48, :, channel], self.left_map[48], content, target_u)
+                combined[48, :, channel], self.left_map[48, :, 0], content, target_u)
             np.testing.assert_array_equal(valid, scalar_valid)
             np.testing.assert_allclose(
                 registered[:, channel][valid], scalar[valid], atol=1e-7)
@@ -241,8 +273,8 @@ class InterocularPhaseOrientationTests(unittest.TestCase):
         low_value = measure(
             low, low, low_fault, *low_maps)["interocular_phase_orientation_burden_pct"]
 
-        high = phase_chroma._sample_source_rgb(low, 384, 192)
         high_maps = stereo_maps(384, 192, disparity_pct=0.0)
+        high = phase_chroma._sample_source(low, high_maps[0])
         high_fault = high.copy()
         high_patch = high_fault[32:160, 72:312].copy()
         high_fault[32:160, 72:312] = np.roll(high_patch, 8, axis=1)
@@ -256,8 +288,8 @@ class InterocularPhaseOrientationTests(unittest.TestCase):
         source = color_scene(width, height)
         linear = np.where(source < 0.42, 0.04, source * 8.0).astype(np.float32)
         u = (np.arange(width, dtype=np.float32) + 0.5) / width
-        left_map = np.broadcast_to((u - 0.43 / width)[None, :], (height, width)).copy()
-        right_map = np.broadcast_to((u + 0.43 / width)[None, :], (height, width)).copy()
+        left_map = with_straight_rows(np.broadcast_to(u - 0.43 / width, (height, width)))
+        right_map = with_straight_rows(np.broadcast_to(u + 0.43 / width, (height, width)))
 
         def tonemap(rgb):
             return rgb / (1.0 + rgb)
@@ -297,7 +329,7 @@ class InterocularPhaseOrientationTests(unittest.TestCase):
         output_width = 160
         output_u = (np.arange(output_width, dtype=np.float32) + 0.5) / output_width
         source_u = (output_u - 0.10) / 0.80
-        source_map = np.broadcast_to(source_u[None, :], (64, output_width)).copy()
+        source_map = with_straight_rows(np.broadcast_to(source_u, (64, output_width)))
         left = sample_horizontal(source, source_map)
         right = left.copy()
         random = np.random.default_rng(7)
@@ -314,7 +346,7 @@ class InterocularPhaseOrientationTests(unittest.TestCase):
         identity = stereo_maps(192, 96, disparity_pct=0.0)[0]
 
         clamped_map = identity.copy()
-        clamped_map[:, :32] = -0.5
+        clamped_map[:, :32, 0] = -0.5
         clamped_eye = source.copy()
         clamped_eye[:, :32] = 1.0 - clamped_eye[:, :32]
         clamped = measure(source, source, clamped_eye, identity, clamped_map)

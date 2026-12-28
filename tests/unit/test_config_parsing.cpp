@@ -1,7 +1,10 @@
 #include "src/config.h"
 #include "src/config_numbers.h"
+#include "src/stereo_depth_settings.h"
 
 #include <climits>
+#include <string>
+#include <utility>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -128,6 +131,45 @@ TEST(ConfigParsing, NumericOptionsRequireCompleteRepresentableValues) {
   EXPECT_EQ(parse_number<double>(" +2.49e1 "), 24.9);
   for (const auto *value : {"1.5fps", "1,2", "nan", "-inf", "1e999", "1e-9999"}) {
     EXPECT_FALSE(parse_number<double>(value)) << value;
+  }
+}
+
+TEST(ConfigParsing, ADepthCountsOnlyWithBothItsNumbersAndInRange) {
+  const auto parse = [](const std::string &front, const std::string &behind, const std::string &width) {
+    std::string contents;
+    for (const auto &[name, value] : {std::pair {"local_ar_host_depth_front = ", front}, {"local_ar_host_depth_behind = ", behind}, {"local_ar_screen_width = ", width}}) {
+      if (!value.empty()) {
+        contents += name + value + "\n";
+      }
+    }
+    auto options = config::parse_config(contents);
+    const auto saved = config::parse_screen_depth(options, stereo_depth_settings::screen_e::local_ar);
+    // Also a value that does not count is not an unknown option.
+    EXPECT_TRUE(options.empty()) << contents;
+    return saved;
+  };
+
+  const auto saved = parse("4.5", "1.0", "2.45");
+  ASSERT_TRUE(saved.depth[0]);
+  EXPECT_FALSE(saved.depth[1]);
+  EXPECT_EQ(*saved.depth[0], (stereo_depth::setting_t {4.5f, 1.0f}));
+  EXPECT_EQ(saved.width, 2.45);
+  for (const auto &[front, behind] : {std::pair {"0", "0"}, {"0.0", "3.1"}, {"8.0", "0.0"}, {"4.9", "3.1"}, {"\"5\"", "+1"}}) {
+    EXPECT_TRUE(parse(front, behind, "").depth[0]) << front << ", " << behind;
+  }
+  for (const auto &[front, behind] : {std::pair {"", ""}, {"4.5", ""}, {"", "1.0"}, {"4,5", "1.0"}, {"4.5", "far"}, {"4.5 %", "1.0"}, {"nan", "1.0"}, {"inf", "0.0"}, {"-1.0", "0.0"}, {"8.1", "0.0"}, {"4.5", "3.2"}, {"4.5", "-0.1"}, {"5.0", "3.1"}}) {
+    const auto refused = parse(front, behind, "2.4");
+    EXPECT_FALSE(refused.depth[0]) << front << ", " << behind;
+    // The width is a value of its own.
+    EXPECT_EQ(refused.width, 2.4) << front << ", " << behind;
+  }
+  for (const auto *width : {"", "0", "0.1", "31", "-2", "2.4 m", "nan"}) {
+    const auto unknown = parse("4.5", "1.0", width);
+    EXPECT_EQ(unknown.width, 0.0) << width;
+    EXPECT_TRUE(unknown.depth[0]) << width;
+  }
+  for (const auto &[width, metres] : {std::pair {"0.2", 0.2}, {"30", 30.0}}) {
+    EXPECT_EQ(parse("", "", width).width, metres);
   }
 }
 

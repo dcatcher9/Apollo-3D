@@ -7,7 +7,14 @@ from unittest import mock
 import numpy as np
 from PIL import Image
 
-from tools.sbsbench import run_offline_oracles as runner
+try:
+    import run_offline_oracles as runner
+    from sbs_mapping_shape import with_straight_rows
+    from sbsbench_io import WARP_MAP_FORMAT, WARP_MAP_SHAPE_SCHEMA
+except ImportError:  # Package discovery from the repository root.
+    from . import run_offline_oracles as runner
+    from .sbs_mapping_shape import with_straight_rows
+    from .sbsbench_io import WARP_MAP_FORMAT, WARP_MAP_SHAPE_SCHEMA
 
 
 class DummySeaModel:
@@ -64,9 +71,11 @@ class OfflineOracleRunnerTests(unittest.TestCase):
                 (np.arange(16, dtype=np.float32) + 0.5)[None, :] / 16.0,
                 (8, 16),
             )
-            np.concatenate((source_u, source_u), axis=1).astype(
-                np.float32).tofile(output / "warp_map_00000.f32")
+            with_straight_rows(np.concatenate((source_u, source_u), axis=1)).tofile(
+                output / "warp_map_00000.f32")
             (output / "warp_map_shape.json").write_text(json.dumps({
+                "schema": WARP_MAP_SHAPE_SCHEMA,
+                **WARP_MAP_FORMAT,
                 "width": 32,
                 "height": 8,
                 "eye_width": 16,

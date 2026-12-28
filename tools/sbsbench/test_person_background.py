@@ -2,7 +2,6 @@
 
 import hashlib
 import importlib.util
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,82 +11,21 @@ import numpy as np
 from PIL import Image
 
 import person_background as portrait
-from foreground_warp import candidate_files, candidate_shift, project_strips, source_shift, strip_displacements
-
-
-class CandidateTest(unittest.TestCase):
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
-        self.field = self.root / "candidate_00000.f32"
-        self.field.write_bytes(np.array([-0.02, 0.01], "<f4").tobytes())
-        self.maps = {0: self.root / "warp_map_00000.f32"}
-        self.capture = {
-            "schema": 1, "source": "v2_candidate_parallax", "units": "source-u",
-            "dtype": "float32-le", "size": [2, 1],
-            "sha256": {"00000": hashlib.sha256(self.field.read_bytes()).hexdigest()},
-        }
-
-    def artifacts(self):
-        (self.root / "contract.json").write_text(json.dumps({"candidate_capture": self.capture}))
-        return candidate_files(self.root, self.maps, (1, 2))
-
-    def test_signed_candidate_uses_eye_width_and_pixel_centers(self):
-        shift = candidate_shift(self.artifacts()[0], (1, 2), (4, 1))
-        np.testing.assert_allclose(shift, [[-0.08, -0.05, 0.01, 0.04]], atol=1e-7)
-
-    def test_wrong_grid_or_frame_set_rejected(self):
-        self.capture["size"] = [1, 2]
-        with self.assertRaises(ValueError):
-            self.artifacts()
-        self.capture["size"] = [2, 1]
-        (self.root / "candidate_00001.f32").touch()
-        with self.assertRaises(ValueError):
-            self.artifacts()
-
-    def test_no_fallback_for_missing_or_modified_candidate(self):
-        entry = self.artifacts()[0]
-        self.field.write_bytes(bytes(8))
-        with self.assertRaisesRegex(ValueError, "hash"):
-            candidate_shift(entry, (1, 2), (4, 1))
-        self.capture = None
-        with self.assertRaisesRegex(ValueError, "capture-candidate"):
-            self.artifacts()
-
-    def test_invalid_signed_values_rejected_even_with_matching_hash(self):
-        for value in [np.nan, 0.41, -0.41]:
-            self.field.write_bytes(np.array([value, 0], "<f4").tobytes())
-            self.capture["sha256"]["00000"] = hashlib.sha256(self.field.read_bytes()).hexdigest()
-            with self.assertRaisesRegex(ValueError, "Invalid signed"):
-                candidate_shift(self.artifacts()[0], (1, 2), (4, 1))
+from foreground_warp import project_strips, scene_shift, strip_displacements
+from sbs_mapping_shape import with_straight_rows
 
 
 class ForegroundWarpTest(unittest.TestCase):
-    def test_local_guard_cannot_propagate_past_a_gap_or_across_rows(self):
+    def test_scenes_shift_is_a_share_of_the_width_at_pixel_centers(self):
+        shift = scene_shift(np.array([[-0.02, 0.01]], "<f4"), (4, 1))
+        np.testing.assert_allclose(shift, [[-0.08, -0.05, 0.01, 0.04]], atol=1e-7)
+
+    def test_an_opaque_run_keeps_its_own_shift_beside_another_one(self):
         alpha = np.array([[1, 1, 1, 0, 1], [1, 1, 1, 1, 1]])
         shift = np.array([[0, 4, 0, 100, -4], [-3, -3, -3, -3, -3]])
-        y, x = np.nonzero(alpha)
-        _, d = strip_displacements(y, x, shift, 0, True)
-        np.testing.assert_allclose(d, [3.5, 4, 3.5, -4, -3, -3, -3, -3, -3])
-
-    def test_guarded_strip_retains_near_peak_without_reversal_or_internal_holes(self):
-        alpha = np.zeros((1, 32))
-        alpha[:, 4:28] = 1
-        shift = np.zeros_like(alpha)
-        shift[:, 16] = 3
-        y, x = np.nonzero(alpha)
-        _, d = strip_displacements(y, x, shift, 4, True)
-        self.assertEqual(d.max(), 3)
-        self.assertLess(np.max(np.abs(np.diff(d))), 1)
-        out = project_strips(np.ones((1, 32, 3)), alpha, shift, 4, guard=True)
-        np.testing.assert_array_equal(out[..., 3], np.tile(alpha, 2))
-
-    def test_recover_signed_disparity_at_clipped_edges(self):
-        x = np.arange(12, dtype=np.float32) + 0.5
-        mapping = np.stack([np.r_[x - d, x + d] / len(x) for d in (1.25, -2.5)])
-        shift = source_shift(mapping, np.ones((2, 12), bool))
-        np.testing.assert_allclose(shift, np.repeat([[1.25], [-2.5]], 12, axis=1), atol=1e-5)
+        run, d = strip_displacements(*np.nonzero(alpha), shift, 0)
+        np.testing.assert_array_equal(run, [0, 0, 0, 1, 2, 2, 2, 2, 2])
+        np.testing.assert_array_equal(d, [0, 4, 0, -4, -3, -3, -3, -3, -3])
 
     def test_fractional_translation_of_single_pixel_and_empty_row(self):
         alpha = np.zeros((2, 5))
@@ -199,7 +137,7 @@ class PersonBackgroundTest(unittest.TestCase):
     def test_backward_cutout_png_preserves_straight_color_and_alpha_in_both_eyes(self):
         color = np.array([[[1, 0, 0], [0, 1, 0]]], np.float32)
         alpha = np.array([[0.5, 0]], np.float32)
-        mapping = np.array([[0.25, 0.75, -0.1, 0.5]], np.float32)
+        mapping = with_straight_rows([[0.25, 0.75, -0.1, 0.5]])
         with tempfile.TemporaryDirectory() as folder:
             portrait.save_layer(Path(folder), "surface", 1, color, alpha, mapping)
             with Image.open(Path(folder) / "surface_00001.png") as image:
@@ -211,7 +149,7 @@ class PersonBackgroundTest(unittest.TestCase):
     def test_depth_uses_eye_coordinates_and_reserves_zero_for_outside(self):
         # At the same output x the two eyes can select different objects.
         raw = np.array([[10, 20, 30]], np.float32)
-        mapping = np.array([[1/6, 0.5, 5/6, 0.5, 5/6, 1.1]], np.float32)
+        mapping = with_straight_rows([[1/6, 0.5, 5/6, 0.5, 5/6, 1.1]])
         codes = portrait.project_depth(raw, mapping, 10, 30)
         np.testing.assert_array_equal(codes, [[1, 128, 255, 128, 255, 0]])
         # Same raw value retains its meaning when the other depths change.
@@ -221,14 +159,14 @@ class PersonBackgroundTest(unittest.TestCase):
 
     def test_flat_depth_cannot_supply_a_foreground(self):
         raw = np.ones((2, 2), np.float32)
-        mapping = np.full((2, 4), 0.5, np.float32)
+        mapping = with_straight_rows(np.full((2, 4), 0.5))
         np.testing.assert_array_equal(portrait.project_depth(raw, mapping, 0, 1), 0)
         np.testing.assert_array_equal(portrait.project_depth(np.eye(2), mapping, 1, 1), 0)
 
     def test_two_eyes_reveal_different_parts_of_complete_plate(self):
         color = np.array([[[0, 1, 0], [1, 0, 0]]], np.float32)
         alpha = np.array([[0, 1]], np.float32)
-        mapping = np.array([[0.25, 0.75, 0.75, 1.2]], np.float32)
+        mapping = with_straight_rows([[0.25, 0.75, 0.75, 1.2]])
         rgb, coverage = portrait.project_person(color, alpha, mapping)
         plate = np.array([[[0, 0, 1], [1, 1, 1], [1, 1, 0], [0, 1, 1]]], np.float32)
         composite = rgb + (1 - coverage) * plate
@@ -237,7 +175,7 @@ class PersonBackgroundTest(unittest.TestCase):
     def test_subpixel_silhouette_does_not_import_transparent_texel_color(self):
         color = np.array([[[1, 0, 0], [0, 1, 0]]], np.float32)
         alpha = np.array([[0.5, 0]], np.float32)
-        rgb, coverage = portrait.project_person(color, alpha, np.full((1, 4), 0.5))
+        rgb, coverage = portrait.project_person(color, alpha, np.full((1, 4, 2), 0.5, np.float32))
         np.testing.assert_allclose(coverage, 0.25)
         np.testing.assert_allclose(rgb[..., 0], 0.25)
         np.testing.assert_array_equal(rgb[..., 1:], 0)
@@ -254,9 +192,23 @@ class PersonBackgroundTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             portrait.background_pair(plate, (4, 2), 4)
 
+    def test_a_moved_row_brings_its_own_foreground_and_depth(self):
+        color = np.zeros((4, 2, 3), np.float32)
+        color[1] = [1, 0, 0]
+        alpha = np.array([[0, 0], [1, 1], [0, 0], [0, 0]], np.float32)
+        mapping = with_straight_rows(np.tile([0.25, 0.75], (4, 2)))
+        # Every output row shows the row above it.
+        mapping[..., 1] -= 0.25
+        rgb, coverage = portrait.project_person(color, alpha, mapping)
+        np.testing.assert_array_equal(coverage[:, 0, 0], [0, 0, 1, 0])
+        np.testing.assert_array_equal(rgb[2], np.tile([1, 0, 0], (4, 1)))
+        codes = portrait.project_depth(alpha, mapping, 0, 1)
+        np.testing.assert_array_equal(codes[:, 3], [1, 1, 255, 1])
+
     def test_mismatched_map_rejected(self):
-        with self.assertRaises(ValueError):
-            portrait.project_person(np.zeros((2, 2, 3)), np.ones((2, 2)), np.zeros((2, 2)))
+        for shape in ((2, 2, 2), (2, 4), (2, 4, 1)):
+            with self.subTest(shape=shape), self.assertRaises(ValueError):
+                portrait.project_person(np.zeros((2, 2, 3)), np.ones((2, 2)), np.zeros(shape))
 
     def test_recurrent_outputs_become_next_inputs_only_within_clip(self):
         source = np.zeros((2, 3, 3), np.float32)

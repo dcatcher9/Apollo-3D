@@ -12,27 +12,24 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 152u;
-  inline constexpr std::uint32_t contract_tag = 0x3744F729u;
-  inline constexpr std::string_view contract_canonical_sha256 = "75f65b8c05682fda5f933b867afd93131286e1f03d1e7acf89c8463f0586cc96";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "3744f72968fc80dce61ebcc023337133a964be868e854bc801dd8919c9d4295a";
-  inline constexpr std::string_view v2_state_source = "depth_coordinate_v2_state_resolve_cs.V2State";
-  inline constexpr std::string_view v2_state_capture = "after-every-complete-depth-coordinate-v2-state-update";
-  inline constexpr std::string_view frame_stats_source = "depth_coordinate_v2_frame_resolve_cs.FrameStats";
-  inline constexpr std::string_view constant_buffer_name = "DepthCoordinateV2Constants";
-  inline constexpr std::string_view constant_buffer_register = "b1";
+  inline constexpr std::uint32_t contract_schema = 153u;
+  inline constexpr std::uint32_t contract_tag = 0xB3B1A1E4u;
+  inline constexpr std::string_view contract_canonical_sha256 = "708d2d5d0c1008947e6be6a08d8c02c72846d5bfd8e05c130ed39be001639721";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "b3b1a1e4bf115df65251906ff6bcf8e0583ca4a94a1680dfb4f26fdcccce08a6";
+  inline constexpr std::string_view v2_state_source = "depth_field_range_cs.DepthFieldState";
+  inline constexpr std::string_view v2_state_capture = "after-every-complete-depth-field";
   inline constexpr std::uint32_t capture_provenance_schema = 3u;
   inline constexpr std::string_view capture_provenance_manifest_key = "raw_model_provenance";
   inline constexpr std::string_view capture_provenance_binding = "raw-depth-model-input-and-preprocess-source-produced-by-calibrated-identity-v3";
-  inline constexpr std::uint32_t final_parallax_contract_schema = 4u;
-  inline constexpr std::string_view final_parallax_authority = "authenticated-subtitle-conditioned-r32f-diagnostic-only";
-  inline constexpr std::string_view final_parallax_publication_policy = "atomic-joined-publication-retains-independent-final-diagnostic";
-  inline constexpr std::string_view final_parallax_reuse_policy = "reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame";
+  inline constexpr std::uint32_t final_parallax_contract_schema = 5u;
+  inline constexpr std::string_view final_parallax_authority = "the-scenes-shift-for-one-eye-without-text";
+  inline constexpr std::string_view final_parallax_publication_policy = "base-with-its-eye-and-row-fields-state-and-text-mask-are-published-together";
+  inline constexpr std::string_view final_parallax_reuse_policy = "reuse-keeps-depth-and-clock-remakes-the-fields-only-for-a-changed-setting-and-observes-the-text-of-every-submitted-frame";
   inline constexpr std::string_view final_parallax_invalid_policy = "fail-closed-flat";
   inline constexpr std::string_view final_parallax_current_rgb_policy = "bounded-matched-color-reuse-current-draw-can-only-revoke-matte";
-  inline constexpr std::string_view selected_map_contract_json = "{\"schema\":2,\"authority\":\"authenticated-ordinary-base-inverse-v2\",\"base_inverse\":\"at-most-11-step-contractive-fixed-point-on-ordinary-base-with-existing-roi-embedding\",\"sample_policy\":\"one-native-bilinear-color-sample-at-authenticated-base-uv\",\"subtitle_policy\":\"ordinary-renderers-have-no-subtitle-selector\",\"shared_map\":\"separate-authenticated-same-draw-native-shared-pin-field-and-inverse-not-this-base-diagnostic\",\"invalid_subtitle_policy\":\"preserve-authorized-base-with-subtitle-permission-disabled\",\"invalid_depth_policy\":\"independent-flat-identity-renderer\",\"empty_policy\":\"joined-new-empty-matte-zero-scp-inactive-immediate-base-no-added-frame-delay\"}";
-  inline constexpr std::string_view subtitle_geometry_authority = "per-group-p05-p95-on-final-parallax";
-  inline constexpr std::uint32_t text_mask_contract_schema = 47u;
+  inline constexpr std::string_view selected_map_contract_json = "{\"schema\":3,\"authority\":\"authenticated-eye-fields-inverse-v3\",\"base_inverse\":\"exact-cell-by-cell-search-in-the-output-row-then-one-row-lookup\",\"sample_policy\":\"one-native-bilinear-color-sample-at-the-scene-place-or-at-the-letter-place\",\"subtitle_policy\":\"letters-are-the-frames-own-pixels-moved-flat-over-the-finished-scene\",\"shared_map\":\"one-row-map-for-both-eyes-and-one-sideways-field-per-eye\",\"invalid_subtitle_policy\":\"the-scene-stays-as-it-is-and-letters-stay-in-it\",\"invalid_depth_policy\":\"independent-flat-identity-renderer\",\"empty_policy\":\"without-letters-the-scene-is-drawn-alone-without-delay\"}";
+  inline constexpr std::string_view subtitle_geometry_authority = "one-flat-piece-per-text-at-the-p95-of-the-scenes-shift-under-its-letters";
+  inline constexpr std::uint32_t text_mask_contract_schema = 48u;
   inline constexpr std::uint32_t text_identity_schema = 6u;
   inline constexpr std::uint32_t text_identity_recipe = 28u;
   inline constexpr std::uint32_t text_identity_tag = 911491923u;
@@ -89,40 +86,16 @@ namespace models::depth_coordinate_v2 {
   inline constexpr auto &shader_source_specs =
     host_sbs_shader_cache::parallax_v2_producer_specs;
 
-  inline constexpr float collapse_abs_epsilon = 1e-06f;
-  inline constexpr std::uint32_t adaptive_policy_id = 3u;
-  inline constexpr float gain_per_pop = 0.00375f;
-  inline constexpr float host_floor_neutral_strength = 2.0f;
-  inline constexpr float host_floor_slope = 0.25f;
-  inline constexpr float host_floor_min_ratio = 0.625f;
-  inline constexpr float host_floor_max_ratio = 1.125f;
-  inline constexpr float reference_pop_strength = 1.0f;
-  inline constexpr float direct_container_limit = 0.04f;
-  inline constexpr float max_horizontal_slope = 0.5f;
-  inline constexpr float max_vertical_shear = 2.0f;
-  inline constexpr float vertical_majorant_share = 0.75f;
-  inline constexpr float convergence_curve_default = 0.0f;
-  inline constexpr float adaptive_time_constant_seconds = 0.5f;
-  inline constexpr float adaptive_log_scale_rate = 0.693147181f;
-  inline constexpr float adaptive_zero_midpoint_share = 0.5f;
-  inline constexpr float adaptive_zero_max_half_span_share = 0.25f;
-  inline constexpr float adaptive_max_tick_gap_ms = 250.0f;
-  inline constexpr float host_percentile_bin_count = 256.0f;
-  inline constexpr float host_percentile_low = 0.05f;
-  inline constexpr float host_percentile_high = 0.95f;
-  inline constexpr std::uint32_t limiter_serial_max_lines = 32u;
-  inline constexpr std::uint32_t limiter_group_lines = 8u;
-  inline constexpr std::uint32_t limiter_line_chunks = 8u;
-  inline constexpr std::uint32_t limiter_q_fraction_bits = 30u;
-  inline constexpr std::uint32_t limiter_q_scale = 1073741824u;
-  inline constexpr std::int32_t limiter_container_q_limit = 42949672;
-  inline constexpr std::uint32_t limiter_horizontal_step_q_numerator = 536870912u;
-  inline constexpr std::uint32_t limiter_vertical_step_q_numerator = 2147483648u;
-  inline constexpr std::string_view direct_parallax_decode_expression = "(encoded * 2 - 1) * 0.04";
-  static_assert(convergence_curve_default == 0.0f);
-  static_assert(max_horizontal_slope > 0.0f && max_horizontal_slope < 1.0f);
-  static_assert(max_vertical_shear > 0.0f);
-  static_assert(vertical_majorant_share > 0.0f && vertical_majorant_share < 1.0f);
+  inline constexpr float shift_limit = 0.1125f;
+  inline constexpr float seen_slope = 0.5f;
+  inline constexpr float covered_slope = 1.0f;
+  inline constexpr float vertical_shift_cells = 3.0f;
+  inline constexpr float row_step_cells = 4.0f;
+  inline constexpr float setting_total_maximum = 8.0f;
+  inline constexpr float setting_behind_maximum = 3.1f;
+  inline constexpr float window_multiplier_maximum = 1.5f;
+  static_assert(seen_slope > 0.0f && seen_slope < 1.0f && covered_slope > seen_slope && covered_slope <= 1.0f);
+  static_assert(shift_limit > 0.0f && shift_limit < 0.5f);
 
   struct model_preprocess_contract_t {
     std::string_view profile;
@@ -149,7 +122,6 @@ namespace models::depth_coordinate_v2 {
     std::string_view depth_model;
     std::string_view depth_model_url;
     std::string_view onnx_sha256;
-    float raw_coordinate_scale;
     model_preprocess_contract_t preprocess;
   };
 
@@ -165,7 +137,6 @@ namespace models::depth_coordinate_v2 {
       "depth_anything_v2_fp16",
       "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx",
       "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
-      2.0f,
       {
         "apollo-dav2-centered-integer-contain-edge-pad-area-hdr-srgb-imagenet-v2",
         2u,
@@ -174,7 +145,7 @@ namespace models::depth_coordinate_v2 {
         "cs_5_0",
         34816u,
         0u,
-        "e3c2d621aa2d66c6a663680d4b348b69647c0598b0ce77083eecda6f4340bfe3",
+        "4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427",
         1u,
         "float32-le",
         "NCHW",
@@ -290,221 +261,71 @@ namespace models::depth_coordinate_v2 {
     return false;
   }
 
-  enum class constant_word_e : std::size_t {
-    raw_coordinate_scale = 0u,
-    collapse_abs_epsilon = 1u,
-    coordinate_reserved0 = 2u,
-    coordinate_reserved1 = 3u,
-    requested_gain = 4u,
-    max_horizontal_slope = 5u,
-    direct_container_limit = 6u,
-    convergence_curve_default = 7u,
-    joint_plane_mode = 8u,
-    joint_plane_reserved0 = 9u,
-    joint_plane_reserved1 = 10u,
-    joint_plane_reserved2 = 11u,
-    joint_observation_timestamp_low = 12u,
-    joint_observation_timestamp_high = 13u,
-    joint_observation_reserved0 = 14u,
-    joint_observation_reserved1 = 15u,
-    count = 16u,
-  };
-
-  constexpr std::size_t constant_index(const constant_word_e word) {
-    return static_cast<std::size_t>(word);
-  }
-
-  inline constexpr std::size_t constant_float_count =
-    constant_index(constant_word_e::count);
-  inline constexpr std::size_t constant_vector_count = constant_float_count / 4u;
-  inline constexpr std::array<const char *, constant_float_count> constant_field_names {{
-    "raw_coordinate_scale",
-    "collapse_abs_epsilon",
-    "coordinate_reserved0",
-    "coordinate_reserved1",
-    "requested_gain",
-    "max_horizontal_slope",
-    "direct_container_limit",
-    "convergence_curve_default",
-    "joint_plane_mode",
-    "joint_plane_reserved0",
-    "joint_plane_reserved1",
-    "joint_plane_reserved2",
-    "joint_observation_timestamp_low",
-    "joint_observation_timestamp_high",
-    "joint_observation_reserved0",
-    "joint_observation_reserved1",
-  }};
-
-  struct alignas(16) constants_t {
-    float raw_coordinate_scale {};
-    float collapse_abs_epsilon {};
-    float coordinate_reserved0 {};
-    float coordinate_reserved1 {};
-    float requested_gain {};
-    float max_horizontal_slope {};
-    float direct_container_limit {};
-    float convergence_curve_default {};
-    std::uint32_t joint_plane_mode {};
-    std::uint32_t joint_plane_reserved0 {};
-    std::uint32_t joint_plane_reserved1 {};
-    std::uint32_t joint_plane_reserved2 {};
-    std::uint32_t joint_observation_timestamp_low {};
-    std::uint32_t joint_observation_timestamp_high {};
-    std::uint32_t joint_observation_reserved0 {};
-    std::uint32_t joint_observation_reserved1 {};
-  };
-
-  static_assert(std::is_standard_layout_v<constants_t>);
-  static_assert(std::is_trivially_copyable_v<constants_t>);
-  static_assert(alignof(constants_t) == 16u);
-  static_assert(sizeof(constants_t) == constant_float_count * sizeof(float));
-  static_assert(sizeof(constants_t) % 16u == 0u);
-  static_assert(offsetof(constants_t, raw_coordinate_scale) == constant_index(constant_word_e::raw_coordinate_scale) * sizeof(float));
-  static_assert(offsetof(constants_t, collapse_abs_epsilon) == constant_index(constant_word_e::collapse_abs_epsilon) * sizeof(float));
-  static_assert(offsetof(constants_t, coordinate_reserved0) == constant_index(constant_word_e::coordinate_reserved0) * sizeof(float));
-  static_assert(offsetof(constants_t, coordinate_reserved1) == constant_index(constant_word_e::coordinate_reserved1) * sizeof(float));
-  static_assert(offsetof(constants_t, requested_gain) == constant_index(constant_word_e::requested_gain) * sizeof(float));
-  static_assert(offsetof(constants_t, max_horizontal_slope) == constant_index(constant_word_e::max_horizontal_slope) * sizeof(float));
-  static_assert(offsetof(constants_t, direct_container_limit) == constant_index(constant_word_e::direct_container_limit) * sizeof(float));
-  static_assert(offsetof(constants_t, convergence_curve_default) == constant_index(constant_word_e::convergence_curve_default) * sizeof(float));
-  static_assert(offsetof(constants_t, joint_plane_mode) == constant_index(constant_word_e::joint_plane_mode) * sizeof(float));
-  static_assert(offsetof(constants_t, joint_plane_reserved0) == constant_index(constant_word_e::joint_plane_reserved0) * sizeof(float));
-  static_assert(offsetof(constants_t, joint_plane_reserved1) == constant_index(constant_word_e::joint_plane_reserved1) * sizeof(float));
-  static_assert(offsetof(constants_t, joint_plane_reserved2) == constant_index(constant_word_e::joint_plane_reserved2) * sizeof(float));
-  static_assert(offsetof(constants_t, joint_observation_timestamp_low) == constant_index(constant_word_e::joint_observation_timestamp_low) * sizeof(float));
-  static_assert(offsetof(constants_t, joint_observation_timestamp_high) == constant_index(constant_word_e::joint_observation_timestamp_high) * sizeof(float));
-  static_assert(offsetof(constants_t, joint_observation_reserved0) == constant_index(constant_word_e::joint_observation_reserved0) * sizeof(float));
-  static_assert(offsetof(constants_t, joint_observation_reserved1) == constant_index(constant_word_e::joint_observation_reserved1) * sizeof(float));
-
-  enum class frame_stat_word_e : std::size_t {
-    mean = 0u,
-    population_std = 1u,
-    minimum = 2u,
-    maximum = 3u,
-    valid_count = 4u,
-    texel_count = 5u,
-    valid = 6u,
-    reserved = 7u,
-    percentile_low = 8u,
-    percentile_high = 9u,
-    percentile_valid = 10u,
-    percentile_bin_width = 11u,
-    count = 12u,
-  };
-
-  constexpr std::size_t frame_stat_index(const frame_stat_word_e word) {
-    return static_cast<std::size_t>(word);
-  }
-
-  inline constexpr std::size_t frame_stat_mean = frame_stat_index(frame_stat_word_e::mean);
-  inline constexpr std::size_t frame_stat_population_std = frame_stat_index(frame_stat_word_e::population_std);
-  inline constexpr std::size_t frame_stat_minimum = frame_stat_index(frame_stat_word_e::minimum);
-  inline constexpr std::size_t frame_stat_maximum = frame_stat_index(frame_stat_word_e::maximum);
-  inline constexpr std::size_t frame_stat_valid_count = frame_stat_index(frame_stat_word_e::valid_count);
-  inline constexpr std::size_t frame_stat_texel_count = frame_stat_index(frame_stat_word_e::texel_count);
-  inline constexpr std::size_t frame_stat_valid = frame_stat_index(frame_stat_word_e::valid);
-  inline constexpr std::size_t frame_stat_reserved = frame_stat_index(frame_stat_word_e::reserved);
-  inline constexpr std::size_t frame_stat_percentile_low = frame_stat_index(frame_stat_word_e::percentile_low);
-  inline constexpr std::size_t frame_stat_percentile_high = frame_stat_index(frame_stat_word_e::percentile_high);
-  inline constexpr std::size_t frame_stat_percentile_valid = frame_stat_index(frame_stat_word_e::percentile_valid);
-  inline constexpr std::size_t frame_stat_percentile_bin_width = frame_stat_index(frame_stat_word_e::percentile_bin_width);
-
-  inline constexpr std::size_t frame_stats_float_count =
-    frame_stat_index(frame_stat_word_e::count);
-  inline constexpr std::size_t frame_stats_vector_count =
-    frame_stats_float_count / 4u;
-  inline constexpr std::array<const char *, frame_stats_float_count> frame_stat_names {{
-    "mean",
-    "population_std",
-    "minimum",
-    "maximum",
-    "valid_count",
-    "texel_count",
-    "valid",
-    "reserved",
-    "percentile_low",
-    "percentile_high",
-    "percentile_valid",
-    "percentile_bin_width",
-  }};
-
   enum class state_gpu_encoding_e {
     float_value,
     uint_bits,
   };
 
   enum class state_word_e : std::size_t {
-    center = 0u,
-    inverse_scale = 1u,
-    convergence_curve = 2u,
-    container_scale = 3u,
-    calibration_revision = 4u,
-    frame_valid = 5u,
-    control_reserved_0 = 6u,
-    contract_tag_bits = 7u,
-    camera_center_integrity_bits = 8u,
-    renderer_authorization_bits = 9u,
-    joint_plane_mode_bits = 10u,
-    mapping_state_reserved_2 = 11u,
-    gain_last_observation_low = 12u,
-    gain_last_observation_high = 13u,
-    gain_clock_armed = 14u,
-    gain_seed_count = 15u,
-    gain_target_zero = 16u,
-    gain_target_inverse_scale = 17u,
-    gain_target_nearest = 18u,
-    gain_display_limit = 19u,
-    gain_seed_first_low = 20u,
-    gain_seed_first_high = 21u,
-    gain_seed_last_low = 22u,
-    gain_seed_last_high = 23u,
-    gain_seed_mean_nearest = 24u,
-    gain_seed_mean_zero = 25u,
-    gain_pending_floor_ratio_bits = 26u,
-    gain_reserved1 = 27u,
-    count = 28u,
+    tag = 0u,
+    authorised = 1u,
+    pictures = 2u,
+    cuts = 3u,
+    clock_low = 4u,
+    clock_high = 5u,
+    fresh = 6u,
+    restart = 7u,
+    far_end = 8u,
+    scale = 9u,
+    page = 10u,
+    elapsed = 11u,
+    far_tail = 12u,
+    near_tail = 13u,
+    finite_share = 14u,
+    reserved = 15u,
+    no_match = 16u,
+    colour_change = 17u,
+    picture_change = 18u,
+    no_match_held = 19u,
+    colour_change_held = 20u,
+    in_front = 21u,
+    behind = 22u,
+    window = 23u,
+    count = 24u,
   };
 
   constexpr std::size_t state_index(const state_word_e word) {
     return static_cast<std::size_t>(word);
   }
 
-  inline constexpr std::size_t center = state_index(state_word_e::center);
-  inline constexpr std::size_t inverse_scale = state_index(state_word_e::inverse_scale);
-  inline constexpr std::size_t convergence_curve = state_index(state_word_e::convergence_curve);
-  inline constexpr std::size_t container_scale = state_index(state_word_e::container_scale);
-  inline constexpr std::size_t calibration_revision = state_index(state_word_e::calibration_revision);
-  inline constexpr std::size_t frame_valid = state_index(state_word_e::frame_valid);
-  inline constexpr std::size_t control_reserved_0 = state_index(state_word_e::control_reserved_0);
-  inline constexpr std::size_t contract_tag_bits = state_index(state_word_e::contract_tag_bits);
-  inline constexpr std::size_t camera_center_integrity_bits = state_index(state_word_e::camera_center_integrity_bits);
-  inline constexpr std::size_t renderer_authorization_bits = state_index(state_word_e::renderer_authorization_bits);
-  inline constexpr std::size_t joint_plane_mode_bits = state_index(state_word_e::joint_plane_mode_bits);
-  inline constexpr std::size_t mapping_state_reserved_2 = state_index(state_word_e::mapping_state_reserved_2);
-  inline constexpr std::size_t gain_last_observation_low = state_index(state_word_e::gain_last_observation_low);
-  inline constexpr std::size_t gain_last_observation_high = state_index(state_word_e::gain_last_observation_high);
-  inline constexpr std::size_t gain_clock_armed = state_index(state_word_e::gain_clock_armed);
-  inline constexpr std::size_t gain_seed_count = state_index(state_word_e::gain_seed_count);
-  inline constexpr std::size_t gain_target_zero = state_index(state_word_e::gain_target_zero);
-  inline constexpr std::size_t gain_target_inverse_scale = state_index(state_word_e::gain_target_inverse_scale);
-  inline constexpr std::size_t gain_target_nearest = state_index(state_word_e::gain_target_nearest);
-  inline constexpr std::size_t gain_display_limit = state_index(state_word_e::gain_display_limit);
-  inline constexpr std::size_t gain_seed_first_low = state_index(state_word_e::gain_seed_first_low);
-  inline constexpr std::size_t gain_seed_first_high = state_index(state_word_e::gain_seed_first_high);
-  inline constexpr std::size_t gain_seed_last_low = state_index(state_word_e::gain_seed_last_low);
-  inline constexpr std::size_t gain_seed_last_high = state_index(state_word_e::gain_seed_last_high);
-  inline constexpr std::size_t gain_seed_mean_nearest = state_index(state_word_e::gain_seed_mean_nearest);
-  inline constexpr std::size_t gain_seed_mean_zero = state_index(state_word_e::gain_seed_mean_zero);
-  inline constexpr std::size_t gain_pending_floor_ratio_bits = state_index(state_word_e::gain_pending_floor_ratio_bits);
-  inline constexpr std::size_t gain_reserved1 = state_index(state_word_e::gain_reserved1);
+  inline constexpr std::size_t state_tag = state_index(state_word_e::tag);
+  inline constexpr std::size_t state_authorised = state_index(state_word_e::authorised);
+  inline constexpr std::size_t state_pictures = state_index(state_word_e::pictures);
+  inline constexpr std::size_t state_cuts = state_index(state_word_e::cuts);
+  inline constexpr std::size_t state_clock_low = state_index(state_word_e::clock_low);
+  inline constexpr std::size_t state_clock_high = state_index(state_word_e::clock_high);
+  inline constexpr std::size_t state_fresh = state_index(state_word_e::fresh);
+  inline constexpr std::size_t state_restart = state_index(state_word_e::restart);
+  inline constexpr std::size_t state_far_end = state_index(state_word_e::far_end);
+  inline constexpr std::size_t state_scale = state_index(state_word_e::scale);
+  inline constexpr std::size_t state_page = state_index(state_word_e::page);
+  inline constexpr std::size_t state_elapsed = state_index(state_word_e::elapsed);
+  inline constexpr std::size_t state_far_tail = state_index(state_word_e::far_tail);
+  inline constexpr std::size_t state_near_tail = state_index(state_word_e::near_tail);
+  inline constexpr std::size_t state_finite_share = state_index(state_word_e::finite_share);
+  inline constexpr std::size_t state_reserved = state_index(state_word_e::reserved);
+  inline constexpr std::size_t state_no_match = state_index(state_word_e::no_match);
+  inline constexpr std::size_t state_colour_change = state_index(state_word_e::colour_change);
+  inline constexpr std::size_t state_picture_change = state_index(state_word_e::picture_change);
+  inline constexpr std::size_t state_no_match_held = state_index(state_word_e::no_match_held);
+  inline constexpr std::size_t state_colour_change_held = state_index(state_word_e::colour_change_held);
+  inline constexpr std::size_t state_in_front = state_index(state_word_e::in_front);
+  inline constexpr std::size_t state_behind = state_index(state_word_e::behind);
+  inline constexpr std::size_t state_window = state_index(state_word_e::window);
 
-  inline constexpr std::size_t state_float_count =
+  inline constexpr std::size_t state_word_count =
     state_index(state_word_e::count);
-  inline constexpr std::size_t state_vector_width = 4u;
-  inline constexpr std::size_t state_vector_count =
-    state_float_count / state_vector_width;
-  using state_words_t = std::array<std::uint32_t, state_float_count>;
+  using state_words_t = std::array<std::uint32_t, state_word_count>;
 
   struct state_field_descriptor_t {
     state_word_e word;
@@ -514,80 +335,64 @@ namespace models::depth_coordinate_v2 {
     std::uint32_t initial_word;
   };
 
-  inline constexpr std::array<state_field_descriptor_t, 28> state_fields {{
-    {state_word_e::center, "center", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::inverse_scale, "inverse_scale", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::convergence_curve, "convergence_curve", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::container_scale, "container_scale", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(1.0f)},
-    {state_word_e::calibration_revision, "calibration_revision", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::frame_valid, "frame_valid", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::control_reserved_0, "control_reserved_0", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::contract_tag_bits, "contract_tag_bits", "uint32", state_gpu_encoding_e::uint_bits, contract_tag},
-    {state_word_e::camera_center_integrity_bits, "camera_center_integrity_bits", "uint32", state_gpu_encoding_e::uint_bits, 120202489u},
-    {state_word_e::renderer_authorization_bits, "renderer_authorization_bits", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::joint_plane_mode_bits, "joint_plane_mode_bits", "uint32", state_gpu_encoding_e::uint_bits, 3u},
-    {state_word_e::mapping_state_reserved_2, "mapping_state_reserved_2", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::gain_last_observation_low, "gain_last_observation_low", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::gain_last_observation_high, "gain_last_observation_high", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::gain_clock_armed, "gain_clock_armed", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::gain_seed_count, "gain_seed_count", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::gain_target_zero, "gain_target_zero", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::gain_target_inverse_scale, "gain_target_inverse_scale", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::gain_target_nearest, "gain_target_nearest", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::gain_display_limit, "gain_display_limit", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::gain_seed_first_low, "gain_seed_first_low", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::gain_seed_first_high, "gain_seed_first_high", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::gain_seed_last_low, "gain_seed_last_low", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::gain_seed_last_high, "gain_seed_last_high", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::gain_seed_mean_nearest, "gain_seed_mean_nearest", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::gain_seed_mean_zero, "gain_seed_mean_zero", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::gain_pending_floor_ratio_bits, "gain_pending_floor_ratio_bits", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::gain_reserved1, "gain_reserved1", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+  inline constexpr std::array<state_field_descriptor_t, 24> state_fields {{
+    {state_word_e::tag, "tag", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::authorised, "authorised", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::pictures, "pictures", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::cuts, "cuts", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::clock_low, "clock_low", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::clock_high, "clock_high", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::fresh, "fresh", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::restart, "restart", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::far_end, "far_end", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::scale, "scale", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::page, "page", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::elapsed, "elapsed", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::far_tail, "far_tail", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::near_tail, "near_tail", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::finite_share, "finite_share", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::reserved, "reserved", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::no_match, "no_match", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::colour_change, "colour_change", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::picture_change, "picture_change", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::no_match_held, "no_match_held", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::colour_change_held, "colour_change_held", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::in_front, "in_front", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::behind, "behind", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
+    {state_word_e::window, "window", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
   }};
 
-  inline constexpr std::array<const char *, state_float_count> state_field_names {{
-    "center",
-    "inverse_scale",
-    "convergence_curve",
-    "container_scale",
-    "calibration_revision",
-    "frame_valid",
-    "control_reserved_0",
-    "contract_tag_bits",
-    "camera_center_integrity_bits",
-    "renderer_authorization_bits",
-    "joint_plane_mode_bits",
-    "mapping_state_reserved_2",
-    "gain_last_observation_low",
-    "gain_last_observation_high",
-    "gain_clock_armed",
-    "gain_seed_count",
-    "gain_target_zero",
-    "gain_target_inverse_scale",
-    "gain_target_nearest",
-    "gain_display_limit",
-    "gain_seed_first_low",
-    "gain_seed_first_high",
-    "gain_seed_last_low",
-    "gain_seed_last_high",
-    "gain_seed_mean_nearest",
-    "gain_seed_mean_zero",
-    "gain_pending_floor_ratio_bits",
-    "gain_reserved1",
+  inline constexpr std::array<const char *, state_word_count> state_field_names {{
+    "tag",
+    "authorised",
+    "pictures",
+    "cuts",
+    "clock_low",
+    "clock_high",
+    "fresh",
+    "restart",
+    "far_end",
+    "scale",
+    "page",
+    "elapsed",
+    "far_tail",
+    "near_tail",
+    "finite_share",
+    "reserved",
+    "no_match",
+    "colour_change",
+    "picture_change",
+    "no_match_held",
+    "colour_change_held",
+    "in_front",
+    "behind",
+    "window",
   }};
 
   inline constexpr state_words_t state_initial_words {{
-    std::bit_cast<std::uint32_t>(0.0f),
-    std::bit_cast<std::uint32_t>(0.0f),
-    std::bit_cast<std::uint32_t>(0.0f),
-    std::bit_cast<std::uint32_t>(1.0f),
     0u,
-    std::bit_cast<std::uint32_t>(0.0f),
     0u,
-    contract_tag,
-    120202489u,
     0u,
-    3u,
     0u,
     0u,
     0u,
@@ -597,14 +402,18 @@ namespace models::depth_coordinate_v2 {
     std::bit_cast<std::uint32_t>(0.0f),
     std::bit_cast<std::uint32_t>(0.0f),
     std::bit_cast<std::uint32_t>(0.0f),
-    0u,
-    0u,
-    0u,
-    0u,
     std::bit_cast<std::uint32_t>(0.0f),
     std::bit_cast<std::uint32_t>(0.0f),
-    0u,
-    0u,
+    std::bit_cast<std::uint32_t>(0.0f),
+    std::bit_cast<std::uint32_t>(0.0f),
+    std::bit_cast<std::uint32_t>(0.0f),
+    std::bit_cast<std::uint32_t>(0.0f),
+    std::bit_cast<std::uint32_t>(0.0f),
+    std::bit_cast<std::uint32_t>(0.0f),
+    std::bit_cast<std::uint32_t>(0.0f),
+    std::bit_cast<std::uint32_t>(0.0f),
+    std::bit_cast<std::uint32_t>(0.0f),
+    std::bit_cast<std::uint32_t>(0.0f),
   }};
 
   constexpr bool state_field_layout_matches_indices() {
@@ -621,16 +430,6 @@ namespace models::depth_coordinate_v2 {
       state_gpu_encoding_e::uint_bits;
   }
 
-  constexpr bool contract_tag_is_finite_normal(const std::uint32_t value) {
-    const auto exponent = (value >> 23u) & 0xffu;
-    return exponent > 0u && exponent < 0xffu;
-  }
-
-  static_assert(frame_stats_float_count % 4u == 0u);
-  static_assert(state_float_count % state_vector_width == 0u);
   static_assert(state_field_layout_matches_indices());
   static_assert(contract_tag != 0u);
-  static_assert(contract_tag_is_finite_normal(contract_tag));
-  static_assert(state_initial_words[state_index(state_word_e::contract_tag_bits)] ==
-                contract_tag);
 }  // namespace models::depth_coordinate_v2

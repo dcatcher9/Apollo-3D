@@ -578,13 +578,6 @@
     "end_session_confirm": "Kết thúc phiên hiện tại trên PC này? Thiết bị đang kết nối sẽ bị ngắt kết nối."
   },
   "local_monitor_session": {
-    "strength_default": "Mặc định",
-    "closer": "Gần hơn",
-    "farther": "Xa hơn",
-    "less_depth": "Giảm độ sâu",
-    "more_depth": "Tăng độ sâu",
-    "screen": "Màn hình",
-    "viewer": "Bạn",
     "help": "Cách hoạt động",
     "connect": "Kết nối kính rồi chọn dùng làm kính AR trong phần màn hình cục bộ.",
     "other_displays": "Màn hình khác",
@@ -612,13 +605,6 @@
     "source_label": "Nguồn 3D",
     "source_game_desc": "Hiển thị stereo riêng của trò chơi qua ReShade với add-on Sunshine 3D. Nếu không có trò chơi tương thích, hình ảnh sẽ phẳng.",
     "source_host_desc": "Chuyển đổi mọi thứ trên màn hình nền bằng quy trình AI của Sunshine.",
-    "strength_label": "Cường độ 3D",
-    "strength_desc": "Áp dụng ngay, cả khi 3D đang chạy. Mỗi màn hình cục bộ giữ cường độ riêng.",
-    "strength_game_desc": "Điều chỉnh theo tỉ lệ cường độ đặt trong bảng tiện ích Sunshine 3D của trò chơi: 1.75 giữ nguyên. Áp dụng ngay, cả khi 3D đang chạy.",
-    "strength_failed": "Không thể thay đổi cường độ 3D: {error}",
-    "placement_label": "Gần hơn / xa hơn",
-    "placement_desc": "Dời toàn bộ hình ảnh về phía bạn (giá trị dương) hoặc ra xa bạn (giá trị âm). Áp dụng ngay, kể cả khi 3D đang chạy. Mỗi màn hình cục bộ giữ vị trí riêng.",
-    "placement_failed": "Không thể thay đổi vị trí 3D: {error}",
     "starting": "Đang bắt đầu…",
     "start_3d": "Bắt đầu 3D",
     "returning": "Đang quay lại…",
@@ -895,6 +881,11 @@
     "third_party_notice": "Thông báo từ bên thứ ba",
     "support": "Hỗ trợ",
     "project": "Dự án"
+  },
+  "stereo_depth": {
+    "default": "Mặc định",
+    "screen": "Màn hình",
+    "viewer": "Bạn"
   },
   "theme": {
     "light": "Sáng",

@@ -5,6 +5,7 @@
 #pragma once
 // Observer and synthetic scheduling context for the converter test fixtures
 // (model_preparation_converter_test.h). Ordinary streaming sets neither.
+#include "src/stereo_depth.h"
 #include "src/video_depth_estimator.h"
 #include <array>
 #include <cstdint>
@@ -34,9 +35,9 @@ namespace platf::dxgi::converter_test_observer {
     bool native_planes_written = false; // Output-event evidence; independent of packed RGB reuse.
     // Borrowed for the synchronous output callback only.
     ID3D11Texture2D *packed_texture = nullptr;
-    float pop = 0.f, adjustment = 0.f;
-    bool volume = false;
-    int volume_percent = -1;
+    // What the completed fields were laid out with.
+    stereo_depth::setting_t depth_setting {};
+    float window_multiplier = 1.f;
     bool current_capture_key = false, prior_capture_key = false;
     bool cached_current_colour = false;
     bool packed_valid = false, query_observed = false, gate_entered = false, gate_released = false;
@@ -44,8 +45,8 @@ namespace platf::dxgi::converter_test_observer {
     std::uint64_t literal_query_target_frame = 0;
     bool publication_current = false;
     models::host_sbs_gpu_completion_receipt::expected_t publication {};
-    // The selected draw source (null for a packed repeat) and the completed EMA motion mask.
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> draw_source, ema_motion_mask;
+    // The selected draw source, null for a packed repeat.
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> draw_source;
   };
   struct observer_t {
     void *state = nullptr;

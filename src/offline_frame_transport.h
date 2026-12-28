@@ -2,6 +2,7 @@
 #pragma once
 
 #include "generated/sbs_adaptive_state_contract.h"
+#include "stereo_depth.h"
 
 #include <array>
 #include <bit>
@@ -184,7 +185,8 @@ namespace offline_sbs {
     std::string capture;
     std::array<completion_field_t, sbs_adaptive_state::word_count> fields;
     std::string model;
-    double pop_strength = 0;
+    double depth_front = stereo_depth::front_initial;
+    double depth_behind = stereo_depth::behind_initial;
     int depth_reuse_interval = 0;
     raw_pixel_format source_format = raw_pixel_format::bgra8;
     std::uint64_t source_frame_count = 0;
@@ -218,7 +220,7 @@ namespace offline_sbs {
           throw std::runtime_error("completion header adaptive field layout differs");
         }
       }
-      if (model.empty() || !std::isfinite(pop_strength) || pop_strength < 0.25 || pop_strength > 2.5 || depth_reuse_interval != 1 || !source_frame_count || source_frame_count == std::numeric_limits<std::uint64_t>::max() || first_sequence != 1 || (source_format != raw_pixel_format::bgra8 && source_format != raw_pixel_format::gbrpf32le)) {
+      if (model.empty() || !stereo_depth::valid(depth_front, depth_behind) || depth_reuse_interval != 1 || !source_frame_count || source_frame_count == std::numeric_limits<std::uint64_t>::max() || first_sequence != 1 || (source_format != raw_pixel_format::bgra8 && source_format != raw_pixel_format::gbrpf32le)) {
         throw std::runtime_error("completion header resolved configuration is invalid");
       }
     }

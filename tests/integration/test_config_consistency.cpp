@@ -4,11 +4,8 @@
  */
 #include "../tests_common.h"
 
-#include <nlohmann/json.hpp>
-
 // standard includes
 #include <algorithm>
-#include <array>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -22,7 +19,9 @@
 #include <vector>
 
 // local includes
+#include "src/config.h"
 #include "src/file_handler.h"
+#include "src/stereo_depth_settings.h"
 
 class ConfigConsistencyTest: public ::testing::Test {
 protected:
@@ -33,12 +32,6 @@ protected:
     EXPECT_TRUE(std::filesystem::is_regular_file(file)) << file.string();
     return file_handler::read_file(file.string().c_str());
   }
-
-  static constexpr std::array<std::string_view, 6> localStrengthOptions {
-    "local_ar_pop_strength", "local_monitor_pop_strength",
-    "local_ar_volume_percent", "local_monitor_volume_percent",
-    "local_ar_zero_adjustment", "local_monitor_zero_adjustment"
-  };
 
   void SetUp() override {
     // Define the expected mapping between documentation sections and UI tabs
@@ -391,11 +384,6 @@ protected:
       missingFromFiles.push_back(std::format("configuration.md missing: {}", option));
     }
 
-    // Both persisted strengths use one live slider and translation, checked separately below.
-    if (std::ranges::find(localStrengthOptions, option) != localStrengthOptions.end()) {
-      return;
-    }
-
     if (!isOptionInHtml(option, htmlOptions)) {
       missingFromFiles.push_back(std::format("ConfigPage.vue missing: {}", option));
     }
@@ -470,26 +458,29 @@ TEST_F(ConfigConsistencyTest, AllConfigOptionsExistInAllFiles) {
   }
 }
 
-TEST_F(ConfigConsistencyTest, LocalStrengthsUseTheSharedSessionDepthPad) {
-  const auto cppOptions = extractConfigCppOptions();
-  const auto settings = extractConfigHtmlOptions();
-  for (const auto option : localStrengthOptions) {
-    EXPECT_TRUE(cppOptions.contains(option)) << option;
-    EXPECT_FALSE(settings.contains(option)) << option << " must be saved by the live depth pad";
+TEST_F(ConfigConsistencyTest, EveryScreensDepthIsDocumentedAndNotPartOfTheSettingsForm) {
+  const auto htmlOptions = extractConfigHtmlOptions();
+  const auto mdOptions = extractConfigMdOptions();
+  for (const auto screen : stereo_depth_settings::screens) {
+    const auto names = stereo_depth_settings::option_names(screen);
+    std::vector options {names.width};
+    for (const auto &[front, behind] : names.depth) {
+      options.insert(options.end(), {front, behind});
+    }
+    for (const auto option : options) {
+      EXPECT_TRUE(mdOptions.contains(option)) << option;
+      EXPECT_FALSE(htmlOptions.contains(option)) << option << " has its own control, which saves it at once";
+    }
   }
+}
 
-  const auto session = readRepositoryFile("src_assets/common/assets/web/LocalMonitorSession.vue");
-  EXPECT_TRUE(session.contains("local_monitor_session.strength_label"));
-  EXPECT_TRUE(session.contains(R"(id="monitor-session-strength")"));
-  EXPECT_TRUE(session.contains("<DepthPad"));
-  EXPECT_TRUE(session.contains("action: 'position'"));
-  EXPECT_TRUE(session.contains("action: 'strength'"));
-  EXPECT_TRUE(session.contains("local_monitor_session.placement_label"));
-  EXPECT_TRUE(session.contains(R"(id="monitor-session-placement")"));
-  EXPECT_TRUE(session.contains("action: 'zero_adjustment'"));
-  const auto english = nlohmann::json::parse(readRepositoryFile("src_assets/common/assets/web/public/assets/locale/en.json"));
-  EXPECT_FALSE(english.at("local_monitor_session").at("strength_label").get<std::string>().empty());
-  EXPECT_FALSE(english.at("local_monitor_session").at("placement_label").get<std::string>().empty());
+TEST_F(ConfigConsistencyTest, OptionsThatMeanNothingAreNeitherOfferedNorDocumented) {
+  for (const auto &option : extractConfigHtmlOptions() | std::views::keys) {
+    EXPECT_FALSE(config::is_retired_config_option(option)) << "ConfigPage.vue offers " << option;
+  }
+  for (const auto &option : extractConfigMdOptions() | std::views::keys) {
+    EXPECT_FALSE(config::is_retired_config_option(option)) << "configuration.md documents " << option;
+  }
 }
 
 TEST_F(ConfigConsistencyTest, ConfigTabsMatchDocumentationSections) {
@@ -644,7 +635,7 @@ TEST_F(ConfigConsistencyTest, TestFrameworkDetectsMissingOptions) {
   const auto jsonOptions = extractEnJsonConfigOptions();
 
   // A similarly named setting must still be checked against all three files.
-  const std::string testDummyOption = "local_test_pop_strength";
+  const std::string testDummyOption = "local_test_depth_front";
   std::vector<std::string> missingFromFiles;
   validateOptionExistence(testDummyOption, htmlOptions, mdOptions, jsonOptions, missingFromFiles);
 
@@ -652,12 +643,5 @@ TEST_F(ConfigConsistencyTest, TestFrameworkDetectsMissingOptions) {
   for (const auto *file : {"ConfigPage.vue", "configuration.md", "en.json"}) {
     const auto expected = std::format("{} missing: {}", file, testDummyOption);
     EXPECT_NE(std::ranges::find(missingFromFiles, expected), missingFromFiles.end()) << expected;
-  }
-
-  for (const auto option : localStrengthOptions) {
-    missingFromFiles.clear();
-    validateOptionExistence(std::string(option), {}, {}, {}, missingFromFiles);
-    ASSERT_EQ(missingFromFiles.size(), 1u);
-    EXPECT_EQ(missingFromFiles.front(), std::format("configuration.md missing: {}", option));
   }
 }

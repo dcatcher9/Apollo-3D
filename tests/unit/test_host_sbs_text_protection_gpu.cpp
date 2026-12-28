@@ -9,6 +9,7 @@
 #include "src/host_sbs/resolution.h"
 #include "src/host_sbs/shader_cache.h"
 #include "src/host_sbs/text_protection.h"
+#include "tests/fixtures/host_sbs_depth_state.h"
 
 #include <algorithm>
 #include <array>
@@ -43,24 +44,12 @@ namespace {
 
   struct depth_constants_t {
     std::uint32_t target_w, target_h, color_mode;
-    float ema_alpha, minmax_alpha;
-    std::uint32_t reduce_threads;
-    float ema_edge_change, ema_edge_gradient, ema_edge_strength;
+    std::array<std::uint32_t, 6u> unused;
     std::array<std::uint32_t, 4u> content;
     std::array<std::uint32_t, 3u> reserved;
   };
 
-  struct v2_constants_t {
-    float raw_coordinate_scale, collapse_abs_epsilon, coordinate_reserved0, coordinate_reserved1;
-    float requested_gain, max_horizontal_slope, direct_container_limit, convergence_curve_default;
-    std::uint32_t joint_plane_mode;
-    std::array<std::uint32_t, 3u> reserved;
-    std::uint32_t observation_low, observation_high;
-    std::array<std::uint32_t, 2u> observation_reserved;
-  };
-
   static_assert(sizeof(depth_constants_t) == 64u);
-  static_assert(sizeof(v2_constants_t) == sizeof(v2::constants_t));
 
   class HostSbsTextProtectionGpuTest: public testing::Test {
   protected:
@@ -91,10 +80,9 @@ namespace {
       const auto health = sbs_adaptive_state::initial_words;
       ASSERT_TRUE(words(health.size(), 16u, health.data(), health_, &health_srv_, nullptr));
       const auto scene = v2::state_initial_words;
-      ASSERT_TRUE(words(scene.size(), 16u, scene.data(), scene_, &scene_srv_, nullptr));
-      const depth_constants_t depth {field_w, field_h, 0u, 0.0f, 0.0f, 0u, 0.0f, 0.0f, 0.0f, {0u, 0u, field_w, field_h}, {}};
+      ASSERT_TRUE(words(scene.size(), sizeof(scene), scene.data(), scene_, &scene_srv_, nullptr));
+      const depth_constants_t depth {field_w, field_h, 0u, {}, {0u, 0u, field_w, field_h}, {}};
       ASSERT_TRUE(constants(&depth, sizeof(depth), depth_cb_));
-      ASSERT_TRUE(constants(&coordinate_, sizeof(coordinate_), coordinate_cb_));
 
       D3D11_BUFFER_DESC root {};
       root.ByteWidth = 256u;
@@ -235,16 +223,6 @@ namespace {
       ASSERT_TRUE(words(maps.size(), 4u, maps.data(), maps_, &maps_srv_, nullptr));
     }
 
-    // The scene: `under` in the field rows the text lies over, `elsewhere` in the rest.
-    void set_scene(float under, float elsewhere) {
-      std::vector<float> base(static_cast<std::size_t>(field_w) * field_h, elsewhere);
-      for (std::uint32_t y = 330u; y < 410u; ++y) {
-        std::fill_n(base.begin() + static_cast<std::size_t>(y) * field_w, field_w, under);
-      }
-      base_srv_.Reset();
-      ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
-    }
-
     // One completed observation. `network`: the mask network's child of the root ran.
     // `held`: the root publishes nothing new. `mode` 1 is a root the GPU decided, 2 a forced
     // one. `asked` is the optional work the host asked of the root; by default the network (1)
@@ -254,7 +232,6 @@ namespace {
     bool observe(std::uint64_t frame, std::uint64_t time_us, bool network = true, bool held = false,
                  std::uint32_t mode = 2u, int asked = -1, std::uint64_t kept_since_us = 0u) {
       const bool kept = kept_since_us != 0u;
-      const std::uint64_t scene_time_us = kept ? kept_since_us : time_us;
       const std::uint64_t token = 0x1000u + frame;
       const std::uint32_t t0 = static_cast<std::uint32_t>(token), t1 = static_cast<std::uint32_t>(token >> 32u);
       const std::uint32_t c0 = t0 ^ 0xa3756c91u, c1 = t1 ^ 0x5c8a936eu;
@@ -291,39 +268,8 @@ namespace {
       head(network ? 208u : 224u);
       context_->UpdateSubresource(root_.Get(), 0u, nullptr, root.data(), 0u, 0u);
 
-      coordinate_.observation_low = static_cast<std::uint32_t>(time_us);
-      coordinate_.observation_high = static_cast<std::uint32_t>(time_us >> 32u);
-      context_->UpdateSubresource(coordinate_cb_.Get(), 0u, nullptr, &coordinate_, 0u, 0u);
-      // A scene state published for this observation, as the producer leaves it.
-      auto scene = v2::state_initial_words;
-      const auto put = [&](std::size_t index, float value) {
-        scene[index] = std::bit_cast<std::uint32_t>(value);
-      };
-      const auto clock = [&](std::size_t index, std::uint64_t value) {
-        scene[index] = static_cast<std::uint32_t>(value);
-        scene[index + 1u] = static_cast<std::uint32_t>(value >> 32u);
-      };
-      put(v2::center, 0.0f);
-      put(v2::inverse_scale, 1.0f / coordinate_.raw_coordinate_scale);
-      put(v2::convergence_curve, 0.0f);
-      put(v2::container_scale, 1.0f);
-      scene[v2::calibration_revision] = 1u;
-      put(v2::frame_valid, 1.0f);
-      scene[v2::contract_tag_bits] = v2::contract_tag;
-      scene[v2::renderer_authorization_bits] = v2::contract_tag;
-      scene[v2::joint_plane_mode_bits] = v2::adaptive_policy_id;
-      clock(v2::gain_last_observation_low, scene_time_us);
-      scene[v2::gain_clock_armed] = 1u;
-      scene[v2::gain_seed_count] = 1u;
-      put(v2::gain_target_zero, 0.0f);
-      put(v2::gain_target_inverse_scale, 1.0f / coordinate_.raw_coordinate_scale);
-      put(v2::gain_target_nearest, coordinate_.raw_coordinate_scale);
-      put(v2::gain_display_limit, v2::direct_container_limit);
-      clock(v2::gain_seed_first_low, scene_time_us);
-      clock(v2::gain_seed_last_low, scene_time_us);
-      put(v2::gain_seed_mean_nearest, coordinate_.raw_coordinate_scale);
-      put(v2::gain_seed_mean_zero, 0.0f);
-      scene[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(scene);
+      // A state published for this observation, as the producer leaves it.
+      const auto scene = host_sbs_test::depth_state({}, kept_since_us != 0u ? kept_since_us : time_us);
       context_->UpdateSubresource(scene_.Get(), 0u, nullptr, scene.data(), 0u, 0u);
 
       const protection::frame_t f {
@@ -350,7 +296,6 @@ namespace {
         .scene_state = scene_srv_.Get(),
         .depth_health = health_srv_.Get(),
         .depth_constants = depth_cb_.Get(),
-        .coordinate_constants = coordinate_cb_.Get(),
         .identity = identity_uav_.Get(),
       };
       if (!unit_.dispatch(context_.Get(), f)) {
@@ -502,17 +447,15 @@ namespace {
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11ComputeShader> begin_, mask_;
     protection::protection_t unit_;
-    v2_constants_t coordinate_ {0.04f, 0.0001f, 0.0f, 0.0f, 1.0f, 0.5f, 0.04f, 0.0f, v2::adaptive_policy_id, {}, 0u, 0u, {}};
-    ComPtr<ID3D11Buffer> identity_, health_, scene_, maps_, root_, depth_cb_, coordinate_cb_;
+    ComPtr<ID3D11Buffer> identity_, health_, scene_, maps_, root_, depth_cb_;
     ComPtr<ID3D11UnorderedAccessView> identity_uav_;
-    ComPtr<ID3D11ShaderResourceView> band_srv_, maps_srv_, base_srv_, health_srv_, scene_srv_, root_srv_;
+    ComPtr<ID3D11ShaderResourceView> band_srv_, maps_srv_, health_srv_, scene_srv_, root_srv_;
     std::vector<std::uint32_t> identity_words_, matte_, step_;
   };
 
   // Every pixel the mask marks is protected, wherever it lies in the band, and nothing else is.
   TEST_F(HostSbsTextProtectionGpuTest, PublishesTheMaskedPixelsAndTheirOwner) {
     set_maps(true);
-    set_scene(0.01f, 0.03f);
     ASSERT_TRUE(observe(1u, 1'000'000u));
     EXPECT_EQ(step_[0u], protection::step_current);
     std::size_t inside_missing = 0u, outside_marked = 0u;
@@ -561,7 +504,6 @@ namespace {
     const auto around = [](const block_t &b, std::uint32_t x, std::uint32_t y) {
       return x + 2u >= b.left && x < b.right + 2u && y + 2u >= b.top && y < b.bottom + 2u;
     };
-    set_scene(0.01f, 0.03f);
     for (const bool with_text : {false, true}) {
       SCOPED_TRACE(with_text ? "a logo and text" : "a logo alone");
       set_maps(with_text, true);
@@ -585,7 +527,6 @@ namespace {
   }
   TEST_F(HostSbsTextProtectionGpuTest, ARootTheGpuDecidedIsObservedLikeAForcedOne) {
     set_maps(true);
-    set_scene(0.01f, 0.03f);
     ASSERT_TRUE(observe(1u, 1'000'000u, true, false, 1u));
     EXPECT_EQ(step_[0u], protection::step_current);
     EXPECT_EQ(step_[2u], 0u) << "its depth is its own";
@@ -605,7 +546,6 @@ namespace {
   // over time, and the identity names the clock of the depth the mask was observed against.
   TEST_F(HostSbsTextProtectionGpuTest, AKeptDepthStillGetsThisFramesText) {
     set_maps(false);
-    set_scene(0.03f, 0.0f);
     ASSERT_TRUE(observe(1u, 1'000'000u));
 
 
@@ -624,7 +564,6 @@ namespace {
     EXPECT_EQ(identity_words_[24u], 1'016'667u);
     expect_records_agree();
 
-    set_scene(0.01f, 0.0f);
     ASSERT_TRUE(observe(3u, 1'033'334u, true, false, 1u, -1, 1'000'000u));
     EXPECT_EQ(identity_words_[4u], 3u);
     EXPECT_EQ(identity_words_[20u], 1'000'000u);
@@ -642,7 +581,6 @@ namespace {
   // Only the GPU can decide to keep a depth, and a kept depth is never newer than the frame.
   TEST_F(HostSbsTextProtectionGpuTest, AKeptDepthMustBeTheGpusDecisionAndNotNewerThanTheFrame) {
     set_maps(true);
-    set_scene(0.01f, 0.03f);
     // A forced root cannot have kept its depth: the root is not this completion's own.
     ASSERT_TRUE(observe(1u, 1'016'667u, true, false, 2u, -1, 1'000'000u));
     EXPECT_NE(step_[0u], protection::step_current);
@@ -656,7 +594,6 @@ namespace {
   }
   TEST_F(HostSbsTextProtectionGpuTest, AMaskThatMarksNothingHoldsNothing) {
     set_maps(true);
-    set_scene(0.01f, 0.03f);
     ASSERT_TRUE(observe(1u, 1'000'000u));
 
     set_maps(false);
@@ -673,7 +610,6 @@ namespace {
   // An observation the mask network did not run for publishes that no mask is current.
   TEST_F(HostSbsTextProtectionGpuTest, WithoutTheNetworkNoMaskIsCurrent) {
     set_maps(true);
-    set_scene(0.01f, 0.03f);
     ASSERT_TRUE(observe(1u, 1'000'000u));
     ASSERT_EQ(identity_words_[2u], 1u);
     ASSERT_EQ(identity_words_[23u], 1u);
@@ -705,8 +641,6 @@ namespace {
   TEST_F(HostSbsTextProtectionGpuTest, AGivenMaskProtectsTheLinesThePictureShows) {
     prepare_given();
     set_maps(false);  // the network has nothing to say here, and is not asked
-    std::vector<float> base(static_cast<std::size_t>(field_w) * field_h, 0.01f);
-    ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
 
     // Both lines are on screen.
     set_picture({true, true});
@@ -767,8 +701,6 @@ namespace {
   TEST_F(HostSbsTextProtectionGpuTest, AGivenLineIsProtectedOnlyAsFarAsThePictureShowsIt) {
     prepare_given();
     set_maps(false);
-    std::vector<float> base(static_cast<std::size_t>(field_w) * field_h, 0.01f);
-    ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
     constexpr std::uint32_t typed_to = 896u;  // a boundary of the 64-column blocks stretches are judged in
     set_picture({true, true}, typed_to);
     ASSERT_TRUE(give());
@@ -802,8 +734,6 @@ namespace {
   TEST_F(HostSbsTextProtectionGpuTest, AFrameWithNothingGivenHasAnEmptyMaskOverTheSameRows) {
     prepare_given();
     set_maps(false);
-    std::vector<float> base(static_cast<std::size_t>(field_w) * field_h, 0.01f);
-    ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
     EXPECT_FALSE(unit_.given_rows(source_w)) << "no mask was made yet";
     set_picture({true, true});
     ASSERT_TRUE(give());
@@ -829,10 +759,7 @@ namespace {
     expect_records_agree();
     EXPECT_EQ(unit_.given_rows(source_w), kept);
 
-    // The next line appears over a nearer scene: it takes its own plane at once.
-    std::fill(base.begin(), base.end(), 0.03f);
-    base_srv_.Reset();
-    ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
+    // The next line appears: it is protected on its first frame, on the same rows.
     set_picture({true, true});
     ASSERT_TRUE(give());
     ASSERT_TRUE(observe(3u, 1'033'334u, false));
@@ -845,8 +772,6 @@ namespace {
   TEST_F(HostSbsTextProtectionGpuTest, AGivenMaskIsOnlyTheFramesItWasMadeFor) {
     prepare_given();
     set_maps(false);
-    std::vector<float> base(static_cast<std::size_t>(field_w) * field_h, 0.01f);
-    ASSERT_TRUE(texture(field_w, field_h, DXGI_FORMAT_R32_FLOAT, base.data(), field_w * 4u, base_srv_));
     set_picture({true, true});
     ASSERT_TRUE(give());
     given_top_ = given_top + 16u;  // the completion names other rows than the mask was made for
@@ -859,11 +784,9 @@ namespace {
   // A held root publishes nothing: every record and the matte stay the previous observation's.
   TEST_F(HostSbsTextProtectionGpuTest, AHeldRootChangesNothing) {
     set_maps(true);
-    set_scene(0.01f, 0.03f);
     ASSERT_TRUE(observe(1u, 1'000'000u));
     const auto identity = identity_words_, matte = matte_;
     set_maps(false);
-    set_scene(0.03f, 0.03f);
     ASSERT_TRUE(observe(2u, 1'016'667u, true, true));
     EXPECT_EQ(identity_words_, identity);
     EXPECT_EQ(matte_, matte);

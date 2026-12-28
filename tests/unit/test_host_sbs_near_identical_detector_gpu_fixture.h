@@ -11,6 +11,7 @@
 #include <src/host_sbs/shader_cache.h>
 #include <src/prod_zipdepth_convex2x.h>
 #include <src/video_depth_estimator.h>
+#include <tests/fixtures/host_sbs_depth_state.h>
 
 #include <algorithm>
 #include <array>
@@ -46,7 +47,6 @@ namespace {
   constexpr UINT tile_group_width = (field_width + 15u) / 16u;
   constexpr UINT tile_group_height = (field_height + 15u) / 16u;
   constexpr UINT tile_group_count = tile_group_width * tile_group_height;
-  constexpr UINT reduction_group_count = 42u;
   constexpr models::depth_tensor_content_rect_t content {0u, 0u, 97u, 81u};
   constexpr UINT subtitle_field_width = 770u;
   constexpr UINT subtitle_field_height = 434u;
@@ -54,7 +54,6 @@ namespace {
     (subtitle_field_width + 15u) / 16u;
   constexpr UINT subtitle_tile_group_height =
     (subtitle_field_height + 15u) / 16u;
-  constexpr UINT subtitle_reduction_group_count = 64u;
   constexpr models::depth_tensor_content_rect_t subtitle_content {
     0u, 0u, subtitle_field_width, subtitle_field_height,
   };
@@ -65,18 +64,32 @@ namespace {
   constexpr std::uint64_t owner_observation_timestamp_us = 1'000'000u;
   constexpr std::uint64_t current_observation_timestamp_us =
     owner_observation_timestamp_us + 99'999u;
-  constexpr std::array<float, 4> valid_minmax_ema {0.1f, 0.9f, 1.0f, 1.0f};
-  constexpr std::array<float, 4> invalid_minmax_ema {0.1f, 0.9f, 1.0f, 0.0f};
 
   using decision_words_t =
     std::array<std::uint32_t, models::near_identical_gpu_decision_word_count>;
   using tile_evidence_t = std::array<std::uint32_t, 4>;
   using tile_records_t = std::array<tile_evidence_t, tile_group_count>;
 
-  struct fused_map_result_t {
-    std::vector<float> output;
+  // What the history pass finds in its outputs, so that a test can tell a word it left alone.
+  constexpr float held_float = -73.25f;
+  constexpr std::uint32_t held_uint = 0xa5a5c3c3u;
+
+  struct history_request_t {
+    std::uint64_t frame_id = baseline_frame_id;
+    std::uint64_t observation_timestamp_us = owner_observation_timestamp_us;
+    models::depth_tensor_content_rect_t tensor_content = content;
+    std::array<float, sbs_adaptive_state::word_count> health = sbs_adaptive_state::initial_values;
+    std::uint32_t stream_frame_delta = 0u;
+    std::uint32_t expected_work = 0u;
+    bool skip_input = false;
+    // Dispatch from the groups of the decision record, as the host does for a root the GPU decides.
+    bool from_decision = false;
+  };
+
+  struct history_result_t {
     std::vector<float> previous_model_input;
     std::array<std::uint32_t, models::near_identical_history_owner_word_count> owner {};
+    std::array<float, sbs_adaptive_state::word_count> health {};
   };
 
   constexpr std::size_t word(const models::near_identical_gpu_decision_word_e value) {
@@ -135,15 +148,6 @@ namespace {
     return sbs_adaptive_state::initial_values;
   }
 
-  models::depth_coordinate_v2::state_words_t authenticated_mapping_state() {
-    namespace v2 = models::depth_coordinate_v2;
-    auto state = v2::state_initial_words;
-    state[v2::inverse_scale] = std::bit_cast<std::uint32_t>(1.0f);
-    state[v2::frame_valid] = std::bit_cast<std::uint32_t>(1.0f);
-    state[v2::renderer_authorization_bits] = v2::contract_tag;
-    return state;
-  }
-
   class near_identical_gpu_fixture_t {
   public:
     enum class initialize_result_e {ready, d3d_unavailable, failed};
@@ -173,16 +177,15 @@ namespace {
         SUNSHINE_SHADERS_DIR "/rgb_to_nchw_cs.hlsl";
       const std::filesystem::path fused_preprocess_path =
         SUNSHINE_SHADERS_DIR "/rgb_to_nchw_near_identical_cs.hlsl";
-      const std::filesystem::path fused_map_path =
-        SUNSHINE_SHADERS_DIR "/depth_coordinate_v2_map_cs.hlsl";
+      const std::filesystem::path history_path =
+        SUNSHINE_SHADERS_DIR "/depth_field_history_cs.hlsl";
       if (!compile(preprocess_path, "main", preprocess_shader_, error) ||
           !compile_specialized_oracle(error) ||
           !compile(fused_preprocess_path, "fused_main", fused_preprocess_shader_, error) ||
           !compile(fused_preprocess_path, "fused_tiled_main", tiled_preprocess_shader_, error) ||
           !compile(fused_preprocess_path, "fused_domain_main", domain_preprocess_shader_, error) ||
           !compile(fused_preprocess_path, "fused_tiled_domain_main", tiled_domain_preprocess_shader_, error) ||
-          !compile(fused_map_path, "main", fused_map_shader_, error) ||
-          !compile(fused_map_path, "coordinate_main", coordinate_shader_, error) ||
+          !compile(history_path, "main", history_shader_, error) ||
           !compile(shader_path, "resolve_main", resolve_shader_, error) ||
           !compile(shader_path, "finalize_main", finalize_shader_, error)) {
         return initialize_result_e::failed;
@@ -199,11 +202,6 @@ namespace {
       constants_desc.ByteWidth = 20u * sizeof(std::uint32_t);
       if (FAILED(device_->CreateBuffer(&constants_desc, nullptr, &detector_constants_))) {
         error = "could not create detector constant buffers";
-        return initialize_result_e::failed;
-      }
-      constants_desc.ByteWidth = sizeof(models::depth_coordinate_v2::constants_t);
-      if (FAILED(device_->CreateBuffer(&constants_desc, nullptr, &v2_constants_))) {
-        error = "could not create V2 constant buffer";
         return initialize_result_e::failed;
       }
       constants_desc.ByteWidth = 4u * sizeof(std::uint32_t);
@@ -254,7 +252,7 @@ namespace {
         error = "could not create near-identical GPU buffers";
         return initialize_result_e::failed;
       }
-      if (!create_fused_map_resources(error)) {
+      if (!create_history_resources(error)) {
         return initialize_result_e::failed;
       }
       D3D11_BUFFER_DESC staging_desc {};
@@ -273,166 +271,60 @@ namespace {
     struct preprocess_result_t {
       std::vector<float> tensor;
       std::vector<std::uint32_t> exclusion;
-      std::array<std::uint32_t, 8u> domain {};
       tile_records_t tiles {};
     };
 
-    bool run_fused_map(
-      const std::span<const float> raw,
+    bool run_history(
       const std::span<const float> current_model_input,
-      const std::span<const std::uint32_t> current_exclusion,
-      const std::array<float, sbs_adaptive_state::word_count> &depth_health_state,
-      const std::array<float, 4> &minmax_ema,
-      const models::depth_coordinate_v2::state_words_t &mapping_state,
-      const std::uint64_t frame_id,
-      const std::uint64_t observation_timestamp_us,
-      fused_map_result_t &result,
+      const models::depth_coordinate_v2::state_words_t &state,
+      history_result_t &result,
       std::string &error,
-      const models::depth_tensor_content_rect_t tensor_content = content,
-      const UINT dispatch_groups_x = tile_group_width,
-      const UINT dispatch_groups_y = tile_group_height,
-      const bool coordinate_only = false,
-      const std::uint32_t stream_frame_delta = 0u,
-      const std::uint32_t expected_work = 0u,
-      const bool skip_input_history = false,
-      const std::uint32_t *domain_volume = nullptr,
-      const float *person_alpha = nullptr,
-      bool compact_map = false,
-      float volume_weight = 1.0f,
-      std::uint32_t volume_control = 0u
+      const history_request_t &request = {}
     ) {
-      if (raw.size() != field_texels || current_model_input.size() != 3u * field_texels ||
-          current_exclusion.size() != field_texels ||
-          !tensor_content.valid({field_width, field_height})) {
-        error = "invalid fused map input shape";
+      if (current_model_input.size() != 3u * field_texels) {
+        error = "invalid history input shape";
         return false;
       }
-
-      constexpr float held_float = -73.25f;
-      constexpr std::uint32_t held_uint = 0xa5a5c3c3u;
       const std::vector<float> held_model(3u * field_texels, held_float);
-      const std::vector<float> held_field(field_texels, held_float);
-      std::array<std::uint32_t, models::near_identical_history_owner_word_count>
-        held_owner {};
+      std::array<std::uint32_t, models::near_identical_history_owner_word_count> held_owner {};
       held_owner.fill(held_uint);
+      const auto upload = [this](const ComPtr<ID3D11Buffer> &buffer, const auto &values) {
+        context_->UpdateSubresource(buffer.Get(), 0u, nullptr, values.data(), 0u, 0u);
+      };
+      upload(state_buffer_, state);
+      upload(current_model_buffer_, current_model_input);
+      upload(previous_model_buffer_, held_model);
+      upload(history_owner_buffer_, held_owner);
+      upload(health_buffer_, request.health);
 
-      context_->UpdateSubresource(map_raw_buffer_.Get(), 0u, nullptr, raw.data(), 0u, 0u);
-      context_->UpdateSubresource(
-        map_state_buffer_.Get(), 0u, nullptr, mapping_state.data(), 0u, 0u
-      );
-      context_->UpdateSubresource(
-        map_minmax_buffer_.Get(), 0u, nullptr, minmax_ema.data(), 0u, 0u
-      );
-      context_->UpdateSubresource(
-        map_current_model_buffer_.Get(), 0u, nullptr, current_model_input.data(), 0u, 0u
-      );
-      context_->UpdateSubresource(
-        map_health_buffer_.Get(), 0u, nullptr, depth_health_state.data(), 0u, 0u
-      );
-      context_->UpdateSubresource(
-        map_exclusion_texture_.Get(), 0u, nullptr, current_exclusion.data(),
-        field_width * sizeof(std::uint32_t), 0u
-      );
-      context_->UpdateSubresource(
-        map_previous_model_buffer_.Get(), 0u, nullptr, held_model.data(), 0u, 0u
-      );
-      context_->UpdateSubresource(
-        map_output_texture_.Get(), 0u, nullptr, held_field.data(),
-        field_width * sizeof(float), 0u
-      );
-      context_->UpdateSubresource(
-        history_owner_buffer_.Get(), 0u, nullptr, held_owner.data(), 0u, 0u
-      );
-
-      update_depth_constants(tensor_content);
+      update_depth_constants(request.tensor_content);
       update_detector_constants(
-        skip_input_history ? models::near_identical_map_skip_input_history : 0u,
-        0u, 0u, frame_id, 0u, 0u, observation_timestamp_us,
-        stream_frame_delta, reduction_group_count, expected_work
+        request.skip_input ? models::near_identical_history_skip_input : 0u,
+        0u, 0u, request.frame_id, 0u, 0u, request.observation_timestamp_us,
+        request.stream_frame_delta, request.expected_work
       );
-      ID3D11Buffer *constants[4] = {
-        depth_constants_.Get(), v2_constants_.Get(), detector_constants_.Get(),
-      };
-      ID3D11ShaderResourceView *inputs[7] = {
-        map_raw_srv_.Get(),
-        map_state_srv_.Get(),
-        map_exclusion_srv_.Get(),
-        map_minmax_srv_.Get(),
-        map_current_model_srv_.Get(),
-        map_health_srv_.Get(),
-      };
+      ID3D11Buffer *constants[2] = {depth_constants_.Get(), detector_constants_.Get()};
+      ID3D11ShaderResourceView *inputs[2] = {state_srv_.Get(), current_model_srv_.Get()};
       ID3D11UnorderedAccessView *outputs[3] = {
-        map_output_uav_.Get(),
-        map_previous_model_uav_.Get(),
-        history_owner_uav_.Get(),
+        previous_model_uav_.Get(), history_owner_uav_.Get(), health_uav_.Get(),
       };
-      // Exercise the same authenticated rectangle as the live mapper when testing Volume.
-      ComPtr<ID3D11ComputeShader> domain_shader;
-      ComPtr<ID3D11Buffer> domain_buffer;
-      ComPtr<ID3D11ShaderResourceView> domain_srv;
-      ComPtr<ID3D11UnorderedAccessView> domain_uav;
-      ComPtr<ID3D11Buffer> matte, matte_params;
-      ComPtr<ID3D11ShaderResourceView> matte_srv;
-      ComPtr<ID3D11UnorderedAccessView> matte_uav;
-      if (person_alpha) {
-        // Exercise the 160-cell minimum padded stride, including a low-confidence
-        // strip on the right. The depth surface continues across the strip.
-        constexpr UINT plane = 160u * 160u;
-        const UINT w = tensor_content.right - tensor_content.left;
-        const UINT h = tensor_content.bottom - tensor_content.top;
-        if (w > 160u || h > 160u ||
-            !create_structured_output(2u * plane, sizeof(float), matte, matte_srv, matte_uav)) {
-          return false;
-        }
-        std::vector<float> ab(2u * plane, 0.f);
-        for (UINT y = 0; y < h; ++y) {
-          for (UINT x = 0; x < w; ++x) {
-            ab[plane + y * 160u + x] = *person_alpha;
-            if (x >= 60u) ab[y * 160u + x] = -0.5f;
-          }
-        }
-        context_->UpdateSubresource(matte.Get(), 0u, nullptr, ab.data(), 0u, 0u);
-        const UINT params[] = {0u, 0u, w, h, w, h, 0u, 0u};
-        D3D11_BUFFER_DESC desc {};
-        desc.ByteWidth = sizeof(params);
-        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        D3D11_SUBRESOURCE_DATA data {params, 0u, 0u};
-        if (FAILED(device_->CreateBuffer(&desc, &data, &matte_params))) return false;
-        constants[3] = matte_params.Get();
-        inputs[6] = matte_srv.Get();
+      context_->CSSetShader(history_shader_.Get(), nullptr, 0u);
+      context_->CSSetConstantBuffers(0u, 2u, constants);
+      context_->CSSetShaderResources(0u, 2u, inputs);
+      context_->CSSetUnorderedAccessViews(0u, 3u, outputs, nullptr);
+      if (request.from_decision) {
+        context_->DispatchIndirect(
+          decision_buffer_.Get(), models::near_identical_gpu_infer_grid16_byte_offset
+        );
+      } else {
+        context_->Dispatch(tile_group_width, tile_group_height, 1u);
       }
-      if (domain_volume) {
-        if (!compile(SUNSHINE_SHADERS_DIR "/depth_coordinate_v2_map_cs.hlsl",
-                     compact_map ? "compact_domain_main" : "domain_main", domain_shader, error) ||
-            !create_structured_output(1u, 8u * sizeof(UINT), domain_buffer, domain_srv, domain_uav)) {
-          return false;
-        }
-        const std::array<UINT, 8> rect {
-          1u, field_width, field_height, 0u, tensor_content.left, tensor_content.top,
-          tensor_content.right, tensor_content.bottom,
-        };
-        context_->UpdateSubresource(domain_buffer.Get(), 0u, nullptr, rect.data(), 0u, 0u);
-        inputs[2] = domain_srv.Get();
-        set_map_constants(*domain_volume, volume_weight, volume_control);
-      }
-      context_->CSSetShader(domain_volume ? domain_shader.Get() :
-        (coordinate_only ? coordinate_shader_.Get() : fused_map_shader_.Get()), nullptr, 0u);
-      context_->CSSetConstantBuffers(0u, coordinate_only ? 2u : 4u, constants);
-      context_->CSSetShaderResources(0u, coordinate_only ? 3u : 7u, inputs);
-      context_->CSSetUnorderedAccessViews(
-        0u, coordinate_only ? 1u : 3u, outputs, nullptr
-      );
-      context_->Dispatch(dispatch_groups_x, dispatch_groups_y, 1u);
-      unbind(coordinate_only ? 3u : 7u, coordinate_only ? 1u : 3u,
-             coordinate_only ? 2u : 4u);
-      if (domain_volume) set_map_constants(0u);
-
-      return read_texture_float(map_output_texture_.Get(), result.output, error) &&
-        read_buffer(
-          map_previous_model_buffer_.Get(), result.previous_model_input,
-          3u * field_texels, error
-        ) &&
-        read_buffer(history_owner_buffer_.Get(), result.owner, error);
+      unbind(2u, 3u, 2u);
+      return read_buffer(
+               previous_model_buffer_.Get(), result.previous_model_input, 3u * field_texels, error
+             ) &&
+             read_buffer(history_owner_buffer_.Get(), result.owner, error) &&
+             read_buffer(health_buffer_.Get(), result.health, error);
     }
 
     bool run_preprocess_and_tile_evidence(
@@ -448,7 +340,6 @@ namespace {
       const bool evidence_enabled = true,
       const bool tiled = false,
       const bool compact_domain = false,
-      const bool zero_dispatch = false,
       const bool invalid_content_reserved = false
     ) {
       if (source.size() != static_cast<std::size_t>(source_width) * source_height ||
@@ -519,22 +410,6 @@ namespace {
         return false;
       }
 
-      ComPtr<ID3D11Buffer> domain_buffer;
-      ComPtr<ID3D11ShaderResourceView> domain_srv;
-      ComPtr<ID3D11UnorderedAccessView> domain_uav;
-      if (compact_domain) {
-        if (!create_structured_output(1u, 8u * sizeof(UINT), domain_buffer, domain_srv, domain_uav)) {
-          error = "could not create compact preprocessing domain";
-          return false;
-        }
-        std::array<UINT, 8u> stale_domain;
-        stale_domain.fill(0xa5a5a5a5u);
-        context_->UpdateSubresource(domain_buffer.Get(), 0u, nullptr, stale_domain.data(), 0u, 0u);
-      }
-      if (zero_dispatch) {
-        const UINT zeros[4] {};
-        context_->ClearUnorderedAccessViewUint(tensor_uav.Get(), zeros);
-      }
       update_depth_constants(tensor_content, field_width, field_height, invalid_content_reserved ? 1u : 0u);
       context_->UpdateSubresource(
         source_region_constants_.Get(), 0u, nullptr, source_region.data(), 0u, 0u
@@ -551,10 +426,10 @@ namespace {
         input_srv.Get(), fused ? previous_srv.Get() : nullptr,
       };
       ID3D11UnorderedAccessView *preprocess_outputs[3] = {
-        tensor_uav.Get(), compact_domain ? domain_uav.Get() : exclusion_uav.Get(),
+        tensor_uav.Get(), compact_domain ? nullptr : exclusion_uav.Get(),
         fused ? tile_uav_.Get() : nullptr,
       };
-      if (fused && (!evidence_enabled || zero_dispatch)) {
+      if (fused && !evidence_enabled) {
         tile_records_t stale_tiles {};
         for (auto &tile : stale_tiles) {
           tile = {0xA5A5A5A5u, 0x5A5A5A5Au, 0xDEADBEEFu, 0xFFFFFFFFu};
@@ -589,24 +464,16 @@ namespace {
         context_->CSSetShader(
           producer, nullptr, 0u
         );
-        context_->Dispatch(zero_dispatch ? 0u : tile_group_width, tile_group_height, 1u);
+        context_->Dispatch(tile_group_width, tile_group_height, 1u);
       }
       unbind(2u, 3u, 3u);
 
       if (!read_buffer(tensor_buffer.Get(), result.tensor, 3u * field_texels, error)) {
         return false;
       }
+      // A compact entry leaves the mask alone, so it has none to report.
       if (compact_domain) {
-        if (!read_buffer(domain_buffer.Get(), result.domain, error)) return false;
-        const auto &d = result.domain;
-        const bool valid = d[0u] == 1u && d[1u] == field_width && d[2u] == field_height && d[3u] == 0u &&
-          d[4u] < d[6u] && d[5u] < d[7u] && d[6u] <= field_width && d[7u] <= field_height &&
-          !invalid_content_reserved && d[4u] == tensor_content.left && d[5u] == tensor_content.top &&
-          d[6u] == tensor_content.right && d[7u] == tensor_content.bottom;
-        result.exclusion.resize(field_texels);
-        for (UINT y = 0u; y < field_height; ++y)
-          for (UINT x = 0u; x < field_width; ++x)
-            result.exclusion[y * field_width + x] = valid && x >= d[4u] && y >= d[5u] && x < d[6u] && y < d[7u] ? 0u : 1u;
+        result.exclusion.clear();
       } else if (!read_texture_u32(exclusion_texture.Get(), result.exclusion, error)) {
         return false;
       }
@@ -628,15 +495,10 @@ namespace {
       const std::array<float, sbs_adaptive_state::word_count> &depth_health_state,
       decision_words_t &decision,
       std::string &error,
-      const std::uint32_t reduce_groups = reduction_group_count,
       const std::uint32_t request_work = 0u,
       const std::uint64_t owner_frame_id = baseline_frame_id,
       const std::uint64_t owner_timestamp_us = owner_observation_timestamp_us,
-      const std::uint64_t current_timestamp_us = current_observation_timestamp_us,
-      const std::array<float, 4> &minmax_ema = valid_minmax_ema,
-      const bool publish_owner = true,
-      const std::uint64_t candidate_frame_id = current_frame_id,
-      const std::uint64_t host_baseline_frame_id = baseline_frame_id
+      const std::uint64_t current_timestamp_us = current_observation_timestamp_us
     ) {
       if (current.size() != 3u * field_texels || previous.size() != current.size()) {
         error = "invalid model input size";
@@ -644,36 +506,27 @@ namespace {
       }
       update_depth_constants();
       initialize_transaction(request_work);
-      if (publish_owner) {
-        const std::vector<float> raw(field_texels, 0.5f);
-        const std::vector<std::uint32_t> exclusion(field_texels, 0u);
-        fused_map_result_t ignored;
-        if (!run_fused_map(
-              raw,
-              current,
-              exclusion,
-              depth_health_state,
-              minmax_ema,
-              authenticated_mapping_state(),
-              owner_frame_id,
-              owner_timestamp_us,
-              ignored,
-              error
-            )) {
-          return false;
-        }
+      history_result_t ignored;
+      if (!run_history(
+            current, host_sbs_test::depth_state(), ignored, error,
+            {
+              .frame_id = owner_frame_id,
+              .observation_timestamp_us = owner_timestamp_us,
+              .health = depth_health_state,
+            }
+          )) {
+        return false;
       }
 
       update_detector_constants(
         1u,
         tile_group_width,
         tile_group_height,
-        candidate_frame_id,
-        host_baseline_frame_id,
+        current_frame_id,
+        baseline_frame_id,
         request_token,
         current_timestamp_us,
         0u,
-        reduce_groups,
         request_work
       );
       const auto tiles = classify_model_inputs(current, previous, content);
@@ -701,13 +554,13 @@ namespace {
       const tile_records_t &tiles,
       decision_words_t &decision,
       std::string &error,
-      const std::uint32_t reduce_groups = reduction_group_count,
       const std::uint32_t groups_x = tile_group_width,
       const std::uint32_t groups_y = tile_group_height,
       const std::uint32_t group_count = tile_group_count,
       const std::uint64_t candidate_frame_id = current_frame_id,
       const std::uint64_t observation_timestamp_us = current_observation_timestamp_us,
-      const std::uint32_t request_work = 0u
+      const std::uint32_t request_work = 0u,
+      const std::uint32_t stream_frame_delta = 0u
     ) {
       context_->UpdateSubresource(
         tile_buffer_.Get(), 0u, nullptr, tiles.data(), 0u, 0u
@@ -721,8 +574,7 @@ namespace {
         baseline_frame_id,
         request_token,
         observation_timestamp_us,
-        0u,
-        reduce_groups,
+        stream_frame_delta,
         request_work,
         group_count
       );
@@ -767,7 +619,6 @@ namespace {
         request_token,
         current_observation_timestamp_us,
         0u,
-        reduction_group_count,
         0u,
         tile_group_count
       );
@@ -790,28 +641,11 @@ namespace {
     }
 
     bool publish_history_owner(
-      const std::uint64_t frame_id,
       std::string &error,
-      const std::uint64_t observation_timestamp_us = owner_observation_timestamp_us,
-      const std::array<float, 4> &minmax_ema = valid_minmax_ema
+      const models::depth_coordinate_v2::state_words_t &state = host_sbs_test::depth_state()
     ) {
-      const auto state = health_state();
-      const std::vector<float> raw(field_texels, 0.5f);
-      const std::vector<float> model_input(3u * field_texels, 0.25f);
-      const std::vector<std::uint32_t> exclusion(field_texels, 0u);
-      fused_map_result_t ignored;
-      return run_fused_map(
-        raw,
-        model_input,
-        exclusion,
-        state,
-        minmax_ema,
-        authenticated_mapping_state(),
-        frame_id,
-        observation_timestamp_us,
-        ignored,
-        error
-      );
+      history_result_t ignored;
+      return run_history(std::vector<float>(3u * field_texels, 0.25f), state, ignored, error);
     }
 
     bool read_history_owner(
@@ -821,8 +655,8 @@ namespace {
       return read_buffer(history_owner_buffer_.Get(), owner, error);
     }
 
-    bool read_pad_dispatch(decision_words_t &out, std::string &error) {
-      return read_buffer(pad_dispatch_.Get(), out, error);
+    bool read_kept_dispatch(decision_words_t &out, std::string &error) {
+      return read_buffer(kept_dispatch_.Get(), out, error);
     }
 
     bool finalize_depth_receipt(
@@ -830,8 +664,7 @@ namespace {
       const bool valid_receipt,
       decision_words_t &decision,
       std::string &error,
-      const std::uint64_t constants_token = request_token,
-      const std::uint32_t reduce_groups = reduction_group_count
+      const std::uint64_t constants_token = request_token
     ) {
       if (!read_decision(decision, error)) return false;
       const auto resolved = static_cast<std::uint32_t>(branch);
@@ -862,8 +695,7 @@ namespace {
         baseline_frame_id,
         constants_token,
         current_observation_timestamp_us,
-        1u,
-        reduce_groups
+        1u
       );
       ID3D11Buffer *constants[4] = {
         depth_constants_.Get(), detector_constants_.Get(), text_mask_constants_.Get(),
@@ -873,7 +705,7 @@ namespace {
         nullptr, nullptr, nullptr, history_owner_srv_.Get(),
       };
       ID3D11UnorderedAccessView *outputs[6] = {
-        pad_dispatch_uav_.Get(), nullptr, nullptr, decision_uav_.Get(), nullptr,
+        kept_dispatch_uav_.Get(), nullptr, nullptr, decision_uav_.Get(), nullptr,
         nullptr,
       };
       context_->CSSetShader(finalize_shader_.Get(), nullptr, 0u);
@@ -894,23 +726,6 @@ namespace {
       return read_decision(decision, error);
     }
 
-    // Puts a value no pass may leave behind into the record's eight reserved words.
-    bool poison_reserved_words(std::string &error) {
-      decision_words_t decision {};
-      if (!read_decision(decision, error)) {
-        return false;
-      }
-      std::fill_n(
-        decision.begin() + models::near_identical_gpu_reserved_byte_offset / sizeof(std::uint32_t),
-        models::near_identical_gpu_reserved_word_count,
-        0xa5a5a5a5u
-      );
-      context_->UpdateSubresource(
-        decision_buffer_.Get(), 0u, nullptr, decision.data(), 0u, 0u
-      );
-      return true;
-    }
-
     bool finalize_subtitle_receipt(
       const models::near_identical_gpu_branch_e branch,
       const bool valid_receipt,
@@ -923,7 +738,6 @@ namespace {
       const std::uint32_t request_work = models::near_identical_work_optional_text_mask,
       const bool bind_optional_cookie = true,
       const std::uint32_t expected_work = std::numeric_limits<std::uint32_t>::max(),
-      const std::uint32_t reduce_groups = subtitle_reduction_group_count,
       const bool valid_text_mask_shape = true,
       const std::uint32_t completion_mode_override = 0u,
       const std::uint32_t receipt_magic_override = std::numeric_limits<std::uint32_t>::max()
@@ -1006,7 +820,6 @@ namespace {
         constants_token,
         current_observation_timestamp_us,
         1u,
-        reduce_groups,
         expected_work == std::numeric_limits<std::uint32_t>::max() ?
           request_work :
           expected_work
@@ -1020,9 +833,9 @@ namespace {
       ID3D11ShaderResourceView *inputs[4] = {
         nullptr, nullptr, nullptr, history_owner_srv_.Get(),
       };
-      // The finalizer also writes the separate indirect pad arguments at u0.
+      // The finalizer also writes the group of a kept picture's own pass at u0.
       ID3D11UnorderedAccessView *outputs[4] = {
-        pad_dispatch_uav_.Get(), nullptr, nullptr, decision_uav_.Get(),
+        kept_dispatch_uav_.Get(), nullptr, nullptr, decision_uav_.Get(),
       };
       context_->CSSetShader(finalize_shader_.Get(), nullptr, 0u);
       context_->CSSetConstantBuffers(0u, 4u, constants);
@@ -1127,82 +940,27 @@ namespace {
              SUCCEEDED(device_->CreateUnorderedAccessView(buffer.Get(), nullptr, &uav));
     }
 
-    bool create_map_texture(
-      const DXGI_FORMAT format,
-      ComPtr<ID3D11Texture2D> &texture,
-      ComPtr<ID3D11ShaderResourceView> &srv,
-      ComPtr<ID3D11UnorderedAccessView> &uav
-    ) {
-      D3D11_TEXTURE2D_DESC desc {};
-      desc.Width = field_width;
-      desc.Height = field_height;
-      desc.MipLevels = 1u;
-      desc.ArraySize = 1u;
-      desc.Format = format;
-      desc.SampleDesc.Count = 1u;
-      desc.Usage = D3D11_USAGE_DEFAULT;
-      desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-      return SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &texture)) &&
-             SUCCEEDED(device_->CreateShaderResourceView(texture.Get(), nullptr, &srv)) &&
-             SUCCEEDED(device_->CreateUnorderedAccessView(texture.Get(), nullptr, &uav));
-    }
-
-    bool create_fused_map_resources(std::string &error) {
+    bool create_history_resources(std::string &error) {
       if (!create_structured_output(
-            field_texels, sizeof(float), map_raw_buffer_, map_raw_srv_, map_raw_uav_
+            1u, sizeof(models::depth_coordinate_v2::state_words_t),
+            state_buffer_, state_srv_, state_uav_
           ) ||
           !create_structured_output(
-            models::depth_coordinate_v2::state_vector_count,
-            4u * sizeof(float), map_state_buffer_, map_state_srv_, map_state_uav_
+            3u * field_texels, sizeof(float), current_model_buffer_,
+            current_model_srv_, current_model_uav_
           ) ||
           !create_structured_output(
-            1u, 4u * sizeof(float), map_minmax_buffer_, map_minmax_srv_, map_minmax_uav_
+            sbs_adaptive_state::vector_count, 4u * sizeof(float), health_buffer_,
+            health_srv_, health_uav_
           ) ||
           !create_structured_output(
-            3u * field_texels, sizeof(float), map_current_model_buffer_,
-            map_current_model_srv_, map_current_model_uav_
-          ) ||
-          !create_structured_output(
-            sbs_adaptive_state::vector_count, 4u * sizeof(float), map_health_buffer_,
-            map_health_srv_, map_health_uav_
-          ) ||
-          !create_structured_output(
-            3u * field_texels, sizeof(float), map_previous_model_buffer_,
-            map_previous_model_srv_, map_previous_model_uav_
-          ) ||
-          !create_map_texture(
-            DXGI_FORMAT_R32_UINT, map_exclusion_texture_, map_exclusion_srv_,
-            map_exclusion_uav_
-          ) ||
-          !create_map_texture(
-            DXGI_FORMAT_R32_FLOAT, map_output_texture_, map_output_srv_, map_output_uav_
+            3u * field_texels, sizeof(float), previous_model_buffer_,
+            previous_model_srv_, previous_model_uav_
           )) {
-        error = "could not create fused map/history resources";
+        error = "could not create the history pass's resources";
         return false;
       }
-      set_map_constants(0u);
       return true;
-    }
-
-    void set_map_constants(std::uint32_t volume, float volume_weight = 1.0f, std::uint32_t volume_control = 0u) {
-      namespace v2 = models::depth_coordinate_v2;
-      const v2::constants_t constants {
-        v2::model_calibrations.front().raw_coordinate_scale,
-        v2::collapse_abs_epsilon,
-        0.0f,
-        0.0f,
-        v2::requested_gain_for_config(v2::reference_pop_strength),
-        v2::max_horizontal_slope,
-        v2::direct_container_limit,
-        v2::convergence_curve_default,
-        v2::adaptive_policy_id,
-        volume,
-        volume ? std::bit_cast<std::uint32_t>(volume_weight) : 0u,
-        volume_control,
-      };
-      context_->UpdateSubresource(
-        v2_constants_.Get(), 0u, nullptr, &constants, 0u, 0u
-      );
     }
 
     bool create_raw_decision_buffer() {
@@ -1213,7 +971,7 @@ namespace {
       desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS |
                        D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
       if (FAILED(device_->CreateBuffer(&desc, nullptr, &decision_buffer_))) return false;
-      if (FAILED(device_->CreateBuffer(&desc, nullptr, &pad_dispatch_))) return false;
+      if (FAILED(device_->CreateBuffer(&desc, nullptr, &kept_dispatch_))) return false;
       D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc {};
       srv_desc.Format = DXGI_FORMAT_R32_TYPELESS;
       srv_desc.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
@@ -1226,7 +984,7 @@ namespace {
       uav_desc.Buffer.NumElements =
         static_cast<UINT>(models::near_identical_gpu_decision_word_count);
       uav_desc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
-      if (FAILED(device_->CreateUnorderedAccessView(pad_dispatch_.Get(), &uav_desc, &pad_dispatch_uav_))) return false;
+      if (FAILED(device_->CreateUnorderedAccessView(kept_dispatch_.Get(), &uav_desc, &kept_dispatch_uav_))) return false;
       return SUCCEEDED(device_->CreateShaderResourceView(
                decision_buffer_.Get(), &srv_desc, &decision_srv_
              )) &&
@@ -1365,48 +1123,6 @@ namespace {
       return true;
     }
 
-    bool read_texture_float(
-      ID3D11Texture2D *source,
-      std::vector<float> &output,
-      std::string &error
-    ) {
-      D3D11_TEXTURE2D_DESC desc {};
-      source->GetDesc(&desc);
-      if (desc.Format != DXGI_FORMAT_R32_FLOAT) {
-        error = "fused map float texture has the wrong format";
-        return false;
-      }
-      D3D11_TEXTURE2D_DESC staging_desc = desc;
-      staging_desc.Usage = D3D11_USAGE_STAGING;
-      staging_desc.BindFlags = 0u;
-      staging_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-      staging_desc.MiscFlags = 0u;
-      ComPtr<ID3D11Texture2D> staging;
-      if (FAILED(device_->CreateTexture2D(&staging_desc, nullptr, &staging))) {
-        error = "could not create fused map float staging texture";
-        return false;
-      }
-      context_->CopyResource(staging.Get(), source);
-      D3D11_MAPPED_SUBRESOURCE mapped {};
-      if (FAILED(context_->Map(
-            staging.Get(), 0u, D3D11_MAP_READ, 0u, &mapped
-          )) || !mapped.pData) {
-        error = "could not read fused map float texture";
-        return false;
-      }
-      output.resize(static_cast<std::size_t>(desc.Width) * desc.Height);
-      for (UINT y = 0u; y < desc.Height; ++y) {
-        std::memcpy(
-          output.data() + static_cast<std::size_t>(y) * desc.Width,
-          static_cast<const std::byte *>(mapped.pData) +
-            static_cast<std::size_t>(y) * mapped.RowPitch,
-          static_cast<std::size_t>(desc.Width) * sizeof(float)
-        );
-      }
-      context_->Unmap(staging.Get(), 0u);
-      return true;
-    }
-
     bool read_buffer(
       ID3D11Buffer *source,
       std::vector<float> &output,
@@ -1453,7 +1169,6 @@ namespace {
       const std::uint64_t token,
       const std::uint64_t observation_timestamp_us,
       const std::uint32_t stream_frame_delta = 0u,
-      const std::uint32_t reduce_groups = reduction_group_count,
       const std::uint32_t expected_work = 0u,
       const std::uint32_t group_count = std::numeric_limits<std::uint32_t>::max()
     ) {
@@ -1471,7 +1186,7 @@ namespace {
         static_cast<std::uint32_t>(domain_tag >> 32u),
         static_cast<std::uint32_t>(token),
         static_cast<std::uint32_t>(token >> 32u),
-        reduce_groups,
+        0u,
         stream_frame_delta,
         expected_work,
         expected_work == 0u ?
@@ -1547,13 +1262,11 @@ namespace {
     ComPtr<ID3D11ComputeShader> tiled_preprocess_shader_;
     ComPtr<ID3D11ComputeShader> domain_preprocess_shader_;
     ComPtr<ID3D11ComputeShader> tiled_domain_preprocess_shader_;
-    ComPtr<ID3D11ComputeShader> fused_map_shader_;
-    ComPtr<ID3D11ComputeShader> coordinate_shader_;
+    ComPtr<ID3D11ComputeShader> history_shader_;
     ComPtr<ID3D11ComputeShader> resolve_shader_;
     ComPtr<ID3D11ComputeShader> finalize_shader_;
     ComPtr<ID3D11Buffer> depth_constants_;
     ComPtr<ID3D11Buffer> detector_constants_;
-    ComPtr<ID3D11Buffer> v2_constants_;
     ComPtr<ID3D11Buffer> text_mask_constants_;
     ComPtr<ID3D11Buffer> source_region_constants_;
     ComPtr<ID3D11Buffer> fused_force_constants_;
@@ -1565,35 +1278,23 @@ namespace {
     ComPtr<ID3D11ShaderResourceView> history_owner_srv_;
     ComPtr<ID3D11UnorderedAccessView> history_owner_uav_;
     ComPtr<ID3D11Buffer> decision_buffer_;
-    ComPtr<ID3D11Buffer> pad_dispatch_;
-    ComPtr<ID3D11UnorderedAccessView> pad_dispatch_uav_;
+    ComPtr<ID3D11Buffer> kept_dispatch_;
+    ComPtr<ID3D11UnorderedAccessView> kept_dispatch_uav_;
     ComPtr<ID3D11ShaderResourceView> decision_srv_;
     ComPtr<ID3D11UnorderedAccessView> decision_uav_;
     ComPtr<ID3D11Buffer> decision_staging_;
-    ComPtr<ID3D11Buffer> map_raw_buffer_;
-    ComPtr<ID3D11ShaderResourceView> map_raw_srv_;
-    ComPtr<ID3D11UnorderedAccessView> map_raw_uav_;
-    ComPtr<ID3D11Buffer> map_state_buffer_;
-    ComPtr<ID3D11ShaderResourceView> map_state_srv_;
-    ComPtr<ID3D11UnorderedAccessView> map_state_uav_;
-    ComPtr<ID3D11Buffer> map_minmax_buffer_;
-    ComPtr<ID3D11ShaderResourceView> map_minmax_srv_;
-    ComPtr<ID3D11UnorderedAccessView> map_minmax_uav_;
-    ComPtr<ID3D11Buffer> map_current_model_buffer_;
-    ComPtr<ID3D11ShaderResourceView> map_current_model_srv_;
-    ComPtr<ID3D11UnorderedAccessView> map_current_model_uav_;
-    ComPtr<ID3D11Buffer> map_health_buffer_;
-    ComPtr<ID3D11ShaderResourceView> map_health_srv_;
-    ComPtr<ID3D11UnorderedAccessView> map_health_uav_;
-    ComPtr<ID3D11Buffer> map_previous_model_buffer_;
-    ComPtr<ID3D11ShaderResourceView> map_previous_model_srv_;
-    ComPtr<ID3D11UnorderedAccessView> map_previous_model_uav_;
-    ComPtr<ID3D11Texture2D> map_exclusion_texture_;
-    ComPtr<ID3D11ShaderResourceView> map_exclusion_srv_;
-    ComPtr<ID3D11UnorderedAccessView> map_exclusion_uav_;
-    ComPtr<ID3D11Texture2D> map_output_texture_;
-    ComPtr<ID3D11ShaderResourceView> map_output_srv_;
-    ComPtr<ID3D11UnorderedAccessView> map_output_uav_;
+    ComPtr<ID3D11Buffer> state_buffer_;
+    ComPtr<ID3D11ShaderResourceView> state_srv_;
+    ComPtr<ID3D11UnorderedAccessView> state_uav_;
+    ComPtr<ID3D11Buffer> current_model_buffer_;
+    ComPtr<ID3D11ShaderResourceView> current_model_srv_;
+    ComPtr<ID3D11UnorderedAccessView> current_model_uav_;
+    ComPtr<ID3D11Buffer> health_buffer_;
+    ComPtr<ID3D11ShaderResourceView> health_srv_;
+    ComPtr<ID3D11UnorderedAccessView> health_uav_;
+    ComPtr<ID3D11Buffer> previous_model_buffer_;
+    ComPtr<ID3D11ShaderResourceView> previous_model_srv_;
+    ComPtr<ID3D11UnorderedAccessView> previous_model_uav_;
   };
 
   std::vector<float> uniform_model_input(const float pixel = 0.5f) {
@@ -1611,29 +1312,16 @@ namespace {
     return input;
   }
 
-  struct fused_map_inputs_t {
-    std::vector<float> raw;
-    std::vector<float> model_input;
-    std::vector<float> depth;
-    std::vector<std::uint32_t> exclusion;
-  };
-
-  fused_map_inputs_t patterned_fused_map_inputs() {
-    fused_map_inputs_t inputs {
-      std::vector<float>(field_texels),
-      std::vector<float>(3u * field_texels),
-      std::vector<float>(field_texels),
-      std::vector<std::uint32_t>(field_texels),
-    };
+  // Every word of the picture is different, so a word copied to the wrong place shows.
+  std::vector<float> patterned_model_input() {
+    std::vector<float> input(3u * field_texels);
     for (UINT index = 0u; index < field_texels; ++index) {
-      inputs.raw[index] = -0.5f + static_cast<float>(index % 101u) / 100.0f;
-      inputs.depth[index] = 2000.5f + static_cast<float>(index);
       for (UINT plane = 0u; plane < 3u; ++plane) {
-        inputs.model_input[index + plane * field_texels] =
+        input[index + plane * field_texels] =
           static_cast<float>((plane + 1u) * 100000u + index) + 0.125f;
       }
     }
-    return inputs;
+    return input;
   }
 
   void add_red_pixel_delta(
@@ -1682,13 +1370,12 @@ namespace {
     return fixture.initialize(error);
   }
 
-  // Bytes 176..207 of the record are reserved and zero.
   void expect_reserved_words_zero(const decision_words_t &decision) {
-    const auto begin = models::near_identical_gpu_reserved_byte_offset / sizeof(std::uint32_t);
-    for (std::size_t index = begin;
-         index < begin + models::near_identical_gpu_reserved_word_count;
-         ++index) {
-      EXPECT_EQ(decision[index], 0u) << "reserved word " << index;
+    for (const auto &reserved : models::near_identical_gpu_reserved) {
+      const std::size_t begin = reserved.byte_offset / sizeof(std::uint32_t);
+      for (std::size_t index = begin; index < begin + reserved.word_count; ++index) {
+        EXPECT_EQ(decision[index], 0u) << "reserved word " << index;
+      }
     }
   }
 }

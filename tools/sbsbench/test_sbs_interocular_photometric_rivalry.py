@@ -13,6 +13,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import sbs_interocular_phase_chroma as exact  # noqa: E402
 import sbs_interocular_photometric_rivalry as rivalry  # noqa: E402
+from sbs_mapping_shape import with_straight_rows  # noqa: E402
 
 
 EXPOSURE = "interocular_exposure_rivalry_burden_pct"
@@ -44,13 +45,12 @@ def _shape(width, height):
 
 def _maps(width, height, displacement=0.025):
     u = (np.arange(width, dtype=np.float32) + 0.5) / width
-    left = np.broadcast_to(u[None, :] + displacement, (height, width)).copy()
-    right = np.broadcast_to(u[None, :] - displacement, (height, width)).copy()
-    return left, right
+    return tuple(with_straight_rows(np.broadcast_to(u + sign * displacement, (height, width)))
+                 for sign in (1.0, -1.0))
 
 
-def _render(source, maps, shape):
-    return tuple(exact._sample_source_eye(source, mapping, shape) for mapping in maps)
+def _render(source, maps):
+    return tuple(exact._sample_source(source, mapping) for mapping in maps)
 
 
 def _linear_exposure(image, gain):
@@ -73,7 +73,7 @@ class PhotometricRivalryMetricTests(unittest.TestCase):
         self.source = _scene()
         self.shape = _shape(self.source.shape[1], self.source.shape[0])
         self.maps = _maps(self.source.shape[1], self.source.shape[0])
-        self.eyes = _render(self.source, self.maps, self.shape)
+        self.eyes = _render(self.source, self.maps)
 
     def test_clean_exact_render_is_zero(self):
         result = _measure(self.source, self.eyes, self.maps, self.shape)
@@ -153,7 +153,7 @@ class PhotometricRivalryMetricTests(unittest.TestCase):
 
     def test_dark_frame_abstains(self):
         source = np.zeros_like(self.source)
-        eyes = _render(source, self.maps, self.shape)
+        eyes = _render(source, self.maps)
         result = _measure(source, eyes, self.maps, self.shape)
         self.assertIsNone(result[EXPOSURE])
         self.assertIsNone(result[COLOR])

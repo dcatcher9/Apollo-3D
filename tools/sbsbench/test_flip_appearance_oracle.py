@@ -8,9 +8,11 @@ from PIL import Image, ImageFilter
 try:
     import flip_appearance_oracle as oracle
     import sbs_interocular_phase_chroma as exact
+    from sbs_mapping_shape import with_straight_rows
 except ImportError:  # Package discovery from the repository root.
     from . import flip_appearance_oracle as oracle
     from . import sbs_interocular_phase_chroma as exact
+    from .sbs_mapping_shape import with_straight_rows
 
 
 HAS_FLIP = importlib.util.find_spec("flip_evaluator") is not None
@@ -41,11 +43,11 @@ def _maps(height, width, disparity_px=0.0, fractional_px=0.0):
     amount = 0.5 * disparity_px / width + fractional_px / width
     left += amount
     right -= amount
-    return left, right
+    return with_straight_rows(left), with_straight_rows(right)
 
 
-def _render(source, maps, shape):
-    return tuple(exact._sample_source_eye(source, mapping, shape) for mapping in maps)
+def _render(source, maps):
+    return tuple(exact._sample_source(source, mapping) for mapping in maps)
 
 
 def _blur(image, radius):
@@ -61,7 +63,7 @@ class FlipAppearanceQualificationTests(unittest.TestCase):
         cls.height, cls.width = cls.source.shape[:2]
         cls.shape = {"content_scale_x": 1.0, "content_scale_y": 1.0}
         cls.maps = _maps(cls.height, cls.width)
-        cls.clean = _render(cls.source, cls.maps, cls.shape)
+        cls.clean = _render(cls.source, cls.maps)
 
     def _measure(self, left, right, maps=None, shape=None, source=None):
         result = oracle.measure_flip_appearance(
@@ -84,14 +86,14 @@ class FlipAppearanceQualificationTests(unittest.TestCase):
         self.assertEqual(0.0, clean[IMBALANCE])
 
         flat = np.full_like(self.source, 0.31)
-        flat_eyes = _render(flat, self.maps, self.shape)
+        flat_eyes = _render(flat, self.maps)
         flat_metrics = self._measure(*flat_eyes, source=flat)
         self.assertEqual(0.0, flat_metrics[P99])
         self.assertEqual(0.0, flat_metrics[AREA])
 
     def test_exact_geometry_and_fractional_reference_regeneration_are_benign(self):
         maps = _maps(self.height, self.width, disparity_px=8.0, fractional_px=0.43)
-        eyes = _render(self.source, maps, self.shape)
+        eyes = _render(self.source, maps)
         metrics = self._measure(*eyes, maps=maps)
         self.assertLess(metrics[P99], 1e-6)
         self.assertLess(metrics[AREA], 1e-6)
@@ -101,12 +103,10 @@ class FlipAppearanceQualificationTests(unittest.TestCase):
         lo = 0.5 * (1.0 - scale)
         output_u = (np.arange(self.width, dtype=np.float32) + 0.5) / self.width
         mapped_u = (output_u - lo) / scale
-        maps = tuple(
-            np.broadcast_to(mapped_u[None, :], (self.height, self.width)).copy()
-            for _ in range(2)
-        )
+        maps = (with_straight_rows(
+            np.broadcast_to(mapped_u, (self.height, self.width))),) * 2
         shape = {"content_scale_x": scale, "content_scale_y": 1.0}
-        eyes = [eye.copy() for eye in _render(self.source, maps, shape)]
+        eyes = [eye.copy() for eye in _render(self.source, maps)]
         bars = (output_u < lo) | (output_u > 1.0 - lo)
         rows, columns = np.indices((self.height, self.width))
         hostile = ((rows + columns) % 2).astype(np.float32)
@@ -121,9 +121,9 @@ class FlipAppearanceQualificationTests(unittest.TestCase):
         self.assertLess(metrics[AREA], 1e-6)
 
         invalid_maps = [mapping.copy() for mapping in self.maps]
-        invalid_maps[0][55:105, 100:150] = -1.0
-        invalid_maps[1][55:105, 100:150] = -1.0
-        invalid_eyes = [eye.copy() for eye in _render(self.source, invalid_maps, self.shape)]
+        invalid_maps[0][55:105, 100:150, 0] = -1.0
+        invalid_maps[1][55:105, 100:150, 0] = -1.0
+        invalid_eyes = [eye.copy() for eye in _render(self.source, invalid_maps)]
         invalid_eyes[0][55:105, 100:150] = (1.0, 0.0, 1.0)
         invalid_eyes[1][55:105, 100:150] = (0.0, 1.0, 0.0)
         masked = self._measure(*invalid_eyes, maps=tuple(invalid_maps))
@@ -211,10 +211,8 @@ class FlipAppearanceQualificationTests(unittest.TestCase):
 class FlipAppearanceFailClosedTests(unittest.TestCase):
     def test_missing_package_is_explicitly_unavailable(self):
         tiny = np.zeros((32, 64, 3), dtype=np.uint8)
-        mapping = np.broadcast_to(
-            (np.arange(64, dtype=np.float32) + 0.5)[None, :] / 64.0,
-            (32, 64),
-        ).copy()
+        mapping = with_straight_rows(np.broadcast_to(
+            (np.arange(64, dtype=np.float32) + 0.5) / 64.0, (32, 64)))
         with mock.patch.object(
                 oracle, "load_official_flip",
                 side_effect=oracle.FlipUnavailable("not installed")):

@@ -23,6 +23,7 @@
 #include "platform/common.h"
 #include "process.h"
 #include "rtsp.h"
+#include "stereo_depth_settings.h"
 #include "video.h"
 #include "video_depth_estimator.h"
 
@@ -64,13 +65,17 @@ namespace confighttp {
     response->write(runtime_status_json().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), headers);
   }
 
-  void erase_retired_config_options(nlohmann::json &config_tree) {
+  bool keeps_saved_line(const std::string_view option) {
+    return stereo_depth_settings::owns_option(option) || config::is_retired_config_option(option);
+  }
+
+  void erase_kept_options(nlohmann::json &config_tree) {
     if (!config_tree.is_object()) {
       return;
     }
 
     for (auto option = config_tree.begin(); option != config_tree.end();) {
-      if (config::is_retired_config_option(option.key())) {
+      if (keeps_saved_line(option.key())) {
         option = config_tree.erase(option);
       } else {
         ++option;
@@ -84,11 +89,18 @@ namespace confighttp {
    * @param request The HTTP request object.
    */
   void getConfig(resp_https_t response, req_https_t request) {
+    const auto contents = ar_glasses::read_config();
+    if (!contents) {
+      // Answered like a file without options, every setting would look like its default, and the
+      // settings page would save exactly that.
+      bad_request(response, request, "Could not read the configuration file");
+      return;
+    }
     nlohmann::json output_tree;
     output_tree["status"] = true;
     output_tree["version"] = PROJECT_VERSION;
     output_tree["vdisplayStatus"] = (int) proc::vDisplayDriverStatus.load();
-    auto vars = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
+    auto vars = config::parse_config(*contents);
     for (auto &[name, value] : vars) {
       output_tree[name] = value;
     }
@@ -203,17 +215,9 @@ namespace confighttp {
       std::stringstream config_stream;
       nlohmann::json output_tree;
       nlohmann::json input_tree = nlohmann::json::parse(request->content);
-      erase_retired_config_options(input_tree);
+      erase_kept_options(input_tree);
       // This option is live-managed by the AR display decision API rather than the general form.
       input_tree.erase("ar_glass_devices");
-      // write_config_with_devices takes the live depth pad positions under the writer lock.
-      // A settings form may have been open since before either pad was moved.
-      input_tree.erase("local_monitor_pop_strength");
-      input_tree.erase("local_ar_pop_strength");
-      input_tree.erase("local_ar_volume_percent");
-      input_tree.erase("local_monitor_volume_percent");
-      input_tree.erase("local_monitor_zero_adjustment");
-      input_tree.erase("local_ar_zero_adjustment");
       input_tree["local_monitor_mode"] = ar_glasses::monitor_source_is_game() ? "game" : "host";
       input_tree["local_ar_mode"] = ar_glasses::ar_source_is_game() ? "game" : "host";
       // The older name of the glasses' choice; local_ar_mode replaces it.
@@ -232,7 +236,7 @@ namespace confighttp {
         // we should migrate the config file to straight json and get rid of all this nonsense
         config_stream << k << " = " << (v.is_string() ? v.get<std::string>() : v.dump()) << std::endl;
       }
-      if (!ar_glasses::write_config_with_devices(config_stream.str())) {
+      if (!ar_glasses::write_config_with_devices(config_stream.str(), keeps_saved_line)) {
         throw std::runtime_error("Could not atomically save the configuration file");
       }
       output_tree["status"] = true;

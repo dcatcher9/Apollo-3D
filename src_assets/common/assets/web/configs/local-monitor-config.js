@@ -1,8 +1,8 @@
 import { settingEnabled } from './setting-enabled.js'
 
 // Only compare settings the host reads at startup for the chosen display.
-// Source and both depth pad axes are live. The configuration file holds those too,
-// but the running settings do not, and changes to them never require a restart.
+// The 3D source, the depth and the width of the screen are live. The configuration file holds
+// those too, but the running settings do not, and changes to them never require a restart.
 const monitorKeys = [
   'local_monitor_display_id',
   'local_monitor_emitter_port',

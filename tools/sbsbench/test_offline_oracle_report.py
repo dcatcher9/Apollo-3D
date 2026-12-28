@@ -3,7 +3,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.sbsbench import offline_oracle_report as report
+try:
+    import offline_oracle_report as report
+except ImportError:  # Package discovery from the repository root.
+    from . import offline_oracle_report as report
 
 
 class OfflineOracleReportTests(unittest.TestCase):

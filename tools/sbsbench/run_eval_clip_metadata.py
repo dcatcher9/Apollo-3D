@@ -15,7 +15,6 @@ import numpy as np
 from PIL import Image
 
 import sbsbench
-import direct_geometry_contract as direct_geometry
 import whole_clip_raw_contract
 import prod_zipdepth_convex2x_diagnostics_contract as convex2x_diagnostics
 from depth_coordinate_v2_contract import MODEL_CALIBRATIONS
@@ -144,16 +143,10 @@ def authenticate_whole_clip_model_artifacts(
     clips = set(clip_frame_ids)
     raw_manifests = meta.get(whole_clip_raw_contract.RESULTS_META_KEY)
     diagnostic_manifests = meta.get(convex2x_diagnostics.RESULTS_META_KEY)
-    ordinary_run = meta.get("warp_input") != direct_geometry.WARP_INPUT
-    if not ordinary_run:
-        if raw_manifests is not None or diagnostic_manifests is not None:
-            raise ValueError(
-                "whole-clip raw/fused manifests are invalid for direct-geometry runs")
-        return {}
     if not isinstance(raw_manifests, dict) or set(raw_manifests) != clips:
         raise ValueError(
             f"meta.{whole_clip_raw_contract.RESULTS_META_KEY} must exactly cover "
-            "the ordinary scored clip set")
+            "the scored clip set")
 
     capture_grids = {}
     for clip in clip_frame_ids:
@@ -171,7 +164,7 @@ def authenticate_whole_clip_model_artifacts(
     }
     if high_clips and high_clips != clips:
         raise ValueError(
-            "single-high raw manifests must cover the exact ordinary scored clip set")
+            "single-high raw manifests must cover the exact scored clip set")
 
     diagnostic_required = bool(high_clips)
     if diagnostic_required and not isinstance(meta.get("composite_runtime_provenance"), dict):

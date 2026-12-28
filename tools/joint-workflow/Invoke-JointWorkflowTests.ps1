@@ -96,7 +96,7 @@ try {
     'GameSource*', 'ReShadeProviderDimensions.*', 'ReShadeBridgeProtocol.*', 'ReShadeBridgeGpu.*',
     'WindowsHostSbsCompletedSourceTest.*', 'DirectxShaderSourceTest.AdaptiveReuseUsesExactCurrentPublicationAndActualDepthOwner',
     'WindowsLocalPresenter*', 'PresentationScheduling*', 'ArGlasses*', 'RemoteEncode*Test.*',
-    'HostSbsStrengthRequest.*', 'HostSbsStrengthRange.*',
+    'StereoDepthRequest.*', 'StereoDepthRange.*', 'StereoDepthSettings.*',
     'HostSbsChromaGpuTest.*', 'HostSbsConversionWorkTest.*', 'WebUiDesign.*', 'TestEventListenerTest.*'
   ) -join ':'
   $nativeXml = Join-Path $resultsDirectory 'host.xml'
@@ -157,12 +157,12 @@ try {
     '-lwinmm', '-lws2_32', '-o', $controlTest
   )) $HostRoot
   Invoke-GateStage 'client-control' $controlTest @() $HostRoot
-  $strengthTest = Join-Path $resultsDirectory 'host-sbs-strength-control-test.exe'
-  Invoke-GateStage 'client-strength-build' $cCompiler ($controlFlags + @(
-    (Join-Path $ClientRoot 'app/src/test/native/HostSbsStrengthControlTest.c'),
-    '-lwinmm', '-lws2_32', '-o', $strengthTest
+  $depthTest = Join-Path $resultsDirectory 'host-sbs-depth-control-test.exe'
+  Invoke-GateStage 'client-depth-build' $cCompiler ($controlFlags + @(
+    (Join-Path $ClientRoot 'app/src/test/native/HostSbsDepthControlTest.c'),
+    '-lwinmm', '-lws2_32', '-o', $depthTest
   )) $HostRoot
-  Invoke-GateStage 'client-strength' $strengthTest @() $HostRoot
+  Invoke-GateStage 'client-depth' $depthTest @() $HostRoot
   $gammaFixture = Join-Path $ClientRoot 'app/src/test/native/StreamGammaControlTest.c'
   if (Test-Path -LiteralPath $gammaFixture -PathType Leaf) {
     $gammaControlTest = Join-Path $resultsDirectory 'stream-gamma-control-test.exe'

@@ -19,7 +19,6 @@
 
 // local includes
 #include "display.h"
-#include "src/config.h"
 #include "src/host_sbs/telemetry_perf.h"
 #include "src/thread_safe.h"
 #include "src/video.h"
@@ -34,7 +33,6 @@ namespace platf::dxgi {
 
     /// What every snapshot carries besides its sample; the converter's, read at publication.
     struct context_t {
-      const config::video_t::sbs_t &settings;
       const std::shared_ptr<models::host_sbs_telemetry::collector> &performance;
     };
 
@@ -144,7 +142,7 @@ namespace platf::dxgi {
       snapshot.generation = generation_;
       snapshot.sequence = next_sequence();
       snapshot.performance = context.performance;
-      ::video::apply_sbs_telemetry_config(snapshot, context.settings);
+      ::video::apply_sbs_telemetry_config(snapshot);
       return snapshot;
     }
 
@@ -164,7 +162,6 @@ namespace platf::dxgi {
       auto snapshot = base_snapshot(::video::sbs_telemetry_sample_status_e::ready, context);
       snapshot.valid_fields =
         ::video::sbs_telemetry_valid_field::config |
-        ::video::sbs_telemetry_valid_field::effective_pop |
         ::video::sbs_telemetry_valid_field::valid_fraction |
         ::video::sbs_telemetry_valid_field::faults;
       snapshot.depth_width = static_cast<std::uint16_t>(std::clamp(
@@ -177,7 +174,6 @@ namespace platf::dxgi {
         0,
         static_cast<int>(std::numeric_limits<std::uint16_t>::max())
       ));
-      snapshot.pop_floor = snapshot.pop_ceiling = snapshot.effective_pop = sample.pop_strength;
       snapshot.edge_fraction = sample.edge_fraction;
       snapshot.zero_anchor_shift_px = sample.zero_anchor_shift_px;
       snapshot.subject_depth = sample.subject_depth;

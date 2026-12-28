@@ -167,21 +167,26 @@ and recovery after a host crash.
 
 ## Stable depth from scene to scene
 
-Host AI 3D and Client AI 3D use Depth Coordinate V2 with calibration for their respective models.
+Host AI 3D puts the nearest things of a scene in front of the screen and its far end behind it, as
+far as **In front** and **Behind** say. A headset sets them in its app, AR glasses and the shutter
+monitor on the host Web UI's home page. Host AI 3D follows the nearest and the farthest depth of the
+scene smoothly, and takes them at once when the picture cuts to another scene. A page that has no
+depth of its own stays flat.
+
+Client AI 3D uses Depth Coordinate V2 with a calibration for its own model and a fixed strength.
 The first usable depth field sets the screen plane at the average raw depth and the depth amplitude
 from the field's robust range. Afterwards both follow each new depth result at bounded rates, so
-the plane moves smoothly when the content changes. Neither mode detects scene cuts.
+the plane moves smoothly when the content changes. This mode does not detect scene cuts.
 
-Host AI 3D uses the **Host 3D strength** setting in the host Web UI; Client AI 3D uses its fixed
-calibrated strength. Neither automatically increases or reduces strength for each scene. The
-models and GPU renderers differ, so their output is not expected to be identical.
+The models and GPU renderers differ, so the output of the two is not expected to be identical.
 
 ```mermaid
 flowchart TD
     START["First usable depth"]
-    START --> PLANE["Set the screen plane and amplitude<br/>from the depth field"]
-    PLANE --> FOLLOW["Follow the average depth and range<br/>at bounded rates"]
+    START --> TAKE["Take the depth range<br/>of the picture"]
+    TAKE --> FOLLOW["Follow it at bounded rates"]
     FOLLOW -->|"Each new depth result"| FOLLOW
+    FOLLOW -->|"Host AI 3D: a cut to another scene"| TAKE
 ```
 
 These bounded-rate decisions reduce convergence breathing and pumping. They do not guarantee perfect
@@ -238,7 +243,7 @@ views are available.
 | **Game 3D** | Discovers a compatible game export while streaming mono, then presents exact full SBS through a guarded transition; source loss retains packed duplicate-eye fallback |
 | **Movie 3D** | Interprets existing 2D, Half SBS or Full SBS pictures through an explicit format choice without changing transport geometry |
 | **Offline Host 3D conversion** | Converts video to compressed H.265 or AV1 SBS with the same causal V2 estimator/renderer as live Host AI 3D, running as fast as decoder/GPU/encoder backpressure permits |
-| **Stable 3D screen plane** | Both AI modes follow the raw-depth average at bounded rates, with configured Host 3D strength or fixed Client AI 3D strength |
+| **Stable depth** | Both AI modes follow the depth of the content at bounded rates, with the 3D depth set for the screen in Host AI 3D and a fixed strength in Client AI 3D |
 | **Responsive quality controls** | Live resolution, frame-rate, and bitrate updates without rebuilding the application, capture, or virtual-display session when the selected mode supports it |
 | **Headset Host Stats** | Host depth health and, with host diagnostics enabled, inference/reuse counts, output activity, and stage timings in Moonlight 3D |
 | **Modern video path** | Native H.264 NVENC as the baseline; HEVC, AV1, and 10-bit HDR are enabled only when their capabilities are available |

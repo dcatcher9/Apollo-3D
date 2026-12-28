@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import harness_test_support as support
 import run_adaptive_replay as replay
 
 
@@ -188,48 +189,21 @@ class AdaptiveReplayContractTests(unittest.TestCase):
         """Upgrade the small trace fixture to one exact production fused-grid identity."""
 
         calibration = replay.depth_coordinate_v2_contract.MODEL_CALIBRATIONS[0]
-        fused_contract = (
-            replay.depth_coordinate_v2_dump_contract.convex2x_contract.load_contract())
-        sources = fused_contract["sources"]
-        fused = sources["fused_onnx"]
-        recipe = fused_contract["tensorrt"]["engine_recipe"]
-        raw_provenance = {
-            "schema": 1,
-            "model": calibration.depth_model,
-            "depth_model_url": calibration.depth_model_url,
-            "onnx_sha256": calibration.onnx_sha256,
-            "preprocess_profile": calibration.preprocess.profile,
-            "preprocess_source_closure_sha256":
-                calibration.preprocess.source_closure_sha256,
-            "raw_width": field_shape[0],
-            "raw_height": field_shape[1],
-        }
-        composite = {
-            "schema": fused_contract["schema"],
-            "runtime": "dav2_zipdepth_convex2x_composite",
-            "model": fused["logical_model"],
-            "onnx_sha256": fused["sha256"],
-            "embedded_dav2_onnx_sha256": sources["dav2"]["onnx_sha256"],
-            "zipdepth_checkpoint_sha256": sources["zipdepth"]["checkpoint_sha256"],
-            "guidance_preprocess_source_closure_sha256":
-                calibration.preprocess.source_closure_sha256,
-            "engine_recipe": recipe,
-            "engine_artifact": (
-                f"{fused['logical_model']}.{recipe}.cache-{'a' * 64}.engine"),
-            "active_engine_manifest": f"{fused['logical_model']}.active-engine.json",
-        }
+        composite = support.composite_provenance()
+        grid = support.contract_document(*field_shape)
         raw_shape = {
             "schema": 1,
             "width": field_shape[0],
             "height": field_shape[1],
             "dtype": "float32-le",
             "layout": "row-major",
-            "stage": "raw model output before transform/normalization/EMA/curvature",
+            "stage": "raw model output before the depth field",
         }
         for directory in (control, treatment):
             path = directory / "contract.json"
             contract = json.loads(path.read_text(encoding="utf-8"))
-            contract["raw_model_provenance"] = raw_provenance
+            for key in ("raw_model_provenance", "depth_fields"):
+                contract[key] = grid[key]
             contract["composite_runtime_provenance"] = composite
             path.write_text(json.dumps(contract), encoding="utf-8")
             (directory / "raw_shape.json").write_text(
@@ -275,8 +249,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
         }
 
     def make_pair(self, root: Path, modes=("force", "reuse"), corrupt_reuse_identity=False,
-                  invalid_reuse_disposition=False, corrupt_target_hold=False,
-                  corrupt_display=False, timestamps=None, analysis_generation=9,
+                  invalid_reuse_disposition=False, timestamps=None, analysis_generation=9,
                   retired_held_reuse=False):
         """Write one control/treatment pair.
 
@@ -300,37 +273,15 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             "count": frame_count,
             "sha256": replay.sha256_file(timeline),
         }
-        final_contract = replay.depth_coordinate_v2_contract.FINAL_PARALLAX
-        shared = {
-            "model": "depth_anything_v2_fp16",
-            "pop_strength": 1.75,
-            "cuda_graph": True,
-            "cuda_graph_captured": True,
-            "raw_model_provenance": {
-                "sha256": "a" * 64, "raw_width": 2, "raw_height": 2,
-            },
-            "parallax_v2_live": {"producer": "b" * 64},
-            "parallax_v2_render": True,
-            "warp_mapping": {"schema": 1},
-            "observation_timeline": timeline_descriptor,
-            "adaptive_conditional": {
+        shared = support.contract_document(
+            2, 2,
+            observation_timeline=timeline_descriptor,
+            adaptive_conditional={
                 "request_policy_schema": replay.ADAPTIVE_REQUEST_POLICY_SCHEMA,
                 "near_identical_detector_source_closure_sha256":
                     replay.host_sbs_shader_manifest.NEAR_IDENTICAL_DETECTOR_GROUP.
                     source_closure_sha256,
-            },
-            "final_parallax_field": {
-                "file_pattern": "final_parallax_<frame-id>.f32",
-                "dtype": "float32-le",
-                "layout": "row-major",
-                "authority": final_contract.authority,
-                "contract_schema": final_contract.schema,
-                "publication_policy": final_contract.publication_policy,
-                "reuse_policy": final_contract.reuse_policy,
-                "invalid_policy": final_contract.invalid_policy,
-                "current_rgb_policy": final_contract.current_rgb_policy,
-            },
-        }
+            })
         (control / "contract.json").write_text(json.dumps({
             **shared, "schema": replay.CONTROL_HARNESS_SCHEMA,
             "depth_step": "force-current-adaptive-replay",
@@ -366,7 +317,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             frame_count + 1, 0, frame_count, frame_count,
         ]
         identity = [0] * replay.TRACE_IDENTITY_WORDS
-        contract = replay.depth_coordinate_v2_dump_contract
+        contract = replay.dump_contract_schema
         identity[:2] = [contract.SUBTITLE_IDENTITY_SCHEMA, contract.SUBTITLE_IDENTITY_TAG]
         identity[6:8] = [analysis_generation & 0xFFFFFFFF, analysis_generation >> 32]
         identity[8:14] = [1920, 1080, 0, 1080, 770, 434]
@@ -530,37 +481,22 @@ class AdaptiveReplayContractTests(unittest.TestCase):
         (treatment / "device_conditional_replay.json").write_text(
             json.dumps(metadata), encoding="utf-8")
 
-        treatment_final = None
-        previous_raw = None
+        map_shape = support.warp_map_shape((1920, 1080), (6, 9), (1.0, 0.375))
+        for folder in (control, treatment):
+            support.write_json(folder / "warp_map_shape.json", map_shape)
+        owner = 1
         for frame_id, mode in enumerate(modes, 1):
-            raw = np.full(4, frame_id / 100.0, dtype="<f4")
-            if mode.startswith("reuse"):
-                raw = previous_raw
-            control_raw = np.full(4, frame_id / 100.0, dtype="<f4")
-            # Long reuse chains still need legal synthetic parallax inside the V2 container.
-            parallax_step = frame_id % 32
-            control_final = np.array([
-                parallax_step / 1000.0, -parallax_step / 1200.0,
-                parallax_step / 1400.0, -parallax_step / 1600.0,
-            ], dtype="<f4")
-            # The scene's final field has no text in it: a reuse keeps it with the depth.
             if not mode.startswith("reuse"):
-                treatment_final = control_final.copy()
-            elif corrupt_target_hold:
-                treatment_final = treatment_final.copy()
-                treatment_final[0] = np.float32(treatment_final[0] + 0.001)
-            if corrupt_display and frame_id == len(modes):
-                treatment_final = treatment_final.copy()
-                treatment_final[1] = np.float32(treatment_final[1] + 0.001)
-
-            suffix = f"{frame_id:010d}.f32"
-            (control / f"raw_{suffix}").write_bytes(control_raw.tobytes())
-            (treatment / f"raw_{suffix}").write_bytes(raw.tobytes())
-            (control / f"final_parallax_{suffix}").write_bytes(
-                control_final.tobytes())
-            (treatment / f"final_parallax_{suffix}").write_bytes(
-                treatment_final.tobytes())
-            previous_raw = raw
+                owner = frame_id
+            # The control infers every frame. The treatment keeps the depth of the frame it reuses,
+            # and with it the fields and the state: they have no text in them.
+            for folder, source_frame in ((control, frame_id), (treatment, owner)):
+                np.full(4, source_frame / 100.0, dtype="<f4").tofile(
+                    folder / f"raw_{frame_id:010d}.f32")
+                support.write_drawn_frame(
+                    folder, f"{frame_id:010d}", 2, 2, clock=timestamps[source_frame - 1], shape=map_shape,
+                    scene=source_frame % 32 / 1000.0 * np.array([[1.0, -0.8], [0.7, -0.6]]))
+                Image.new("L", (6, 9)).save(folder / f"depth_{frame_id:010d}.png")
 
             image = Image.fromarray(
                 np.full((9, 12, 3), (frame_id * 20) % 256, dtype=np.uint8))
@@ -568,13 +504,19 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             image.save(treatment / f"sbs_{frame_id:010d}.png")
         return control, treatment
 
+    @staticmethod
+    def change_field(path: Path, change):
+        values = np.fromfile(path, dtype="<f4")
+        values[0] += np.float32(change)
+        values.tofile(path)
+
     def validate_pair(self, control: Path, treatment: Path, count: int):
         metadata, records = replay._validate_contract_and_trace(
             control, treatment, count, control.parent / "observation_timeline.sbsotl")
         checks = replay.validate_adaptive_artifacts(control, treatment, records)
         return metadata, records, checks
 
-    def test_authenticates_atomic_final_hold_and_direct_infer_publication(self):
+    def test_authenticates_kept_fields_and_direct_infer_publication(self):
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(Path(directory))
             metadata, records, checks = self.validate_pair(control, treatment, 2)
@@ -582,14 +524,13 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             self.assertEqual([row["frame_id"] for row in records], [1, 2])
             self.assertEqual(checks["infer_current_raw_bit_exact_frames"], 1)
             self.assertEqual(checks["reuse_previous_raw_bit_exact_frames"], 1)
-            self.assertEqual(
-                checks["held_previous_final_parallax_bit_exact_frames"], 1)
+            self.assertEqual(checks["reuse_previous_fields_bit_exact_frames"], 1)
             self.assertEqual(checks["authenticated_reuse_owner_ages"], {"2": 1})
-            self.assertEqual(replay.final_field_gate(checks), {
-                "status": "pass",
-                "authenticated_reuse_frames": 1,
-                "bit_exact_atomic_final_holds": 1,
-            })
+            transitions = checks["transition_metrics"]
+            self.assertAlmostEqual(
+                transitions["control"]["scene_step_mae"]["max"], (1.0 + 0.8 + 0.7 + 0.6) / 4000.0)
+            self.assertEqual(transitions["treatment"]["scene_step_mae"]["max"], 0.0)
+            self.assertEqual(transitions["treatment_scene_step_p95_vs_control"], 0.0)
             comparison = replay.comparison_metrics(control, treatment, 2)
             self.assertEqual(comparison["summary"]["residual_mae"]["max"], 0.0)
 
@@ -600,11 +541,10 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     Path(directory), modes=("force", mode))
                 _, _, checks = self.validate_pair(control, treatment, 2)
                 self.assertEqual(checks["infer_current_raw_bit_exact_frames"], 2)
-                self.assertEqual(
-                    checks["held_previous_final_parallax_bit_exact_frames"], 0)
+                self.assertEqual(checks["reuse_previous_fields_bit_exact_frames"], 0)
                 self.assertEqual(
                     checks["transition_metrics"]["treatment"]
-                    ["final_step_mae"]["count"], 1)
+                    ["scene_step_mae"]["count"], 1)
 
     def test_reuse_observes_its_own_text_against_the_kept_depth(self):
         timestamps = [1, 11_112, 22_223]
@@ -630,10 +570,10 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                     self.assertEqual(identity[24], timestamp)
                     self.assertEqual(identity[2], int(executed))
                 self.assertNotEqual(records[1]["text_identity"], records[2]["text_identity"])
-                # The depth and the scene's final field are still kept exactly.
+                # The depth and the fields made of it are still kept exactly.
                 self.assertEqual(checks["authenticated_reuse_owner_ages"], {"2": 1, "3": 2})
                 self.assertEqual(checks["reuse_previous_raw_bit_exact_frames"], 2)
-                self.assertEqual(checks["held_previous_final_parallax_bit_exact_frames"], 2)
+                self.assertEqual(checks["reuse_previous_fields_bit_exact_frames"], 2)
 
     def test_rejects_the_retired_held_reuse_shape(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -669,38 +609,60 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             with self.assertRaisesRegex(replay.EvidenceError, "disposition disagrees"):
                 replay._validate_contract_and_trace(control, treatment, 2)
 
-    def test_rejects_non_bit_exact_atomic_final_hold(self):
+    def test_a_reused_frame_shows_the_state_of_the_frame_it_keeps(self):
         with tempfile.TemporaryDirectory() as directory:
-            control, treatment = self.make_pair(
-                Path(directory), corrupt_target_hold=True)
+            control, treatment = self.make_pair(Path(directory), timestamps=[1, 16_668])
             _, records = replay._validate_contract_and_trace(control, treatment, 2)
-            with self.assertRaisesRegex(replay.EvidenceError, "atomic final field"):
-                replay.validate_adaptive_artifacts(control, treatment, records)
+            path = treatment / "v2_state_0000000002.json"
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            for change, error in (
+                    ({"clock_low": 16_668}, "treatment: frame 2: the depth is of the picture at 16668 us"),
+                    ({"in_front": 4.0}, "treatment: frame 2: the depth was made with the setting"),
+                    ({"pictures": 7}, "reuse frame 2 did not retain the previous v2_state_")):
+                with self.subTest(change=change):
+                    support.write_json(path, {**kept, "named_values": {**kept["named_values"], **change}})
+                    with self.assertRaisesRegex(replay.EvidenceError, error):
+                        replay.validate_adaptive_artifacts(control, treatment, records)
 
-    def test_rejects_changed_final_field_on_ordinary_reuse(self):
-        with tempfile.TemporaryDirectory() as directory:
-            control, treatment = self.make_pair(
-                Path(directory), modes=("force", "reuse"),
-                corrupt_display=True)
-            _, records = replay._validate_contract_and_trace(control, treatment, 2)
-            with self.assertRaisesRegex(replay.EvidenceError, "atomic final field"):
-                replay.validate_adaptive_artifacts(control, treatment, records)
+    def test_rejects_fields_that_no_picture_can_have(self):
+        for change, error in ((0.2, "beyond the limit"), (np.nan, "non-finite")):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                control, treatment = self.make_pair(Path(directory))
+                _, records = replay._validate_contract_and_trace(control, treatment, 2)
+                self.change_field(control / "eye_shifts_0000000001.f32", change)
+                with self.assertRaisesRegex(replay.EvidenceError, f"control: frame 1: eye_shifts.f32 .*{error}"):
+                    replay.validate_adaptive_artifacts(control, treatment, records)
 
-    def test_rejects_missing_or_misaligned_final_artifact(self):
+    def test_rejects_missing_or_misaligned_artifacts(self):
+        for name, error in (("base_parallax_0000000002.f32", "has not the size of its field"),
+                            ("raw_0000000002.f32", "is not a depth of 2x2")):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                control, treatment = self.make_pair(Path(directory))
+                _, records = replay._validate_contract_and_trace(control, treatment, 2)
+                path = treatment / name
+                path.write_bytes(path.read_bytes()[:-1])
+                with self.assertRaisesRegex(replay.EvidenceError, error):
+                    replay.validate_adaptive_artifacts(control, treatment, records)
+                path.unlink()
+                with self.assertRaisesRegex(replay.EvidenceError, r"treatment: .*missing=\[2\]"):
+                    replay.validate_adaptive_artifacts(control, treatment, records)
+
+    def test_both_legs_name_one_setting_and_the_present_fields(self):
         with tempfile.TemporaryDirectory() as directory:
             control, treatment = self.make_pair(Path(directory))
-            _, records = replay._validate_contract_and_trace(control, treatment, 2)
-            path = treatment / "final_parallax_0000000002.f32"
-            path.unlink()
-            with self.assertRaisesRegex(replay.EvidenceError, "do not cover"):
-                replay.validate_adaptive_artifacts(control, treatment, records)
-        with tempfile.TemporaryDirectory() as directory:
-            control, treatment = self.make_pair(Path(directory))
-            _, records = replay._validate_contract_and_trace(control, treatment, 2)
-            path = treatment / "final_parallax_0000000002.f32"
-            path.write_bytes(path.read_bytes()[:-1])
-            with self.assertRaisesRegex(replay.EvidenceError, "misaligned"):
-                replay.validate_adaptive_artifacts(control, treatment, records)
+            documents = {
+                output: json.loads((output / "contract.json").read_text(encoding="utf-8"))
+                for output in (control, treatment)}
+            other_setting = {**documents[treatment]["depth_setting"], "in_front": 4.0}
+            support.write_json(
+                treatment / "contract.json", {**documents[treatment], "depth_setting": other_setting})
+            with self.assertRaisesRegex(replay.EvidenceError, "identity differs"):
+                replay._validate_contract_and_trace(control, treatment, 2)
+            for output, document in documents.items():
+                fields = {**document["depth_fields"], "contract_schema": 4}
+                support.write_json(output / "contract.json", {**document, "depth_fields": fields})
+            with self.assertRaisesRegex(replay.EvidenceError, "stale or incomplete: .*contract_schema"):
+                replay._validate_contract_and_trace(control, treatment, 2)
 
     def test_real_infer_replaces_the_owner_for_later_reuse(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -712,7 +674,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
                              {"infer": 2, "reuse": 3})
             self.assertEqual(checks["authenticated_reuse_owner_ages"],
                              {"2": 1, "3": 2, "5": 1})
-            self.assertEqual(checks["held_previous_final_parallax_bit_exact_frames"], 3)
+            self.assertEqual(checks["reuse_previous_fields_bit_exact_frames"], 3)
             self.assertEqual([row["expected_work"] for row in records],
                              [replay.WORK_OPTIONAL_TEXT_MASK] * 5)
 
@@ -728,7 +690,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             self.assertEqual(checks["authenticated_reuse_owner_ages"],
                              {str(frame): frame - 1 for frame in range(2, count + 1)})
             self.assertEqual(checks["reuse_previous_raw_bit_exact_frames"], count - 1)
-            self.assertEqual(checks["held_previous_final_parallax_bit_exact_frames"], count - 1)
+            self.assertEqual(checks["reuse_previous_fields_bit_exact_frames"], count - 1)
 
     def test_changed_30fps_observations_can_reuse_the_same_infer_owner(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -741,20 +703,28 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             self.assertEqual(checks["authenticated_reuse_owner_ages"],
                              {"2": 1, "3": 2, "4": 3})
 
-    def test_long_reuse_chain_still_rejects_changed_depth_or_final_field(self):
-        for prefix, error in (
-                ("raw_", "retain previous raw depth"),
-                ("final_parallax_", "atomic final field")):
+    def test_long_reuse_chain_still_rejects_changed_depth_or_fields(self):
+        for prefix, change, error in (
+                ("raw_", 0.001, "retain previous raw depth"),
+                ("base_parallax_", 0.001, "reuse frame 9 did not retain the previous base_parallax_"),
+                ("eye_shifts_", 0.001, "treatment: frame 9: warp_map.f32 does not follow from the fields"),
+                ("shown_rows_", -0.001, "treatment: frame 9: warp_map.f32 does not follow from the fields")):
             with self.subTest(artifact=prefix), tempfile.TemporaryDirectory() as directory:
                 control, treatment = self.make_pair(
                     Path(directory), modes=("force",) + ("reuse",) * 8,
                     timestamps=[1 + index * 1_000_000 for index in range(9)])
-                path = treatment / f"{prefix}0000000009.f32"
-                values = np.frombuffer(path.read_bytes(), dtype="<f4").copy()
-                values[0] += np.float32(0.001)
-                path.write_bytes(values.tobytes())
+                self.change_field(treatment / f"{prefix}0000000009.f32", change)
                 with self.assertRaisesRegex(replay.EvidenceError, error):
                     self.validate_pair(control, treatment, 9)
+
+    def test_a_reused_frame_is_not_drawn_from_fields_of_its_own(self):
+        with tempfile.TemporaryDirectory() as directory:
+            control, treatment = self.make_pair(Path(directory), timestamps=[1, 16_668])
+            shape = json.loads((treatment / "warp_map_shape.json").read_text(encoding="utf-8"))
+            support.write_drawn_frame(treatment, "0000000002", 2, 2, clock=1, shape=shape, scene=0.002)
+            with self.assertRaisesRegex(
+                    replay.EvidenceError, "reuse frame 2 did not retain the previous base_parallax_, eye_shifts_$"):
+                self.validate_pair(control, treatment, 2)
 
     def test_long_reuse_chain_rejects_inconsistent_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -803,7 +773,7 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             self.assertEqual(records[1]["depth"], replay.TRACE_DEPTH_INFER)
             self.assertEqual(records[1]["subtitle"], replay.TRACE_SUBTITLE_ABSTENTION)
             self.assertEqual(metadata["authenticated_subtitle_dispositions"]["abstention"], 1)
-            self.assertEqual(checks["held_previous_final_parallax_bit_exact_frames"], 0)
+            self.assertEqual(checks["reuse_previous_fields_bit_exact_frames"], 0)
 
     def test_rejects_tampered_observation_timeline(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1056,8 +1026,8 @@ class AdaptiveReplayContractTests(unittest.TestCase):
             for output in (control, treatment):
                 contract_path = output / "contract.json"
                 contract = json.loads(contract_path.read_text(encoding="utf-8"))
-                contract["raw_model_provenance"]["raw_width"] = 770
-                contract["raw_model_provenance"]["raw_height"] = 434
+                for key in ("raw_model_provenance", "depth_fields"):
+                    contract[key] = support.contract_document(770, 434)[key]
                 contract["composite_runtime_provenance"] = None
                 contract_path.write_text(json.dumps(contract), encoding="utf-8")
                 shape_path = output / "raw_shape.json"

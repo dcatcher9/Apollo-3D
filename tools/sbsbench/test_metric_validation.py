@@ -23,58 +23,38 @@ from PIL import Image
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
+import harness_contract  # noqa: E402
+import harness_test_support as harness_run  # noqa: E402
 import sbsbench  # noqa: E402
 import run_eval  # noqa: E402
-
-
-CHANNELS = [
-    "raw_reproject_source_u_normalized",
-]
+from sbs_mapping_shape import with_straight_rows  # noqa: E402
+from sbsbench_exact_metrics import SCENE_MIN_RANGE, scene_order  # noqa: E402
 
 
 def mapping_shape(eye_width=64, height=32):
     """Return a complete unit-content warp-map shape contract."""
-    return {
-        "schema": 1,
-        "dtype": "float32-le",
-        "layout": "row-major",
-        "channels": CHANNELS.copy(),
-        "width": eye_width * 2,
-        "height": height,
-        "eye_width": eye_width,
-        "eye_height": height,
-        "source_width": eye_width,
-        "source_height": height,
-        "content_scale_x": 1.0,
-        "content_scale_y": 1.0,
-    }
+    return harness_run.warp_map_shape((eye_width, height), (eye_width, height))
 
 
 def identity_mapping(shape):
-    """Create the exact-map output for two unwarped, fully covered eyes."""
-    height = shape["height"]
+    """The map of two eyes that show every place of the source where it is."""
     eye_width = shape["eye_width"]
-    mapping = np.zeros((height, eye_width * 2), dtype=np.float32)
-    source_u = (np.arange(eye_width, dtype=np.float32) + 0.5) / eye_width
-    for eye_index in range(2):
-        eye = mapping[:, eye_index * eye_width:(eye_index + 1) * eye_width]
-        eye[...] = source_u[None, :]
-    return mapping
+    source_x = (np.arange(eye_width, dtype=np.float32) + 0.5) / eye_width
+    return with_straight_rows(np.tile(source_x, (shape["height"], 2)))
 
 
 def aspect_fitted_identity_mapping(shape):
-    """Create the exact source-U map for an unwarped aspect-fitted source."""
-    height = shape["height"]
+    """The same for a picture with bars: they show no place, 0, 0."""
     eye_width = shape["eye_width"]
     scale_x = float(shape["content_scale_x"])
     lo_x = 0.5 * (1.0 - scale_x)
     output_u = (np.arange(eye_width, dtype=np.float32) + 0.5) / eye_width
     content = (output_u >= lo_x) & (output_u <= lo_x + scale_x)
-    source_u = np.zeros(eye_width, dtype=np.float32)
-    source_u[content] = (output_u[content] - lo_x) / scale_x
-    mapping = np.zeros((height, eye_width * 2), dtype=np.float32)
-    mapping[:, :eye_width] = source_u
-    mapping[:, eye_width:] = source_u
+    source_x = np.zeros(eye_width, dtype=np.float32)
+    source_x[content] = (output_u[content] - lo_x) / scale_x
+    mapping = with_straight_rows(np.tile(source_x, (shape["height"], 2)), shape["content_scale_y"])
+    bars = np.tile(~content, (shape["height"], 2)) | (mapping[..., 1] < 0.0) | (mapping[..., 1] > 1.0)
+    mapping[bars] = 0.0
     return mapping
 
 
@@ -82,7 +62,7 @@ def shift_eye_output(mapping, shape, eye_index, pixels):
     """Translate one eye's recovered output position while preserving the source contract."""
     eye_width = shape["eye_width"]
     scale_x = float(shape["content_scale_x"])
-    eye = mapping[:, eye_index * eye_width:(eye_index + 1) * eye_width]
+    eye = mapping[:, eye_index * eye_width:(eye_index + 1) * eye_width, 0]
     eye -= float(pixels) / (scale_x * eye_width)
 
 
@@ -95,7 +75,7 @@ def set_signed_disparity(mapping, disparity, mask=None):
     if mask is None:
         mask = np.ones((height, eye_width), dtype=bool)
     for eye_index, eye_sign in ((0, -1.0), (1, 1.0)):
-        sampled_u = mapping[:, eye_index * eye_width:(eye_index + 1) * eye_width]
+        sampled_u = mapping[:, eye_index * eye_width:(eye_index + 1) * eye_width, 0]
         sampled_u[mask] += disparity[mask] / (2.0 * eye_sign * eye_width)
 
 
@@ -107,13 +87,10 @@ def textured_source(width, height):
 
 
 def render_exact_eyes(source, mapping, shape):
-    height, width = shape["height"], shape["eye_width"]
-    v = np.broadcast_to(
-        ((np.arange(height, dtype=np.float32) + 0.5) / height)[:, None],
-        (height, width))
-    return [sbsbench._sample_scalar_uv(
-        source, np.clip(mapping[:, index * width:(index + 1) * width], 0.0, 1.0), v)
-        for index in range(2)]
+    width = shape["eye_width"]
+    places = np.clip(mapping, 0.0, 1.0)
+    return [sbsbench._sample_scalar_uv(source, eye[..., 0], eye[..., 1])
+            for eye in (places[:, :width], places[:, width:])]
 
 
 def shift_y(image, pixels):
@@ -130,12 +107,10 @@ def shift_y(image, pixels):
     return result
 
 
-def exact_metrics(mapping, shape, depth=None, depth_semantics=None):
+def exact_metrics(mapping, shape, **more):
     """Evaluate with a fully covered companion warp mask."""
-    warp_mask = np.zeros(mapping.shape, dtype=np.float32)
-    return sbsbench.exact_warp_mapping_metrics(
-        mapping, shape, depth=depth, warp_mask=warp_mask,
-        depth_semantics=depth_semantics)
+    warp_mask = np.zeros(mapping.shape[:2], dtype=np.float32)
+    return sbsbench.exact_warp_mapping_metrics(mapping, shape, warp_mask=warp_mask, **more)
 
 
 class ExactWarpMapLoaderTests(unittest.TestCase):
@@ -147,7 +122,7 @@ class ExactWarpMapLoaderTests(unittest.TestCase):
     def test_loader_rejects_wrong_size(self):
         shape = mapping_shape(8, 4)
         with tempfile.TemporaryDirectory() as directory:
-            expected_values = shape["width"] * shape["height"]
+            expected_values = shape["width"] * shape["height"] * 2
             path = self.write_mapping(directory, np.zeros(expected_values - 1))
             with self.assertRaisesRegex(ValueError, "size mismatch"):
                 sbsbench.load_warp_mapping(path, shape)
@@ -155,84 +130,96 @@ class ExactWarpMapLoaderTests(unittest.TestCase):
     def test_loader_rejects_nonfinite_values(self):
         shape = mapping_shape(8, 4)
         mapping = identity_mapping(shape)
-        mapping[0, 0] = np.nan
-        with tempfile.TemporaryDirectory() as directory:
-            path = self.write_mapping(directory, mapping)
-            with self.assertRaisesRegex(ValueError, "non-finite"):
-                sbsbench.load_warp_mapping(path, shape)
+        for channel in range(2):
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as directory:
+                broken = mapping.copy()
+                broken[0, 0, channel] = np.nan
+                path = self.write_mapping(directory, broken)
+                with self.assertRaisesRegex(ValueError, "non-finite"):
+                    sbsbench.load_warp_mapping(path, shape)
 
     def test_loader_rejects_unknown_contract(self):
-        shape = mapping_shape(8, 4)
-        shape["channels"][0] = "ambiguous_coordinate"
         with tempfile.TemporaryDirectory() as directory:
             path = self.write_mapping(directory, identity_mapping(mapping_shape(8, 4)))
-            with self.assertRaisesRegex(ValueError, "shape contract"):
-                sbsbench.load_warp_mapping(path, shape)
+            for change in ({"schema": 1}, {"channels": 1}, {"channel_names": ["source_y", "source_x"]},
+                           {"format": "R32_FLOAT"}, {"dtype": "float16-le"}, {"eye_width": 4},
+                           {"content_scale_x": 0.0}):
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "shape contract"):
+                    sbsbench.load_warp_mapping(path, {**mapping_shape(8, 4), **change})
 
     def test_loader_preserves_finite_raw_coordinates_outside_image(self):
         shape = mapping_shape(8, 4)
         mapping = identity_mapping(shape)
-        mapping[0, 0] = -0.125
-        mapping[0, -1] = 1.25
+        mapping[0, 0, 0] = -0.125
+        mapping[0, -1, 0] = 1.25
         with tempfile.TemporaryDirectory() as directory:
             path = self.write_mapping(directory, mapping)
             loaded = sbsbench.load_warp_mapping(path, shape)
-        self.assertEqual(float(loaded[0, 0]), -0.125)
-        self.assertEqual(float(loaded[0, -1]), 1.25)
+        np.testing.assert_array_equal(loaded, mapping)
+
+
+class SceneFieldTests(unittest.TestCase):
+    CONTENT = (1, 2, 7, 5)
+
+    def test_the_padding_is_left_out(self):
+        layout = sbsbench.scene_field_layout(harness_run.contract_document(8, 6, content=self.CONTENT))
+        self.assertEqual(layout, (8, 6, self.CONTENT))
+        values = np.arange(48, dtype="<f4").reshape(6, 8) / 1000.0
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "base_parallax_00001.f32")
+            values.tofile(path)
+            np.testing.assert_array_equal(sbsbench.load_scene_field(path, layout), values[2:5, 1:7])
+            values[:-1].tofile(path)
+            with self.assertRaisesRegex(ValueError, "size mismatch"):
+                sbsbench.load_scene_field(path, layout)
+            values[3, 3] = np.inf
+            values.tofile(path)
+            with self.assertRaisesRegex(ValueError, "non-finite"):
+                sbsbench.load_scene_field(path, layout)
+
+    def test_the_contract_has_to_describe_the_field(self):
+        contract = harness_run.contract_document(8, 6, content=self.CONTENT)
+        fields = contract["depth_fields"]
+        base = fields["base_parallax"]
+        for change in (
+                {"content": [1, 2, 9, 5]}, {"content": [7, 2, 7, 5]}, {"content": [1, 2, 7]},
+                {"base_parallax": {**base, "size": [6, 4]}}, {"base_parallax": {**base, "size": [8.0, 6]}},
+                {"base_parallax": {**base, "file_pattern": "other_<frame-id>.f32"}},
+                {"dtype": "float16-le"}, {"layout": "column-major"}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "does not describe base_parallax"):
+                sbsbench.scene_field_layout({**contract, "depth_fields": {**fields, **change}})
+        with self.assertRaisesRegex(ValueError, "does not describe base_parallax"):
+            sbsbench.scene_field_layout({})
+
+    def test_the_order_is_a_share_of_the_pictures_own_range(self):
+        field = np.linspace(-0.004, 0.02, 32, dtype=np.float32).reshape(4, 8)
+        order = scene_order(field)
+        self.assertEqual((float(order.min()), float(order.max())), (0.0, 1.0))
+        # Another setting makes the field larger or moves it, and the order stays.
+        np.testing.assert_allclose(scene_order(1.6 * field - 0.01), order, rtol=0.0, atol=2.0e-6)
+
+    def test_a_flat_scene_has_no_order(self):
+        for height in (0.0, 0.9 * SCENE_MIN_RANGE):
+            field = np.linspace(0.01, 0.01 + height, 32, dtype=np.float32).reshape(4, 8)
+            np.testing.assert_array_equal(scene_order(field), np.zeros((4, 8), np.float32))
+
+    def test_measures_of_order_do_not_depend_on_the_setting(self):
+        shape = mapping_shape(160, 80)
+        mapping = identity_mapping(shape)
+        field = np.broadcast_to(
+            np.linspace(-0.01, 0.02, shape["eye_width"], dtype=np.float32),
+            (shape["height"], shape["eye_width"]))
+        set_signed_disparity(mapping, 300.0 * (field - np.median(field)))
+        metrics = exact_metrics(mapping, shape, scene=scene_order(field))
+        self.assertEqual(metrics["exact_polarity_ok"], 100.0)
+        self.assertGreater(metrics["exact_local_polarity_support_count"], 0)
+        other = exact_metrics(mapping, shape, scene=scene_order(0.5 * field + 0.001))
+        for key in ("exact_polarity_ok", "exact_polarity_support_pct", "exact_local_polarity_support_count",
+                    "exact_local_polarity_support_pct", "exact_local_polarity_component_pct"):
+            self.assertAlmostEqual(metrics[key], other[key], places=6)
 
 
 class ExactGeometryMetricTests(unittest.TestCase):
-    def test_direct_canonical_structure_metrics_are_positive_affine_invariant(self):
-        shape = mapping_shape(160, 80)
-        mapping = identity_mapping(shape)
-        canonical = np.broadcast_to(
-            np.linspace(-1.5, 2.5, shape["eye_width"], dtype=np.float32),
-            (shape["height"], shape["eye_width"])).copy()
-        set_signed_disparity(mapping, 8.0 * (canonical - np.median(canonical)))
-
-        baseline = exact_metrics(
-            mapping, shape, canonical,
-            depth_semantics=sbsbench.DIRECT_CANONICAL_DEPTH_SEMANTICS)
-        transformed = exact_metrics(
-            mapping, shape, canonical * 37.0 + 900.0,
-            depth_semantics=sbsbench.DIRECT_CANONICAL_DEPTH_SEMANTICS)
-
-        for key in (
-                "exact_polarity_ok", "exact_polarity_support_pct",
-                "exact_local_polarity_support_count",
-                "exact_local_polarity_support_pct",
-                "exact_local_polarity_component_pct"):
-            self.assertAlmostEqual(baseline[key], transformed[key], places=9)
-        self.assertEqual(
-            baseline["_depth_structure_metric_semantics"],
-            sbsbench.DIRECT_STRUCTURE_METRIC_SEMANTICS)
-
-    def test_direct_structure_metric_transform_is_shared_and_explicit(self):
-        canonical = np.asarray([
-            [-2.0, -0.2, 0.0, 0.4, 3.0],
-            [-1.5, -0.1, 0.1, 0.8, 4.0],
-        ], dtype=np.float32)
-        normalized, semantics = sbsbench._structure_metric_depth(
-            canonical, sbsbench.DIRECT_CANONICAL_DEPTH_SEMANTICS)
-        transformed, transformed_semantics = sbsbench._structure_metric_depth(
-            canonical * 11.0 - 27.0, sbsbench.DIRECT_CANONICAL_DEPTH_SEMANTICS)
-
-        np.testing.assert_allclose(normalized, transformed, rtol=0.0, atol=2.0e-7)
-        self.assertEqual(semantics, sbsbench.DIRECT_STRUCTURE_METRIC_SEMANTICS)
-        self.assertEqual(transformed_semantics, semantics)
-        legacy, legacy_semantics = sbsbench._structure_metric_depth(canonical, None)
-        np.testing.assert_array_equal(legacy, canonical)
-        self.assertEqual(legacy_semantics, sbsbench.LEGACY_STRUCTURE_METRIC_SEMANTICS)
-
-    def test_direct_structure_metric_abstains_before_normalizing_numerical_dust(self):
-        canonical = np.broadcast_to(
-            np.linspace(-2.0e-5, 2.0e-5, 32, dtype=np.float32), (8, 32)).copy()
-        normalized, semantics = sbsbench._structure_metric_depth(
-            canonical, sbsbench.DIRECT_CANONICAL_DEPTH_SEMANTICS)
-
-        self.assertIsNone(normalized)
-        self.assertEqual(semantics, sbsbench.DIRECT_STRUCTURE_INSUFFICIENT_SEMANTICS)
-
     def test_raw_offscreen_demand_is_excluded_from_actual_binocular_disparity(self):
         shape = mapping_shape(100, 24)
         clean = identity_mapping(shape)
@@ -282,7 +269,7 @@ class ExactGeometryMetricTests(unittest.TestCase):
 
         self.assertAlmostEqual(metrics["exact_positive_disparity_pct"], 0.0, places=6)
         self.assertAlmostEqual(metrics["exact_negative_disparity_pct"], 0.0, places=6)
-        self.assertAlmostEqual(metrics["exact_symmetry_residual_p95_px"], 5.0, delta=0.02)
+        self.assertAlmostEqual(metrics["exact_common_shift_p95_px"], 5.0, delta=0.02)
         self.assertGreater(metrics["exact_binocular_support_count"], 16)
 
     def test_one_eye_ten_pixel_shift_measures_ten_not_twenty(self):
@@ -296,7 +283,7 @@ class ExactGeometryMetricTests(unittest.TestCase):
         self.assertAlmostEqual(
             metrics["exact_positive_disparity_pct"] / pixel_pct, 10.0, delta=0.03)
         self.assertAlmostEqual(metrics["exact_negative_disparity_pct"], 0.0, places=6)
-        self.assertAlmostEqual(metrics["exact_symmetry_residual_p95_px"], 5.0, delta=0.02)
+        self.assertAlmostEqual(metrics["exact_common_shift_p95_px"], 5.0, delta=0.02)
 
     def test_symmetric_near_geometry_uses_xright_minus_xleft_sign(self):
         shape = mapping_shape(160, 80)
@@ -306,17 +293,17 @@ class ExactGeometryMetricTests(unittest.TestCase):
             (shape["height"], shape["eye_width"])).copy()
         set_signed_disparity(mapping, 8.0 * (depth - 0.5))
 
-        metrics = exact_metrics(mapping, shape, depth=depth)
+        metrics = exact_metrics(mapping, shape, scene=depth)
 
         self.assertGreater(metrics["exact_negative_disparity_pct"], 0.0)
         self.assertEqual(metrics["exact_polarity_ok"], 100.0)
-        self.assertLess(metrics["exact_symmetry_residual_p95_px"], 0.1)
+        self.assertLess(metrics["exact_common_shift_p95_px"], 0.1)
 
     def test_fold_overlap_and_map_gap_are_not_mutual_visibility(self):
         shape = mapping_shape(160, 60)
         clean = identity_mapping(shape)
         corrupt = clean.copy()
-        right = corrupt[:, shape["eye_width"]:]
+        right = corrupt[:, shape["eye_width"]:, 0]
         # This extra increasing run overlaps the later identity run in source U, then releases
         # through a fold. The shared inversion must reject the ambiguous source interval.
         right[:, 48:80] = np.linspace(0.55, 0.75, 32, dtype=np.float32)
@@ -332,7 +319,7 @@ class ExactGeometryMetricTests(unittest.TestCase):
         shape = mapping_shape(120, 60)
         mapping = identity_mapping(shape)
         clean = exact_metrics(mapping, shape)
-        mask = np.zeros(mapping.shape, dtype=np.float32)
+        mask = np.zeros(mapping.shape[:2], dtype=np.float32)
         mask[:, 30:50] = 1.0
 
         holed = sbsbench.exact_warp_mapping_metrics(
@@ -348,8 +335,7 @@ class ExactGeometryMetricTests(unittest.TestCase):
         output_u = ((np.arange(shape["eye_width"], dtype=np.float32) + 0.5)
                     / shape["eye_width"])
         narrow = np.clip(output_u * 2.0, 0.0, 1.0)
-        collapsed[:, :shape["eye_width"]] = narrow
-        collapsed[:, shape["eye_width"]:] = narrow
+        collapsed[..., 0] = np.tile(narrow, 2)
 
         measured = exact_metrics(collapsed, shape)
 
@@ -374,7 +360,37 @@ class ExactGeometryMetricTests(unittest.TestCase):
                 self.assertAlmostEqual(
                     metrics["exact_positive_disparity_pct"] / pixel_pct, 10.0, delta=0.05)
                 self.assertAlmostEqual(
-                    metrics["exact_symmetry_residual_p95_px"], 5.0, delta=0.03)
+                    metrics["exact_common_shift_p95_px"], 5.0, delta=0.03)
+
+    def test_a_scene_is_held_to_its_setting_in_shares_of_the_pictures_width(self):
+        for scale_x in (1.0, 0.75):
+            shape = mapping_shape(160, 80)
+            shape["content_scale_x"] = scale_x
+            mapping = aspect_fitted_identity_mapping(shape)
+            shift_eye_output(mapping, shape, 1, -6.0)  # In front: the right eye sees it farther left.
+            width_pct = 6.0 / (160 * scale_x) * 100.0
+            for ends, beyond in (((width_pct + 0.5, 0.0), 0.0), ((width_pct - 0.5, 0.0), 0.5),
+                                 ((0.0, 3.0), width_pct)):
+                with self.subTest(scale_x=scale_x, ends=ends):
+                    self.assertAlmostEqual(
+                        exact_metrics(mapping, shape, depth_ends=ends)["exact_beyond_setting_pct"],
+                        beyond, delta=0.03)
+            shift_eye_output(mapping, shape, 1, 12.0)  # Now as far behind.
+            self.assertAlmostEqual(
+                exact_metrics(mapping, shape, depth_ends=(8.0, 1.0))["exact_beyond_setting_pct"],
+                width_pct - 1.0, delta=0.03)
+        self.assertNotIn("exact_beyond_setting_pct", exact_metrics(mapping, shape))
+
+    def test_the_asked_depth_is_the_setting_times_the_window(self):
+        def contract(**setting):
+            return {"depth_setting": {"in_front": 4.0, "behind": 1.0, "window_multiplier": 1.0, **setting}}
+
+        self.assertEqual(sbsbench.depth_ends(contract()), (4.0, 1.0))
+        self.assertEqual(sbsbench.depth_ends(contract(window_multiplier=1.5)), (6.0, 1.5))
+        for wrong in ({}, {"depth_setting": None}, contract(behind=None), contract(in_front=-1.0),
+                      contract(in_front=True), contract(behind=float("nan")), contract(window_multiplier="1")):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "depth setting"):
+                sbsbench.depth_ends(wrong)
 
     def test_depth_polarity_inversion_fails(self):
         shape = mapping_shape(64, 32)
@@ -384,7 +400,7 @@ class ExactGeometryMetricTests(unittest.TestCase):
         # High-is-near depth is deliberately assigned decreasing signed disparity.
         set_signed_disparity(mapping, -4.0 * (depth - 0.5))
 
-        metrics = exact_metrics(mapping, shape, depth=depth)
+        metrics = exact_metrics(mapping, shape, scene=depth)
 
         self.assertEqual(metrics["exact_polarity_ok"], 0.0)
         self.assertGreater(metrics["exact_polarity_support_pct"], 0.0)
@@ -401,7 +417,7 @@ class ExactGeometryMetricTests(unittest.TestCase):
         disparity[local] *= -1.0
         set_signed_disparity(mapping, disparity)
 
-        metrics = exact_metrics(mapping, shape, depth=depth)
+        metrics = exact_metrics(mapping, shape, scene=depth)
 
         self.assertEqual(metrics["exact_polarity_ok"], 100.0)
         self.assertGreater(metrics["exact_local_polarity_support_pct"], 0.0)
@@ -415,7 +431,7 @@ class ExactGeometryMetricTests(unittest.TestCase):
             (shape["height"], shape["eye_width"])).copy()
         set_signed_disparity(mapping, 5.0 * (depth - 0.5))
 
-        metrics = exact_metrics(mapping, shape, depth=depth)
+        metrics = exact_metrics(mapping, shape, scene=depth)
 
         self.assertEqual(metrics["exact_polarity_ok"], 100.0)
         self.assertAlmostEqual(
@@ -572,6 +588,23 @@ class ExactVerticalMisalignmentTests(unittest.TestCase):
         self.assertGreaterEqual(normalized_pct, 0.10)
         self.assertGreater(support, 20.0)
 
+    def test_maps_that_name_different_rows_are_a_vertical_fault(self):
+        width, height = 192, 96
+        shape = mapping_shape(width, height)
+        source = textured_source(width, height)
+        for left_rows, right_rows, expected in ((0.0, 2.0, 2.0), (1.0, -1.0, 2.0), (2.0, 2.0, 0.0)):
+            with self.subTest(left=left_rows, right=right_rows):
+                mapping = identity_mapping(shape)
+                mapping[:, :width, 1] += left_rows / height
+                mapping[:, width:, 1] += right_rows / height
+                # Each eye shows exactly what its own map says, so only the maps can tell. The
+                # look at the pictures adds a little, because the eyes show different texture.
+                eyes = render_exact_eyes(source, mapping, shape)
+                native_px, normalized_pct, support_pct = self.evaluate(source, mapping, shape, eyes)
+                self.assertAlmostEqual(native_px, expected, delta=0.15)
+                self.assertAlmostEqual(normalized_pct, 100.0 * native_px / height, places=6)
+                self.assertGreater(support_pct, 20.0)
+
     def test_common_vertical_motion_cancels(self):
         width, height = 192, 96
         shape = mapping_shape(width, height)
@@ -625,7 +658,7 @@ class VisibleDisparityMetricTests(unittest.TestCase):
     def test_nonfinite_exact_map_is_a_structural_error(self):
         shape = mapping_shape(100, 48)
         mapping = identity_mapping(shape)
-        mapping[0, 0] = np.inf
+        mapping[0, 0, 0] = np.inf
         source = np.full((shape["height"], shape["eye_width"]), 0.5, np.float32)
 
         with self.assertRaisesRegex(ValueError, "non-finite"):
@@ -1049,13 +1082,13 @@ class LabelProvenanceTests(unittest.TestCase):
                 "sbs_subtitle_metrics.py": "subtitle-v1\n",
                 "sbs_warp_shear_metrics.py": "shear-v1\n",
                 "sbs_mapping_shape.py": "shape-v1\n",
-                "direct_geometry_contract.py": "direct-geometry-v1\n",
                 "thresholds.json": "{}\n",
                 "run_eval.py": "runner-v1\n",
                 "run_eval_schema.py": "runner-schema-v1\n",
                 "run_eval_clip_metadata.py": "runner-clip-metadata-v1\n",
                 "run_eval_baselines.py": "runner-baselines-v1\n",
                 "run_eval_gates.py": "runner-gates-v1\n",
+                "harness_contract.py": "harness-v1\n",
                 "rescore_run.py": "rescorer-v1\n",
                 "eval_parallel.py": "clip-association-v1\n",
                 "eval_support.py": "paths-and-limits-v1\n",
@@ -1085,9 +1118,10 @@ class LabelProvenanceTests(unittest.TestCase):
             "engine_sha256": "engine-sha",
             "onnx_sha256": "onnx-sha",
             "preprocess_source_closure_sha256": "preprocess-sha",
-            "extra_args": ["--pop-strength", "1.25"],
-            "depth_step": 1,
-            "depth_compensation": "none",
+            "extra_args": ["--depth-front", "4.0"],
+            "depth_step": "current-once",
+            "depth_setting": {"in_front": 4.0, "behind": 0.0, "window_multiplier": 1.0},
+            "parallax_v2_live": {"contract_schema": 1},
             "metric_runtime": {"python": "3.x", "numpy": "2.x", "pillow": "11.x"},
             "scored_artifact_sha256": {"clip": "artifacts"},
             "training_label_gate": {"passed": True},
@@ -1103,7 +1137,9 @@ class LabelProvenanceTests(unittest.TestCase):
                 ("training_label_gate", {"passed": False}),
                 ("model", "different-model"),
                 ("preprocess_source_closure_sha256", "different-preprocess-sha"),
-                ("extra_args", ["--pop-strength", "1.3"])):
+                ("depth_setting", {"in_front": 4.5, "behind": 0.0, "window_multiplier": 1.0}),
+                ("parallax_v2_live", {"contract_schema": 2}),
+                ("extra_args", ["--depth-front", "4.5"])):
             with self.subTest(key=key):
                 candidate = dict(base)
                 candidate[key] = changed
@@ -1112,7 +1148,7 @@ class LabelProvenanceTests(unittest.TestCase):
         irrelevant["report_sha256"] = "presentation-only"
         self.assertEqual(original, run_eval.label_context_sha(irrelevant))
 
-    def test_schema35_preprocess_identity_is_exact_or_explicitly_unclaimed(self):
+    def test_preprocess_identity_is_exact_or_explicitly_unclaimed(self):
         calibration = run_eval.MODEL_CALIBRATIONS[0]
         authenticated = {
             "model": calibration.depth_model,
@@ -1259,8 +1295,8 @@ class ReportEvidenceContractTests(unittest.TestCase):
             treatment_map = control_map.copy()
             for eye_index in range(2):
                 offset = eye_index * eye_width
-                treatment_map[:, offset + 20:offset + 34] = treatment_map[
-                    :, offset + 20:offset + 21]
+                treatment_map[:, offset + 20:offset + 34, 0] = treatment_map[
+                    :, offset + 20:offset + 21, 0]
 
             control_sbs = np.concatenate((source, source), axis=1)
             treatment_sbs = control_sbs.copy()
@@ -1281,6 +1317,9 @@ class ReportEvidenceContractTests(unittest.TestCase):
                     os.path.join(artifact_dir, "depth_00000.png"))
                 mapping.astype("<f4").tofile(
                     os.path.join(artifact_dir, "warp_map_00000.f32"))
+                harness_run.write_drawn_frame(
+                    Path(artifact_dir), "00000", eye_width, height, clock=1,
+                    scene=np.where(depth > 100, 0.005, 0.0))
                 np.zeros((height, eye_width), dtype="<f4").tofile(
                     os.path.join(artifact_dir, "raw_00000.f32"))
                 with open(os.path.join(artifact_dir, "raw_shape.json"), "w",
@@ -1298,42 +1337,23 @@ class ReportEvidenceContractTests(unittest.TestCase):
                     json.dump(shape, stream)
                 timeline = run_eval.prepare_clip_observation_timeline(
                     Path(artifact_dir), 1, {})
-                with open(os.path.join(artifact_dir, "contract.json"), "w",
-                          encoding="utf-8") as stream:
-                    json.dump({
-                        "schema": run_eval.whole_clip_raw_contract.HARNESS_CONTRACT_SCHEMA,
+                contract = harness_run.contract_document(
+                    eye_width, height,
+                    observation_timeline={
+                        "schema": 1, "timestamp_unit": "monotonic-source-us-plus-one",
+                        "count": 1, "sha256": timeline["sha256"],
+                    },
+                    raw_model_provenance={
+                        "schema": 1,
                         "model": "depth_anything_v2_fp16",
-                        "joint_plane_mode": 3,
-                        "observation_timeline": {
-                            "schema": 1, "timestamp_unit": "monotonic-source-us-plus-one",
-                            "count": 1, "sha256": timeline["sha256"],
-                        },
-                        "depth_step": "current-once",
-                        "depth_reuse_interval": 1,
-                        "pop_strength": 1.2,
-                        "cuda_graph": True,
-                        "cuda_graph_captured": True,
-                        "parallax_v2_render": True,
-                        "parallax_v2_live": {
-                            "enabled": True,
-                            "renderer": run_eval.PARALLAX_V2_LIVE_RENDERER,
-                            "producer_source_closure_sha256": "0" * 64,
-                            "contract_schema":
-                                run_eval.PARALLAX_V2_CONTRACT_SCHEMA,
-                            "legacy_levers_applied": False,
-                        },
-                        "raw_model_provenance": {
-                            "schema": 1,
-                            "model": "depth_anything_v2_fp16",
-                            "depth_model_url":
-                                "https://example.invalid/depth-anything-v2.onnx",
-                            "onnx_sha256": "2" * 64,
-                            "preprocess_profile": "",
-                            "preprocess_source_closure_sha256": "0" * 64,
-                            "raw_width": eye_width,
-                            "raw_height": height,
-                        },
-                    }, stream)
+                        "depth_model_url": "https://example.invalid/depth-anything-v2.onnx",
+                        "onnx_sha256": "2" * 64,
+                        "preprocess_profile": "",
+                        "preprocess_source_closure_sha256": "0" * 64,
+                        "raw_width": eye_width,
+                        "raw_height": height,
+                    })
+                harness_run.write_json(Path(artifact_dir) / "contract.json", contract)
                 with open(os.path.join(artifact_dir, "sbs_perf.json"), "w",
                           encoding="utf-8") as stream:
                     json.dump({"stages": {
@@ -1350,7 +1370,6 @@ class ReportEvidenceContractTests(unittest.TestCase):
                 "git_dirty": False,
                 "clip_set_sha1": {"demo": clip_hash},
                 "mode": "canonical-v2",
-                "joint_plane_mode": 3,
                 "observation_timeline_artifacts": {"demo": timeline},
                 "suite": "core",
                 "clips_root": clips_root,
@@ -1363,20 +1382,12 @@ class ReportEvidenceContractTests(unittest.TestCase):
                 "runtime_shader_sha256": "shader",
                 "engine_sha256": "engine",
                 "onnx_sha256": "2" * 64,
-                "model": "depth_anything_v2_fp16",
+                **{key: contract[key] for key in harness_contract.RUN_IDENTITY_KEYS},
                 "depth_model_url": "https://example.invalid/depth-anything-v2.onnx",
                 "eval_schema": run_eval.EVAL_SCHEMA,
                 "preprocess_profile": None,
                 "preprocess_source_closure_sha256": "0" * 64,
-                "parallax_v2_source_closure_sha256": "1" * 64,
                 "depth_coordinate_v2_calibration_id": None,
-                "depth_step": "current-once",
-                "depth_reuse_interval": 1,
-                "depth_compensation": "none",
-                "pop_strength": 1.2,
-                "cuda_graph": True,
-                "parallax_v2_render": True,
-                "parallax_v2_live": True,
                 "training_labels": run_eval.training_label_manifest(thresholds),
                 "run_kind": "comparison-only",
                 "timestamp": "2026-07-17T00:00:00",
@@ -1401,14 +1412,8 @@ class ReportEvidenceContractTests(unittest.TestCase):
                 artifact_hash = run_eval.scored_artifact_sha256(os.path.join(run_dir, "demo"))
                 meta["scored_artifact_sha256"] = {"demo": artifact_hash}
                 entry_meta = {
-                    "joint_plane_mode": 3,
                     "name": "current-schema report fixture",
                     "model": "depth_anything_v2_fp16",
-                    "pop_strength": 1.2,
-                    "cuda_graph": True,
-                    "cuda_graph_captured": True,
-                    "parallax_v2_render": True,
-                    "parallax_v2_live": True,
                     "source_frame_count": 1,
                     "scored_artifact_sha256": artifact_hash,
                     "content_type": "synthetic",

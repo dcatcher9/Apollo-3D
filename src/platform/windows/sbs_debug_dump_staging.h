@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // local includes
@@ -91,12 +92,16 @@ namespace platf::sbs_debug {
     /** Queue a copy of a constant buffer that must be exactly `bytes` long. */
     bool stage_exact_constants(ID3D11Device *device, ID3D11DeviceContext *ctx, ID3D11Buffer *buffer, UINT bytes, staged_buffer &staging);
 
-    /** Queue a copy of a whole structured uint buffer of exactly `word_count` words. */
-    bool stage_exact_scalar_buffer(
+    /**
+     * Queue a copy of a structured buffer of `stride` bytes per element. The view must show all
+     * of it, and exactly `count` elements when a count is given.
+     */
+    bool stage_structured_buffer(
       ID3D11Device *device,
       ID3D11DeviceContext *ctx,
       ID3D11ShaderResourceView *srv,
-      std::size_t word_count,
+      UINT stride,
+      std::optional<UINT> count,
       staged_buffer &staging
     );
 

@@ -3737,37 +3737,6 @@ fixtures only. The shipping `SunshineSBS.addon64` retains the real Windows foreg
 does not export the test observation setter; `reshade_addon_exports` checks that it exports only
 ReShade's add-on entry points. Do not install the test add-on into a game.
 
-### Isolated comparison with the current Host warp
-
-`test_host_warp_comparison.cpp` is an opt-in hardware D3D11 experiment. It consumes
-the exact FP16 linear scRGB color and R32 raw-depth inputs that the Game3D parity
-fixture retained (that fixture was removed on 11-25 with the FX comparison path;
-its earlier outputs remain the inputs). It runs the current production Host V2 vertical/horizontal
-conditioning and live inverse shaders, using a small native-depth adapter to
-retain Game3D's scale, zero plane and strength. It does not run DAV2, test camera
-calibration, or establish live producer authorization. Its explicit renderer
-authorization is confined to the test state; no production gate is relaxed.
-
-Build with the existing Windows UCRT64 toolchain:
-
-```powershell
-g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -static tools/reshade/test_host_warp_comparison.cpp -o cmake-build-reshade/host_warp_comparison.exe -ld3d11 -ld3dcompiler -ldxgi -lbcrypt
-cmake-build-reshade/host_warp_comparison.exe <host-directx-shader-directory> <parity-input-directory> <fresh-output-directory> <width> <height> <H> <q0> <referenceZPD> <strength-0-to-100>
-```
-
-The adapter is restricted to oriented raw depth (`A=0`, `inverseB=1`), full-frame
-depth, zero jitter and blend=1. Verify the supplied controls against the retained
-parity uniforms. Compare measured per-eye displacement before making quality
-claims. The production limiters' unchanged maximum dimension is enforced; this
-fixture is not a full-resolution 4K integration. Inputs outside the Host parallax
-container fail instead of being silently clipped. GPU intermediates, compiled
-shaders, complete shader-source closure, output images and hashes are retained.
-Verify that closure against the production sources when reporting a run.
-
-The 2026-09-18 experiment (its `RESULTS.md` stayed in the untracked build directory
-`cmake-build-reshade/sunshine-warp-game3d-20260918/`) recorded matched native-depth GPU comparisons and the distortion tradeoff. It is
-synthetic evidence, not game/headset or performance acceptance.
-
 ### Fixture crash dumps
 
 Every runner built on the D3D12 fixture (`fixture_t`, in the session timelines, the add-on

@@ -21,20 +21,20 @@ if TYPE_CHECKING:
 def _exact_expected_source_luma(
         eye_shape: tuple[int, int],
         src_gray: ArrayLike,
-        sampled_source_u: ArrayLike,
+        source_places: ArrayLike,
         shape: dict[str, Any],
         src_rgb: ArrayLike | None = None) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
     """Reconstruct the luma sampled by one production eye and its content mask.
 
-    The warp-map sidecar records the horizontal source coordinate consumed by the shader.  The
-    vertical coordinate is the deterministic content-fit transform.  Keeping this reconstruction
-    in one helper prevents vertical-alignment and source-fidelity metrics from drifting apart.
+    The eye's part of the warp map names the place of the source that the shader looked up for each
+    pixel, across and down.  Keeping this reconstruction in one helper prevents vertical-alignment
+    and source-fidelity metrics from drifting apart.
     """
-    sampled_source_u = np.asarray(sampled_source_u, dtype=np.float32)
-    if sampled_source_u.shape != tuple(eye_shape):
+    source_places = np.asarray(source_places, dtype=np.float32)
+    if source_places.shape != (*eye_shape, 2):
         raise ValueError(
-            f"source-coordinate eye {sampled_source_u.shape} != output eye {eye_shape}")
-    if not np.isfinite(sampled_source_u).all():
+            f"source-coordinate eye {source_places.shape} != output eye {eye_shape} with x and y")
+    if not np.isfinite(source_places).all():
         raise ValueError("source-coordinate eye contains non-finite coordinates")
     height, eye_width = eye_shape
     scale_x = float(shape.get("content_scale_x", 0.0))
@@ -45,20 +45,17 @@ def _exact_expected_source_luma(
     output_u = (np.arange(eye_width, dtype=np.float32) + 0.5) / float(eye_width)
     output_v = (np.arange(height, dtype=np.float32) + 0.5) / float(height)
     lo_x, lo_y = 0.5 * (1.0 - scale_x), 0.5 * (1.0 - scale_y)
-    content = ((output_v[:, None] >= lo_y) & (output_v[:, None] <= lo_y + scale_y)
-               & (output_u[None, :] >= lo_x) & (output_u[None, :] <= lo_x + scale_x))
-    valid = content & np.isfinite(sampled_source_u)
+    valid = ((output_v[:, None] >= lo_y) & (output_v[:, None] <= lo_y + scale_y)
+             & (output_u[None, :] >= lo_x) & (output_u[None, :] <= lo_x + scale_x))
     if not valid.any():
         raise ValueError("exact source metric has no valid content pixels")
-    source_v = np.clip((output_v - lo_y) / scale_y, 0.0, 1.0)
-    source_v = np.broadcast_to(source_v[:, None], sampled_source_u.shape)
-    live_sampled_u = np.clip(sampled_source_u, 0.0, 1.0)
+    live_u, live_v = np.moveaxis(np.clip(source_places, 0.0, 1.0), -1, 0)
 
     expected_rgb = None
     if src_rgb is None:
-        expected = _sample_scalar_uv(src_gray, live_sampled_u, source_v)
+        expected = _sample_scalar_uv(src_gray, live_u, live_v)
     else:
-        expected_rgb = _sample_rgb_uv(src_rgb, live_sampled_u, source_v)
+        expected_rgb = _sample_rgb_uv(src_rgb, live_u, live_v)
         expected = rgb_luma(expected_rgb)
     return expected, expected_rgb, valid
 
@@ -109,15 +106,21 @@ def _exact_binocular_geometry(
         mapping: ArrayLike,
         shape: dict[str, Any],
         coverage_map: ArrayLike | None = None) -> dict[str, Any]:
-    """Invert both exact eye maps onto common source-U samples.
+    """Invert both exact eye maps onto common source columns.
 
-    The old evaluator doubled each eye's monocular inverse displacement and implicitly assumed a
-    perfectly symmetric warp.  That made a common camera translation look like stereo disparity
-    and doubled a one-eye fault.  Here the existing monotonic-run inversion is applied to the two
-    eyes independently, then actual binocular disparity is measured as ``x_right - x_left`` only
-    where the same source point is uniquely and mutually visible.
+    The monotonic-run inversion is applied to the two eyes independently, then actual binocular
+    disparity is measured as ``x_right - x_left`` only where the same source point is uniquely and
+    mutually visible.  Doubling one eye's displacement instead would make a common sideways movement
+    look like stereo disparity and double a one-eye fault.
 
-    Returned ``weight`` is the mean left/right output Jacobian in output-eye pixels.  Raw U outside
+    An output row shows source rows that lie a little above or below it.  ``output_v`` is the place of
+    the output rows in the source when nothing is moved, ``source_v`` the row that is really shown
+    at each sample, and ``row_difference`` how much lower the right eye's row lies than the left
+    eye's, in output pixels.  A sample that is not valid has the output row's own place.
+    ``common_shift`` is how far beside its own place both eyes together show a sample, in output
+    pixels: near things are drawn a little larger and the background comes in at their outlines.
+
+    Returned ``weight`` is the mean left/right output Jacobian in output-eye pixels.  Columns outside
     [0, 1], bars, folds, map gaps, ambiguous duplicate runs, and (when supplied) invalid forward
     coverage never receive weight.
     """
@@ -126,7 +129,7 @@ def _exact_binocular_geometry(
     eye_width = int(shape.get("eye_width", 0))
     scale_x = float(shape.get("content_scale_x", 0.0))
     scale_y = float(shape.get("content_scale_y", 0.0))
-    if mapping.shape != (height, 2 * eye_width):
+    if mapping.shape != (height, 2 * eye_width, 2):
         raise ValueError("binocular geometry map does not match its shape contract")
     if not np.isfinite(mapping).all():
         raise ValueError("binocular geometry map contains non-finite coordinates")
@@ -134,7 +137,7 @@ def _exact_binocular_geometry(
         raise ValueError("binocular geometry contract is missing positive geometry")
     if coverage_map is not None:
         coverage_map = np.asarray(coverage_map, dtype=bool)
-        if coverage_map.shape != mapping.shape:
+        if coverage_map.shape != mapping.shape[:2]:
             raise ValueError("forward coverage does not match binocular geometry")
 
     lo_x = 0.5 * (1.0 - scale_x)
@@ -145,21 +148,24 @@ def _exact_binocular_geometry(
     content_rows = np.flatnonzero((output_v >= lo_y) & (output_v <= lo_y + scale_y))
     analysis_width = max(2, int(round(scale_x * eye_width)))
     target_u = (np.arange(analysis_width, dtype=np.float32) + 0.5) / analysis_width
-    source_v = np.clip((output_v[content_rows] - lo_y) / scale_y, 0.0, 1.0)
+    straight_v = np.clip((output_v[content_rows] - lo_y) / scale_y, 0.0, 1.0)
     unwarped_x = (lo_x + target_u * scale_x) * eye_width - 0.5
     output_x = np.arange(eye_width, dtype=np.float32)
     nominal_step = scale_x * eye_width / analysis_width
 
     disparity = np.full((content_rows.size, analysis_width), np.nan, dtype=np.float32)
-    symmetry = np.full_like(disparity, np.nan)
+    common_shift = np.full_like(disparity, np.nan)
+    source_v = np.broadcast_to(straight_v[:, None], disparity.shape).copy()
+    row_difference = np.zeros_like(disparity)
     weight = np.zeros_like(disparity)
     support_weight = np.zeros_like(disparity)
     for target_row, output_row in enumerate(content_rows):
         positions = []
         jacobians = []
+        rows = []
         for eye_index in range(2):
             offset = eye_index * eye_width
-            source_u_row = mapping[output_row, offset:offset + eye_width]
+            source_u_row, source_v_row = mapping[output_row, offset:offset + eye_width].T
             invertible = content_x.copy()
             if coverage_map is not None:
                 invertible &= coverage_map[output_row, offset:offset + eye_width]
@@ -168,15 +174,20 @@ def _exact_binocular_geometry(
                 values_are_output_positions=True)
             positions.append(position)
             jacobians.append(_inverse_position_jacobian(position, unique, nominal_step))
+            rows.append(np.interp(position, output_x, source_v_row))
         common = (np.isfinite(positions[0]) & np.isfinite(positions[1])
                   & (jacobians[0] > 0.0) & (jacobians[1] > 0.0))
         if not common.any():
             continue
         disparity[target_row, common] = (
             positions[1][common] - positions[0][common])
-        symmetry[target_row, common] = (
+        common_shift[target_row, common] = (
             0.5 * (positions[0][common] + positions[1][common])
             - unwarped_x[common])
+        source_v[target_row, common] = np.clip(
+            0.5 * (rows[0][common] + rows[1][common]), 0.0, 1.0)
+        row_difference[target_row, common] = (
+            rows[1][common] - rows[0][common]) * scale_y * height
         weight[target_row, common] = (
             0.5 * (jacobians[0][common] + jacobians[1][common]))
         # Common *rendered area* is limited by the smaller eye footprint. Counting source-grid
@@ -188,9 +199,11 @@ def _exact_binocular_geometry(
 
     return {
         "target_u": target_u,
+        "output_v": straight_v,
         "source_v": source_v,
         "disparity": disparity,
-        "symmetry": symmetry,
+        "common_shift": common_shift,
+        "row_difference": row_difference,
         "weight": weight,
         "support_weight": support_weight,
         "valid": weight > 0.0,
@@ -198,73 +211,46 @@ def _exact_binocular_geometry(
     }
 
 
-DIRECT_CANONICAL_DEPTH_SEMANTICS = "canonical-pre-limiter-order-float32-v1"
-DIRECT_STRUCTURE_METRIC_SEMANTICS = "canonical-order-robust-p01-p99-v1"
-DIRECT_STRUCTURE_INSUFFICIENT_SEMANTICS = (
-    "unavailable-canonical-p01-p99-span-below-1e-3-v1"
-)
-# A scale-relative diagnostic must not manufacture confidence by expanding numerical dust to
-# [0, 1]. At the default gain this floor is below a tenth of a binocular pixel at 4K, so fields
-# rejected here have no useful rendered-order signal to score.
-DIRECT_STRUCTURE_MIN_CANONICAL_SPAN = 1.0e-3
-LEGACY_STRUCTURE_METRIC_SEMANTICS = "native-normalized-depth-v1"
-NO_STRUCTURE_METRIC_SEMANTICS = "unavailable-no-depth"
-# V2-live evaluation publishes structure_<frame-id>.png: the production candidate-parallax field
-# (monotone in the canonical V2 coordinate, per-frame finite min/max into the 16-bit grayscale
-# container). Structure-consistency diagnostics (polarity/plateau/stereo-window) score it because
-# it is the geometry the shipped renderer is shaped by; raw-model depth_<frame-id>.png remains the
-# GT-accuracy evidence. On thin structure the two legitimately disagree.
-V2_STRUCTURE_METRIC_SEMANTICS = "v2-candidate-parallax-minmax-png-v1"
+# A field whose nearest and farthest places differ by less than this share of the width has no order
+# to judge: at 320 columns the eyes would differ by three hundredths of a pixel.
+SCENE_MIN_RANGE = 5.0e-5
 
 
-def _structure_metric_depth(
-        depth: ArrayLike | None,
-        depth_semantics: str | None = None) -> tuple[np.ndarray | None, str]:
-    """Return the coordinate used only by scale-relative structural diagnostics.
+def scene_order(field: ArrayLike) -> np.ndarray:
+    """The scene's field on a scale of 0 (its farthest place) to 1 (its nearest).
 
-    Production depth PNGs already have a normalized [0, 1] contract.  Direct replay instead
-    publishes the exact, finite, unbounded canonical coordinate.  Reusing PNG-era absolute
-    thresholds on that coordinate would make local-order support and stereo-window component
-    connectivity change under an otherwise irrelevant affine rescale.  A robust monotone map is
-    therefore applied *only* to those diagnostic comparisons; ordering, rendered geometry, GT
-    alignment, and temporal evidence continue to consume the authenticated canonical values.
+    Depth order and flattened depth are judged by shares of the picture's own range, so that they
+    mean the same for every depth setting.
     """
-    if depth is None:
-        return None, NO_STRUCTURE_METRIC_SEMANTICS
-    values = np.asarray(depth, dtype=np.float32)
-    if depth_semantics != DIRECT_CANONICAL_DEPTH_SEMANTICS:
-        return values, LEGACY_STRUCTURE_METRIC_SEMANTICS
-    low, high = np.quantile(values.astype(np.float64), (0.01, 0.99))
-    span = float(high - low)
-    if not np.isfinite(span) or span < DIRECT_STRUCTURE_MIN_CANONICAL_SPAN:
-        return None, DIRECT_STRUCTURE_INSUFFICIENT_SEMANTICS
-    normalized = np.clip((values.astype(np.float64) - low) / span, 0.0, 1.0).astype(
-        np.float32)
-    return normalized, DIRECT_STRUCTURE_METRIC_SEMANTICS
+    field = np.asarray(field, dtype=np.float32)
+    farthest, nearest = float(field.min()), float(field.max())
+    if nearest - farthest < SCENE_MIN_RANGE:
+        return np.zeros_like(field)
+    return (field - farthest) / (nearest - farthest)
 
 
 def exact_warp_mapping_metrics(
         mapping: ArrayLike,
         shape: dict[str, Any],
-        depth: ArrayLike | None = None,
+        scene: ArrayLike | None = None,
         warp_mask: ArrayLike | None = None,
         tail: float = 0.999,
         binocular_geometry: dict[str, Any] | None = None,
-        depth_semantics: str | None = None,
-        prepared_structure_depth: ArrayLike | None = None,
-        prepared_structure_semantics: str | None = None) -> dict[str, Any]:
+        depth_ends: tuple[float, float] | None = None) -> dict[str, Any]:
     """Geometry metrics from the production shader's exact inverse map.
 
     Unlike tile phase correlation, this sees smooth/thin/local subjects and does not depend on
-    output texture. The old image-derived metrics remain an independent rendered-output sanity
-    check; hard comfort and training labels use this exact geometry evidence.
+    output texture. ``scene`` is the scene's field over the whole source as ``scene_order`` gives it;
+    without it the measures of depth order and of flattened depth abstain. ``depth_ends`` is how far
+    in front of and behind the screen the scene was asked to reach, in percent of the picture's
+    width; without it the measure of what lies beyond abstains.
     """
     mapping = np.asarray(mapping, dtype=np.float32)
-    if mapping.ndim != 2:
-        raise ValueError(f"warp mapping must be scalar Hx(2W), got {mapping.shape}")
+    if mapping.ndim != 3 or mapping.shape[2] != 2:
+        raise ValueError(f"warp mapping must be Hx(2W)x2, got {mapping.shape}")
     if not np.isfinite(mapping).all():
         raise ValueError("warp mapping contains non-finite coordinates")
-    height, packed_width = mapping.shape
+    height, packed_width = mapping.shape[:2]
     if packed_width % 2:
         raise ValueError(f"warp mapping width must be even, got {mapping.shape}")
     eye_width = packed_width // 2
@@ -281,7 +267,7 @@ def exact_warp_mapping_metrics(
 
     if warp_mask is not None:
         warp_mask = np.asarray(warp_mask, dtype=np.float32)
-        if warp_mask.shape[:2] != mapping.shape or warp_mask.ndim not in (2, 3):
+        if warp_mask.shape[:2] != mapping.shape[:2] or warp_mask.ndim not in (2, 3):
             raise ValueError(
                 f"warp mask {warp_mask.shape} does not match warp mapping {mapping.shape}")
         hole_map = warp_mask if warp_mask.ndim == 2 else warp_mask[..., 0]
@@ -301,7 +287,7 @@ def exact_warp_mapping_metrics(
     content = content_y[:, None] & content_x[None, :]
 
     for eye_index in range(2):
-        sampled_u = mapping[:, eye_index * eye_width:(eye_index + 1) * eye_width]
+        sampled_u = mapping[:, eye_index * eye_width:(eye_index + 1) * eye_width, 0]
         valid = content & np.isfinite(sampled_u)
         if not valid.any():
             raise ValueError("warp mapping has no valid content pixels")
@@ -314,8 +300,8 @@ def exact_warp_mapping_metrics(
         # source step per output pixel. Near-zero/reversed steps expose repeated columns, folds,
         # and rubber-band fill without depending on source texture or a candidate-chosen matcher.
         # Topology measures the coordinate consumed by the texture sampler, not merely requested
-        # geometry. Off-screen raw U collapses onto the boundary after main_ps saturates it and
-        # must therefore appear as repeated columns/stretch.
+        # geometry. Columns beside the picture collapse onto its edge when the shader clamps them
+        # and must therefore appear as repeated columns/stretch.
         source_x = live_sampled_u * source_width
         source_step = np.diff(source_x, axis=1)
         adjacent = valid[:, 1:] & valid[:, :-1]
@@ -362,47 +348,37 @@ def exact_warp_mapping_metrics(
             "exact_over_3pct_area_pct": float(
                 np.sum(area_weight[np.abs(disparity_pct) > 3.0])
                 / np.sum(area_weight) * 100.0),
-            "exact_symmetry_residual_p95_px": weighted_pct(
-                np.abs(binocular["symmetry"][binocular_valid]), area_weight, 0.95),
+            "exact_common_shift_p95_px": weighted_pct(
+                np.abs(binocular["common_shift"][binocular_valid]), area_weight, 0.95),
         })
-        out["exact_symmetry_residual_p95_pct"] = perceived_disparity_pct(
-            out["exact_symmetry_residual_p95_px"], eye_width, height)
+        out["exact_common_shift_p95_pct"] = perceived_disparity_pct(
+            out["exact_common_shift_p95_px"], eye_width, height)
+        if depth_ends is not None:
+            in_front, behind = depth_ends
+            width_pct = 100.0 / (scale_x * eye_width)
+            out["exact_beyond_setting_pct"] = max(
+                0.0, -lo_tail * width_pct - in_front, hi_tail * width_pct - behind)
 
-    # The raw binocular sign above is the standard left-to-right displacement xR-xL. Apollo's
-    # high-is-near forward warp moves the right eye left and the left eye right, so high-near
-    # ordering is positive in -disparity. Keeping that sign conversion explicit prevents the
-    # comfort tails (which are directional xR-xL evidence) from being confused with depth order.
-    if prepared_structure_depth is None:
-        structure_depth, structure_metric_semantics = _structure_metric_depth(
-            depth, depth_semantics)
-    else:
-        structure_depth = np.asarray(prepared_structure_depth, dtype=np.float32)
-        if (depth is None or structure_depth.shape != np.asarray(depth).shape or
-                not np.isfinite(structure_depth).all() or
-                not isinstance(prepared_structure_semantics, str) or
-                not prepared_structure_semantics):
-            raise ValueError("prepared structure depth lacks matching finite semantics")
-        structure_metric_semantics = prepared_structure_semantics
-    out["_depth_structure_metric_semantics"] = structure_metric_semantics
-    if structure_depth is not None:
+    # The raw binocular sign above is the standard left-to-right displacement xR-xL. What is near
+    # moves right in the left eye and left in the right eye, so near-is-high ordering is positive
+    # in -disparity. Keeping that sign conversion explicit prevents the comfort tails (which are
+    # directional xR-xL evidence) from being confused with depth order.
+    if scene is not None:
         out["exact_polarity_support_pct"] = 0.0
-    if structure_depth is not None and binocular_count >= 64:
+    if scene is not None and binocular_count >= 64:
         target_u = np.broadcast_to(
             binocular["target_u"][None, :], binocular["disparity"].shape)
-        source_v_grid = np.broadcast_to(
-            binocular["source_v"][:, None], binocular["disparity"].shape)
-        sampled_depth = _sample_scalar_uv(structure_depth, target_u, source_v_grid)
+        sampled_depth = _sample_scalar_uv(scene, target_u, binocular["source_v"])
         near_signed = -binocular["disparity"]
         area_weight_map = binocular["weight"]
         sampled = sampled_depth[binocular_valid]
         ordered = near_signed[binocular_valid]
         sample_weight = area_weight_map[binocular_valid]
-        # Disparity plateaus. Shaped-depth clamping maps every pixel outside the subject band onto
-        # ONE shaped depth, and the parallax field is a pure function of shaped depth plus
-        # frame-uniform scalars, so all of them render at an identical disparity -- a flat plane
-        # with no relief. exact_visible_pop_spread_pct cannot see this: it is a p0.5..p99.5 spread,
-        # so pinning pixels onto the two extremes places those percentiles inside the plateaus and
-        # REWARDS clipping. Report each plateau separately, with the depth range it swallowed:
+        # Disparity plateaus. Places of different depth that a limit pins to one end of the range
+        # all render at an identical disparity -- a flat plane with no relief.
+        # exact_visible_pop_spread_pct cannot see this: it is a p0.5..p99.5 spread, so pinning
+        # pixels onto the two extremes places those percentiles inside the plateaus and REWARDS
+        # clipping. Report each plateau separately, with the depth range it swallowed:
         # a plateau covering one depth is legitimate flat geometry (sky, a far wall) and the
         # correct rendering, while one spanning a wide depth range is destroyed relief. Both are
         # needed -- the plateau fraction alone conflates the two, which is exactly the mistake the
@@ -519,7 +495,7 @@ def exact_visible_disparity_metrics(
     source_height = int(shape.get("source_height", 0))
     scale_x = float(shape.get("content_scale_x", 0.0))
     scale_y = float(shape.get("content_scale_y", 0.0))
-    if mapping.shape != (height, 2 * eye_width):
+    if mapping.shape != (height, 2 * eye_width, 2):
         raise ValueError("visible-disparity map does not match its shape contract")
     if source.shape != (source_height, source_width):
         raise ValueError(
@@ -531,7 +507,7 @@ def exact_visible_disparity_metrics(
     coverage_map = None
     if warp_mask is not None:
         warp_mask = np.asarray(warp_mask, dtype=np.float32)
-        if warp_mask.shape[:2] != mapping.shape or warp_mask.ndim not in (2, 3):
+        if warp_mask.shape[:2] != mapping.shape[:2] or warp_mask.ndim not in (2, 3):
             raise ValueError(
                 f"warp mask {warp_mask.shape} does not match warp mapping {mapping.shape}")
         hole_map = warp_mask if warp_mask.ndim == 2 else warp_mask[..., 0]
@@ -541,9 +517,8 @@ def exact_visible_disparity_metrics(
                 _exact_binocular_geometry(mapping, shape, coverage_map))
     valid = geometry["valid"]
     target_u = np.broadcast_to(geometry["target_u"][None, :], valid.shape)
-    source_v = np.broadcast_to(geometry["source_v"][:, None], valid.shape)
     sampled_structure = _sample_scalar_uv(
-        _horizontal_structure_map(source), target_u, source_v)
+        _horizontal_structure_map(source), target_u, geometry["source_v"])
     # Two code values of source contrast establish evidence. Above eight code values the sample
     # receives full weight, avoiding domination by compression noise while retaining low-contrast
     # film edges. Geometry's output-Jacobian weight keeps a stretched rendered area proportional.
@@ -660,28 +635,28 @@ def worst_local_bad_fraction(
 def exact_source_relative_metrics(
         eye: ArrayLike,
         src_gray: ArrayLike,
-        sampled_source_u: ArrayLike,
+        source_places: ArrayLike,
         shape: dict[str, Any],
         coverage_error: float = 4.0 / 255.0,
         eye_rgb: ArrayLike | None = None,
         src_rgb: ArrayLike | None = None,
         expected_evidence: tuple[np.ndarray, np.ndarray | None, np.ndarray] | None = None,
         compact: bool = False) -> dict[str, float]:
-    """Source fidelity using the exact source coordinate consumed by the production shader.
+    """Source fidelity using the exact place of the source that the production shader looked up.
 
-    The former matcher selected whichever nearby source patch best explained each candidate
-    output. That was useful as a permissive smoke test, but unsafe as a label: a distorted warp
-    could change the selected correspondence or erase its own support. This path reconstructs the
-    source sample from the harness sidecar, evaluates at native output resolution, and exposes
-    attempted support explicitly. Baked source rims/specular edges cancel because they are present
-    in both the source sample and the output; only new bright/dark residuals remain.
+    A matcher that picks whichever nearby source patch best explains the output would be unsafe as
+    a label: a distorted warp could change the selected correspondence or erase its own support.
+    This path reconstructs the source sample from the eye's part of the warp map, evaluates at
+    native output resolution, and exposes attempted support explicitly. Baked source rims/specular
+    edges cancel because they are present in both the source sample and the output; only new
+    bright/dark residuals remain.
     """
     eye = np.asarray(eye, dtype=np.float32)
     if (eye_rgb is None) != (src_rgb is None):
         raise ValueError("exact source RGB evidence requires both output and source RGB")
     if expected_evidence is None:
         expected, expected_rgb, valid = _exact_expected_source_luma(
-            eye.shape, src_gray, sampled_source_u, shape, src_rgb=src_rgb)
+            eye.shape, src_gray, source_places, shape, src_rgb=src_rgb)
     else:
         expected, expected_rgb, valid = expected_evidence
     if eye_rgb is not None:

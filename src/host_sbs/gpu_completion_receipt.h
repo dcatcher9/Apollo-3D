@@ -36,10 +36,8 @@ namespace models::host_sbs_gpu_completion_receipt {
   inline constexpr std::size_t identity_begin = history_owner_begin + history_owner_word_count;
   inline constexpr std::size_t identity_word_count = v2::text_identity_word_count;
   inline constexpr std::size_t parallax_state_begin = identity_begin + identity_word_count;
-  inline constexpr std::size_t parallax_state_word_count = v2::state_float_count;
-  inline constexpr std::size_t depth_frame_state_begin = parallax_state_begin + parallax_state_word_count;
-  inline constexpr std::size_t depth_frame_state_word_count = 4u;
-  inline constexpr std::size_t depth_health_state_begin = depth_frame_state_begin + depth_frame_state_word_count;
+  inline constexpr std::size_t parallax_state_word_count = v2::state_word_count;
+  inline constexpr std::size_t depth_health_state_begin = parallax_state_begin + parallax_state_word_count;
   inline constexpr std::size_t depth_health_state_word_count = sbs_adaptive_state::word_count;
   inline constexpr std::size_t outcome_counts_begin = depth_health_state_begin + depth_health_state_word_count;
   inline constexpr std::size_t outcome_counts_word_count = host_sbs_gpu_outcomes::word_count;
@@ -64,8 +62,8 @@ namespace models::host_sbs_gpu_completion_receipt {
     std::uint32_t width = 0u;
     std::uint32_t height = 0u;
     std::array<std::uint32_t, 8> subtitle_domain {};  // source, field, content LTRB
-    float raw_coordinate_scale = 0.0f;
-    std::uint32_t joint_plane_mode = depth_coordinate_v2::adaptive_policy_id;
+    stereo_depth::setting_t depth_setting {};  ///< the setting the field was laid out with
+    float window_multiplier = 1.0f;
     std::uint32_t expected_work = 0u;
     submission_class_e submission_class = submission_class_e::invalid;
     std::uint32_t flags = 0u;
@@ -75,8 +73,6 @@ namespace models::host_sbs_gpu_completion_receipt {
     // The frame's text mask was given to the host. Its root asks for an observation without
     // the mask network, and that observation can protect text.
     bool text_given = false;
-    // CPU-side value captured with this publication, before asynchronous diagnostic readback.
-    float pop_strength = 0.0f;
 
     bool operator==(const expected_t &) const = default;
   };
@@ -165,7 +161,8 @@ namespace models::host_sbs_gpu_completion_receipt {
     return expected.estimator_generation != 0u && expected.publication_sequence != 0u &&
            expected.frame_id != 0u && expected.transaction_token != 0u && expected.domain_tag != 0u &&
            expected.width != 0u && expected.height != 0u &&
-           std::isfinite(expected.raw_coordinate_scale) && expected.raw_coordinate_scale > 0.0f &&
+           stereo_depth::valid(expected.depth_setting) &&
+           expected.window_multiplier >= 1.0f && expected.window_multiplier <= v2::window_multiplier_maximum &&
            cuda_conditional_graph::authenticated_work_flags(expected.expected_work) &&
            (!expected.text_given ||
             expected.expected_work ==
@@ -211,27 +208,18 @@ namespace models::host_sbs_gpu_completion_receipt {
     const auto grid_y = expected.height / 16u + (expected.height % 16u != 0u);
     if (expected.submission_class == submission_class_e::gpu_undecided) {
       const bool infer = authenticated.depth == depth_disposition_e::infer;
-      const auto elements = static_cast<std::uint64_t>(expected.width) * expected.height;
-      const auto reduce_groups = static_cast<std::uint32_t>(std::min<std::uint64_t>(64u, (elements + 255u) / 256u));
-      const auto limiter_columns = expected.width / v2::limiter_group_lines +
-                                   (expected.width % v2::limiter_group_lines != 0u);
-      const auto limiter_rows = expected.height / v2::limiter_group_lines +
-                                (expected.height % v2::limiter_group_lines != 0u);
       // These are the existing finalizer's depth verdicts, stronger than the CUDA branch tag.
-      if (!dispatch_matches(16u, infer ? reduce_groups : 0u) ||
-          !dispatch_matches(20u, infer ? 1u : 0u) ||
-          !dispatch_matches(24u, infer ? grid_x : 0u, infer ? grid_y : 1u) ||
-          !dispatch_matches(32u, infer ? limiter_columns : 0u) ||
-          !dispatch_matches(36u, infer ? limiter_rows : 0u) ||
-          !dispatch_matches(40u, infer ? 0u : grid_x, infer ? 1u : grid_y)) {
+      if (!dispatch_matches(20u, infer ? 1u : 0u) ||
+          !dispatch_matches(24u, infer ? grid_x : 0u, infer ? grid_y : 1u)) {
         return std::nullopt;
       }
     }
     const bool current_subtitle = subtitle == subtitle_disposition_e::optional_text_mask || subtitle == subtitle_disposition_e::abstention;
     const bool optional = subtitle == subtitle_disposition_e::optional_text_mask;
-    // Words 44..51 (bytes 176..207) are reserved: the finalizer publishes them as zero.
-    const bool reserved_zero = std::all_of(transaction.begin() + 44u, transaction.begin() + 52u,
-      [](const std::uint32_t word) { return word == 0u; });
+    // Words 16..19 and 28..51 (bytes 64..79 and 112..207) are reserved: published as zero.
+    const auto zero = [](const std::uint32_t word) { return word == 0u; };
+    const bool reserved_zero = std::all_of(transaction.begin() + 16u, transaction.begin() + 20u, zero) &&
+                               std::all_of(transaction.begin() + 28u, transaction.begin() + 52u, zero);
     if (!reserved_zero ||
         !dispatch_matches(52u, optional ? 1u : 0u) ||
         !dispatch_matches(56u, subtitle == subtitle_disposition_e::abstention ? 1u : 0u) ||
@@ -240,31 +228,21 @@ namespace models::host_sbs_gpu_completion_receipt {
     }
     v2::state_words_t state {};
     std::copy_n(words.begin() + parallax_state_begin, state.size(), state.begin());
-    if (!v2::parallax_state_words_are_authenticated(
-          state, expected.raw_coordinate_scale, expected.joint_plane_mode)) {
+    const auto number = [&state](const std::size_t index) { return std::bit_cast<float>(state[index]); };
+    // A usable field was laid out with the setting this publication asked for.
+    if (!v2::state_words_are_valid(state) ||
+        (v2::state_is_authorised(state) &&
+         (number(v2::state_in_front) != expected.depth_setting.front ||
+          number(v2::state_behind) != expected.depth_setting.behind ||
+          number(v2::state_window) != expected.window_multiplier))) {
       return std::nullopt;
     }
     receipt_t result {
       .expected = expected,
       .depth = authenticated.depth,
-      .geometry_valid = std::bit_cast<float>(state[v2::frame_valid]) == 1.0f,
+      .geometry_valid = v2::state_is_authorised(state),
       .subtitle = subtitle,
     };
-    for (std::size_t i = 0u; i < depth_frame_state_word_count; ++i) {
-      if (!std::isfinite(std::bit_cast<float>(words[depth_frame_state_begin + i]))) {
-        return std::nullopt;
-      }
-    }
-    const auto depth_validity = std::bit_cast<float>(words[depth_frame_state_begin + 3u]);
-    const auto normalization_initialized = std::bit_cast<float>(words[depth_frame_state_begin + 2u]);
-    if ((depth_validity != 0.0f && depth_validity != 1.0f && depth_validity != 2.0f) ||
-        (normalization_initialized != 0.0f && normalization_initialized != 1.0f) ||
-        (depth_validity > 0.0f && normalization_initialized != 1.0f) ||
-        (normalization_initialized == 1.0f &&
-         std::bit_cast<float>(words[depth_frame_state_begin]) > std::bit_cast<float>(words[depth_frame_state_begin + 1u]))) {
-      return std::nullopt;
-    }
-    result.geometry_valid = result.geometry_valid && depth_validity >= 0.5f;
     const auto owner = words.data() + history_owner_begin;
     if (owner[0u] != 0u) {
       const auto frame = trace::join_u64(owner[2u], owner[3u]);
@@ -273,7 +251,7 @@ namespace models::host_sbs_gpu_completion_receipt {
           trace::join_u64(owner[4u], owner[5u]) != expected.domain_tag ||
           owner[6u] != expected.width || owner[7u] != expected.height ||
           frame == 0u || timestamp == 0u || timestamp > expected.observation_timestamp_us ||
-          depth_validity < 0.5f ||
+          !result.geometry_valid ||
           (authenticated.depth == depth_disposition_e::infer ?
              (frame != expected.frame_id || timestamp != expected.observation_timestamp_us) :
              (frame > expected.baseline_frame_id || frame >= expected.frame_id))) {
@@ -291,11 +269,8 @@ namespace models::host_sbs_gpu_completion_receipt {
       const auto value = [id](unsigned offset) { return trace::join_u64(id[offset], id[offset + 1]); };
       const auto scene_timestamp = authenticated.depth == depth_disposition_e::infer ?
         expected.observation_timestamp_us : result.depth_owner_timestamp_us;
-      const auto geometry_timestamp = trace::join_u64(
-        state[v2::gain_last_observation_low], state[v2::gain_last_observation_high]);
       const auto &domain = expected.subtitle_domain;
-      const bool ready = std::bit_cast<float>(state[v2::frame_valid]) == 1.0f &&
-        scene_timestamp != 0u && geometry_timestamp == scene_timestamp && state[v2::control_reserved_0] == 0u;
+      const bool ready = result.geometry_valid && scene_timestamp != 0u && v2::state_clock(state) == scene_timestamp;
       if (id[0] != v2::text_identity_schema || id[1] != v2::text_identity_tag ||
           id[2] > 1u || id[3] || id[14] || id[15] || id[22] != v2::text_identity_recipe ||
           id[23] != id[2] || id[26] > 1u || id[27] > 1u || (id[26] && !ready) ||
@@ -345,7 +320,7 @@ namespace models::host_sbs_gpu_completion_receipt {
     std::optional<expected_t> pending_;
   };
 
-  static_assert(snapshot_byte_count == 616u);
+  static_assert(snapshot_byte_count == 584u);
   static_assert(transaction_word_count == trace::transaction_word_count);
   static_assert(parallax_state_word_count == v2::state_words_t {}.size());
 }  // namespace models::host_sbs_gpu_completion_receipt

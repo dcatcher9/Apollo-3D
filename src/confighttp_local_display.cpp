@@ -5,7 +5,10 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 // standard includes
+#include <format>
+#include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 // lib includes
@@ -13,14 +16,81 @@
 
 // local includes
 #include "config.h"
-#include "stereo_volume.h"
 #include "confighttp_common.h"
 #include "confighttp_routes.h"
+#include "stereo_depth_settings.h"
 
 #include "platform/windows/ar_glasses.h"
 #include "platform/windows/open3d_emitter.h"
 
 namespace confighttp {
+  using stereo_depth_settings::screen_e;
+
+  namespace {
+    /** The chosen local display, or no value while local 3D is off. */
+    std::optional<screen_e> chosen_screen() {
+      switch (config::video.local_surface) {
+        case config::video_t::local_surface_e::ar_glasses:
+          return screen_e::local_ar;
+        case config::video_t::local_surface_e::shutter_monitor:
+          return screen_e::local_monitor;
+        default:
+          return std::nullopt;
+      }
+    }
+  }  // namespace
+
+  nlohmann::json local_depth_json(const bool game) {
+    const auto screen = chosen_screen();
+    if (!screen) {
+      return nullptr;
+    }
+    const auto [depth, width] = stereo_depth_settings::current(*screen, game ? stereo_depth::mode_e::game : stereo_depth::mode_e::host);
+    const auto initial = stereo_depth::initial_for(width);
+    return {
+      {"front", stereo_depth::rounded(depth.front)},
+      {"behind", stereo_depth::rounded(depth.behind)},
+      {"front_default", stereo_depth::rounded(initial.front)},
+      {"behind_default", stereo_depth::rounded(initial.behind)},
+      {"total_limit", stereo_depth::total_maximum},
+      {"behind_limit", stereo_depth::rounded(stereo_depth::behind_limit(width))},
+      {"behind_maximum", stereo_depth::behind_maximum},
+      {"screen_width", width},
+      {"reference_width", stereo_depth::reference_screen_width},
+    };
+  }
+
+  nlohmann::json change_local_depth(const nlohmann::json &input) {
+    const auto screen = chosen_screen();
+    const auto source = input.at("source").get<std::string>();
+    if (!screen || (source != "host" && source != "game")) {
+      throw std::invalid_argument("Choose Host 3D or Game 3D for a local display that is turned on.");
+    }
+    const bool game = source == "game";
+    if (input.at("action") == "screen_width") {
+      if (!stereo_depth_settings::set_screen_width(*screen, input.at("screen_width").get<double>())) {
+        throw std::invalid_argument(std::format(
+          "The width of the screen must be {} to {} metres, or 0 when it is not known.",
+          stereo_depth::screen_width_minimum,
+          stereo_depth::screen_width_maximum
+        ));
+      }
+    } else {
+      const auto front = input.at("front").get<double>();
+      const auto behind = input.at("behind").get<double>();
+      if (!stereo_depth::valid(front, behind)) {
+        throw std::invalid_argument(std::format(
+          "The depth must be 0 to {} percent in front of the screen and 0 to {} behind it, together at most {}.",
+          stereo_depth::total_maximum,
+          stereo_depth::behind_maximum,
+          stereo_depth::total_maximum
+        ));
+      }
+      stereo_depth_settings::set_depth(*screen, game ? stereo_depth::mode_e::game : stereo_depth::mode_e::host, {static_cast<float>(front), static_cast<float>(behind)});
+    }
+    return local_depth_json(game);
+  }
+
   void getArGlassDevices(resp_https_t response, req_https_t request) {
     nlohmann::json output_tree;
     output_tree["status"] = true;
@@ -44,20 +114,13 @@ namespace confighttp {
   }
 
   void getLocalMonitor(resp_https_t response, req_https_t request) {
-    const auto [strength, adjustment, volume] = ar_glasses::local_controls();
     nlohmann::json output {
       {"status", true}, {"surface", config::local_surface_name(config::video.local_surface)},
       {"enabled", config::video.local_surface != config::video_t::local_surface_e::off},
       {"available", ar_glasses::local_surface_available()},
       {"source", ar_glasses::local_source_is_game() ? "game" : "host"},
-      {"position_control", true}, {"volume_percent", volume}, {"volume_control", volume >= 0}, {"volume_max", stereo_volume::maximum}, {"strength", strength},
-      {"strength_min", config::host_sbs_pop_strength::minimum},
-      {"strength_max", config::host_sbs_pop_strength::maximum},
-      {"strength_default", config::host_sbs_pop_strength::initial},
-      {"zero_adjustment", adjustment},
-      {"zero_adjustment_min", config::host_sbs_zero_adjustment::minimum},
-      {"zero_adjustment_max", config::host_sbs_zero_adjustment::maximum},
-      {"zero_adjustment_default", config::host_sbs_zero_adjustment::initial},
+      // Host 3D and Game 3D each have their own. This is the one of the source in use.
+      {"depth", local_depth_json(ar_glasses::local_source_is_game())},
       {"requested", ar_glasses::local_session_requested()}, {"active", ar_glasses::local_session_active()},
       {"error", ar_glasses::monitor_error()},
       {"timing_limits", nlohmann::json::array()},
@@ -132,43 +195,9 @@ namespace confighttp {
         send_response(response, nlohmann::json {{"status", true}, {"source", source}});
         return;
       }
-      if (action == "position") {
-        const auto &strength = input.at("strength");
-        const auto &adjustment = input.at("zero_adjustment");
-        std::optional<int> volume;
-        if (input.contains("volume_percent")) {
-          const auto &v = input.at("volume_percent");
-          if (!v.is_number_integer() || v < 0 || v > stereo_volume::maximum) {
-            bad_request(response, request, "Volume must be an integer from 0 to 350.");
-            return;
-          }
-          volume = v.get<int>();
-        }
-        if (!strength.is_number() || !adjustment.is_number() ||
-            !ar_glasses::set_local_position(strength.get<double>(), adjustment.get<double>(), volume)) {
-          bad_request(response, request, "Choose a valid depth pad position for an enabled local display.");
-          return;
-        }
-        const auto [depth, placement, percent] = ar_glasses::local_controls();
-        send_response(response, nlohmann::json {{"status", true}, {"strength", depth}, {"zero_adjustment", placement}, {"volume_percent", percent}});
-        return;
-      }
-      if (action == "strength") {
-        const auto &strength = input.at("strength");
-        if (!strength.is_number() || !ar_glasses::set_local_strength(strength.get<double>())) {
-          bad_request(response, request, "Choose a 3D strength in range for a local display that is turned on.");
-          return;
-        }
-        send_response(response, nlohmann::json {{"status", true}, {"strength", ar_glasses::local_strength()}});
-        return;
-      }
-      if (action == "zero_adjustment") {
-        const auto &adjustment = input.at("zero_adjustment");
-        if (!adjustment.is_number() || !ar_glasses::set_local_zero_adjustment(adjustment.get<double>())) {
-          bad_request(response, request, "Choose a 3D placement in range for a local display that is turned on.");
-          return;
-        }
-        send_response(response, nlohmann::json {{"status", true}, {"zero_adjustment", ar_glasses::local_zero_adjustment()}});
+      if (action == "depth" || action == "screen_width") {
+        // In effect at once, also in a session that runs, and saved.
+        send_response(response, nlohmann::json {{"status", true}, {"source", input.at("source")}, {"depth", change_local_depth(input)}});
         return;
       }
       if (action != "start" && action != "stop") {

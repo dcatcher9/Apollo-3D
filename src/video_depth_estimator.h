@@ -521,11 +521,12 @@ namespace models {
     }
   };
 
-  // Compensate only a verified browser video or a Game 3D text game's client area.
+  // Compensate only a verified browser video, or the client area of a window known to show a
+  // picture: a registered video player's or a Game 3D text game's.
   // Measure the captured rectangle, independent of model padding and packed eye size.
-  [[nodiscard]] inline float window_parallax_multiplier(const depth_input_region_t &region, bool text_game) noexcept {
+  [[nodiscard]] inline float window_parallax_multiplier(const depth_input_region_t &region, bool picture_window) noexcept {
     const bool eligible = region.authority == depth_analysis_authority_e::chromium_video ||
-      (text_game && region.authority == depth_analysis_authority_e::foreground_client);
+      (picture_window && region.authority == depth_analysis_authority_e::foreground_client);
     if (!eligible || !region.valid() || region.width() == region.source_width) {
       return 1.0f;
     }
@@ -681,9 +682,8 @@ namespace models {
   inline constexpr std::uint32_t near_identical_history_owner_contract_tag = 0x3142484Eu;
   inline constexpr std::uint32_t near_identical_history_owner_contract_schema = 2u;
   inline constexpr std::size_t near_identical_history_owner_word_count = 10u;
-  /** Request flag used only by the map dispatch's separate constant-buffer upload. */
-  inline constexpr std::uint32_t near_identical_map_skip_input_history = 1u << 3u;
-  inline constexpr std::uint32_t near_identical_map_remap = 1u << 4u;
+  /** Request flag used only by the history pass's separate constant-buffer upload. */
+  inline constexpr std::uint32_t near_identical_history_skip_input = 1u << 3u;
 
   inline constexpr std::uint32_t near_identical_decision_cookie = 0xD1EC15A5u;
   inline constexpr std::uint32_t near_identical_token_low_cookie = 0xA3756C91u;
@@ -723,10 +723,11 @@ namespace models {
     request_work_flags,
     request_work_flags_cookie,
     request_reserved,
-    infer_reduce_x,
-    infer_reduce_y,
-    infer_reduce_z,
-    infer_reduce_padding,
+    // Bytes 64..79 and 112..207: reserved, zero in every published record.
+    reserved_64_0,
+    reserved_64_1,
+    reserved_64_2,
+    reserved_64_3,
     infer_one_x,
     infer_one_y,
     infer_one_z,
@@ -735,23 +736,22 @@ namespace models {
     infer_grid16_y,
     infer_grid16_z,
     infer_grid16_padding,
-    reserved_dispatch_x,
-    reserved_dispatch_y,
-    reserved_dispatch_z,
-    reserved_dispatch_padding,
-    infer_columns_x,
-    infer_columns_y,
-    infer_columns_z,
-    infer_columns_padding,
-    infer_rows_x,
-    infer_rows_y,
-    infer_rows_z,
-    infer_rows_padding,
-    reuse_grid16_x,
-    reuse_grid16_y,
-    reuse_grid16_z,
-    reuse_grid16_padding,
-    // Bytes 176..207: reserved, zero in every published record.
+    reserved_112_0,
+    reserved_112_1,
+    reserved_112_2,
+    reserved_112_3,
+    reserved_128_0,
+    reserved_128_1,
+    reserved_128_2,
+    reserved_128_3,
+    reserved_144_0,
+    reserved_144_1,
+    reserved_144_2,
+    reserved_144_3,
+    reserved_160_0,
+    reserved_160_1,
+    reserved_160_2,
+    reserved_160_3,
     reserved_176_0,
     reserved_176_1,
     reserved_176_2,
@@ -796,10 +796,6 @@ namespace models {
     near_identical_gpu_decision_byte_offset(
       near_identical_gpu_decision_word_e::request_token_low
     );
-  inline constexpr std::uint32_t near_identical_gpu_infer_reduce_byte_offset =
-    near_identical_gpu_decision_byte_offset(
-      near_identical_gpu_decision_word_e::infer_reduce_x
-    );
   inline constexpr std::uint32_t near_identical_gpu_infer_one_byte_offset =
     near_identical_gpu_decision_byte_offset(
       near_identical_gpu_decision_word_e::infer_one_x
@@ -808,24 +804,14 @@ namespace models {
     near_identical_gpu_decision_byte_offset(
       near_identical_gpu_decision_word_e::infer_grid16_x
     );
-  inline constexpr std::uint32_t near_identical_gpu_infer_columns_byte_offset =
-    near_identical_gpu_decision_byte_offset(
-      near_identical_gpu_decision_word_e::infer_columns_x
-    );
-  inline constexpr std::uint32_t near_identical_gpu_infer_rows_byte_offset =
-    near_identical_gpu_decision_byte_offset(
-      near_identical_gpu_decision_word_e::infer_rows_x
-    );
-  inline constexpr std::uint32_t near_identical_gpu_reuse_grid16_byte_offset =
-    near_identical_gpu_decision_byte_offset(
-      near_identical_gpu_decision_word_e::reuse_grid16_x
-    );
-  // Nothing is dispatched from the eight reserved words; the finalizer publishes them as zero.
-  inline constexpr std::uint32_t near_identical_gpu_reserved_byte_offset =
-    near_identical_gpu_decision_byte_offset(
-      near_identical_gpu_decision_word_e::reserved_176_0
-    );
-  inline constexpr std::uint32_t near_identical_gpu_reserved_word_count = 8u;
+  // Nothing is dispatched from the reserved words; they stay zero, as the transaction starts.
+  struct near_identical_gpu_reserved_t {
+    std::uint32_t byte_offset, word_count;
+  };
+  inline constexpr std::array<near_identical_gpu_reserved_t, 2u> near_identical_gpu_reserved {{
+    {near_identical_gpu_decision_byte_offset(near_identical_gpu_decision_word_e::reserved_64_0), 4u},
+    {near_identical_gpu_decision_byte_offset(near_identical_gpu_decision_word_e::reserved_112_0), 24u},
+  }};
   inline constexpr std::uint32_t near_identical_gpu_optional_one_byte_offset =
     near_identical_gpu_decision_byte_offset(
       near_identical_gpu_decision_word_e::optional_one_x
@@ -846,23 +832,10 @@ namespace models {
   static_assert(near_identical_gpu_request_record_byte_offset == 32u);
   static_assert(near_identical_gpu_decision_record_byte_offset % 16u == 0u);
   static_assert(near_identical_gpu_request_record_byte_offset % 16u == 0u);
-  static_assert(near_identical_gpu_infer_reduce_byte_offset == 64u);
+  static_assert(near_identical_gpu_reserved[0].byte_offset == 64u);
   static_assert(near_identical_gpu_infer_one_byte_offset == 80u);
   static_assert(near_identical_gpu_infer_grid16_byte_offset == 96u);
-  static_assert(
-    near_identical_gpu_decision_byte_offset(
-      near_identical_gpu_decision_word_e::reserved_dispatch_x
-    ) == 112u
-  );
-  static_assert(near_identical_gpu_infer_columns_byte_offset == 128u);
-  static_assert(near_identical_gpu_infer_rows_byte_offset == 144u);
-  static_assert(near_identical_gpu_reuse_grid16_byte_offset == 160u);
-  static_assert(near_identical_gpu_reserved_byte_offset == 176u);
-  static_assert(
-    near_identical_gpu_reserved_byte_offset +
-      near_identical_gpu_reserved_word_count * sizeof(std::uint32_t) ==
-    near_identical_gpu_optional_one_byte_offset
-  );
+  static_assert(near_identical_gpu_reserved[1].byte_offset == 112u);
   static_assert(near_identical_gpu_optional_one_byte_offset == 208u);
   static_assert(near_identical_gpu_infer_without_optional_one_byte_offset == 224u);
   static_assert(near_identical_gpu_observation_one_byte_offset == 240u);
@@ -935,11 +908,8 @@ namespace models {
   struct depth_observation_views_t {
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> focus_coefficients;
     UINT focus_width = 0, focus_height = 0;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth;  ///< Normalized-depth diagnostics.
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_health_state;  ///< Tagged depth-health state shared with telemetry and coordinate production.
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_frame_state;  ///< {min,max,initialized,frame_state}; frame_state 0 means an all-invalid completion held the prior depth.
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> ema_motion_mask;  ///< Diagnostic edge-selective EMA snap mask.
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> raw_model_depth;  ///< Public model output buffer, before normalization/EMA/curvature; primarily for the offline evaluator.
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_health_state;  ///< Tagged depth-health state shared with telemetry.
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> raw_model_depth;  ///< Public model output buffer as the network wrote it; primarily for the offline evaluator.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> raw_model_depth_snapshot;  ///< Optional stable copy of the completed frame's raw output for a live Dump 3D request.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> model_input_snapshot;  ///< Optional stable NCHW/ImageNet-normalized input for the same live Dump 3D frame.
     // Transitional dump compatibility aliases. The single-high fused runtime points these at
@@ -949,33 +919,20 @@ namespace models {
     std::shared_ptr<const raw_model_provenance_t> raw_model_provenance;  ///< Capture-time model-byte identity; copied by pointer on ordinary frames.
     std::shared_ptr<const composite_depth_runtime_provenance_t>
       composite_depth_runtime_provenance;  ///< Separate fused ONNX/engine identity; never raw DAV2 calibration authority.
-    // Production V2 outputs. candidate_parallax is immutable pre-conditioner evidence consumed by
-    // the vertical pass, vertical_majorant is the upper-envelope diagnostic, and
-    // vertical_conditioned is the fixed upper/lower vertical share consumed by the pure row
-    // majorant. The candidate and both vertical fields are exposed together from full-grid
-    // diagnostics. base_final_parallax is the independently observable post-limiter field for
-    // explicit diagnostics and padded ROI. No pass writes text into a scene field, so Base is
-    // immutable. The renderer uses Base plus the text mask's matte and one plane for the
-    // protected pixels. Adaptive reuse keeps the depth and its fields; the mask and the plane
-    // are observed for every submitted frame, against the depth that is kept. In ROI mode
-    // both are crop-local producer q; Base and the mask tuple become renderer authority through
-    // input_region's authenticated scale/collar embedding. coordinate is an optional
-    // Dump-3D-only snapshot, never a live resource or authentication prerequisite.
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_coordinate;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_candidate_parallax;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_vertical_majorant;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_vertical_conditioned;
+    // The finished depth of the scene (docs/host-sbs.md): how far each cell of the field is moved
+    // in one eye, as a share of the analysed picture's width, positive towards the viewer. The two
+    // fields the renderer looks up, one place per eye and the row, travel with this view
+    // (host_sbs/eye_field.h). No pass writes text into any of them: letters are laid over the
+    // finished scene when it is drawn. A picture that keeps its depth keeps these fields; the
+    // mask is observed for every submitted frame. For a picture in a window everything here is
+    // relative to that window; input_region says where it lies.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_base_final_parallax;
-    /// An authenticated live result may omit all three Base intermediate fields.
-    bool base_diagnostics_omitted = false;
 
-    /// The scene's parallax field. Text groups are placed in the draw's own eye field, never in this one.
     [[nodiscard]] ID3D11ShaderResourceView *final_parallax() const noexcept {
       return v2_base_final_parallax.Get();
     }
 
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_state;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_frame_stats;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v2_state;  ///< The scene's record, depth_coordinate_v2::state_words_t.
     // The text protection of the same observation: the matte of the band (1 where a pixel is
     // text), the band it was made from, and the observation's identity. They are this
     // frame's also when its depth is a kept one.
@@ -1006,9 +963,9 @@ namespace models {
     int guidance_height = 0;
     int refined_width = 0;
     int refined_height = 0;
-    // A wrapper transaction completed and its GPU normalization passes were submitted. The associated
-    // depth_frame_state decides on-GPU whether this completion contains valid depth or must hold
-    // the previous matched color/depth output.
+    // A wrapper transaction completed and its depth field passes were submitted. The associated
+    // v2_state decides on-GPU whether this completion contains valid depth or must hold the
+    // previous matched color/depth output.
     bool completed_frame_valid = false;
     std::uint64_t completed_frame_id = 0;  ///< Caller-provided identity of that completed result.
     bool gpu_undecided_completion = false;  ///< Conditional completion; its branch is unknown until an exact final-publication receipt is consumed.
@@ -1017,14 +974,8 @@ namespace models {
     // or authenticates mutable raw-model/preprocess buffers.
     host_sbs_gpu_completion_receipt::expected_t publication {};
     bool parallax_v2_producer_active = false;  ///< All production V2 producer shaders/resources are active.
-    float parallax_v2_raw_coordinate_scale = 0.0f;  ///< Fixed authenticated model/shape coordinate scale.
-    float parallax_v2_requested_pop_strength = 0.0f;  ///< The strength this observation's field was mapped with: the configured strength at its root's admission. No legacy adaptive ratio or ceiling is consumed.
-    float parallax_v2_requested_gain = 0.0f;  ///< Pad gain used by the camera before window compensation.
-    float parallax_v2_window_multiplier = 1.0f;  ///< Applied only when mapping this observation.
-    float parallax_v2_zero_adjustment = 0.0f;
-    bool parallax_v2_volume = false;
-    int parallax_v2_volume_percent = -1;
-    std::uint32_t parallax_v2_joint_plane_mode = models::depth_coordinate_v2::adaptive_policy_id;  ///< Fixed adaptive policy identity sealed in the completed GPU state.
+    stereo_depth::setting_t depth_setting {};  ///< The setting of this observation at its root's admission.
+    float window_multiplier = 1.0f;  ///< Depth of a picture in a window, times this (window_parallax_multiplier()).
     depth_input_region_t input_region {};  ///< Exact source domain that owns this completion.
     input_color_space color_space = input_color_space::srgb;  ///< Exact transfer domain used for this completion.
     bool subtitle_work_suppressed = false;  ///< This completion published Base without a subtitle observation.
@@ -1133,7 +1084,7 @@ namespace models {
    *
    * This verifies the complete model/preprocess/shape and producer source identities, the exact
    * full-source/analysis-region shape relation, the presence of every production V2 resource, and
-   * the fixed-pop gain relation. Dump-only canonical coordinate evidence is deliberately excluded.
+   * the depth setting's range.
    * It does not map GPU state; the live shader authenticates the per-frame contract tag before
    * sampling geometry. Subtitle-suppressed completions still authenticate their live geometry,
    * but their text mask and plane views are not exact-frame evidence. A device-conditional completion also
@@ -1239,7 +1190,6 @@ namespace models {
   struct depth_telemetry_sample {
     int depth_width = 0;
     int depth_height = 0;
-    float pop_strength = 0.0f;
     float adaptive_pop_ratio = 1.0f;  ///< Retained wire field; V2 always publishes 1.
     float edge_fraction = -1.0f;  ///< Retained wire field; unavailable in V2.
     float zero_anchor_shift_px = 0.0f;  ///< Retained wire field; unavailable in V2.
@@ -1282,20 +1232,16 @@ namespace models {
   };
   class video_depth_estimator {
   public:
-    enum class normalized_depth_diagnostics_e { disabled, enabled };
     /**
      * @brief Construct a new video depth estimator
      *
      * @param device D3D11 Device used for the capture pipeline
      * @param context D3D11 Device Context
      * @param assets_dir Path to the assets directory (for model loading)
-     * @param cfg Shared SBS controls; see config::video_t::sbs_t (the estimator consumes
-     *            pop_strength as its first strength, see set_pop_strength(); the depth-side
-     *            analysis parameters are the fixed config::host_sbs_v2_live_calibration values).
+     * @param cfg Shared SBS controls; see config::video_t::sbs_t (the estimator starts with its
+     *            depth, see set_depth()).
      * @param model The selected public DAV2 identity and preprocessing calibration. Production
      *            resolves it to the authenticated fused pixel_values -> refined_depth runtime.
-     * @param normalized_depth_diagnostics Retain the normalized-depth and EMA mask history used by
-     *            the evaluator. Live V2 rendering uses the independently produced parallax fields.
      * @param on_text_mask_ready Live streams provide an independent wake callback for late
      *            adoption. An empty callback retains synchronous offline/evaluation preparation.
      */
@@ -1305,7 +1251,6 @@ namespace models {
       const std::filesystem::path &assets_dir,
       const config::video_t::sbs_t &cfg,
       const config::depth_model_info &model,
-      normalized_depth_diagnostics_e normalized_depth_diagnostics = normalized_depth_diagnostics_e::enabled,
       std::function<void()> on_text_mask_ready = {}
     );
 
@@ -1352,13 +1297,15 @@ namespace models {
     bool can_accept_frame();
 
     /**
-     * @brief Render owner only. The strength of the fields from the next admitted root on.
+     * @brief Render owner only. The depth setting from the next admitted root on.
      *
-     * The root that takes a changed strength is inferred; a completed observation reports the
-     * strength it was mapped with. A value that is not finite and positive is ignored. The
-     * offline pass and the evaluator do not call this: their strength is the constructor's.
+     * A picture that keeps its depth is laid out again with a changed setting, without the
+     * network. A completed observation reports the setting it was laid out with. A setting out of
+     * range is ignored. `picture_window`: a window's client area as input region counts as a picture
+     * in a window, as a video player's and a text game's does. The offline pass and the evaluator do not call this: theirs is the
+     * constructor's.
      */
-    void set_pop_strength(float strength, float adjustment = 0.f, bool text_game = false, int volume_percent = -1);
+    void set_depth(stereo_depth::setting_t setting, bool picture_window = false);
 
     /** True after CUDA/TensorRT reports a non-recoverable execution/interoperability error. */
     bool has_terminal_failure() const;
@@ -1397,8 +1344,8 @@ namespace models {
     /**
      * @brief Finish and consume exactly one inference previously submitted by estimate_depth().
      *
-     * It synchronizes the estimator stream and applies normalization, EMA, and
-     * coordinate production exactly once without enqueueing another inference. This is an
+     * It synchronizes the estimator stream and lays the depth out exactly once without
+     * enqueueing another inference. This is an
      * offline-evaluation quality path; live capture uses only bounded/nonblocking completion polls.
      */
     depth_step_result_t finish_pending_depth_for_evaluation(
@@ -1468,7 +1415,9 @@ namespace models {
      * inference until a later publication has a valid receipt. Batch order is unspecified.
      */
     publication_receipt_poll_result poll_publication_receipts();
-    [[nodiscard]] bool pad_retry_due() const;
+    /** The picture that carried a changed setting was refused: even a still one must be submitted
+     * once more. Whether the setting differs from the one in use is the caller's to see. */
+    [[nodiscard]] bool depth_setting_due() const;
 
     /** Whether final depth/parallax/subtitle views still describe this exact publication.
      * Mutable raw-model and preprocess views require their separate immutable debug snapshots.

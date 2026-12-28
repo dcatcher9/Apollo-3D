@@ -2,18 +2,18 @@
 """
 sbsbench - validated visual metrics for Apollo's host SBS 3D output.
 
-Runs on real "Dump 3D" output (the actual sbs.png the client receives plus its authenticated
-semantic-depth artifact), so the numbers reflect the LIVE pipeline, not a CPU replica -- this is
-the whole point vs. warpsim (see tools/sbsbench/METRICS.md). Direct-geometry experiments retain
-unbounded canonical order as float32 instead of substituting their conditioned displacement.
+Runs on real "Dump 3D" output (the actual sbs.png the client receives) and on the pictures, fields
+and maps that the evaluation harness writes, so the numbers are those of the live pipeline and not of
+a replica of it (see tools/sbsbench/METRICS.md).
 Each metric is a number that should move with a real quality change, so improvements can be A/B'd
 against a baseline.
 
 Metric families:
   exact visible stereo Production inverse-map disparity, weighted by independent horizontal
                         source structure. This separates requested geometry from visible relief.
-  vmisalign_p99         Localized exact-map |dy| between eyes. Should be ~0; nonzero = a geometry
-                        fault (eyes must differ by horizontal parallax only).
+  vmisalign_p99         Localized |dy| between the eyes, of their maps and of their pictures.
+                        Should be ~0; nonzero = a geometry fault (eyes must differ by horizontal
+                        parallax only).
   source coverage /     Hard integrity constraints after horizontally aligning each eye to the
   image integrity       source; catches missing, black, or collapsed output regions.
   warp topology         Exact-map stretch, folds, clamps, cross-row shear, and binocular geometry
@@ -56,16 +56,17 @@ from PIL import Image  # noqa: E402
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
+import depth_coordinate_v2_contract as coordinate_contract  # noqa: E402
 import sbs_interocular_metrics  # noqa: E402,F401
 import sbs_interocular_phase_chroma  # noqa: E402
 import sbs_interocular_photometric_rivalry  # noqa: E402
 import sbs_stereo_window_metrics  # noqa: E402
 import sbs_subtitle_metrics  # noqa: E402
 import sbs_warp_shear_metrics  # noqa: E402
-import direct_geometry_contract as direct_geometry  # noqa: E402
 from sbsbench_io import (  # noqa: E402,F401
-    CURRENT_REQUIRED_GT_KEYS, depth_flow_evidence_requirements, indexed_files, load_binary_source_mask,
-    load_depth, load_gray, load_rgb, load_warp_mapping, predecessor_frame_id, rgb_luma, split_eyes,
+    CURRENT_REQUIRED_GT_KEYS, WARP_MAP_FORMAT, WARP_MAP_SHAPE_SCHEMA, depth_flow_evidence_requirements,
+    depth_ends, indexed_files, load_binary_source_mask, load_depth, load_gray, load_rgb, load_scene_field,
+    load_warp_mapping, predecessor_frame_id, rgb_luma, scene_field_layout, split_eyes,
 )
 from sbsbench_image_ops import (  # noqa: E402,F401
     MIN_DEPTH_STEP, REF_EW, _box3, _hdr_preview_rgb, _hopen, _largest_component_pct, _linear_to_srgb,
@@ -74,13 +75,10 @@ from sbsbench_image_ops import (  # noqa: E402,F401
     weighted_pcts,
 )
 from sbsbench_exact_metrics import (  # noqa: E402,F401
-    DIRECT_CANONICAL_DEPTH_SEMANTICS, DIRECT_STRUCTURE_INSUFFICIENT_SEMANTICS,
-    DIRECT_STRUCTURE_METRIC_SEMANTICS, DIRECT_STRUCTURE_MIN_CANONICAL_SPAN, LEGACY_STRUCTURE_METRIC_SEMANTICS,
-    NO_STRUCTURE_METRIC_SEMANTICS, REFERENCE_STREAM_ASPECT, V2_STRUCTURE_METRIC_SEMANTICS,
-    _exact_binocular_geometry, _exact_expected_source_luma, _horizontal_structure_map,
-    _inverse_position_jacobian, _structure_metric_depth, exact_image_integrity_maps,
+    REFERENCE_STREAM_ASPECT, _exact_binocular_geometry, _exact_expected_source_luma,
+    _horizontal_structure_map, _inverse_position_jacobian, exact_image_integrity_maps,
     exact_source_relative_metrics, exact_visible_disparity_metrics, exact_warp_mapping_metrics,
-    perceived_disparity_pct, worst_local_bad_fraction,
+    perceived_disparity_pct, scene_order, worst_local_bad_fraction,
 )
 from sbsbench_depth_ground_truth import (  # noqa: E402,F401
     _boundary_f1, _resize_valid_ground_truth, align_relative_depth, depth_ground_truth_edges,
@@ -302,6 +300,7 @@ def exact_vertical_misalignment(
         expected_evidence: tuple[
             tuple[np.ndarray, np.ndarray | None, np.ndarray],
             tuple[np.ndarray, np.ndarray | None, np.ndarray]] | None = None,
+        binocular_geometry: dict[str, Any] | None = None,
 ) -> tuple[float | None, float | None, float]:
     """Localized vertical disparity using exact production source correspondences.
 
@@ -309,8 +308,11 @@ def exact_vertical_misalignment(
     ``None`` when too little unambiguous texture exists, while the independently measured support
     remains available so the policy can distinguish a legitimate N/A from missing evidence.
     Intended horizontal parallax is already represented by each eye's inverse-warp map, so it
-    cannot masquerade as vertical disparity. Common vertical motion of both eyes also cancels;
+    cannot masquerade as vertical disparity. Vertical motion that both eyes share also cancels;
     only the binocular offset is scored.
+
+    Two things can move one eye against the other, and they add up: a picture that lies above or
+    below what its own map says, and maps that name different rows for the same source column.
     """
     left = np.asarray(left, dtype=np.float32)
     right = np.asarray(right, dtype=np.float32)
@@ -349,9 +351,16 @@ def exact_vertical_misalignment(
     # _local_vertical_offsets uses a fixed-height analysis raster above 540p.  Normalize there,
     # then convert back so both the percentage and native-pixel diagnostic are resolution robust.
     analysis_height = max(24, min(left.shape[0], 540))
-    p99_pct = p99_analysis_px / max(float(analysis_height), 1.0) * 100.0
-    p99_native_px = p99_pct * left.shape[0] / 100.0
-    return p99_native_px, p99_pct, support_pct
+    p99_native_px = p99_analysis_px * left.shape[0] / float(analysis_height)
+    if binocular_geometry is None:
+        binocular_geometry = _exact_binocular_geometry(
+            np.concatenate((map_left, map_right), axis=1), shape)
+    seen = binocular_geometry["valid"]
+    if seen.any():
+        p99_native_px += weighted_pct(
+            np.abs(binocular_geometry["row_difference"][seen]), binocular_geometry["weight"][seen],
+            VERTICAL_MISALIGNMENT_QUANTILE)
+    return p99_native_px, p99_native_px / left.shape[0] * 100.0, support_pct
 
 
 # --------------------------------------------------------- source-relative metrics
@@ -380,7 +389,9 @@ def source_align_map(
     """
     eh, ew = eye.shape
     src = resize_to(src_gray, ew, eh)
-    radius = max_shift if max_shift is not None else max(4, round(40 * eye_scale(ew)))
+    # Without a map any shift that the draw can use is possible.
+    radius = max_shift if max_shift is not None else max(
+        4, round(coordinate_contract.FIELD_LIMITS.shift_limit * ew))
     shifts = np.arange(-radius, radius + 1, dtype=np.int16)
     costs = []
     candidates = []
@@ -409,12 +420,13 @@ def source_relative_metrics(
         src_gray: ArrayLike,
         max_shift: int | None = None,
         coverage_error: float = 4.0 / 255.0) -> dict[str, float]:
-    """Fallback source-relative renderer integrity for a dump without an exact map.
+    """Fallback source-relative renderer integrity for a picture without an exact map.
 
     Horizontal source search makes intended stereo displacement free. Coverage measures how much
     of the interior can still be explained by source content, while integrity measures retention
-    of observed source texture. This permissive matcher is diagnostic only; harness evaluation uses
-    ``exact_source_relative_metrics`` and the exact production map.
+    of observed source texture. The search knows nothing of near things that are drawn larger and
+    of rows that move with them, so a faultless picture reaches about 70 percent. It is
+    diagnostic only; ``exact_source_relative_metrics`` uses the exact production map.
     """
     original_h, original_w = eye.shape
     scale = min(1.0, 256.0 / original_w)
@@ -541,7 +553,7 @@ def static_region_mask(
         ew: int,
         eh: int,
         motion_threshold: float = 3.0 / 255.0) -> np.ndarray:
-    """Source-static eye-resolution mask with disparity-radius exclusion around motion."""
+    """Source-static eye-resolution mask without the places on and right beside a moving thing."""
     now = resize_to(src, ew, eh)
     before = resize_to(prev_src, ew, eh)
     return _static_region_mask_resized(now, before, ew, motion_threshold)
@@ -611,7 +623,7 @@ def static_jitter_maps(
                      for eye, previous in ((left, prev_left), (right, prev_right))]
     else:
         if (mapping_shape is None or prev_mapping is None or mapping is None
-                or mapping.shape != (eh, ew * 2) or prev_mapping.shape != mapping.shape
+                or mapping.shape != (eh, ew * 2, 2) or prev_mapping.shape != mapping.shape
                 or (mapping_shape["source_height"], mapping_shape["source_width"]) != src.shape):
             raise ValueError("static jitter requires both matching exact warp maps")
         sx, sy = mapping_shape["content_scale_x"], mapping_shape["content_scale_y"]
@@ -624,11 +636,13 @@ def static_jitter_maps(
         stable_source = _static_region_mask_resized(
             src, prev_src, x1 - x0, motion_threshold)
         stable = content.copy()
-        row = np.clip((v * sh).astype(np.int32), 0, sh - 1)[:, None]
         for field in (prev_mapping, mapping):
-            for eye_u in split_eyes(field):
+            for places in split_eyes(field):
+                eye_u, eye_v = places[..., 0], places[..., 1]
                 column = np.clip((eye_u * sw).astype(np.int32), 0, sw - 1)
+                row = np.clip((eye_v * sh).astype(np.int32), 0, sh - 1)
                 stable &= ((eye_u >= x0 / sw) & (eye_u < x1 / sw)
+                           & (eye_v >= y0 / sh) & (eye_v < y1 / sh)
                            & stable_source[row, column])
         delta = src - prev_src
         residuals = [np.zeros_like(left, dtype=np.float32) for _ in range(2)]
@@ -639,9 +653,9 @@ def static_jitter_maps(
             if not rows.size:
                 continue
             rows += start
-            for out, current, previous, eye_u in zip(
+            for out, current, previous, places in zip(
                     residuals, (left, right), (prev_left, prev_right), split_eyes(prev_mapping)):
-                change = _sample_scalar_uv(delta, eye_u[rows, cols], v[rows])
+                change = _sample_scalar_uv(delta, *places[rows, cols].T)
                 out[rows, cols] = np.abs(
                     (current[rows, cols] - previous[rows, cols]) - change) * 255.0
     support = np.count_nonzero(stable) / max(1, np.count_nonzero(content))
@@ -664,10 +678,11 @@ def static_region_jitter(
         mapping_shape: dict[str, Any] | None = None) -> tuple[float | None, float]:
     """Worst-eye temporal change over source regions that did not move.
 
-    Source-motion pixels are horizontally dilated by the normal disparity radius before exclusion.
-    Inside retained regions, subtract the *signed* matched mono-source code-value change before
-    taking the residual magnitude. This removes film grain, codec noise, and tiny exposure drift
-    that the output reproduces, without allowing an equal-and-opposite output change to cancel.
+    Moving source pixels are left out, and so is a margin of 1.3 % of the width on either side of
+    them: the shifts right beside a moving thing change with it. In what is left, subtract the
+    *signed* matched mono-source code-value change before taking the residual magnitude. This
+    removes film grain, codec noise, and tiny exposure drift that the output reproduces, without
+    allowing an equal-and-opposite output change to cancel.
     Returns (p95 luma/255, stable support fraction), or (None, support) when too little static
     evidence remains (camera motion / scene cut).
     """
@@ -873,27 +888,75 @@ def flow_temporal_metrics(
 
 # ----------------------------------------------------------------------- per-frame
 
+def _dumped_places(dump_dir: str | os.PathLike[str]) -> tuple[np.ndarray, dict[str, Any], np.ndarray] | None:
+    """The map of a Dump 3D package, its sizes, and which pixels of ``sbs.png`` show a part of a letter.
+
+    None for a package without a map and for a folder that is no package.
+    """
+    manifest_path = os.path.join(dump_dir, "dump_manifest.json")
+    if not os.path.exists(manifest_path):
+        return None
+    # Reads the contracts of a package, which no run of the harness needs.
+    from dump_contract_geometry import validate_warp_map_manifest
+
+    with open(manifest_path, encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    if not validate_warp_map_manifest(manifest, manifest["dimensions"], window=False):
+        return None
+    shape = manifest["warp_map_contract"]
+    places = np.fromfile(os.path.join(dump_dir, "warp_map.f32"), dtype="<f4").reshape(
+        shape["height"], shape["width"], 2)
+    with Image.open(os.path.join(dump_dir, "warp_mask.png")) as mask:
+        letters = np.asarray(mask.convert("RGB").getchannel("G")) > 0
+    return places, shape, letters
+
+
 def measure(dump_dir: str | os.PathLike[str]) -> dict[str, Any] | None:
+    """Image measures of a Dump 3D package, or of another folder with a ``sbs.png``.
+
+    The map of a package names the place of ``source.png`` that each pixel shows, and the pixel is
+    compared with that place. Letters lie over the scene at places of their own, so pixels with a
+    part of one are left out. Without a map each place is searched sideways, a much rougher check.
+    """
     sbs_p = os.path.join(dump_dir, "sbs.png")
     source_p = os.path.join(dump_dir, "source.png")
     if not os.path.exists(sbs_p):
         return None
-    sbs = load_gray(sbs_p)
-    left, right = split_eyes(sbs)
+    left, right = split_eyes(load_gray(sbs_p))
+    src = load_gray(source_p) if os.path.exists(source_p) else None
+    dumped = _dumped_places(dump_dir) if src is not None else None
 
     out = {}
-    field = disparity_field(left, right)
-    if field is not None:
-        _, dys, weights = field
-        out["vmisalign_p99_px"] = weighted_pct(
-            np.abs(dys), weights, VERTICAL_MISALIGNMENT_QUANTILE)
-        out["vmisalign_p99_pct"] = out["vmisalign_p99_px"] / left.shape[0] * 100.0
-
-    if os.path.exists(source_p):
-        src = load_gray(source_p)
-        lm, rm = source_relative_metrics(left, src), source_relative_metrics(right, src)
-        for key in ("source_coverage_pct", "image_integrity_pct"):
-            out[key] = min(lm[key], rm[key])
+    fidelity = []
+    if dumped is not None:
+        places, shape, letters = dumped
+        maps = split_eyes(places)
+        scene, evidence = [], []
+        for eye, eye_places, ink in zip((left, right), maps, split_eyes(letters)):
+            expected, _, valid = _exact_expected_source_luma(eye.shape, src, eye_places, shape)
+            # A pixel beside a letter is judged with its neighbours and must not see the letter.
+            scene.append(np.where(ink, expected, eye))
+            evidence.append((expected, None, valid & ~ink))
+            fidelity.append(exact_source_relative_metrics(
+                scene[-1], src, eye_places, shape, expected_evidence=evidence[-1], compact=True))
+        vertical_px, vertical_pct, _ = exact_vertical_misalignment(
+            *scene, src, *maps, shape, expected_evidence=tuple(evidence))
+        if vertical_px is not None:
+            out["vmisalign_p99_px"] = vertical_px
+            out["vmisalign_p99_pct"] = vertical_pct
+    else:
+        field = disparity_field(left, right)
+        if field is not None:
+            _, dys, weights = field
+            out["vmisalign_p99_px"] = weighted_pct(
+                np.abs(dys), weights, VERTICAL_MISALIGNMENT_QUANTILE)
+            out["vmisalign_p99_pct"] = out["vmisalign_p99_px"] / left.shape[0] * 100.0
+        if src is not None:
+            fidelity = [source_relative_metrics(eye, src) for eye in (left, right)]
+    for key in ("source_coverage_pct", "image_integrity_pct"):
+        values = [eye[key] for eye in fidelity if key in eye]
+        if values:
+            out[key] = min(values)
 
     model = ""
     meta_p = os.path.join(dump_dir, "meta.txt")
@@ -919,17 +982,34 @@ def measure_seq_frame(
         warp_mapping_shape: dict[str, Any] | None = None,
         src_rgb: np.ndarray | None = None,
         compact: bool = False,
-        depth_semantics: str | None = None,
-        structure_field: np.ndarray | None = None,
+        scene_field: np.ndarray | None = None,
+        asked_depth: tuple[float, float] | None = None,
         subtitle_region: np.ndarray | None = None,
         subtitle_overlay_mask: np.ndarray | None = None) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
-    """Spatial metrics for one harness SBS frame and its authenticated sidecars."""
+    """Spatial metrics for one harness SBS frame and its authenticated sidecars.
+
+    ``depth`` is the network's depth and is compared with ground truth. ``scene_field`` is what the
+    depth formula made of it, the picture's own part of ``base_parallax``, and says which places
+    must look nearer than others. ``asked_depth`` is what ``depth_ends`` gives for the run.
+    """
     sbs_rgb = load_rgb(path)
     sbs = rgb_luma(sbs_rgb)
     left, right = split_eyes(sbs)
     left_rgb, right_rgb = split_eyes(sbs_rgb)
-    map_left = map_right = None
+    map_left = map_right = coverage_map = binocular_geometry = None
     out = {"_dump": os.path.basename(path)}
+    if warp_mapping is not None:
+        if warp_mapping_shape is None:
+            raise ValueError("exact warp mapping is missing its shape contract")
+        if warp_mapping.shape[:2] != sbs.shape:
+            raise ValueError(
+                f"warp map {warp_mapping.shape} does not match SBS {sbs.shape}")
+        map_left, map_right = split_eyes(warp_mapping)
+        if warp_mask is not None:
+            hole_map = warp_mask if warp_mask.ndim == 2 else warp_mask[..., 0]
+            coverage_map = hole_map < 0.5
+        binocular_geometry = _exact_binocular_geometry(
+            warp_mapping, warp_mapping_shape, coverage_map)
     # Ad-hoc dumps do not have a production inverse-warp sidecar, so retain the permissive
     # cross-eye matcher there. Harness eval replaces it below with exact localized evidence.
     if warp_mapping is None:
@@ -948,12 +1028,6 @@ def measure_seq_frame(
                 out.update(gt_metrics)
     if src_gray is not None:
         if warp_mapping is not None:
-            if warp_mapping_shape is None:
-                raise ValueError("exact warp mapping is missing its shape contract")
-            if warp_mapping.shape != sbs.shape:
-                raise ValueError(
-                    f"warp map {warp_mapping.shape} does not match SBS {sbs.shape}")
-            map_left, map_right = split_eyes(warp_mapping)
             expected_left = _exact_expected_source_luma(
                 left.shape, src_gray, map_left, warp_mapping_shape, src_rgb=src_rgb)
             expected_right = _exact_expected_source_luma(
@@ -968,7 +1042,8 @@ def measure_seq_frame(
                 expected_evidence=expected_right, compact=compact)
             vertical_px, vertical_pct, vertical_support = exact_vertical_misalignment(
                 left, right, src_gray, map_left, map_right, warp_mapping_shape,
-                src_rgb=src_rgb, expected_evidence=(expected_left, expected_right))
+                src_rgb=src_rgb, expected_evidence=(expected_left, expected_right),
+                binocular_geometry=binocular_geometry)
             out["vmisalign_support_pct"] = vertical_support
             if vertical_px is not None:
                 out["vmisalign_p99_px"] = vertical_px
@@ -990,33 +1065,13 @@ def measure_seq_frame(
             if supports:
                 out[key] = min(supports)
     if warp_mapping is not None:
-        if warp_mapping_shape is None:
-            raise ValueError("exact warp mapping is missing its shape contract")
-        coverage_map = None
-        if warp_mask is not None:
-            hole_map = warp_mask if warp_mask.ndim == 2 else warp_mask[..., 0]
-            coverage_map = hole_map < 0.5
-        binocular_geometry = _exact_binocular_geometry(
-            warp_mapping, warp_mapping_shape, coverage_map)
+        scene = None if scene_field is None else scene_order(scene_field)
         if subtitle_region is not None:
             if src_gray is None:
                 raise ValueError("subtitle-region metrics require the authenticated source frame")
             out.update(sbs_subtitle_metrics.measure_subtitle_region(
                 left, right, src_gray, subtitle_region, warp_mapping_shape,
                 binocular_geometry, overlay_mask=subtitle_overlay_mask))
-        if structure_field is not None:
-            # V2-live evaluation: score structural diagnostics against the production
-            # candidate-parallax field instead of raw-model ordering. The GT metrics above
-            # keep consuming the raw-model depth artifact unchanged.
-            structure_depth = np.asarray(structure_field, dtype=np.float32)
-            if depth is None or structure_depth.shape != np.asarray(depth).shape:
-                raise ValueError(
-                    "structure field does not match the scored depth artifact geometry")
-            structure_metric_semantics = V2_STRUCTURE_METRIC_SEMANTICS
-        else:
-            structure_depth, structure_metric_semantics = _structure_metric_depth(
-                depth, depth_semantics)
-        out["_depth_structure_metric_semantics"] = structure_metric_semantics
         if src_gray is not None:
             out.update(exact_visible_disparity_metrics(
                 warp_mapping, warp_mapping_shape, src_gray, warp_mask=warp_mask,
@@ -1060,13 +1115,13 @@ def measure_seq_frame(
                 out.update({key: float(value) for key, value in photometric.items()
                             if key in retained_photometric and value is not None})
 
-                window_depth = structure_depth
-                if window_depth is not None:
-                    window_depth = resize_depth(
-                        window_depth, int(warp_mapping_shape["source_width"]),
-                        int(warp_mapping_shape["source_height"]))
+                window_depth = None if scene is None else resize_depth(
+                    scene, int(warp_mapping_shape["source_width"]),
+                    int(warp_mapping_shape["source_height"]))
+                # Only columns count here. Rows move by two cells of the field at most, about one
+                # row of this measure's own raster.
                 window = sbs_stereo_window_metrics.measure_stereo_window_violation(
-                    warp_mapping, warp_mapping_shape, src_rgb,
+                    warp_mapping[..., 0], warp_mapping_shape, src_rgb,
                     depth=window_depth, coverage_mask=coverage_map, compact=True)
                 retained_window = {
                     "experimental_stereo_window_support_count",
@@ -1077,10 +1132,8 @@ def measure_seq_frame(
                             if key in retained_window and value is not None})
 
         out.update(exact_warp_mapping_metrics(
-            warp_mapping, warp_mapping_shape, depth=depth, warp_mask=warp_mask,
-            binocular_geometry=binocular_geometry, depth_semantics=depth_semantics,
-            prepared_structure_depth=structure_depth,
-            prepared_structure_semantics=structure_metric_semantics))
+            warp_mapping, warp_mapping_shape, scene=scene, warp_mask=warp_mask,
+            binocular_geometry=binocular_geometry, depth_ends=asked_depth))
     return out, sbs, left
 
 
@@ -1133,8 +1186,7 @@ def _measure_sequence_spatial_job(job):
     """Load and measure one frame in a worker; return scalars only, never image arrays."""
     frame_id = job["frame_id"]
     try:
-        depth = (load_depth(job["depth_path"], job.get("depth_shape"))
-                 if job["depth_path"] else None)
+        depth = load_depth(job["depth_path"]) if job["depth_path"] else None
         src_rgb = load_rgb(job["source_path"]) if job["source_path"] else None
         src = rgb_luma(src_rgb) if src_rgb is not None else None
         gt_depth = load_depth(job["gt_depth_path"]) if job["gt_depth_path"] else None
@@ -1165,16 +1217,15 @@ def _measure_sequence_spatial_job(job):
         warp_mapping = (
             load_warp_mapping(job["warp_mapping_path"], job["mapping_shape"])
             if job["warp_mapping_path"] else None)
-        structure_field = (load_depth(job["structure_path"])
-                           if job.get("structure_path") else None)
+        scene_field = (load_scene_field(job["scene_field_path"], job["scene_field_layout"])
+                       if job.get("scene_field_path") else None)
         row, _, _ = measure_seq_frame(
             job["sbs_path"], depth, src, gt_depth, job["gt_kind"],
             gt_depth_valid=gt_valid, warp_mask=warp_mask,
             warp_mapping=warp_mapping, warp_mapping_shape=job["mapping_shape"],
-            src_rgb=src_rgb, compact=job["compact"],
-            depth_semantics=job.get("depth_semantics"),
-            structure_field=structure_field, subtitle_region=subtitle_region,
-            subtitle_overlay_mask=subtitle_overlay_mask)
+            src_rgb=src_rgb, compact=job["compact"], scene_field=scene_field,
+            asked_depth=job.get("asked_depth"),
+            subtitle_region=subtitle_region, subtitle_overlay_mask=subtitle_overlay_mask)
         row["_frame_id"] = frame_id
         return row
     except Exception as exc:
@@ -1272,45 +1323,29 @@ def measure_sequence(
         missing_src = sorted(set(frame_ids) - set(src_by_id))
         missing_sbs = sorted(set(src_by_id) - set(frame_ids))
         raise ValueError(f"source/SBS frame-id mismatch: missing source={missing_src}, missing SBS={missing_sbs}")
-    depth_png_by_id = indexed_files(os.path.join(seq_dir, "depth_*.png"), "depth_")
-    depth_f32_by_id = indexed_files(os.path.join(seq_dir, "depth_*.f32"), "depth_")
-    if depth_png_by_id and depth_f32_by_id:
-        raise ValueError("ambiguous depth artifacts: both PNG and canonical float32 fields exist")
-    depth_by_id = depth_f32_by_id or depth_png_by_id
-    depth_shape_by_id = {}
-    depth_semantics_by_id = {}
-    if depth_f32_by_id:
-        contract_path = os.path.join(seq_dir, "contract.json")
-        try:
-            with open(contract_path, encoding="utf-8") as contract_file:
-                direct_contract = json.load(contract_file)
-        except (OSError, ValueError) as exc:
-            raise ValueError(
-                f"canonical float32 depth lacks a valid direct replay contract: {exc}") from exc
-        validated_direct = direct_geometry.validate_artifacts(
-            seq_dir, direct_contract, frame_ids)
-        if validated_direct["depth_files"] != depth_by_id:
-            raise ValueError("canonical float32 depth set differs from authenticated manifest")
-        depth_shape_by_id = validated_direct["shapes"]
-        depth_semantics_by_id = {
-            frame_id: validated_direct["geometry_descriptor"]["depth_artifact_semantics"]
-            for frame_id in frame_ids
-        }
+    depth_by_id = indexed_files(os.path.join(seq_dir, "depth_*.png"), "depth_")
     if depth_by_id and set(depth_by_id) != set(frame_ids):
         missing_depth = sorted(set(frame_ids) - set(depth_by_id))
         extra_depth = sorted(set(depth_by_id) - set(frame_ids))
         raise ValueError(f"depth/SBS frame-id mismatch: missing depth={missing_depth}, extra depth={extra_depth}")
-    # Optional V2-live structure evidence: when present it must be complete and paired with the
-    # scored depth artifacts; legacy runs without structure files keep the raw/native routing.
-    structure_by_id = indexed_files(os.path.join(seq_dir, "structure_*.png"), "structure_")
-    if structure_by_id and set(structure_by_id) != set(frame_ids):
-        missing_structure = sorted(set(frame_ids) - set(structure_by_id))
-        extra_structure = sorted(set(structure_by_id) - set(frame_ids))
-        raise ValueError(
-            f"structure/SBS frame-id mismatch: missing structure={missing_structure}, "
-            f"extra structure={extra_structure}")
-    if structure_by_id and not depth_by_id:
-        raise ValueError("structure artifacts require the scored depth artifacts")
+    # The harness writes the scene's field for every frame. Pictures from elsewhere may come without.
+    scene_field_by_id = indexed_files(
+        os.path.join(seq_dir, "base_parallax_*.f32"), "base_parallax_")
+    field_layout = asked_depth = None
+    if scene_field_by_id:
+        if set(scene_field_by_id) != set(frame_ids):
+            missing_field = sorted(set(frame_ids) - set(scene_field_by_id))
+            extra_field = sorted(set(scene_field_by_id) - set(frame_ids))
+            raise ValueError(
+                f"scene-field/SBS frame-id mismatch: missing field={missing_field}, "
+                f"extra field={extra_field}")
+        contract_path = os.path.join(seq_dir, "contract.json")
+        try:
+            with open(contract_path, encoding="utf-8") as contract_file:
+                contract = json.load(contract_file)
+            field_layout, asked_depth = scene_field_layout(contract), depth_ends(contract)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"scene fields lack a valid contract {contract_path}: {exc}") from exc
     mask_by_id = indexed_files(os.path.join(seq_dir, "warp_mask_*.png"), "warp_mask_")
     if mask_by_id and set(mask_by_id) != set(frame_ids):
         missing_mask = sorted(set(frame_ids) - set(mask_by_id))
@@ -1439,9 +1474,9 @@ def measure_sequence(
         "frame_id": frame_id,
         "sbs_path": sbs_by_id[frame_id],
         "depth_path": depth_by_id.get(frame_id),
-        "depth_shape": depth_shape_by_id.get(frame_id),
-        "depth_semantics": depth_semantics_by_id.get(frame_id),
-        "structure_path": structure_by_id.get(frame_id),
+        "scene_field_path": scene_field_by_id.get(frame_id),
+        "scene_field_layout": field_layout,
+        "asked_depth": asked_depth,
         "source_path": src_by_id.get(frame_id),
         "gt_depth_path": gt_by_id.get(frame_id),
         "gt_valid_path": gt_valid_by_id.get(frame_id),
@@ -1480,7 +1515,7 @@ def measure_sequence(
             # Static and canonical flow-temporal scoring do not consume depth. Decode it in this
             # second pass only when authenticated GT temporal metrics can use it; spatial scoring
             # already measured depth for every frame above.
-            depth = (load_depth(depth_by_id[frame_id], depth_shape_by_id.get(frame_id))
+            depth = (load_depth(depth_by_id[frame_id])
                      if frame_id in depth_by_id and gt_by_id else None)
             src = (rgb_luma(load_rgb(src_by_id[frame_id]))
                    if frame_id in src_by_id else None)
@@ -1600,11 +1635,11 @@ def filter_aggregate_by_evidence(
         clip_meta: dict[str, Any] | None = None) -> dict[str, Any]:
     """Keep the compact policy/evidence vector and exclude unsupported detector outputs.
 
-    Standalone validators may expose sub-components, raw residuals, or retired aliases for visual
-    debugging. They are deliberately absent from canonical results and cannot leak into model
-    features. A low-support numeric value also must not contaminate a clip mean/max merely because
-    another frame has enough support. Aggregate-only temporal percentiles are left intact because
-    their producers already apply transition support before publishing them.
+    Standalone validators may expose sub-components or raw residuals for visual debugging. They are
+    deliberately absent from canonical results and cannot leak into model features. A low-support
+    numeric value also must not contaminate a clip mean/max merely because another frame has enough
+    support. Aggregate-only temporal percentiles are left intact because their producers already
+    apply transition support before publishing them.
     """
     policy_names = set(metric_specs)
     evidence_names = {
@@ -1638,7 +1673,7 @@ FMT = ["vmisalign_p99_pct", "source_coverage_pct", "image_integrity_pct"]
 SEQ_FMT = [
     "exact_visible_pop_spread_pct",
     "exact_positive_disparity_pct", "exact_negative_disparity_pct",
-    "exact_symmetry_residual_p95_pct", "exact_polarity_ok",
+    "exact_beyond_setting_pct", "exact_polarity_ok",
     "source_coverage_pct", "source_coverage_worst_patch_bad_pct",
     "image_integrity_pct", "image_integrity_worst_patch_bad_pct",
     "subtitle_glyph_sample_visibility_pct",
@@ -1721,7 +1756,11 @@ def main() -> None:
 
     rows = []
     for d in sorted(dirs):
-        m = measure(d)
+        try:
+            m = measure(d)
+        except (KeyError, OSError, ValueError) as exc:
+            print(f"skip {d}: {exc}", file=sys.stderr)
+            continue
         if m:
             rows.append(m)
         else:

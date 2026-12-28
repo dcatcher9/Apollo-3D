@@ -1,11 +1,11 @@
 // Publish the completed matte and its depth owner. All targets are draw-local.
 #include "include/depth_constants.hlsl"
-#include "include/depth_coordinate_v2.hlsl"
+#include "include/depth_coordinate_v2_contract.generated.hlsl"
 #include "include/sbs_adaptive_state_contract.generated.hlsl"
 #include "include/host_sbs_text_protection_layout.hlsl"
 #include "include/host_sbs_root_receipt_layout.hlsl"
 
-StructuredBuffer<uint4> GeometryState : register(t0);
+StructuredBuffer<DepthFieldState> Scene : register(t0);
 StructuredBuffer<float4> DepthHealth : register(t1);
 StructuredBuffer<uint> GivenVerdict : register(t2);
 ByteAddressBuffer ActualRoot : register(t3);
@@ -23,17 +23,6 @@ cbuffer TextObservation : register(b2) {
 };
 static const uint MAX_SOURCE_EXTENT = V2_TEXT_BAND_MAX_EXTENT;
 
-bool FiniteFloat(float value) {
-    return (asuint(value) & 0x7f800000u) != 0x7f800000u;
-}
-
-bool PolicyValid() {
-    return V2JointPlaneConstantsValid() &&
-        FiniteFloat(v2_requested_gain) && v2_requested_gain > 0.0f &&
-        all(uint2(v2_joint_observation_timestamp_low,
-                  v2_joint_observation_timestamp_high) == text_observation.xy);
-}
-
 bool Band(out uint top, out uint height) {
     if (text_request.w == TEXT_SOURCE_GIVEN) {
         top = text_rows.x;
@@ -44,7 +33,7 @@ bool Band(out uint top, out uint height) {
     return V2TextMaskComputeCrop(text_source.x, text_source.y, top, height) && height != 0u;
 }
 bool SourceValid() {
-    return PolicyValid() && text_source.z == 0u && text_source.w == 0u &&
+    return text_source.z == 0u && text_source.w == 0u &&
         text_source.x != 0u && text_source.y != 0u && text_source.x <= MAX_SOURCE_EXTENT &&
         text_source.y <= MAX_SOURCE_EXTENT &&
         text_field.x != 0u && text_field.y != 0u &&
@@ -90,7 +79,7 @@ bool RootCurrent(out bool network, out bool kept) {
 
 // The clock of the scene state in force: the observation the kept depth was inferred for.
 uint2 SceneClock() {
-    return GeometryState[V2_STATE_VECTOR_GAIN_LAST_OBSERVATION_LOW].xy;
+    return uint2(Scene[0].clock_low, Scene[0].clock_high);
 }
 
 uint IdentityWord(uint word, bool current, bool kept, uint band_top, uint band_height) {
@@ -118,28 +107,18 @@ uint IdentityWord(uint word, bool current, bool kept, uint band_top, uint band_h
 }
 
 bool SceneReady(bool kept) {
-    uint vector_count, stride;
-    GeometryState.GetDimensions(vector_count, stride);
-    if (vector_count * 4u != V2_STATE_WORD_COUNT || stride != 16u || !PolicyValid()) return false;
-    float4 active = asfloat(GeometryState[0u]);
-    float4 control = asfloat(GeometryState[1u]);
-    uint4 mapping = GeometryState[2u];
-    V2AdaptiveCameraState camera;
-    camera.clock = GeometryState[3u];
-    camera.target = GeometryState[4u];
-    camera.seed_times = GeometryState[5u];
-    camera.seed_values = GeometryState[6u];
-    uint2 now = text_observation.xy;
-    return V2CameraStateWithAdaptiveStateValid(active, control, mapping, camera) &&
-        V2_STATE_FRAME_VALID(control) == 1.0f &&
-        mapping.y == V2_CONTRACT_TAG && mapping.z == V2_ADAPTIVE_POLICY_ID &&
+    uint count, stride;
+    Scene.GetDimensions(count, stride);
+    if (count != 1u || stride != V2_STATE_BYTE_COUNT) return false;
+    uint2 clock = SceneClock(), now = text_observation.xy;
+    bool clock_after_now = clock.y > now.y || (clock.y == now.y && clock.x > now.x);
+    return Scene[0].tag == V2_CONTRACT_TAG && Scene[0].authorised == V2_CONTRACT_TAG &&
         any(now != 0u) &&
-        (kept ? any(camera.clock.xy != 0u) && !V2ClockAfter(camera.clock.xy, now) :
-                all(camera.clock.xy == now)) &&
+        (kept ? any(clock != 0u) && !clock_after_now : all(clock == now)) &&
         asuint(SBS_STATE_CONTRACT_TAG_BITS(
-            DepthHealth[SBS_STATE_VECTOR_CONTRACT_TAG_BITS])) == SBS_ADAPTIVE_STATE_CONTRACT_TAG &&
-        asuint(V2_STATE_CONTROL_RESERVED_0(control)) == 0u;
+            DepthHealth[SBS_STATE_VECTOR_CONTRACT_TAG_BITS])) == SBS_ADAPTIVE_STATE_CONTRACT_TAG;
 }
+
 [numthreads(1, 1, 1)]
 void begin_main() {
     Step.Store4(TEXT_STEP_MASK_ARGUMENTS, uint4(0u, 0u, 0u, 0u));

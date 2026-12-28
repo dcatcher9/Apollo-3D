@@ -23,6 +23,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import authenticated_metric_sources as authenticated_sources  # noqa: E402
 import flip_appearance_oracle as oracle  # noqa: E402
 import sbs_interocular_phase_chroma as exact  # noqa: E402
+from sbs_mapping_shape import with_straight_rows  # noqa: E402
 
 
 SCHEMA = 1
@@ -55,11 +56,11 @@ def _maps(height, width, disparity_px=8.0, fractional_px=0.43):
     amount = 0.5 * disparity_px / width + fractional_px / width
     left += amount
     right -= amount
-    return left, right
+    return with_straight_rows(left), with_straight_rows(right)
 
 
-def _render(source, maps, shape):
-    return tuple(exact._sample_source_eye(source, mapping, shape) for mapping in maps)
+def _render(source, maps):
+    return tuple(exact._sample_source(source, mapping) for mapping in maps)
 
 
 def _blur(image, radius):
@@ -104,7 +105,7 @@ def validate_source(source, identity):
     height, width = source.shape[:2]
     shape = {"content_scale_x": 1.0, "content_scale_y": 1.0}
     maps = _maps(height, width)
-    clean_eyes = _render(source, maps, shape)
+    clean_eyes = _render(source, maps)
     clean = _measure(source, clean_eyes, maps, shape)
     patch_y, patch_x = _detail_patch(source)
 
@@ -122,7 +123,7 @@ def validate_source(source, identity):
         np.mean(line_source[:, line_x], axis=0) > 0.5,
         np.zeros(3, dtype=np.float32), np.ones(3, dtype=np.float32))
     line_source[height // 6:5 * height // 6, line_x:line_x + 2] = line_colour
-    line_eyes = list(_render(line_source, maps, shape))
+    line_eyes = list(_render(line_source, maps))
     deleted = line_eyes[1].copy()
     deleted[height // 6:5 * height // 6, line_x:line_x + 2] = \
         deleted[height // 6:5 * height // 6, line_x - 3:line_x - 1]
@@ -161,10 +162,9 @@ def validate_source(source, identity):
     lo = 0.5 * (1.0 - bar_scale)
     output_u = (np.arange(width, dtype=np.float32) + 0.5) / width
     bar_u = (output_u - lo) / bar_scale
-    bar_maps = tuple(
-        np.broadcast_to(bar_u[None, :], (height, width)).copy() for _ in range(2))
+    bar_maps = (with_straight_rows(np.broadcast_to(bar_u, (height, width))),) * 2
     bar_shape = {"content_scale_x": bar_scale, "content_scale_y": 1.0}
-    bar_eyes = [eye.copy() for eye in _render(source, bar_maps, bar_shape)]
+    bar_eyes = [eye.copy() for eye in _render(source, bar_maps)]
     outside = (output_u < lo) | (output_u > 1.0 - lo)
     rows, columns = np.indices((height, width))
     hostile = ((rows + 3 * columns) % 5 < 2).astype(np.float32)

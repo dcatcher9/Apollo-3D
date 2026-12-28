@@ -35,7 +35,8 @@ namespace {
         .model = "DepthAnythingV2Small-hf",
         .frame_transport = offline_sbs::raw_frame_transport::name,
         .model_url = "https://example.invalid/model.onnx",
-        .pop_strength = 1.0,
+        .depth_front = 5.0,
+        .depth_behind = 0.0,
         .depth_width = 518,
         .depth_height = 294,
         .depth_reuse_interval = 1,
@@ -422,6 +423,52 @@ TEST(OfflineSbsWireContractTest, WholeClipRoundTripsAndRejectsNestedUnknownField
     offline_sbs::wire::parse_whole_clip_contract(disabled_geometry),
     offline_sbs::wire::contract_error
   );
+}
+
+TEST(OfflineSbsWireContractTest, WholeClipCarriesOneDepthInRange) {
+  const auto encoded = offline_sbs::wire::to_json(memory_whole_clip(true));
+  EXPECT_EQ(encoded.at("resolved_runtime").at("depth_front"), 5.0);
+  EXPECT_EQ(encoded.at("resolved_runtime").at("depth_behind"), 0.0);
+
+  auto deep = encoded;
+  deep["resolved_runtime"]["depth_front"] = 4.9;
+  deep["resolved_runtime"]["depth_behind"] = 3.1;
+  const auto parsed = offline_sbs::wire::parse_whole_clip_contract(deep);
+  EXPECT_EQ(parsed.resolved_runtime.depth_front, 4.9);
+  EXPECT_EQ(parsed.resolved_runtime.depth_behind, 3.1);
+
+  const auto expect_rejected = [&](const auto &mutate) {
+    auto invalid = encoded;
+    mutate(invalid["resolved_runtime"]);
+    EXPECT_THROW(
+      offline_sbs::wire::parse_whole_clip_contract(invalid),
+      offline_sbs::wire::contract_error
+    ) << invalid["resolved_runtime"].dump();
+  };
+  expect_rejected([](auto &runtime) {
+    runtime["depth_front"] = 8.1;
+  });
+  expect_rejected([](auto &runtime) {
+    runtime["depth_front"] = -0.1;
+  });
+  expect_rejected([](auto &runtime) {
+    runtime["depth_behind"] = 3.2;
+  });
+  expect_rejected([](auto &runtime) {
+    runtime["depth_behind"] = 3.1;
+  });
+  expect_rejected([](auto &runtime) {
+    runtime["depth_front"] = "5.0";
+  });
+  expect_rejected([](auto &runtime) {
+    runtime.erase("depth_behind");
+  });
+  // A job that another version began carries its own kind of strength.
+  expect_rejected([](auto &runtime) {
+    runtime.erase("depth_front");
+    runtime.erase("depth_behind");
+    runtime["pop_strength"] = 1.0;
+  });
 }
 
 // Offline evaluation and conversion observe only the selected file's full frames: never the active

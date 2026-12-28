@@ -10,6 +10,7 @@
 #include "atomic_file.h"
 #include "src/logging.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -19,6 +20,18 @@
 namespace ar_glasses {
   using namespace std::literals;
   using namespace internal;
+
+  namespace {
+    /** The option that a line sets. A comment gives a name that no option has. */
+    std::string_view option_of(std::string_view line) {
+      const auto first = line.find_first_not_of(" \t");
+      const auto equals = line.find('=');
+      if (equals == std::string_view::npos || equals <= first) {
+        return {};
+      }
+      return line.substr(first, line.find_last_not_of(" \t", equals - 1) - first + 1);
+    }
+  }  // namespace
 
   namespace internal {
     std::mutex device_mutex;
@@ -39,6 +52,28 @@ namespace ar_glasses {
       return contents;
     }
 
+    std::optional<std::string> read_config_lines(const std::function<bool(std::string_view option)> &wanted) {
+      const auto contents = read_config_file_strict();
+      if (!contents) {
+        std::error_code error;
+        const bool exists = std::filesystem::exists(platf::from_utf8(config::sunshine.config_file), error);
+        return exists || error ? std::nullopt : std::optional {std::string {}};
+      }
+      std::string lines;
+      for (std::size_t cursor = 0; cursor < contents->size();) {
+        const auto line_end = std::min(contents->find('\n', cursor), contents->size());
+        auto line = std::string_view {*contents}.substr(cursor, line_end - cursor);
+        if (line.ends_with('\r')) {
+          line.remove_suffix(1);
+        }
+        if (wanted(option_of(line))) {
+          lines.append(line).append("\n");
+        }
+        cursor = line_end + 1;
+      }
+      return lines;
+    }
+
     std::string replace_config_value(std::string contents, std::string_view key, std::string_view value) {
       const std::string replacement = std::string(key) + " = " + std::string(value);
       size_t cursor = 0;
@@ -50,13 +85,7 @@ namespace ar_glasses {
         if (!line.empty() && line.back() == '\r') {
           line.remove_suffix(1);
         }
-        const auto first = line.find_first_not_of(" \t");
-        const auto equals = line.find('=', first == std::string_view::npos ? 0 : first);
-        const auto key_end = equals == std::string_view::npos ? equals : line.find_last_not_of(" \t", equals - 1);
-        const bool managed_line = first != std::string_view::npos && equals != std::string_view::npos &&
-                                  key_end != std::string_view::npos &&
-                                  line.substr(first, key_end - first + 1) == key;
-        if (managed_line) {
+        if (option_of(line) == key) {
           contents.replace(cursor, line_end - cursor, replacement + (had_carriage_return ? "\r" : ""));
           return contents;
         }
@@ -83,6 +112,13 @@ namespace ar_glasses {
       return file_handler::replace_contents(path, contents);
     }
   }  // namespace internal
+
+  std::optional<std::string> read_config() {
+    std::lock_guard lock(device_mutex);
+    return read_config_lines([](std::string_view) {
+      return true;
+    });
+  }
 
   bool persist_config_value(std::string_view key, std::string_view value) {
     // device_mutex is the single writer lock for the configuration file.

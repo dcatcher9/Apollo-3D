@@ -5,10 +5,12 @@ and publication. [Host SBS](host-sbs.md) owns model, geometry, and color policy.
 [evaluator guide](../tools/sbsbench/README.md) owns experiments and their evidence requirements.
 [AGENTS.md](../AGENTS.md) owns machine-specific execution instructions.
 
-Offline conversion runs the production Host SBS V2 pipeline in source order. Pop strength,
-camera, text mask, conditioning, and warp rules have the same meaning as live conversion. Each frame is
-rendered once, causally; nothing later in the file can revise it or choose new geometry
-parameters.
+Offline conversion runs the production Host SBS V2 pipeline in source order. The depth setting,
+camera, text mask, conditioning, and warp rules have the same meaning as live conversion. A
+conversion has no depth control: it uses the default of the
+[depth setting](host-sbs.md#depth-setting), 5.0 in front of the screen and 0.0 behind it.
+Each frame is rendered once, causally; nothing later in the file can revise it or choose new
+geometry parameters.
 
 ## Pipeline and ownership
 
@@ -58,7 +60,7 @@ no file-following or conversion mode: a whole clip reaches it only through this 
 The source channel has capacity two and the packed-output channel has capacity one. The separate
 `bounded-completion-memory-v1` handoff owns one resolved header, one frame-evidence slot, and a
 sticky terminal result. The header authenticates the generated adaptive-state identity and layout
-and the resolved model, pop strength, and depth interval. Each completion owns its exact source
+and the resolved model, depth setting, and depth interval. Each completion owns its exact source
 header and adaptive-state words, plus packed-output geometry when converting. Native evidence
 preserves finite float32 bits; the evaluator's decimal JSON representation remains independent.
 

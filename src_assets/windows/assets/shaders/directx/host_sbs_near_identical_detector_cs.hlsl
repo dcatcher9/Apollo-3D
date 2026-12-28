@@ -6,12 +6,10 @@
 
 StructuredBuffer<NearIdenticalTileEvidence> NearIdenticalTileInput : register(t2);
 StructuredBuffer<uint> NearIdenticalHistoryOwner : register(t3);
-Texture2D<float> NearIdenticalPreviousDepth : register(t5);
 RWByteAddressBuffer NearIdenticalDecision : register(u3);
-// D3D-only, consumed on edited GPU-undecided roots. Never use the normalized
-// hold arguments here. They also run on unauthenticated receipts.
-RWByteAddressBuffer PadRemapDispatch : register(u0);
-RWTexture2D<float> NearIdenticalReuseDepthOutput : register(u4);
+// The same record layout for a kept depth: its one-group argument is set only where a valid
+// receipt kept the depth, so a changed setting may lay that depth out again.
+RWByteAddressBuffer NearIdenticalKeptDispatch : register(u0);
 
 #include "include/depth_constants.hlsl"
 #include "include/depth_coordinate_v2_contract.generated.hlsl"
@@ -35,12 +33,9 @@ cbuffer NearIdenticalGeometryConstants : register(b3) {
     uint near_identical_geometry_width;
     uint near_identical_geometry_height;
     uint near_identical_geometry_color_mode;
-    float near_identical_geometry_ema_alpha;
-    float near_identical_geometry_minmax_alpha;
-    uint near_identical_geometry_reduce_threads;
-    float near_identical_geometry_ema_edge_change;
-    float near_identical_geometry_ema_edge_gradient;
-    float near_identical_geometry_ema_edge_strength;
+    uint near_identical_geometry_reserved0;
+    uint4 near_identical_geometry_reserved1;
+    uint near_identical_geometry_reserved2;
     uint near_identical_geometry_content_left;
     uint near_identical_geometry_content_top;
     uint near_identical_geometry_content_right;
@@ -51,7 +46,6 @@ cbuffer NearIdenticalGeometryConstants : register(b3) {
 #define NEAR_IDENTICAL_REQUEST_AUTHORIZED (1u << 0u)
 #define NEAR_IDENTICAL_REQUEST_FORCE_INFER (1u << 1u)
 #define NEAR_IDENTICAL_RESOLVE_THREADS 64u
-#define NEAR_IDENTICAL_REDUCE_ELEMENTS_PER_GROUP 256u
 #define NEAR_IDENTICAL_RESOLVE_FLAG_MALFORMED (1u << 0u)
 #define NEAR_IDENTICAL_RESOLVE_FLAG_LOCAL_VETO (1u << 1u)
 
@@ -117,13 +111,6 @@ bool NearIdenticalHistoryOwnerMatchesRequest() {
             near_identical_domain_tag_high &&
         NearIdenticalHistoryOwner[NEAR_IDENTICAL_HISTORY_WORD_TARGET_WIDTH] == target_w &&
         NearIdenticalHistoryOwner[NEAR_IDENTICAL_HISTORY_WORD_TARGET_HEIGHT] == target_h;
-}
-
-uint NearIdenticalExpectedReduceGroups() {
-    uint target_elements = target_w * target_h;
-    uint groups = target_elements / NEAR_IDENTICAL_REDUCE_ELEMENTS_PER_GROUP;
-    groups += target_elements % NEAR_IDENTICAL_REDUCE_ELEMENTS_PER_GROUP != 0u ? 1u : 0u;
-    return min(NEAR_IDENTICAL_RESOLVE_THREADS, max(1u, groups));
 }
 
 void NearIdenticalWriteDispatchArgs(uint byte_offset, uint x, uint y, uint z) {
@@ -234,7 +221,7 @@ bool NearIdenticalReceiptValid(
     return receipt_valid;
 }
 
-// A conditional joint refresh also authenticates its comparison/reduction geometry. The common
+// A conditional joint refresh also authenticates its comparison geometry. The common
 // request/receipt check above supplies the one branch authority for both depth and subtitles.
 bool NearIdenticalDepthConstantsValid() {
     return
@@ -243,7 +230,6 @@ bool NearIdenticalDepthConstantsValid() {
         near_identical_tile_group_height == NearIdenticalTileAxisGroups(target_h) &&
         near_identical_tile_group_count ==
             near_identical_tile_group_width * near_identical_tile_group_height &&
-        near_identical_reduce_groups == NearIdenticalExpectedReduceGroups() &&
         near_identical_stream_frame_delta > 0u &&
         near_identical_stream_frame_delta <= 65535u &&
         NearIdenticalOwnerIsNewer();
@@ -329,7 +315,6 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
             near_identical_request_flags == NEAR_IDENTICAL_REQUEST_AUTHORIZED &&
             (near_identical_request_token_low != 0u ||
              near_identical_request_token_high != 0u) &&
-            near_identical_reduce_groups == NearIdenticalExpectedReduceGroups() &&
             near_identical_stream_frame_delta == 0u &&
             NearIdenticalWorkValid(near_identical_expected_work) &&
             near_identical_expected_work_cookie ==
@@ -453,11 +438,6 @@ void finalize_main(uint3 dispatch_thread : SV_DispatchThreadID) {
         near_identical_expected_work == NEAR_IDENTICAL_WORK_OPTIONAL_TEXT_MASK &&
         receipt_valid && optional_text_mask;
     bool run_record = run_observation && !run_optional;
-    // Reserved: zero for a reused, an inferred and a forced root alike.
-    NearIdenticalDecision.Store4(
-        NEAR_IDENTICAL_RESERVED_176_OFFSET, uint4(0u, 0u, 0u, 0u));
-    NearIdenticalDecision.Store4(
-        NEAR_IDENTICAL_RESERVED_192_OFFSET, uint4(0u, 0u, 0u, 0u));
     NearIdenticalWriteDispatchArgs(
         NEAR_IDENTICAL_OPTIONAL_ONE_OFFSET,
         run_optional ? 1u : 0u,
@@ -475,28 +455,11 @@ void finalize_main(uint3 dispatch_thread : SV_DispatchThreadID) {
         1u);
 
     // A force-infer root runs every depth postprocess stage with host-authored direct dispatches.
-    // Only an opaque GPU-undecided root may replace these records with receipt-gated arguments.
+    // Only an opaque GPU-undecided root may replace these records with receipt-gated arguments. A
+    // malformed receipt runs neither: the last depth, its history and its owner stay as they are.
     if (near_identical_request_flags == NEAR_IDENTICAL_REQUEST_AUTHORIZED) {
-        uint w = run_reuse ? near_identical_geometry_width : 0u;
-        uint h = run_reuse ? near_identical_geometry_height : 0u;
-        PadRemapDispatch.Store3(NEAR_IDENTICAL_INFER_ONE_OFFSET,
+        NearIdenticalKeptDispatch.Store3(NEAR_IDENTICAL_INFER_ONE_OFFSET,
             uint3(run_reuse ? 1u : 0u, 1u, 1u));
-        PadRemapDispatch.Store3(NEAR_IDENTICAL_INFER_GRID16_OFFSET,
-            uint3((w + 15u) / 16u, max(1u, (h + 15u) / 16u), 1u));
-        PadRemapDispatch.Store3(NEAR_IDENTICAL_INFER_COLUMNS_OFFSET,
-            uint3((w + V2_LIMITER_GROUP_LINES - 1u) / V2_LIMITER_GROUP_LINES, 1u, 1u));
-        PadRemapDispatch.Store3(NEAR_IDENTICAL_INFER_ROWS_OFFSET,
-            uint3((h + V2_LIMITER_GROUP_LINES - 1u) / V2_LIMITER_GROUP_LINES, 1u, 1u));
-        // The depth textures are rotated before these arguments are consumed. A malformed opaque
-        // receipt cannot authorize current inference state, but it must still restore the retained
-        // normalized field into the new target. This bounded hold advances no inference, scene,
-        // history, text mask, plane, or ownership state.
-        bool hold_previous_depth = !run_infer;
-        NearIdenticalWriteDispatchArgs(
-            NEAR_IDENTICAL_INFER_REDUCE_OFFSET,
-            run_infer ? near_identical_reduce_groups : 0u,
-            1u,
-            1u);
         NearIdenticalWriteDispatchArgs(
             NEAR_IDENTICAL_INFER_ONE_OFFSET, run_infer ? 1u : 0u, 1u, 1u);
         NearIdenticalWriteDispatchArgs(
@@ -504,32 +467,6 @@ void finalize_main(uint3 dispatch_thread : SV_DispatchThreadID) {
             run_infer ? (near_identical_geometry_width + 15u) / 16u : 0u,
             run_infer ? (near_identical_geometry_height + 15u) / 16u : 1u,
             1u);
-        // Each limiter group owns V2_LIMITER_GROUP_LINES adjacent columns or rows.
-        NearIdenticalWriteDispatchArgs(
-            NEAR_IDENTICAL_INFER_COLUMNS_OFFSET,
-            run_infer ? (near_identical_geometry_width + V2_LIMITER_GROUP_LINES - 1u) /
-                V2_LIMITER_GROUP_LINES : 0u,
-            1u,
-            1u);
-        NearIdenticalWriteDispatchArgs(
-            NEAR_IDENTICAL_INFER_ROWS_OFFSET,
-            run_infer ? (near_identical_geometry_height + V2_LIMITER_GROUP_LINES - 1u) /
-                V2_LIMITER_GROUP_LINES : 0u,
-            1u,
-            1u);
-        NearIdenticalWriteDispatchArgs(
-            NEAR_IDENTICAL_REUSE_GRID16_OFFSET,
-            hold_previous_depth ? NearIdenticalTileAxisGroups(target_w) : 0u,
-            hold_previous_depth ? NearIdenticalTileAxisGroups(target_h) : 1u,
-            1u);
     }
     DeviceMemoryBarrier();
-}
-
-[numthreads(16, 16, 1)]
-void reuse_depth_main(uint3 dispatch_thread : SV_DispatchThreadID) {
-    if (dispatch_thread.x < target_w && dispatch_thread.y < target_h) {
-        NearIdenticalReuseDepthOutput[dispatch_thread.xy] =
-            NearIdenticalPreviousDepth[dispatch_thread.xy];
-    }
 }

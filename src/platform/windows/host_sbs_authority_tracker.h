@@ -57,6 +57,8 @@ namespace platf::dxgi {
     bool subtitle_context_eligible = false;
     // The context's text is a mask the host is given (a text game's), not one it finds.
     bool subtitle_text_given = false;
+    // The context is a registered video player's: its window shows a picture, like a browser's video.
+    bool video_player = false;
     // Semantic retention during a modal loop or a browser scroll permits no positioned glyph
     // authority. Keep it separate from the normal per-frame eligibility used by rendering.
     bool subtitle_context_suppression_eligible = false;

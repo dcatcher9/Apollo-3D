@@ -2,7 +2,7 @@
 
 This document owns automatic metric semantics and qualification. Dataset provenance lives in
 [Datasets](DATASETS.md); exact artifact authority lives in
-[Dump and replay format](DUMP_FORMAT.md).
+[Dump 3D format](DUMP_FORMAT.md).
 
 ## Decision model
 
@@ -23,7 +23,7 @@ Every entry in [thresholds.json](thresholds.json) has one scope and one role:
 | `role: primary` | Independent quality axis used in a decision |
 | `role: diagnostic` | Supports interpretation but cannot decide alone |
 
-The current compact policy exposes 40 metrics: 12 hard constraints, four primary axes, and 24
+The current compact policy exposes 41 metrics: ten hard constraints, four primary axes, and 27
 diagnostics. There are no qualified training labels. A metric must explicitly declare both a
 training label and `label_status: qualified`; all current perceptual candidates remain
 experimental, so label export abstains.
@@ -33,23 +33,28 @@ be averaged away.
 
 ## Exact correspondence basis
 
-The exact source-U sidecar preserves requested coordinates beyond `[0,1]`. Per-eye clamp, fold,
-and Jacobian diagnostics retain that raw demand. Stereo/comfort metrics invert both maps onto a
-common source-U row and measure actual `x_right - x_left` only on unique, mutually visible,
-in-range, forward-covered correspondences. Output-Jacobian weighting prevents a collapsed or
-expanded interval from voting like ordinary area.
+The harness writes for each output pixel the place of the source that it shows, its column and its
+row, both 0 to 1 over the source. A column beyond `[0,1]` lies beside the picture, where the draw
+repeats the picture's edge. Per-eye clamp, fold, and Jacobian diagnostics keep these columns.
+Stereo and comfort metrics invert both maps onto common source columns, output row by output row,
+and measure actual `x_right - x_left` only on unique, mutually visible, in-range, forward-covered
+correspondences. What belongs to such a place in the source, its depth or a text mask, is read at
+the row that the maps name. Output-Jacobian weighting prevents a collapsed or expanded interval
+from voting like ordinary area.
 
-The existing ±3% image-disparity bound is an experimental engineering heuristic, not a retinal-
-angle comfort guarantee. Headset FOV, display geometry, and user calibration are required before
-it can become a perceptual claim.
+Disparities are percentages of the image in a 5120x2160 reference aspect. The
+[depth setting](../../docs/host-sbs.md#depth-setting) is a percentage of the picture's own width:
+5 % there are 3.75 % here for a 16:9 picture. Neither is a retinal angle. Headset FOV, display
+geometry, and user calibration are required before a percentage can become a claim about comfort.
 
 ## Spatial style and risk metrics
 
 | Metric | Meaning | Preferred direction |
 |---|---|---|
 | `exact_visible_pop_spread_pct` | Source-structure-supported p0.5–p99.5 exact disparity spread | Higher, after all safety axes pass |
-| `exact_positive_disparity_pct`, `exact_negative_disparity_pct` | Jacobian-weighted p99.9 signed disparity tails | Each at or below the configured bound |
-| `exact_over_3pct_area_pct` | Mutually visible area beyond the current heuristic | Lower |
+| `exact_negative_disparity_pct`, `exact_positive_disparity_pct` | How far the scene comes out of the screen, and how far it goes back behind it: Jacobian-weighted p99.9 of the signed disparity | Follow the depth setting |
+| `exact_over_3pct_area_pct` | Mutually visible area with more than 3% disparity | Follows the depth setting |
+| `exact_common_shift_p95_pct` | How far beside its own place both eyes together show the picture | Lower |
 | `exact_mapping_stretch_pct` | Repeated/low-Jacobian source mapping | Lower |
 | `exact_mapping_fold_pct` | Reversed coordinate steps | Lower |
 | `warp_cross_row_shear_severity_pct` | Unsupported displacement change between adjacent rows | Lower |
@@ -58,12 +63,18 @@ it can become a perceptual claim.
 | `interocular_exposure_rivalry_burden_pct` | Source-relative exposure disagreement between eyes | Lower |
 | `interocular_color_gain_rivalry_burden_pct` | Source-relative opponent-color disagreement | Lower |
 | `exact_disparity_plateau_far_pct`, `exact_disparity_plateau_near_pct` | Rendered share pinned to an endpoint | Lower when real depth was lost |
-| `exact_disparity_plateau_far_depth_span_pct`, `exact_disparity_plateau_near_depth_span_pct` | Processed-depth range swallowed by each plateau | Lower |
+| `exact_disparity_plateau_far_depth_span_pct`, `exact_disparity_plateau_near_depth_span_pct` | Depth range swallowed by each plateau | Lower |
 
 `exact_visible_pop_spread_pct` can increase when disparity clips into endpoint plateaus; always read
-it with the plateau fraction and swallowed-depth-span metrics. The span uses the processed field
-that drove the warp. It cannot recover relief already lost in raw model inference; compare
-`raw_*.f32` when attributing upstream flattening.
+it with the plateau fraction and swallowed-depth-span metrics. The span is a share of the range of
+`base_parallax_*.f32`, the scene's shift that the depth formula makes. It cannot see relief that is
+already flat there or in the network's depth; compare `raw_*.f32` when attributing upstream
+flattening.
+
+The common shift is not a fault of the draw. The
+[depth formula](../../docs/host-sbs.md#near-things-larger-background-pulled-in) shows near things
+wider and lets the background come in beside them, the same in both eyes, and this grows with the
+setting. The metric says how much of the picture's own drawing that costs.
 
 The cross-row shear metric complements stretch/fold: stretch and fold inspect horizontal mapping
 inside one row, while shear detects a whole row jumping sideways. It excludes source-supported
@@ -75,9 +86,11 @@ not in the compact gate or training-label export.
 
 ## Renderer and state conformance
 
-The retained `container_scale` state word is ABI compatibility only and must equal `1.0` on every
-frame. Source-U safety is measured on the emitted field after its stateless pointwise soft
-container; a frame-global effective-gain reduction is a conformance failure, not adaptation.
+Before anything is measured, `run_eval.py` holds every picture to the rules of the
+[Dump 3D format](DUMP_FORMAT.md#fields): the limits of the depth fields, the state record with the
+setting and the time it was made for, and the map of the draw, which has to follow from the fields
+to 0.02 pixels of the source. A picture that breaks one of them ends the run with exit code `2`.
+The formula itself is not calculated a second time.
 
 | Metric | Contract |
 |---|---|
@@ -86,10 +99,14 @@ container; a frame-global effective-gain reduction is a conformance failure, not
 | `image_integrity_pct` | At least 80% exact mapped-source texture integrity |
 | `source_coverage_worst_patch_bad_pct` | At most 20% bad area in the worst local patch |
 | `image_integrity_worst_patch_bad_pct` | At most 25% bad texture in the worst patch |
-| `exact_symmetry_residual_p95_pct` | At most 0.1% common-camera residual |
+| `exact_beyond_setting_pct` | The scene passes the setting's two ends by at most 1% of the picture's width |
 | `exact_polarity_ok` | Correct global warp ordering |
 | `exact_local_polarity_component_pct` | Local polarity diagnostic |
 | `vmisalign_p99_pct` | At most 0.1% texture-supported vertical mismatch |
+
+The depth formula closes its two ends softly. Single places come nearer than the setting by up to
+9% of In front and Behind together, and lie farther by up to 11%, which is 0.9% of the width at the
+largest setting. Whatever goes beyond 1% is a fault.
 
 Conformance proves that the renderer reproduced its selected coordinate. It does not prove that
 the monocular depth or selected disparity is perceptually ideal.
@@ -99,8 +116,8 @@ tile first ranks all finite, nondegenerate vertical NCC candidates, then applies
 `3/255` reference-texture floor to the winner. A winner below that floor makes the tile abstain;
 it cannot be replaced by a more textured row with lower correlation. This prevents output
 quantization near the texture floor from turning a nearly exact zero-offset match into a false
-vertical displacement. Output texture, NCC, ambiguity, support, P99, and hard limits are unchanged.
-These vertical-alignment selection semantics were introduced in evaluator schema 38.
+vertical displacement. The rows that the two maps name for one and the same place may differ as
+well; the p99 of that difference is added.
 
 ## Temporal metrics
 
@@ -123,12 +140,11 @@ worse eye's p95 absolute residual in 8-bit luma steps, then p95 over eligible tr
 standalone sequence without maps can only diagnose unwarped images. Canonical runs require maps.
 The report uses the same native residuals and displays the intersection of both runs' masks.
 
-Evaluator schema 39 binds these temporal semantics and prepared geometry to the evidence.
-Schema 38 and earlier results retain their original meaning under their preserved evaluator
-sources. Re-run both legs for a current comparison. Do not relabel old runs.
+The evaluator schema in `results.json` binds the meaning of the metrics and the prepared geometry
+to the evidence. Results of another schema keep their meaning under their own evaluator sources.
+Run both legs again for a comparison, and do not relabel old runs.
 
-`flow_temporal_p95` requires authenticated flow and photometric support. The retired classical
-tile-flow fallback was unreliable on articulation and occlusion; SEA-RAFT is an optional,
+`flow_temporal_p95` requires authenticated flow and photometric support. SEA-RAFT is an optional,
 separately versioned diagnostic rather than canonical truth.
 
 ## Ground-truth depth metrics
@@ -153,23 +169,23 @@ disjoint rectangles for simultaneous notes, dialogue, or multilingual stacks. A 
 exists for every source frame; no visible subtitle is represented by an empty mask. The scorer never
 detects text to create metric truth.
 
-Current subtitle clips additionally declare `required_gt_subtitle_tight_mask: true` or
+The subtitle clips additionally declare `required_gt_subtitle_tight_mask: true` or
 `required_gt_subtitle_sanitizer_oracle: true` and authenticate a same-frame
 `gt_subtitle_overlay_mask`. This binary mask contains only the visible glyph plus outline; character
-gaps and surrounding rectangle space remain ordinary scene geometry. Older fixtures that declare
-neither authority retain loose-region measurements for report compatibility, but cannot provide the
-current glyph-local evidence. Tight glyph visibility is hard; the soft-plane score is a diagnostic.
+gaps and surrounding rectangle space remain ordinary scene geometry. A clip that declares neither is
+measured over the loose region alone and gives no glyph-local evidence. Tight glyph visibility is
+hard; the soft-plane score is a diagnostic.
 
 | Metric | Meaning | Preferred direction |
 |---|---|---|
 | `subtitle_glyph_sample_visibility_pct` | Mutually valid canonical-sample survival over the tight glyph mask | Hard minimum 95% |
-| `subtitle_glyph_soft_plane_inlier_pct` | Worst vertical glyph band's output-area-weighted fraction within five binocular eye pixels of its weighted-median disparity | Diagnostic of the scored Base output; no warning or gate |
+| `subtitle_glyph_soft_plane_inlier_pct` | Worst vertical glyph band's output-area-weighted fraction within five binocular eye pixels of its weighted-median disparity | Diagnostic; no warning or gate |
 | `subtitle_plane_abs_disparity_pct` | Absolute fitted subtitle disparity in reference-aspect disparity percent | Diagnostic |
 | `subtitle_region_output_area_coverage_pct` | Rendered output-area coverage over the loose region | Diagnostic |
 | `subtitle_glyph_output_area_coverage_pct` | Rendered output-area coverage over tight glyph support | Diagnostic |
-| `subtitle_region_binocular_support_pct` | Legacy minimum of loose-region sample visibility and output-area coverage | Diagnostic |
-| `subtitle_constant_plane_rms_error_pct` | Legacy globally fitted-plane RMS residual | Diagnostic |
-| `subtitle_disparity_variance_pct2` | Legacy global disparity variance over tight support, or loose fallback | Diagnostic |
+| `subtitle_region_binocular_support_pct` | The smaller of loose-region sample visibility and output-area coverage | Diagnostic |
+| `subtitle_constant_plane_rms_error_pct` | RMS residual about one plane fitted to all text of a frame | Diagnostic |
+| `subtitle_disparity_variance_pct2` | Disparity variance over all text of a frame: the tight mask, or the loose region without one | Diagnostic |
 | `subtitle_sharpness_preservation_pct` | Worse-eye registered post-warp/pre-warp horizontal-gradient energy ratio | Higher; 100% preserves source energy |
 
 Canonical visibility and rendered output area are deliberately separate. A local soft transition can
@@ -184,23 +200,17 @@ disparity within five binocular eye pixels. Using binocular eye-pixel units and 
 through the reference-aspect disparity function keeps the score resolution independent; taking the
 worst band prevents a large dialogue row from hiding a damaged shorter row.
 
-`run_eval.py` scores Base only and renders no subtitle route (see the
-[README](README.md#text-mask-qualification)), so this score shows how burned-in glyphs follow
-scene depth without subtitle protection. A cue over a depth edge, such as the near table leg behind
-cue D in `subtitle_cjk_highres_transitions`, therefore scores low by construction. The score raises
-no warning and is no qualification of subtitle protection; the live route, the text mask, is
-exercised by the harness run with `--text-mask-qualification`. It reports every authored band, including the top note in
-`subtitle_top_bottom_disjoint`.
-
-The cleanup build does not authenticate subtitle authority or pre/post conditioning artifacts.
-Glyph visibility and soft-plane metrics score the final renderer output only. There is no
-OCR-box contract any more: text is protected by the
-[text mask](../../docs/host-sbs.md#text-mask), and the evaluator has no authority/effect
-qualification of it.
+The pictures that `run_eval.py` scores show the scene alone, without the
+[letters](../../docs/host-sbs.md#letters) that a stream lays over it. All subtitle metrics therefore
+say how text that is part of the picture follows the scene's depth. A cue over a depth edge, such as
+the near table leg behind cue D in `subtitle_cjk_highres_transitions`, scores a low soft plane by
+construction. They qualify neither the letters, which the
+[text mask qualification](README.md#text-mask-qualification) draws and checks, nor the
+[text mask](../text_mask/README.md), which has its own scoring. The soft-plane score reports every
+authored band, including the top note in `subtitle_top_bottom_disjoint`.
 
 Disparity is derived from exact mutually visible inverse-warp correspondences, not image matching,
-and is resolution-normalized. The global constant-plane residual and variance remain diagnostics for
-legacy comparison. `subtitle_plane_abs_disparity_pct` remains a diagnostic of fitted plane placement.
+and is resolution-normalized.
 Sharpness registers each rendered eye back to the canonical source grid and uses only authenticated
 tight glyph pairs when tight authority is required.
 
@@ -215,7 +225,7 @@ semantics.
 
 Evidence minima are part of the contract:
 
-- signed disparity tails require 1,024 mutually visible samples;
+- signed disparity tails, and what they are compared with, require 1,024 mutually visible samples;
 - visible volume and local polarity require 256 samples;
 - cross-row shear requires 512 qualified pixels;
 - texture integrity requires at least 0.1% independently textured support; and
@@ -231,11 +241,10 @@ abstains.
 
 ## Baselines and controlled A/Bs
 
-The retired V1 baseline set is not valid V2 evidence. Until a reviewed V2 baseline is published,
-use `--comparison-only` for authenticated matched A/Bs. A future committed baseline represents the
-canonical production configuration and must bind the clip hash, evaluator schema,
-metric/threshold contract, V2 calibration, stepping semantics, model, and runtime provenance.
-Every scored clip requires a committed baseline.
+No baseline is committed yet. Use `--comparison-only` for authenticated matched A/Bs. A committed
+baseline represents the canonical production configuration and must bind the clip hash, evaluator
+schema, metric/threshold contract, the shaders of the depth formula and the draw, stepping
+semantics, model, and runtime provenance. Every scored clip requires a committed baseline.
 
 Use `compare_runs.py` rather than hand-averaging. It intersects finite evidence from identical
 clips and exposes category splits. A report permits a changed executable, model, or configuration

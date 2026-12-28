@@ -24,7 +24,7 @@ iteration and contains real/curated content plus deterministic failure-mode prob
 | `structureless_white_history_bridge` | Saturated-white version of the structureless bridge |
 | `subtitle_cjk_dense` | Dense, outlined CJK burned-in subtitles over moving imagery |
 | `subtitle_bilingual_tall_stack` | Unusually tall four-line CJK/English subtitle stacks |
-| `subtitle_top_bottom_disjoint` | Simultaneous disjoint top-note and bottom-dialogue regions for authority-separation tests |
+| `subtitle_top_bottom_disjoint` | A note at the top and dialogue at the bottom of the same picture |
 | `subtitle_cjk_highres_transitions` | 1440p thin CJK strokes plus subtitle transitions and a true scene cut |
 | `nested_occlusion` | A far and a near sphere crossing in front of a pole: nested hiding and uncovering |
 | `hide_and_reveal` | A near sphere that walks, pauses, walks on and walks back: uncovered background seen before versus never |
@@ -46,20 +46,15 @@ The four subtitle fixtures can be regenerated without rewriting any older fixtur
   subtitle_cjk_highres_transitions
 ```
 
-These four subtitle clips are deterministic synthetic contract counterexamples. They pin geometry,
-transition, replay, and no-op invariants; they are not a sample of real-video subtitle or negative
-distributions. The 95% glyph-visibility floor is a frozen hard quality contract. The soft-plane
-score is a diagnostic of the scored Base output (see [Metrics](METRICS.md)). A production semantic
-release additionally requires bottom-ROI-scoped continuous real-video positive subtitles, a
-separate real-video negative holdout, and a live signed-authority/effect trace gate.
-
-The top note in `subtitle_top_bottom_disjoint` is deliberately outside the selected subtitle
-authority used by the existing qualification fixture and must remain an exact no-op.
+These four subtitle clips are deterministic synthetic counterexamples. They show how text that is
+part of the picture follows the scene's depth ([Metrics](METRICS.md#ground-truth-subtitle-metrics)),
+and they are not a sample of real subtitles or of pictures without any. How well text is found in
+real video is scored in the [text mask's own folder](../text_mask/README.md).
 
 `subtitle_cjk_highres_transitions` is a lossless `2560x1440` probe with authored three-pixel CJK
-strokes and a two-pixel dark outline. Scaling it to the `770x434` detector canvas is approximately
-3.3x in each dimension, making the strokes genuinely sub-pixel there. Its exact metadata schedule
-is frames 1–4 empty, 5–8 cue A, 9–12 subtitle-only cue B replacement, 13–16 empty after a
+strokes and a two-pixel dark outline. The depth network's `770x434` picture of it is approximately
+3.3x smaller in each dimension, making the strokes genuinely sub-pixel there. Its exact metadata
+schedule is frames 1–4 empty, 5–8 cue A, 9–12 subtitle-only cue B replacement, 13–16 empty after a
 disappearance, 17–20 cue C, and 21–24 a broad scene replacement with cue C changing to cue D.
 
 The same high-resolution fixture also carries the Phase 1.2 authored sanitizer oracle. Its tight
@@ -183,13 +178,12 @@ clip that declares `required_gt_subtitle_region: true` must have one same-sized 
 frame ID; missing, extra, differently sized, or non-`L`/non-binary sidecars are a dataset error.
 
 The mask is the union of one or more **loose rectangles around complete visual subtitle blocks**.
-It is deliberately not a glyph segmentation: nearby background padding belongs to the legacy
-region contract and to binocular-support scoring. Simultaneous
+It is deliberately not a glyph segmentation: nearby background padding belongs to the region and
+to binocular-support scoring. Simultaneous
 top and bottom subtitles remain separate rectangles in the same binary mask. This sidecar records
 the unfeathered authored support; any feathering policy belongs to the consuming renderer rather
 than dataset truth. An empty mask represents a frame without visible subtitles. Masks retain full
-source-frame resolution, matching the runtime plan to detect burned-in pixels before inference
-downscaling. Their pixels, requirement flag, and any strict
+source-frame resolution. Their pixels, requirement flag, and any strict
 `subtitle_transition_contract` schedule are part of clip identity.
 
 ### Subtitle tight glyph mask
@@ -225,12 +219,10 @@ non-empty states have non-empty tight support. The requirement currently applies
 
 When either the tight-mask requirement or sanitizer oracle authenticates this mask, constant-plane,
 variance, and sharpness metrics score only its glyph-plus-outline pixels. Whitespace and gaps between
-characters therefore remain ordinary scene geometry and do not vote for plane constancy. Legacy
-fixtures declaring neither authority retain loose-region scoring but are not tight glyph-plane
-evidence. No fixture authors a target disparity:
-the runtime selects a frame-local plane from the post-limiter field at the deterministic primary
-loose-rectangle center. Evaluation reports fitted-plane residual and target-free absolute magnitude
-as diagnostics, as is the per-band five-eye-pixel soft-plane score.
+characters therefore remain ordinary scene geometry and do not vote for plane constancy. A clip
+that declares neither is scored over the loose region and gives no tight glyph-plane evidence. No
+fixture authors a target disparity, so the fitted plane's residual, its absolute magnitude and the
+per-band five-eye-pixel soft-plane score are diagnostics.
 
 Every declared appearance, subtitle-only replacement, and disappearance is rechecked on the
 subtitle-free oracle after excluding the union of the previous and current tight masks. At most 5%

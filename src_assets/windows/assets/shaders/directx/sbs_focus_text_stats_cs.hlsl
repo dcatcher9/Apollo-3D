@@ -1,5 +1,5 @@
 // Sampled diagnostics only. Native counts describe unique marked texels.
-// Packed counts come from the actual pixel shader, after per-eye warping.
+// Packed counts come from the actual pixel shader, one half per eye.
 #include "include/sbs_reprojection_v2_common.hlsl"
 #include "include/host_sbs_shared_text_matte.hlsl"
 

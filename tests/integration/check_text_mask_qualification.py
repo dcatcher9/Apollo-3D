@@ -25,7 +25,7 @@ def read_plane(root, binding, filename, size, expected_format):
 def check(directory):
     manifest = json.loads((directory / "text_mask_qualification.json").read_bytes())
     frames = manifest["frames"]
-    if (manifest["schema"] != 9 or manifest["status"] != "COMPLETE"
+    if (manifest["schema"] != 12 or manifest["status"] != "COMPLETE"
             or not 1 <= len(frames) <= 64 or len(frames) != manifest["frame_count"]):
         raise ValueError(f"{directory}: incomplete qualification")
     cutoff = manifest["model"]["cutoff_alpha8"]

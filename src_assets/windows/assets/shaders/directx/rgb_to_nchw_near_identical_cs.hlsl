@@ -1,7 +1,7 @@
 // Common-path fusion for the calibrated RGB-to-NCHW producer and the GPU-only near-identical
 // tile evidence. The included producer owns resize, transfer, normalization, and exclusion.
 // The authored entries observe committed NCHW and exclusion words. Compact entries
-// use the producer's local admission predicate and publish its derived domain once.
+// use the producer's local admission predicate and write no exclusion mask.
 
 #include "rgb_to_nchw_common.hlsl"
 #include "include/host_sbs_near_identical_compare.hlsl"

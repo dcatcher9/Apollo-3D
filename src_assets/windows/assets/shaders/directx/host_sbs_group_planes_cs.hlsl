@@ -1,114 +1,52 @@
-// Frame-local text targets on the ordinary scene grid. The draw itself
-// keeps the standard per-eye inverse, including the ROI and P010 routes.
+// What lies under each text: the 95 % and the 5 % point of the scene's shift under its letters, the
+// scene's own move there, and the text's place in the picture.
 #include "include/sbs_reprojection_v2_common.hlsl"
 #include "include/host_sbs_shared_text_matte.hlsl"
-
-RWBuffer<uint> Stats : register(u3);
-RWByteAddressBuffer Work : register(u4);
-RWBuffer<uint> Samples : register(u5);
-RWTexture2D<float> Result : register(u6);
-
-bool ActiveRow(uint y);
-
-// Revalidate the completed observation against the current RGB before
-// grouping. A reused depth estimate does not authorize stale glyphs.
-uint Marked(uint2 p) {
-    // The common contributor maps the full source coordinate to either
-    // a network matte or the helper's cropped rows (TextIdentity[10]).
-    uint valid = TextMatteContributor(int2(p + subtitle_render_source.xy)) ? 1u : 0u;
-    // The first eye is unused until field_main. Cache exact membership
-    // here so collect and both eyes see the same RGB validation.
-    Result[p] = float(valid);
-    return valid;
-}
-
-void ReserveGroup(uint label, uint count);
-
-// The seed, flatten and filter entry points of this shader are in the shared header.
-#define HOST_GROUP_DRAW 1
 #include "include/host_sbs_text_groups_common.hlsl"
 
-// The tail of Samples is also a read-only row view for the inverse.
-// Never consult cached pixels outside these rows, including after a crop change.
-uint RowIndex(uint y) { return Capacity + Picture.x * Picture.y + Blocks.x * Blocks.y + y; }
-bool ActiveRow(uint y) { return y < Picture.y && Samples[RowIndex(y)] != 0u; }
-
-groupshared uint rowInk;
-[numthreads(256, 1, 1)]
-void rows_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-    uint y = group.x;
-    uint local = y - TextIdentity[10u];
-    if (!lane) rowInk = 0u;
-    GroupMemoryBarrierWithGroupSync();
-    uint ink = 0u;
-    if (local < TextIdentity[11u]) {
-        for (uint x = lane; x < Picture.x; x += 256u)
-            ink |= TextMatte.Load(int3(x, local, 0));
-    }
-    if (ink) InterlockedOr(rowInk, 1u);
-    GroupMemoryBarrierWithGroupSync();
-    if (!lane) {
-        Samples[RowIndex(y)] = rowInk;
-        // Each entry is a DispatchIndirect triple. Empty frames leave X zero.
-        if (rowInk) {
-            Work.InterlockedOr(0u, (Blocks.x + 3u) / 4u);
-            Work.InterlockedOr(12u, (Blocks.x + 31u) / 32u);
-            Work.InterlockedOr(24u, (Blocks.x + 15u) / 16u);
-            Work.InterlockedOr(36u, Picture.y);
-        }
-    }
+// Finite signed floats as unsigned keys of the same order.
+uint OrderedKey(float value) {
+    uint bits = asuint(value);
+    return bits ^ ((bits >> 31u) ? 0xffffffffu : 0x80000000u);
 }
 
-// The two dispatch sizes are the number of labels and the total
-// number of chunks. Even one large subtitle uses many independent SMs.
-#define CHUNK_SIZE 4096u
-uint StateAt(uint slot) { return RowIndex(Picture.y) + 5u * slot; }
-uint ChunkAt(uint chunk) { return StateAt(Capacity) + 513u * chunk; }
-uint ChunksFor(uint n) { return (n + CHUNK_SIZE - 1u) / CHUNK_SIZE; }
-
-void ReserveGroup(uint label, uint count) {
-    uint slot, start, first;
-    Work.InterlockedAdd(0u, 1u, slot);
-    Work.InterlockedAdd(12u, count, start);
-    Work.InterlockedAdd(16u, ChunksFor(count), first);
-    Samples[slot] = label;
-    uint at = 4u * label;
-    Stats[at] = start;
-    Stats[at + 1u] = start + count;
-    Stats[at + 2u] = first;
-    Stats[at + 3u] = 0u;
-    uint state = StateAt(slot);
-    Samples[state] = 24u;
-    Samples[state + 1u] = Samples[state + 2u] = 0u;
-    Samples[state + 3u] = (count - 1u) / 20u;
-    Samples[state + 4u] = (19u * count - 1u) / 20u;
-    for (uint k = 0u; k < ChunksFor(count); ++k) Samples[ChunkAt(first + k)] = slot;
-}
-
-// Map finite signed floats to unsigned keys in increasing numerical order.
-uint OrderedKey(float v) {
-    uint b = asuint(v);
-    return b ^ ((b >> 31u) ? 0xffffffffu : 0x80000000u);
-}
-float FromKey(uint k) {
-    return asfloat(k ^ ((k >> 31u) ? 0x80000000u : 0xffffffffu));
-}
-
-// Pixel centres in the source map to the authenticated content rectangle.
-float2 DepthPosition(uint2 pixel) {
-    return float2(Origin) + (float2(pixel) + 0.5f) * (float2(Extent) / float2(Picture));
-}
-
-// The statistics use full-precision interpolation so quantile ranks
-// do not depend on the hardware sampler's fractional-coordinate bits.
-float PixelParallax(uint2 pixel) {
-    uint w, h;
-    BaseParallax.GetDimensions(w, h);
-    float2 p = clamp(DepthPosition(pixel) - 0.5f, 0.0f, float2(w - 1, h - 1));
-    uint2 a = uint2(p), b = min(a + 1u, uint2(w, h) - 1u);
-    float2 f = frac(p);
+// Interpolated in full precision, so that the ranks do not depend on the few fraction bits of the
+// sampler.
+float ShiftUnder(uint2 pixel) {
+    uint2 size;
+    BaseParallax.GetDimensions(size.x, size.y);
+    float2 cell = float2(Origin) + (float2(pixel) + 0.5f) * (float2(Extent) / float2(Picture));
+    float2 at = clamp(cell - 0.5f, 0.0f, float2(size - 1u));
+    uint2 a = uint2(at), b = min(a + 1u, size - 1u);
+    float2 f = frac(at);
     return lerp(lerp(BaseParallax[a], BaseParallax[uint2(b.x, a.y)], f.x),
                 lerp(BaseParallax[uint2(a.x, b.y)], BaseParallax[b], f.x), f.y);
+}
+
+// How far the scene has moved both eyes' pictures alike at a place of the picture: near things are
+// taller and wider, and the background is pulled in beside them. Shares of the width and height.
+float2 SceneMove(float2 place) {
+    float2 cells = float2(Extent), field, grid;
+    ShownRows.GetDimensions(grid.x, grid.y);
+    EyeShifts.GetDimensions(field.x, field.y);
+    // Which output row shows the source row `place.y`?
+    float row = place.y;
+    [unroll] for (uint i = 0u; i < 2u; ++i)
+        row = place.y - ShownRows.SampleLevel(LinearSampler, float2(place.x, row) * cells / (4.0f * grid), 0.0f);
+    float2 cell = float2(Origin) + clamp(float2(place.x, row) * cells, 0.5f, cells - 0.5f);
+    float left = EyeShifts.SampleLevel(LinearSampler, cell / field, 0.0f);
+    float right = EyeShifts.SampleLevel(LinearSampler, cell / field + float2(0.0f, 0.5f), 0.0f);
+    return float2(0.5f * (left - right), row - place.y);
+}
+
+// Marks the tiles that a box of pixels touches, `size` pixels each.
+void MarkTiles(uint at, uint2 low, uint2 high, uint size, uint columns) {
+    [loop] for (uint y = low.y / size; y <= high.y / size; ++y) {
+        [loop] for (uint x = low.x / size; x <= high.x / size; ++x) {
+            uint tile = at + y * columns + x, old;
+            if (!(Store[tile] & TILE_LETTERS)) InterlockedOr(Store[tile], TILE_LETTERS, old);
+        }
+    }
 }
 
 [numthreads(16, 16, 1)]
@@ -117,63 +55,85 @@ void collect_main(uint3 tid : SV_DispatchThreadID) {
     if (any(block >= Blocks)) return;
     uint label = Groups[block];
     if (!label) return;
-    uint at = 4u * label;
-    uint offset = Samples[Capacity + Picture.x * Picture.y + BlockLabel(block) - 1u];
-    uint index = Capacity + Stats[at] + offset;
-    uint2 first = FirstPixel(block * 4u), end = FirstPixel(block * 4u + 4u);
-    bool invalid = false;
+    uint text = TextAt(Store[RootAt(label) + BLOCK_TEXT]);
+    uint key = KeysAt + Store[text + TEXT_START] + Store[BlockAt(block) + BLOCK_OFFSET];
+    uint2 first = FirstPixel(4u * block), end = FirstPixel(4u * block + 4u);
+    uint2 low = 0xffffffffu, high = 0u;
+    bool unusable = false;
     [loop] for (uint y = first.y; y < end.y; ++y) {
-        if (!ActiveRow(y)) continue;
-        [loop] for (uint x = first.x; x < end.x; ++x) {
-            uint2 p = uint2(x, y);
-            if (!Result[p]) continue;
-            float q = PixelParallax(p);
-            uint key = isfinite(q) && abs(q) <= V2_DIRECT_CONTAINER_LIMIT ? OrderedKey(q) : 0xffffffffu;
-            invalid = invalid || key == 0xffffffffu;
-            Samples[index++] = key;
+        [loop] for (uint column = first.x >> 5u; 32u * column < end.x; ++column) {
+            uint letters = Store[LettersAt(column, y)] & Span(first.x, end.x, column);
+            if (!letters) continue;
+            low = min(low, uint2(32u * column + firstbitlow(letters), y));
+            high = max(high, uint2(32u * column + firstbithigh(letters), y));
+            [loop] while (letters) {
+                float shift = ShiftUnder(uint2(32u * column + firstbitlow(letters), y));
+                letters &= letters - 1u;
+                bool sound = isfinite(shift) && abs(shift) <= V2_SHIFT_LIMIT;
+                unusable = unusable || !sound;
+                Store[key++] = OrderedKey(shift);
+            }
         }
     }
-    if (invalid) InterlockedOr(Stats[at + 3u], 1u);
+    uint cells = countbits(Coverage[block]);
+    float2 centre = (float2(4u * block + 2u) - float2(Origin)) / float2(Extent);
+    float2 move = SceneMove(centre) * (float(cells) / float(Store[text + TEXT_CELLS]));
+    unusable = unusable || any(!isfinite(move));
+    uint old;
+    if (unusable) InterlockedOr(Store[text + TEXT_UNUSABLE], 1u, old);
+    else {
+        InterlockedAdd(Store[text + TEXT_MOVE], asuint(int(round(move.x * MOVE_UNIT))), old);
+        InterlockedAdd(Store[text + TEXT_MOVE + 1u], asuint(int(round(move.y * MOVE_UNIT))), old);
+    }
+    // Most blocks lie inside of what is already known; only the others have to queue.
+    if (low.x < Store[text + TEXT_BOX]) InterlockedMin(Store[text + TEXT_BOX], low.x, old);
+    if (low.y < Store[text + TEXT_BOX + 1u]) InterlockedMin(Store[text + TEXT_BOX + 1u], low.y, old);
+    if (high.x > Store[text + TEXT_BOX + 2u]) InterlockedMax(Store[text + TEXT_BOX + 2u], high.x, old);
+    if (high.y > Store[text + TEXT_BOX + 3u]) InterlockedMax(Store[text + TEXT_BOX + 3u], high.y, old);
+    uint reach = HoleReach();
+    MarkTiles(TilesAt, max(low, reach) - reach, min(high + reach, Picture - 1u), TILE, TileGrid().x);
+    MarkTiles(MemoryTilesAt, low, high, Point() * MEMORY_TILE, MemoryGrid().x);
 }
 
-// Select both exact signed FP32 ranks from most to least significant byte.
+// Select both exact signed FP32 ranks from most to least significant byte. The two dispatch sizes
+// are the number of texts and the number of chunks: even one large subtitle uses many groups.
 // Eight copies with an odd stride spread updates to popular bins across banks.
 groupshared uint histogram[8 * 513];
 groupshared uint partial[32], prefix[2], nextRank[2];
 
 [numthreads(512, 1, 1)]
 void histogram_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-    uint chunk = ChunkAt(group.x), slot = Samples[chunk];
-    uint at = 4u * Samples[slot], state = StateAt(slot);
-    uint first = Stats[at] + (group.x - Stats[at + 2u]) * CHUNK_SIZE;
-    uint end = min(first + CHUNK_SIZE, Stats[at + 1u]);
-    uint shift = Samples[state], mask = ~(0xffffffffu >> (24u - shift));
-    uint a = Samples[state + 1u], b = Samples[state + 2u];
-    [unroll] for (uint h = 0; h < 8; ++h) histogram[513u * h + lane] = 0u;
+    uint chunk = ChunkAt(group.x), text = TextAt(Store[chunk]);
+    uint first = Store[text + TEXT_START] + (group.x - Store[text + TEXT_CHUNK]) * CHUNK_KEYS;
+    uint end = min(first + CHUNK_KEYS, Store[text + TEXT_END]);
+    uint shift = Store[text + TEXT_DIGIT], mask = ~(0xffffffffu >> (24u - shift));
+    uint a = Store[text + TEXT_KEYS], b = Store[text + TEXT_KEYS + 1u];
+    [unroll] for (uint h = 0u; h < 8u; ++h) histogram[513u * h + lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
-    for (uint i = first + lane; i < end; i += 512u) {
-        uint key = Samples[Capacity + i];
+    [loop] for (uint i = first + lane; i < end; i += 512u) {
+        uint key = Store[KeysAt + i];
         uint bin = ((key >> shift) & 255u) + (lane & 7u) * 513u;
         if ((key & mask) == a) InterlockedAdd(histogram[bin], 1u);
         if (a != b && (key & mask) == b) InterlockedAdd(histogram[256u + bin], 1u);
     }
     GroupMemoryBarrierWithGroupSync();
     uint sum = 0u;
-    [unroll] for (uint k = 0; k < 8; ++k) sum += histogram[k * 513u + lane];
-    Samples[chunk + 1u + lane] = sum;
+    [unroll] for (uint k = 0u; k < 8u; ++k) sum += histogram[k * 513u + lane];
+    Store[chunk + 1u + lane] = sum;
 }
 
 [numthreads(512, 1, 1)]
 void quantiles_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-    uint at = 4u * Samples[group.x], state = StateAt(group.x);
-    uint shift = Samples[state];
-    uint a = Samples[state + 1u], b = Samples[state + 2u];
+    uint text = TextAt(group.x);
+    uint shift = Store[text + TEXT_DIGIT];
+    uint a = Store[text + TEXT_KEYS], b = Store[text + TEXT_KEYS + 1u];
     uint which = lane >> 8u;
-    uint rank = Samples[state + 3u + which];
-    uint first = Stats[at + 2u], n = ChunksFor(Stats[at + 1u] - Stats[at]);
+    uint rank = Store[text + TEXT_RANKS + which];
+    uint first = Store[text + TEXT_CHUNK];
+    uint chunks = (Store[text + TEXT_END] - Store[text + TEXT_START] + CHUNK_KEYS - 1u) / CHUNK_KEYS;
     uint bin = a == b ? lane & 255u : lane;
     uint sum = 0u;
-    for (uint i = 0u; i < n; ++i) sum += Samples[ChunkAt(first + i) + 1u + bin];
+    [loop] for (uint i = 0u; i < chunks; ++i) sum += Store[ChunkAt(first + i) + 1u + bin];
     uint own = sum;
     histogram[lane] = sum;
     GroupMemoryBarrierWithGroupSync();
@@ -182,12 +142,12 @@ void quantiles_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // preceding chunk totals and its own partial chunk, without a
     // barrier at every bit of the scan.
     uint base = lane & ~15u;
-    [unroll] for (uint j = 0; j < 15u; ++j) {
+    [unroll] for (uint j = 0u; j < 15u; ++j) {
         if (j < (lane & 15u)) sum += histogram[base + j];
     }
     if ((lane & 15u) == 15u) partial[lane >> 4u] = sum;
     GroupMemoryBarrierWithGroupSync();
-    [unroll] for (uint t = 0; t < 15u; ++t) {
+    [unroll] for (uint t = 0u; t < 15u; ++t) {
         if (t < (bucket >> 4u)) sum += partial[(lane >> 8u) * 16u + t];
     }
     uint prior = sum - own;
@@ -196,119 +156,39 @@ void quantiles_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         nextRank[which] = rank - prior;
     }
     AllMemoryBarrierWithGroupSync();
-    if (shift) {
-        if (!lane) Samples[state] = shift - 8u;
-        if (lane < 2u) {
-            Samples[state + 1u + lane] = prefix[lane];
-            Samples[state + 3u + lane] = nextRank[lane];
-        }
-    } else if (!lane) {
-        if (Stats[at + 3u]) {
-            Stats[at + 2u] = Stats[at + 3u] = 0u;
-            return;
-        }
-        uint2 source;
-        bool valid = SubtitleRenderAuthorized(source) &&
-            all(Picture == subtitle_render_source.zw) &&
-            all(Origin == uint2(TextIdentity[16u], TextIdentity[17u])) &&
-            all(Origin + Extent == uint2(TextIdentity[18u], TextIdentity[19u]));
-        float low = FromKey(prefix[0]), high = FromKey(prefix[1]);
-        float d = (high - low) * float(Picture.x);
-        Stats[at + 2u] = asuint(high);
-        Stats[at + 3u] = asuint(valid ? d * d / (1.0f + d * d) : 0.0f);
+    if (lane == 0u) Store[text + TEXT_DIGIT] = shift - 8u;
+    if (lane < 2u) {
+        Store[text + TEXT_KEYS + lane] = prefix[lane];
+        Store[text + TEXT_RANKS + lane] = nextRank[lane];
     }
 }
 
-// One group owns both eyes of a native source row. Read the cached
-// membership before replacing it with the ordinary slope-limited field.
-#define LANES 512
-#define PER_LANE 10
-groupshared float4 border[LANES];
-
-
-float2 ReadSceneEyes(uint2 pixel, uint2 size, bool stereo) {
-    float2 uv = DepthPosition(pixel) / float2(size);
-    float2 value = 0.0f;
-    if (stereo) {
-        uv.y = 0.5f * clamp(uv.y, 0.5f / size.y, 1.0f - 0.5f / size.y);
-        value.x = EyeParallax.SampleLevel(LinearSampler, uv, 0);
-        value.y = EyeParallax.SampleLevel(LinearSampler, uv + float2(0, 0.5f), 0);
-    } else {
-        value = BaseParallax.SampleLevel(LinearSampler, uv, 0).xx;
-    }
-    return value;
+// Texts are numbered by their place, from the top down and from left to right, so that nothing the
+// viewer sees depends on the order in which the card happened to find them.
+bool StandsBefore(uint a, uint b) {
+    uint3 one = uint3(Store[a + TEXT_BOX + 1u], Store[a + TEXT_BOX], Store[a + TEXT_LABEL]);
+    uint3 other = uint3(Store[b + TEXT_BOX + 1u], Store[b + TEXT_BOX], Store[b + TEXT_LABEL]);
+    return one.x < other.x || (one.x == other.x && (one.y < other.y || (one.y == other.y && one.z < other.z)));
 }
 
-[numthreads(LANES, 1, 1)]
-void field_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-    uint2 size, eyes;
-    BaseParallax.GetDimensions(size.x, size.y);
-    EyeParallax.GetDimensions(eyes.x, eyes.y);
-    bool stereo = eyes.y == size.y * 2u;
-    uint y = group.x;
-    uint span = (Picture.x + LANES - 1u) / LANES;
-    uint first = span * lane;
-    float2 step = Slopes / float(Picture.x);
-    // Bilinear interpolation at the edge of an active row needs one neighbour.
-    if (!lane) rowInk = ActiveRow(y) ? 2u : uint(ExportDense || ActiveRow(y - 1u) || ActiveRow(y + 1u));
+groupshared uint textsBefore;
+[numthreads(64, 1, 1)]
+void order_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    uint text = TextAt(group.x);
+    if (lane == 0u) textsBefore = 0u;
     GroupMemoryBarrierWithGroupSync();
-    if (!rowInk) return;
-    uint bits = 0u;
-    if (rowInk == 1u) {
-        for (uint x = lane; x < Picture.x; x += LANES) {
-            float2 q = ReadSceneEyes(uint2(x, y), size, stereo);
-            Result[uint2(x, y)] = q.x;
-            Result[uint2(x, y + Picture.y)] = q.y;
-        }
-        return;
-    }
-    // Each lane reads and then replaces only its own pixels.
-    for (uint x = first; x < min(first + span, Picture.x); ++x) {
-        if (Result[uint2(x, y)] != 0.0f) bits |= 1u << (x - first);
-    }
-    float2 v[PER_LANE];
-    float4 carry = -1.0f;
-    [unroll] for (uint i = 0u; i < PER_LANE; ++i) {
-        float2 q = -1.0f;
-        if (i < span && first + i < Picture.x) {
-            uint2 p = uint2(first + i, y);
-            q = ReadSceneEyes(p, size, stereo);
-            [branch] if (bits & (1u << i)) {
-                uint2 cell = Origin + ((2u * p + 1u) * Extent) / (2u * Picture);
-                uint label = Groups[cell / 4u];
-                if (label) {
-                    float target = asfloat(Stats[4u * label + 2u]);
-                    float weight = asfloat(Stats[4u * label + 3u]);
-                    q = lerp(q, target.xx, weight);
-                }
-            }
-        }
-        v[i] = q;
-        if (i < span) {
-            carry.xy = max(q, carry.xy - step);
-            carry.zw = max(carry.zw, q - float(i) * step.yx);
-        }
-    }
-    border[lane] = carry;
+    uint count = 0u;
+    [loop] for (uint other = lane; other < Table[STEP_FOUND]; other += 64u)
+        count += uint(!Store[TextAt(other) + TEXT_UNUSABLE] && StandsBefore(TextAt(other), text));
+    InterlockedAdd(textsBefore, count);
     GroupMemoryBarrierWithGroupSync();
-    [unroll] for (uint s = 1u; s < LANES; s *= 2u) {
-        if (lane >= s) carry.xy = max(carry.xy, border[lane - s].xy - float(s * span) * step);
-        if (lane + s < LANES) carry.zw = max(carry.zw, border[lane + s].zw - float(s * span) * step.yx);
-        GroupMemoryBarrierWithGroupSync();
-        border[lane] = carry;
-        GroupMemoryBarrierWithGroupSync();
-    }
-    float2 left = lane == 0u ? -1.0f : border[lane - 1u].xy;
-    float2 right = lane == LANES - 1u ? -1.0f : border[lane + 1u].zw;
-    [unroll] for (uint k = 0u; k < PER_LANE; ++k) {
-        left = max(v[k], left - step);
-        v[k] = left;
-    }
-    [unroll] for (int t = PER_LANE - 1; t >= 0; --t) {
-        if (uint(t) < span && first + t < Picture.x) {
-            right = max(v[t], right - step.yx);
-            Result[uint2(first + t, y)] = right.x;
-            Result[uint2(first + t, y + Picture.y)] = right.y;
+    if (lane == 0u) {
+        bool usable = !Store[text + TEXT_UNUSABLE];
+        Store[RootAt(Store[text + TEXT_LABEL]) + BLOCK_TEXT] = usable ? textsBefore + 1u : 0u;
+        uint old;
+        if (usable) {
+            Store[OrderAt + textsBefore] = group.x;
+            InterlockedAdd(Table[STEP_TEXTS], 1u, old);
         }
     }
 }

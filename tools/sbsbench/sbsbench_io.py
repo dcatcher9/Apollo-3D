@@ -13,6 +13,17 @@ from PIL import Image
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
+# How the harness writes the places of the source that the output shows. ``contract.json`` and
+# ``warp_map_shape.json`` both say it, so that a file cannot be read as something else.
+WARP_MAP_SHAPE_SCHEMA = 2
+WARP_MAP_FORMAT = {
+    "format": "R32G32_FLOAT",
+    "dtype": "float32-le",
+    "layout": "row-major",
+    "channels": 2,
+    "channel_names": ["source_x", "source_y"],
+}
+
 CURRENT_REQUIRED_GT_KEYS = frozenset({
     "required_gt_depth",
     "required_gt_flow",
@@ -38,21 +49,9 @@ def load_gray(path: str | os.PathLike[str]) -> np.ndarray:
     return rgb_luma(load_rgb(path))
 
 
-def load_depth(path: str, shape: tuple[int, int] | None = None) -> np.ndarray:
+def load_depth(path: str) -> np.ndarray:
     """Depth map -> float array. NPY preserves public-dataset metric depth; image sidecars and
     harness depth retain their existing normalized representation."""
-    if path.lower().endswith(".f32"):
-        if (not isinstance(shape, tuple) or len(shape) != 2 or
-                any(type(value) is not int or value <= 0 for value in shape)):
-            raise ValueError(f"raw float32 depth requires an exact (height, width) shape: {path}")
-        depth = np.fromfile(path, dtype="<f4")
-        if depth.size != shape[0] * shape[1]:
-            raise ValueError(
-                f"raw float32 depth size mismatch: {depth.size} != {shape[0] * shape[1]}: {path}")
-        depth = depth.reshape(shape)
-        if not np.isfinite(depth).all():
-            raise ValueError(f"raw float32 depth contains non-finite values: {path}")
-        return depth
     if path.lower().endswith(".npy"):
         depth = np.asarray(np.load(path, allow_pickle=False), dtype=np.float32).squeeze()
         if depth.ndim != 2:
@@ -82,14 +81,50 @@ def load_binary_source_mask(path: str | os.PathLike[str], shape: Sequence[int]) 
     return values == 255
 
 
+def scene_field_layout(contract: dict[str, Any]) -> tuple[int, int, tuple[int, int, int, int]]:
+    """Width, height and the picture's own part of ``base_parallax``, from a run's ``contract.json``."""
+    fields = contract.get("depth_fields") or {}
+    base = fields.get("base_parallax") or {}
+    size, content = base.get("size"), fields.get("content")
+    numbers = [*size, *content] if isinstance(size, list) and isinstance(content, list) else []
+    if (len(numbers) != 6 or len(size) != 2 or any(type(value) is not int for value in numbers) or
+            not (0 <= content[0] < content[2] <= size[0] and 0 <= content[1] < content[3] <= size[1]) or
+            base.get("file_pattern") != "base_parallax_<frame-id>.f32" or
+            fields.get("dtype") != "float32-le" or fields.get("layout") != "row-major"):
+        raise ValueError("contract.json does not describe base_parallax")
+    return size[0], size[1], tuple(content)
+
+
+def depth_ends(contract: dict[str, Any]) -> tuple[float, float]:
+    """How far in front of and behind the screen a run asked its scenes to reach, in percent of their width."""
+    setting = contract.get("depth_setting") or {}
+    numbers = [setting.get(key) for key in ("in_front", "behind", "window_multiplier")]
+    if any(type(number) not in (int, float) or not 0.0 <= number < np.inf for number in numbers):
+        raise ValueError("contract.json does not name the depth setting")
+    in_front, behind, window_multiplier = numbers
+    return in_front * window_multiplier, behind * window_multiplier
+
+
+def load_scene_field(
+        path: str | os.PathLike[str], layout: tuple[int, int, tuple[int, int, int, int]]) -> np.ndarray:
+    """The scene's shift for one eye over the whole source, without the padding of the network's size."""
+    width, height, (left, top, right, bottom) = layout
+    field = np.fromfile(path, dtype="<f4")
+    if field.size != width * height:
+        raise ValueError(f"scene field size mismatch: {field.size} floats != {width * height}: {path}")
+    field = field.reshape(height, width)[top:bottom, left:right]
+    if not np.isfinite(field).all():
+        raise ValueError(f"scene field contains non-finite values: {path}")
+    return field
+
+
 def load_warp_mapping(path: str | os.PathLike[str], shape: dict[str, Any]) -> np.ndarray:
-    """Load the harness-only exact inverse-warp map under its fail-closed shape contract."""
-    required = {
-        "schema": 1,
-        "dtype": "float32-le",
-        "layout": "row-major",
-        "channels": ["raw_reproject_source_u_normalized"],
-    }
+    """The place of the source that each output pixel shows: height x both eyes x (x, y).
+
+    Both run 0 to 1 over the source. Beside the picture x lies outside of that, and the draw shows
+    the picture's edge there. Pixels that show no picture have 0, 0.
+    """
+    required = {"schema": WARP_MAP_SHAPE_SCHEMA, **WARP_MAP_FORMAT}
     mismatched = {key: (expected, shape.get(key)) for key, expected in required.items()
                   if shape.get(key) != expected}
     width, height = shape.get("width"), shape.get("height")
@@ -108,11 +143,11 @@ def load_warp_mapping(path: str | os.PathLike[str], shape: dict[str, Any]) -> np
     if mismatched or not valid_geometry:
         raise ValueError(f"invalid warp-map shape contract: fields={mismatched}, shape={shape}")
     values = np.fromfile(path, dtype="<f4")
-    expected_values = width * height
+    expected_values = width * height * 2
     if values.size != expected_values:
         raise ValueError(
             f"warp-map size mismatch: {values.size} floats != {expected_values}: {path}")
-    mapping = values.reshape(height, width)
+    mapping = values.reshape(height, width, 2)
     if not np.isfinite(mapping).all():
         raise ValueError(f"warp map contains non-finite values: {path}")
     return mapping

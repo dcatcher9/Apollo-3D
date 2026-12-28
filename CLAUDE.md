@@ -117,7 +117,7 @@ source, contract, clip, and baseline changes together.
 Useful controlled levers are passed after `--extra`, for example:
 
 ```powershell
-& $SbsbenchPython tools/sbsbench/run_eval.py --comparison-only --label pop-1p0 --extra --pop-strength 1.0
+& $SbsbenchPython tools/sbsbench/run_eval.py --comparison-only --label front-3 --extra --depth-front 3.0
 ```
 
 GPU performance comparisons require serial runs and an otherwise idle GPU so timing evidence is
@@ -167,6 +167,10 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
   `src/confighttp_*.cpp` per route domain and shared helpers in `src/confighttp_common.*`;
   `src/nvhttp.cpp` (GameStream endpoints) with `src/nvhttp_pairing.cpp` and
   `src/nvhttp_client_store.cpp`; `src/httpcommon.cpp`, `src/config.cpp`, and `src/crypto.cpp`.
+- 3D depth setting (In front / Behind, one pair for Host 3D and one for Game 3D per screen): the
+  values and their limits in `src/stereo_depth.h`; for the local displays storage and live updates
+  in `src/stereo_depth_settings.*`, the API in `src/confighttp_local_display.cpp`, and the Web UI
+  control in `StereoDepthControl.vue`; a headset sends its own (`src/stream_wire.cpp`).
 - NVIDIA encoding: `src/nvenc/`.
 - App library (`apps.json` parsing, validation and migration): `src/apps_store.cpp`.
 - App and display lifecycle: `src/process.cpp`, `src/virtual_display_lifecycle.cpp`,
@@ -200,7 +204,7 @@ Use a scoped localhost HTTP server for rendered testing. Do not ask browser auto
   native pass in `src/platform/windows/host_sbs_pipeline.*`, Host 3D's authority decisions in
   `src/platform/windows/host_sbs_authority_tracker.*`, and `src/video_depth_estimator.*` (the
   check of a finished result in `src/video_depth_estimator_authentication.cpp`) with
-  `src/tensorrt_engine_pool.*` and the Host 3D building blocks in `src/host_sbs/` (text mask,
+  `src/tensorrt_engine_pool.*` and the Host 3D building blocks in `src/host_sbs/` (depth field, text mask,
   publication readback, depth timing, shader cache); `src_assets/windows/assets/shaders/directx/`, and
   `src/sbs_bench_harness.*`.
 - Text protection: the mask and its spatial groups in `src/host_sbs/text_protection.h` and

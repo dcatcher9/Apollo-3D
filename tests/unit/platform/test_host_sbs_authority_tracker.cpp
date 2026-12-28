@@ -282,8 +282,10 @@ TEST(HostSbsAuthorityTrackerTest, FixtureRenderAuthorityFollowsTheContextInstanc
   tracker.attribute_subtitles(slot, desc);
   EXPECT_EQ(slot.test_instance, 7u);
   EXPECT_TRUE(slot.subtitle_context_eligible);
-  // The fixture's context is a player's: its text is found by the host, not given to it.
+  // The fixture's context is a player's: its text is found by the host, not given to it, and its
+  // window counts as a picture in a window.
   EXPECT_FALSE(slot.subtitle_text_given);
+  EXPECT_TRUE(slot.video_player);
   EXPECT_EQ(slot.subtitle_context_generation, tracker.subtitle_context().generation());
   EXPECT_TRUE(tracker.window_region_authorized_for_render(slot));
 
@@ -417,4 +419,5 @@ TEST(HostSbsAuthorityTrackerTest, ATextGamesIdsAloneGrantNoSubtitleContext) {
   tracker.attribute_subtitles(slot, desc);
   EXPECT_FALSE(slot.subtitle_context_eligible);
   EXPECT_FALSE(slot.subtitle_text_given);
+  EXPECT_FALSE(slot.video_player);
 }

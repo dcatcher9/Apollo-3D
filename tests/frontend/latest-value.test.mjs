@@ -10,12 +10,12 @@ const gate = () => {
   return { waiting, open }
 }
 
-test('alternating pad and Volume edits keep the final triplet during the cooldown', async () => {
+test('moves of both ends during the cooldown keep the last pair', async () => {
   const sent = []
   const send = latestValueSender(async value => sent.push(value), 22)
-  const first = { strength: 2, zero_adjustment: 0, volume_percent: 100 }
-  const second = { ...first, volume_percent: 0 }
-  const last = { ...second, strength: 3.5, zero_adjustment: 0.8 }
+  const first = { front: 5, behind: 0 }
+  const second = { ...first, behind: 1.2 }
+  const last = { ...second, front: 6.8 }
   await send(first)
   const pending = send(second)
   const done = send(last)

@@ -16,14 +16,13 @@ import authenticated_metric_sources  # noqa: E402
 import run_eval  # noqa: E402
 import sbs_subtitle_metrics as subtitle_metrics  # noqa: E402
 import sbsbench  # noqa: E402
+from sbs_mapping_shape import with_straight_rows  # noqa: E402
 
 
 def mapping_shape(width, height):
     return {
-        "schema": 1,
-        "dtype": "float32-le",
-        "layout": "row-major",
-        "channels": ["raw_reproject_source_u_normalized"],
+        "schema": sbsbench.WARP_MAP_SHAPE_SCHEMA,
+        **sbsbench.WARP_MAP_FORMAT,
         "width": 2 * width,
         "height": height,
         "eye_width": width,
@@ -42,11 +41,13 @@ def binocular_geometry(width, height, disparity=None, valid=None, support_weight
         valid = np.ones((height, width), dtype=bool)
     if support_weight is None:
         support_weight = np.where(valid, 1.0, 0.0)
+    rows = (np.arange(height, dtype=np.float32) + 0.5) / height
     return {
         "target_u": (np.arange(width, dtype=np.float32) + 0.5) / width,
-        "source_v": (np.arange(height, dtype=np.float32) + 0.5) / height,
+        "output_v": rows,
+        "source_v": np.broadcast_to(rows[:, None], (height, width)).copy(),
         "disparity": np.asarray(disparity, dtype=np.float32),
-        "symmetry": np.zeros((height, width), dtype=np.float32),
+        "common_shift": np.zeros((height, width), dtype=np.float32),
         "weight": np.where(valid, 1.0, 0.0).astype(np.float32),
         "support_weight": np.asarray(support_weight, dtype=np.float32),
         "valid": np.asarray(valid, dtype=bool),
@@ -117,12 +118,12 @@ class SubtitleMetricTests(unittest.TestCase):
         tight_metrics = subtitle_metrics.measure_subtitle_region(
             source, source, source, loose, mapping_shape(width, height), geometry,
             overlay_mask=tight)
-        legacy_metrics = subtitle_metrics.measure_subtitle_region(
+        loose_metrics = subtitle_metrics.measure_subtitle_region(
             source, source, source, loose, mapping_shape(width, height), geometry)
 
         self.assertEqual(tight_metrics["subtitle_constant_plane_rms_error_pct"], 0.0)
         self.assertGreater(
-            legacy_metrics["subtitle_constant_plane_rms_error_pct"], 0.1)
+            loose_metrics["subtitle_constant_plane_rms_error_pct"], 0.1)
         self.assertEqual(
             tight_metrics["subtitle_region_authored_count"], width * height)
 
@@ -151,6 +152,23 @@ class SubtitleMetricTests(unittest.TestCase):
             measured["subtitle_constant_plane_rms_error_pct"], 0.0, places=6)
         self.assertAlmostEqual(
             measured["subtitle_plane_abs_disparity_pct"], target, places=6)
+
+    def test_authored_rows_are_found_where_the_eyes_show_them(self):
+        width, height = 32, 16
+        source = np.full((height, width), 0.5, dtype=np.float32)
+        source[6:10] = stripe_frame(width, 4)
+        region = np.zeros(source.shape, bool)
+        region[6:10] = True
+        # Both eyes show each row of the source two rows higher.
+        eyes = np.concatenate((source[2:], source[-1:], source[-1:]))
+        geometry = binocular_geometry(width, height)
+        geometry["source_v"] = np.clip(geometry["source_v"] + 2.0 / height, 0.0, 1.0)
+        measured = subtitle_metrics.measure_subtitle_region(
+            eyes, eyes, source, region, mapping_shape(width, height), geometry)
+        self.assertEqual(measured["subtitle_region_authored_count"], 4 * width)
+        self.assertEqual(measured["subtitle_region_binocular_support_pct"], 100.0)
+        self.assertAlmostEqual(
+            measured["subtitle_sharpness_preservation_pct"], 100.0, places=4)
 
     def test_worse_eye_horizontal_blur_reduces_sharpness(self):
         width, height = 32, 16
@@ -189,7 +207,7 @@ class SubtitleMetricTests(unittest.TestCase):
         valid[:, :2] = False
         geometry = binocular_geometry(width, height, valid=valid)
         geometry["disparity"][~valid] = np.nan
-        geometry["symmetry"][~valid] = np.nan
+        geometry["common_shift"][~valid] = np.nan
         measured = subtitle_metrics.measure_subtitle_region(
             source, source, source, np.ones(source.shape, bool),
             mapping_shape(width, height), geometry)
@@ -262,7 +280,7 @@ class SubtitleMetricTests(unittest.TestCase):
         self.assertAlmostEqual(
             measured["subtitle_glyph_output_area_coverage_pct"], 1.0, places=6)
 
-    def test_legacy_constant_plane_residual_is_diagnostic(self):
+    def test_constant_plane_residual_is_diagnostic(self):
         with open(os.path.join(SCRIPT_DIR, "thresholds.json"), encoding="utf-8") as stream:
             spec = json.load(stream)["metrics"][
                 "subtitle_constant_plane_rms_error_pct"]
@@ -322,7 +340,7 @@ class SubtitleMetricTests(unittest.TestCase):
             [failure["metric"] for failure in failures],
             [])
 
-    def test_plane_magnitude_is_diagnostic_after_exact_closure_migration(self):
+    def test_plane_magnitude_is_diagnostic(self):
         with open(os.path.join(SCRIPT_DIR, "thresholds.json"), encoding="utf-8") as stream:
             spec = json.load(stream)["metrics"]["subtitle_plane_abs_disparity_pct"]
         self.assertEqual(spec["role"], "diagnostic")
@@ -855,7 +873,7 @@ class SubtitleSidecarContractTests(unittest.TestCase):
                 }, stream)
             source_u = (np.arange(width, dtype=np.float32) + 0.5) / width
             eye_map = np.broadcast_to(source_u, (height, width))
-            np.concatenate((eye_map, eye_map), axis=1).astype("<f4").tofile(
+            with_straight_rows(np.concatenate((eye_map, eye_map), axis=1)).tofile(
                 os.path.join(sequence, "warp_map_00000.f32"))
             with open(os.path.join(sequence, "warp_map_shape.json"), "w",
                       encoding="utf-8") as stream:

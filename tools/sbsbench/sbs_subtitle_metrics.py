@@ -2,9 +2,9 @@
 
 The loose region and optional tight glyph/outline mask are authenticated ground truth in
 source-frame coordinates. This module never detects text. Tight canonical visibility is the hard
-authority. Independent vertical-band soft-plane conformance is a diagnostic of the scored output;
-run_eval scores Base, which carries no subtitle protection. Loose-region support and global plane
-statistics remain compatibility diagnostics.
+authority. The scored pictures show the scene without letters laid over it, so the soft-plane score of
+each vertical band says how text that is part of the picture follows the scene's depth. It, the
+loose region's support and the statistics of one plane for all text are diagnostics.
 """
 
 from __future__ import annotations
@@ -104,21 +104,24 @@ def _sample_region_nearest(region, u, v):
 
 def _validate_geometry(binocular_geometry, shape):
     target_u = np.asarray(binocular_geometry.get("target_u"), dtype=np.float32)
+    output_v = np.asarray(binocular_geometry.get("output_v"), dtype=np.float32)
     source_v = np.asarray(binocular_geometry.get("source_v"), dtype=np.float32)
     disparity = np.asarray(binocular_geometry.get("disparity"), dtype=np.float32)
-    symmetry = np.asarray(binocular_geometry.get("symmetry"), dtype=np.float32)
+    common_shift = np.asarray(binocular_geometry.get("common_shift"), dtype=np.float32)
     weight = np.asarray(binocular_geometry.get("weight"), dtype=np.float32)
     support_weight = np.asarray(
         binocular_geometry.get("support_weight"), dtype=np.float32)
     valid = np.asarray(binocular_geometry.get("valid"), dtype=bool)
-    expected = (source_v.size, target_u.size)
-    if (target_u.ndim != 1 or source_v.ndim != 1 or disparity.shape != expected or
-            symmetry.shape != expected or weight.shape != expected or
+    expected = (output_v.size, target_u.size)
+    if (target_u.ndim != 1 or output_v.ndim != 1 or source_v.shape != expected or
+            disparity.shape != expected or
+            common_shift.shape != expected or weight.shape != expected or
             support_weight.shape != expected or valid.shape != expected):
         raise ValueError("subtitle metric binocular geometry is inconsistent")
-    if (not np.isfinite(target_u).all() or not np.isfinite(source_v).all() or
+    if (not np.isfinite(target_u).all() or not np.isfinite(output_v).all() or
+            not np.isfinite(source_v).all() or
             not np.isfinite(disparity[valid]).all() or
-            not np.isfinite(symmetry[valid]).all() or
+            not np.isfinite(common_shift[valid]).all() or
             not np.isfinite(weight[valid]).all() or
             not np.isfinite(support_weight).all()):
         raise ValueError("subtitle metric binocular geometry contains non-finite evidence")
@@ -131,17 +134,15 @@ def _validate_geometry(binocular_geometry, shape):
     if (eye_width <= 0 or eye_height <= 0 or not 0.0 < scale_x <= 1.0 or
             not 0.0 < scale_y <= 1.0):
         raise ValueError("subtitle metric shape contract is incomplete")
-    return target_u, source_v, disparity, symmetry, weight, support_weight, valid
+    return target_u, output_v, source_v, disparity, common_shift, weight, support_weight, valid
 
 
 def measure_subtitle_region(left, right, source, region, shape, binocular_geometry,
                             overlay_mask=None):
-    """Measure glyph-local geometry and legacy subtitle diagnostics.
+    """Measure how the text of an authored region stands and what of it both eyes can see.
 
-    The tight-mask hard metric preserves canonical visibility. The independent vertical-band
-    five-eye-pixel score retains its frozen synthetic qualification reference without becoming a
-    universal release gate. Global constant-plane RMS/variance and output-area coverage remain
-    diagnostics.
+    The visibility of the tight mask's samples is held to a limit. The score of the vertical bands,
+    RMS and variance about one plane and the output-area coverages are diagnostics.
     Insufficient evidence abstains instead of returning a false zero.
     """
     left = np.asarray(left, dtype=np.float32)
@@ -167,15 +168,14 @@ def measure_subtitle_region(left, right, source, region, shape, binocular_geomet
             np.isfinite(source).all()):
         raise ValueError("subtitle metric image evidence contains non-finite values")
 
-    (target_u, source_v, disparity, symmetry, weight, support_weight,
+    (target_u, output_v, source_v, disparity, common_shift, weight, support_weight,
      valid) = _validate_geometry(binocular_geometry, shape)
     source_u_grid = np.broadcast_to(target_u[None, :], valid.shape)
-    source_v_grid = np.broadcast_to(source_v[:, None], valid.shape)
     out = {}
     nominal_output_step = float(shape["content_scale_x"]) * eye_width / target_u.size
 
     def coverage(mask, prefix):
-        sampled = _sample_region_nearest(mask, source_u_grid, source_v_grid)
+        sampled = _sample_region_nearest(mask, source_u_grid, source_v)
         authored = int(np.count_nonzero(sampled))
         supported = sampled & valid
         count = int(np.count_nonzero(supported))
@@ -225,7 +225,7 @@ def measure_subtitle_region(left, right, source, region, shape, binocular_geomet
         band_inliers = []
         all_bands_supported = bool(bands)
         for low_v, high_v in bands:
-            band_support = scoring_support & (source_v_grid >= low_v) & (source_v_grid < high_v)
+            band_support = scoring_support & (source_v >= low_v) & (source_v < high_v)
             band_count = int(np.count_nonzero(band_support))
             if band_count < MIN_SUBTITLE_REGION_SAMPLES:
                 all_bands_supported = False
@@ -242,28 +242,28 @@ def measure_subtitle_region(left, right, source, region, shape, binocular_geomet
             # cannot hide a damaged translated note elsewhere in the frame.
             out["subtitle_glyph_soft_plane_inlier_pct"] = min(band_inliers)
 
-    # Invert the stored mean-camera residual and binocular disparity to obtain each eye's output
-    # position for every canonical source sample.  Sampling the rendered eyes there registers the
-    # post-warp text back onto the same grid used by the unwarped source denominator.
+    # The shift both eyes have in common and the binocular disparity give each eye's output
+    # position for every canonical source sample.  Sampling the rendered eyes there, on the output
+    # row that shows the source row, registers the post-warp text back onto the same grid used by
+    # the unwarped source denominator.
     scale_x = float(shape["content_scale_x"])
     scale_y = float(shape["content_scale_y"])
     lo_x = 0.5 * (1.0 - scale_x)
     lo_y = 0.5 * (1.0 - scale_y)
     unwarped_x = (lo_x + target_u * scale_x) * eye_width - 0.5
-    mean_x = unwarped_x[None, :] + symmetry
+    mean_x = unwarped_x[None, :] + common_shift
     left_x = mean_x - 0.5 * disparity
     right_x = mean_x + 0.5 * disparity
     # Rejected folds/gaps carry NaN positions by contract. They do not vote, but the dense image
     # sampler still needs harmless finite coordinates for those array cells.
     left_x = np.where(valid, left_x, unwarped_x[None, :])
     right_x = np.where(valid, right_x, unwarped_x[None, :])
-    output_v = np.broadcast_to(
-        (lo_y + source_v * scale_y)[:, None], valid.shape)
-    before = _sample_scalar_uv(source, source_u_grid, source_v_grid)
+    eye_v = np.broadcast_to((lo_y + output_v * scale_y)[:, None], valid.shape)
+    before = _sample_scalar_uv(source, source_u_grid, source_v)
     after_left = _sample_scalar_uv(
-        left, (left_x + 0.5) / float(eye_width), output_v)
+        left, (left_x + 0.5) / float(eye_width), eye_v)
     after_right = _sample_scalar_uv(
-        right, (right_x + 0.5) / float(eye_width), output_v)
+        right, (right_x + 0.5) / float(eye_width), eye_v)
 
     gradient_support = scoring_support[:, 1:] & scoring_support[:, :-1]
     gradient_count = int(np.count_nonzero(gradient_support))

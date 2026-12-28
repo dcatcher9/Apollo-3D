@@ -60,34 +60,6 @@ The add-on supports SDR and native HDR input and includes the GPU renderer; no s
 or preset is required. See [ReShade setup](reshade-sbs.md#setup) for installation, resolution and
 codec requirements. Adjust stereo strength in **ReShade → Add-ons → Sunshine 3D**.
 
-### local_ar_pop_strength
-
-<table>
-    <tr>
-        <td>Description</td>
-        <td>
-            Sets the 3D strength of <strong>locally connected AR glasses</strong>. Host 3D and
-            text games use the value directly. For ReShade games, <code>1.75</code> leaves the
-            game's own strength unchanged. Higher values create more depth but may be harder to
-            focus. On the depth pad, drag right for more depth or left for less.
-            Drag up to bring the picture closer or down to move it farther away. Arrow keys
-            move one step. Both values apply and save together. <strong>Default</strong> or
-            the Home key restores strength <code>2.00</code> and placement <code>0.00</code>. The shutter monitor has its own
-            <a href="#local_monitor_pop_strength">local_monitor_pop_strength</a>. Remote streams
-            use the client's setting. Offline conversion uses <code>2.00</code>.
-        </td>
-    </tr>
-    <tr><td>Default</td><td><code>2.00</code></td></tr>
-    <tr>
-        <td>Range</td>
-        <td><code>1.50</code>-<code>3.50</code></td>
-    </tr>
-</table>
-
-Host AI 3D always uses continuous adaptive zero/amplitude, linear depth displacement and the
-adaptive subtitle UI plane. Their [pipeline contract](host-sbs.md#adaptive-geometry-and-subtitle-plane)
-owns the policy. The former experiment selector has been retired.
-
 ### sbs_3d_subtitle_apps
 
 <table>
@@ -1050,6 +1022,137 @@ does not start it; choose **Start 3D** in the web UI or tray, or press Ctrl+Alt+
     </tr>
 </table>
 
+### local_ar_host_depth_front
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How far the nearest things come out of the screen on <strong>AR glasses connected to this PC</strong>
+            when their source is <strong>Host 3D</strong>. The number is the distance between the left and
+            the right picture, in percent of the picture's width. It counts only together with
+            <a href="#local_ar_host_depth_behind">local_ar_host_depth_behind</a>: when one of the two is
+            missing or out of range, both have their default. <code>0.0</code> for both is the ordinary
+            flat picture.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">
+            <code>5.0</code>. A screen wider than 3.56 m starts with less:
+            5.0 × 3.56 / <a href="#local_ar_screen_width">its width in metres</a>.
+        </td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2">
+            <code>0.0</code>-<code>8.0</code> in steps of <code>0.1</code>, and at most
+            <code>8.0</code> together with the number behind the screen
+        </td>
+    </tr>
+</table>
+
+The glasses and the [shutter monitor](#local_monitor_host_depth_front) each have their own
+depth for Host 3D and for Game 3D, and one width for both. Set it under **3D depth** in the card of
+the local display on the web UI's home page: the control always belongs to the source chosen
+there. A change takes effect at once, also while 3D is running, and is written to these options.
+A value edited in the file is read when Sunshine starts.
+
+A streamed headset has nothing to do with these options: its depth is set in the headset app,
+which also keeps it. Offline conversion uses `5.0` and `0.0`.
+
+[Host SBS pipeline](host-sbs.md#depth-setting) owns what a picture does with the two numbers.
+
+### local_ar_host_depth_behind
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How far the background lies behind the screen on <strong>AR glasses connected to this PC</strong>
+            when their source is <strong>Host 3D</strong>, in the unit of
+            <a href="#local_ar_host_depth_front">local_ar_host_depth_front</a>. On a wide screen the picture
+            uses less than is set here, so that your eyes never have to turn outwards: at most 6.3 divided by
+            <a href="#local_ar_screen_width">its width in metres</a>, and at most <code>1.7</code> while the
+            width is not known. The setting itself stays as it is and counts in full again on a smaller
+            screen.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2"><code>0.0</code></td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2"><code>0.0</code>-<code>3.1</code> in steps of <code>0.1</code></td>
+    </tr>
+</table>
+
+### local_ar_game_depth_front
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How far the nearest things come out of the screen on <strong>AR glasses connected to this PC</strong>
+            when their source is <strong>Game 3D</strong>, with the meaning, the default and the range of
+            <a href="#local_ar_host_depth_front">local_ar_host_depth_front</a>. It counts only together with
+            <a href="#local_ar_game_depth_behind">local_ar_game_depth_behind</a>. A game that brings its own 3D
+            takes its strength from the sum of the two numbers; see
+            <a href="reshade-sbs.md">Game 3D</a>.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2"><code>5.0</code></td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2"><code>0.0</code>-<code>8.0</code> in steps of <code>0.1</code></td>
+    </tr>
+</table>
+
+### local_ar_game_depth_behind
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How far the background lies behind the screen on <strong>AR glasses connected to this PC</strong>
+            when their source is <strong>Game 3D</strong>, with the limits of
+            <a href="#local_ar_host_depth_behind">local_ar_host_depth_behind</a>.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2"><code>0.0</code></td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2"><code>0.0</code>-<code>3.1</code> in steps of <code>0.1</code></td>
+    </tr>
+</table>
+
+### local_ar_screen_width
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How wide the picture in the glasses looks, in metres. 130 inches are about 2.9 m. It limits what
+            lies behind the screen in both modes and decides what a mode without a saved depth starts with.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2"><code>0</code>: the width is not known</td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2"><code>0.2</code>-<code>30</code>, with up to two decimals</td>
+    </tr>
+</table>
+
 The `local_monitor_*` options below apply when `local_display_surface` is `shutter_monitor`.
 The private virtual source takes the selected monitor's original desktop rectangle and primary
 role, with automatic window and cursor handoff. The physical sink remains active for stereo
@@ -1090,73 +1193,109 @@ scanout; other monitors stay usable. See
     </tr>
 </table>
 
-### local_ar_volume_percent
-
-The Volume slider for local AR glasses adjusts relief within surfaces in Host 3D and
-Game 3D. The range is 0 through 350. Default is 100. The local display panel saves
-this value with the pad position when [Volume](#sbs_3d_volume) is enabled.
-
-### local_monitor_volume_percent
-
-The shutter monitor stores its own Volume percentage for Host 3D and Game 3D.
-Default is 100. The slider ranges from 0 through 350.
-
-### local_ar_zero_adjustment
+### local_monitor_host_depth_front
 
 <table>
     <tr>
         <td>Description</td>
         <td colspan="2">
-            Moves the whole 3D picture on <strong>locally connected AR glasses</strong> toward
-            the viewer (positive) or away from the viewer (negative), for Host 3D and Game 3D
-            alike. The vertical axis of the depth pad adjusts placement immediately.
-            <strong>Default</strong> restores <code>0.00</code>. The shutter monitor has its own
-            <a href="#local_monitor_zero_adjustment">local_monitor_zero_adjustment</a>. Remote
-            streams use the client's setting. Offline conversion uses <code>0.00</code>.
+            How far the nearest things come out of the screen on the <strong>shutter monitor</strong> when its
+            source is <strong>Host 3D</strong>, with the meaning, the default and the range of
+            <a href="#local_ar_host_depth_front">local_ar_host_depth_front</a>. It counts only together with
+            <a href="#local_monitor_host_depth_behind">local_monitor_host_depth_behind</a>.
         </td>
     </tr>
     <tr>
         <td>Default</td>
-        <td colspan="2"><code>0.00</code></td>
+        <td colspan="2"><code>5.0</code></td>
     </tr>
     <tr>
         <td>Range</td>
-        <td colspan="2"><code>-0.20</code>-<code>0.80</code></td>
+        <td colspan="2"><code>0.0</code>-<code>8.0</code> in steps of <code>0.1</code></td>
     </tr>
 </table>
 
-### local_monitor_zero_adjustment
+### local_monitor_host_depth_behind
 
 <table>
     <tr>
         <td>Description</td>
         <td colspan="2">
-            The same adjustment for the shutter monitor, from <code>-0.20</code> to
-            <code>0.80</code>. The glasses keep their own
-            <a href="#local_ar_zero_adjustment">local_ar_zero_adjustment</a>.
+            How far the background lies behind the screen on the <strong>shutter monitor</strong> when its
+            source is <strong>Host 3D</strong>, with the limits of
+            <a href="#local_ar_host_depth_behind">local_ar_host_depth_behind</a>.
         </td>
     </tr>
     <tr>
         <td>Default</td>
-        <td colspan="2"><code>0.00</code></td>
+        <td colspan="2"><code>0.0</code></td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2"><code>0.0</code>-<code>3.1</code> in steps of <code>0.1</code></td>
     </tr>
 </table>
 
-### local_monitor_pop_strength
+### local_monitor_game_depth_front
 
 <table>
     <tr>
         <td>Description</td>
         <td colspan="2">
-            The 3D strength of the shutter monitor, from <code>1.50</code> to <code>3.50</code>,
-            for Host 3D and Game 3D alike. The depth pad works like the one for AR glasses.
-            <strong>Default</strong> resets strength to <code>2.00</code> and placement to <code>0.00</code>. The glasses keep
-            their own <a href="#local_ar_pop_strength">local_ar_pop_strength</a>.
+            How far the nearest things come out of the screen on the <strong>shutter monitor</strong> when its
+            source is <strong>Game 3D</strong>, with the meaning, the default and the range of
+            <a href="#local_ar_game_depth_front">local_ar_game_depth_front</a>. It counts only together with
+            <a href="#local_monitor_game_depth_behind">local_monitor_game_depth_behind</a>.
         </td>
     </tr>
     <tr>
         <td>Default</td>
-        <td colspan="2"><code>2.00</code></td>
+        <td colspan="2"><code>5.0</code></td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2"><code>0.0</code>-<code>8.0</code> in steps of <code>0.1</code></td>
+    </tr>
+</table>
+
+### local_monitor_game_depth_behind
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How far the background lies behind the screen on the <strong>shutter monitor</strong> when its
+            source is <strong>Game 3D</strong>, with the limits of
+            <a href="#local_ar_game_depth_behind">local_ar_game_depth_behind</a>.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2"><code>0.0</code></td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2"><code>0.0</code>-<code>3.1</code> in steps of <code>0.1</code></td>
+    </tr>
+</table>
+
+### local_monitor_screen_width
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How wide the picture on the monitor is, in metres. 27 inches are about 0.6 m. It does what
+            <a href="#local_ar_screen_width">local_ar_screen_width</a> does for the glasses.
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2"><code>0</code>: the width is not known</td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2"><code>0.2</code>-<code>30</code>, with up to two decimals</td>
     </tr>
 </table>
 
@@ -1635,23 +1774,6 @@ lead and measured `17` µs service overhead.
         <td colspan="2"><code>fec_percentage = 20</code></td>
     </tr>
 </table>
-
-### sbs_3d_volume
-
-Experimental, disabled by default. Add `sbs_3d_volume = enabled` to the host configuration
-and restart the host to enhance curvature on continuous depth surfaces, including
-nonhuman objects. Volume uses the current depth field independently of Focus.
-Only Focus requests a person matte and blurs the background. Volume does not
-change which pixels stay sharp.
-
-The per-eye correction is limited to 0.2% of the analyzed width. Motion can expose
-depth errors. Authored SBS bypasses conversion.
-
-Enable independent Volume control for compatible headsets and local displays.
-The default is disabled. Restart Sunshine after changing this setting. On supported
-sessions 0% disables surface enhancement, 100% selects the Tune 14 reference strength
-and 350% uses remaining headroom. Native games require the updated Game 3D add-on.
-Older clients keep their existing pad or strength control.
 
 ### sbs_3d_max_encode_width
 

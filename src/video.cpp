@@ -113,14 +113,11 @@ namespace video {
       return workers;
     }
 
-    sbs_telemetry_snapshot_t make_unavailable_sbs_telemetry_snapshot(
-      std::uint32_t generation,
-      const config::video_t::sbs_t &settings
-    ) {
+    sbs_telemetry_snapshot_t make_unavailable_sbs_telemetry_snapshot(const std::uint32_t generation) {
       sbs_telemetry_snapshot_t snapshot;
       snapshot.status = sbs_telemetry_sample_status_e::unavailable;
       snapshot.generation = generation;
-      apply_sbs_telemetry_config(snapshot, settings);
+      apply_sbs_telemetry_config(snapshot);
       return snapshot;
     }
 
@@ -189,19 +186,10 @@ namespace video {
     async_teardown_workers().seal_and_drain();
   }
 
-  void apply_sbs_telemetry_config(
-    sbs_telemetry_snapshot_t &snapshot,
-    const config::video_t::sbs_t &settings
-  ) noexcept {
+  void apply_sbs_telemetry_config(sbs_telemetry_snapshot_t &snapshot) noexcept {
     snapshot.valid_fields |= sbs_telemetry_valid_field::config;
     snapshot.runtime_flags &= ~sbs_telemetry_runtime_flag::adaptive_enabled;
-    // Telemetry v1 requires one of its three legacy plane values whenever VALID_CONFIG is set,
-    // but it cannot represent V2's adaptive zero and linear relative-depth geometry. Keep the neutral
-    // compatibility value stable; V2 has no configurable zero-plane field for this protocol.
     snapshot.zero_plane_mode = 2;
-    snapshot.pop_floor = static_cast<float>(settings.pop_strength);
-    snapshot.pop_ceiling = snapshot.pop_floor;
-    snapshot.effective_pop = snapshot.pop_floor;
   }
 
   std::uint32_t next_sbs_telemetry_generation() noexcept {
@@ -2102,16 +2090,13 @@ namespace video {
       session_config.sbs_depth_pipeline_ready_event =
         std::make_shared<safe::event_t<bool>>();
       session_config.sbs_config = config::video.sbs;
-      // The strength is the stream's own, not a setting: keep its owner and start with what the
-      // owner has now.
-      session_config.sbs_config.live_pop_strength = config.sbs_config.live_pop_strength;
-      session_config.sbs_config.live_game_strength = config.sbs_config.live_game_strength;
+      // The depth and Focus have owners outside this session. Keep them, and start with the depth
+      // that is in effect now.
+      session_config.sbs_config.live_depth = config.sbs_config.live_depth;
+      session_config.sbs_config.live_game_depth = config.sbs_config.live_game_depth;
       session_config.sbs_config.live_focus = config.sbs_config.live_focus;
-      if (const auto &strength = session_config.sbs_config.live_pop_strength) {
-        const auto position = strength->load(std::memory_order_relaxed);
-        session_config.sbs_config.pop_strength = position.strength;
-        session_config.sbs_config.zero_adjustment = position.zero_adjustment;
-        session_config.sbs_config.volume_percent = position.volume_percent;
+      if (const auto &live_depth = is_game_mode(current_sbs_mode) ? session_config.sbs_config.live_game_depth : session_config.sbs_config.live_depth) {
+        session_config.sbs_config.depth = live_depth->load();
       }
       // Remote provider selection is explicit and immutable within this presentation request.
       const bool game_provider = is_game_mode(current_sbs_mode);
@@ -2127,8 +2112,7 @@ namespace video {
       // is CPU-only and does not activate telemetry sampling; the render path remains completely
       // dormant until the client's subscription latch is enabled.
       sbs_telemetry_event->raise(make_unavailable_sbs_telemetry_snapshot(
-        session_config.sbs_telemetry_generation,
-        session_config.sbs_config
+        session_config.sbs_telemetry_generation
       ));
       int runtime_max_width = nvenc::max_encode_width_for_codec(session_config.videoFormat).value_or(0);
       int runtime_max_height = nvenc::max_encode_height_for_codec(session_config.videoFormat).value_or(0);
@@ -2187,9 +2171,9 @@ namespace video {
         }
       }
       BOOST_LOG(info) << "Encode session: Host SBS mode "sv
-                      << current_sbs_mode << ", strength "sv
-                      << session_config.sbs_config.pop_strength
-                      << ", provider '"sv << (game_provider ? "ReShade" : host_sbs_v2_depth_model().name) << "', output "sv
+                      << current_sbs_mode << ", depth "sv
+                      << session_config.sbs_config.depth.front << " % in front of the screen and "sv
+                      << session_config.sbs_config.depth.behind << " % behind it, provider '"sv << (game_provider ? "ReShade" : host_sbs_v2_depth_model().name) << "', output "sv
                       << session_config.width << 'x' << session_config.height;
 
       auto recover_failed_sbs_session = [&]() {

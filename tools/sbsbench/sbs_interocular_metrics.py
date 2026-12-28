@@ -1,6 +1,6 @@
 """Shared exact source-registration helpers for offline SBS metrics.
 
-These routines invert an eye's production output-to-source U map onto a canonical source raster
+These routines invert the columns of an eye's production map onto a canonical source raster
 while rejecting folds, clamped samples, disjoint source intervals, and ambiguous correspondences.
 The phase/orientation and photometric-rivalry detectors plus exact binocular geometry use this
 common implementation so their validity masks cannot drift apart.
@@ -62,24 +62,6 @@ def _weighted_percentile(values, weights, quantile):
     cumulative = np.cumsum(weights)
     target = float(np.clip(quantile, 0.0, 1.0)) * cumulative[-1]
     return float(values[min(np.searchsorted(cumulative, target, side="left"), values.size - 1)])
-
-
-def _sample_source_grid(source, width, height):
-    """Bilinearly sample the mono source at canonical pixel-center UV coordinates."""
-    source = np.asarray(source, dtype=np.float32)
-    source_height, source_width = source.shape
-    u = (np.arange(width, dtype=np.float32) + 0.5) / float(width)
-    v = (np.arange(height, dtype=np.float32) + 0.5) / float(height)
-    x = np.clip(u * source_width - 0.5, 0.0, source_width - 1.0)
-    y = np.clip(v * source_height - 0.5, 0.0, source_height - 1.0)
-    x0, y0 = np.floor(x).astype(np.int32), np.floor(y).astype(np.int32)
-    x1, y1 = np.minimum(x0 + 1, source_width - 1), np.minimum(y0 + 1, source_height - 1)
-    fx, fy = x - x0, y - y0
-    top = (1.0 - fx[None, :]) * source[y0[:, None], x0[None, :]]
-    top += fx[None, :] * source[y0[:, None], x1[None, :]]
-    bottom = (1.0 - fx[None, :]) * source[y1[:, None], x0[None, :]]
-    bottom += fx[None, :] * source[y1[:, None], x1[None, :]]
-    return ((1.0 - fy[:, None]) * top + fy[:, None] * bottom).astype(np.float32)
 
 
 def _sample_output_row(image, output_y):

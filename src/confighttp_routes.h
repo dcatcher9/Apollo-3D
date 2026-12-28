@@ -83,4 +83,9 @@ namespace confighttp {
   void setArGlassDevice(resp_https_t response, req_https_t request);
   void getLocalMonitor(resp_https_t response, req_https_t request);
   void setLocalMonitor(resp_https_t response, req_https_t request);
+  /** The chosen local display's depth of Host 3D or Game 3D with its limits; null while local 3D is off. */
+  nlohmann::json local_depth_json(bool game);
+  /** Make the change a request asks for and return the depth as it is then. Throws, with nothing
+   *  changed, when the request is not valid; the message tells the user why. */
+  nlohmann::json change_local_depth(const nlohmann::json &input);
 }  // namespace confighttp

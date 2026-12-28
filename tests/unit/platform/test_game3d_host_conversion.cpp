@@ -758,22 +758,9 @@ TEST_F(Game3DHostConversion, PqResampleAndLocalPresentationFilterInLinearLight) 
   EXPECT_NEAR(value[0], 62.5f, 0.5f);
 }
 
-TEST(Game3DDepthPad, ShiftPreservesEyeBoundariesAndMovesCentersOppositely) {
+TEST(Game3DPackedOutput, EyesOfTheStreamsSizeNeedNoResample) {
   const auto placement = ::reshade_bridge::place_output(3840, 1080, 3840, 1080);
   EXPECT_EQ(platf::packed_output::resample_passes(placement, 3840, 1080).count, 0u);
-  for (const auto shift : {-.002625f, .002625f, .00525f}) {
-    const auto passes = platf::packed_output::resample_passes(placement, 3840, 1080, shift);
-    ASSERT_EQ(passes.count, 2u);
-    for (int eye = 0; eye < 2; ++eye) {
-      const auto &pass = passes.passes[eye];
-      ASSERT_TRUE(pass.scissor);
-      const auto &v = pass.viewport;
-      const float start = v.TopLeftX + v.Width * (eye * .5f);
-      EXPECT_LE(start, pass.scissor->left + .001f);
-      EXPECT_GE(start + v.Width / 2.f, pass.scissor->right - .001f);
-      EXPECT_NEAR(start + v.Width / 4.f, 1920.f * (eye + .5f + (eye ? -shift : shift)), .001f);
-    }
-  }
 }
 
 TEST_F(Game3DHostConversion, FittedEyesResampleIntoBlackBarsWithoutSeamBleed) {

@@ -11,7 +11,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,6 +23,7 @@
 #include "src/model_manager.h"
 #include "src/prod_zipdepth_convex2x.h"
 #include "sbs_debug_dump.h"
+#include "sbs_debug_dump_package.h"
 
 namespace platf::sbs_debug {
 
@@ -32,7 +32,32 @@ namespace platf::sbs_debug {
     using namespace models::depth_coordinate_v2;
     using detail::subtitle_u64;
     using detail::subtitle_word;
+    using detail::texture_snapshot;
 
+    // What rounding on the card may add to a shift, or to a row as a share of the height.
+    constexpr float field_tolerance = 2.0e-6f;
+
+    // The numbers of a captured R32_FLOAT texture of exactly this size; empty for any other.
+    std::vector<float> field_values(
+      const texture_snapshot &snapshot,
+      const std::size_t width,
+      const std::size_t height
+    ) {
+      if (snapshot.desc.Format != DXGI_FORMAT_R32_FLOAT ||
+          snapshot.desc.Width != width || snapshot.desc.Height != height ||
+          snapshot.row_bytes != width * sizeof(float) ||
+          snapshot.bytes.size() != snapshot.row_bytes * height) {
+        return {};
+      }
+      std::vector<float> values(width * height);
+      std::memcpy(values.data(), snapshot.bytes.data(), snapshot.bytes.size());
+      return values;
+    }
+
+    // False for a value that is not a number, too.
+    bool shift_is_within_limit(const float shift) {
+      return std::abs(shift) <= shift_limit + field_tolerance;
+    }
 
   }  // namespace
 
@@ -251,69 +276,106 @@ namespace platf::sbs_debug {
       return matched_frame_present;
     }
 
-    bool parallax_v2_state_matches_frame(
-      const std::vector<float> &state,
-      const std::vector<float> &frame_stats,
-      const frame &completed
-    ) noexcept {
-      using namespace models::depth_coordinate_v2;
-      if (state.size() != state_float_count || frame_stats.size() != frame_stats_float_count) {
-        return false;
-      }
-      for (std::size_t index = 0; index < state.size(); ++index) {
-        if (state_fields[index].gpu_encoding == state_gpu_encoding_e::float_value &&
-            !std::isfinite(state[index])) return false;
-      }
-      if (!std::all_of(frame_stats.begin(), frame_stats.end(), [](float value) {
-            return std::isfinite(value);
-          })) return false;
+    state_words_t captured_state_words(const std::vector<std::uint8_t> &bytes) noexcept {
       state_words_t words {};
-      std::memcpy(words.data(), state.data(), sizeof(words));
-      if (!(completed.parallax_v2_zero_adjustment >= -0.2f && completed.parallax_v2_zero_adjustment <= 0.8f) ||
-          !parallax_runtime_constants_are_valid(
-            completed.parallax_v2_raw_coordinate_scale,
-            completed.parallax_v2_requested_pop_strength,
-            completed.parallax_v2_requested_gain) ||
-          !parallax_state_words_are_authenticated(
-            words, completed.parallax_v2_raw_coordinate_scale,
-            completed.parallax_v2_joint_plane_mode)) return false;
-      const bool state_valid = state[frame_valid] == 1.0f;
-      const bool statistics_valid = frame_stats[frame_stat_valid] == 1.0f;
-      const float valid_count = frame_stats[frame_stat_valid_count];
-      const float texel_count = frame_stats[frame_stat_texel_count];
-      const bool counts_valid = valid_count >= 0.0f && texel_count > 0.0f &&
-        valid_count <= texel_count && valid_count == std::floor(valid_count) &&
-        texel_count == std::floor(texel_count) &&
-        texel_count <= static_cast<float>(std::numeric_limits<std::uint32_t>::max());
-      const bool statistics_canonical =
-        (frame_stats[frame_stat_valid] == 0.0f || frame_stats[frame_stat_valid] == 1.0f) &&
-        counts_valid && frame_stats[frame_stat_population_std] >= 0.0f &&
-        (statistics_valid ?
-          (valid_count == texel_count && frame_stats[frame_stat_maximum] >= frame_stats[frame_stat_minimum]) :
-          (frame_stats[frame_stat_mean] == 0.0f && frame_stats[frame_stat_population_std] == 0.0f &&
-           frame_stats[frame_stat_minimum] == 0.0f && frame_stats[frame_stat_maximum] == 0.0f));
-      if (!statistics_canonical) return false;
-      const float percentile_valid = frame_stats[frame_stat_percentile_valid];
-      const float percentile_low = frame_stats[frame_stat_percentile_low];
-      const float percentile_high = frame_stats[frame_stat_percentile_high];
-      const float percentile_bin_width = frame_stats[frame_stat_percentile_bin_width];
-      if ((percentile_valid != 0.0f && percentile_valid != 1.0f) ||
-          (percentile_valid == 1.0f ?
-            (!statistics_valid || percentile_bin_width < 0.0f ||
-             percentile_low < frame_stats[frame_stat_minimum] ||
-             percentile_high > frame_stats[frame_stat_maximum] || percentile_low > percentile_high) :
-            (percentile_low != 0.0f || percentile_high != 0.0f || percentile_bin_width != 0.0f))) {
-        return false;
+      if (bytes.size() == sizeof(words)) {
+        std::memcpy(words.data(), bytes.data(), sizeof(words));
       }
-      const bool usable = statistics_valid && frame_stats[frame_stat_population_std] > collapse_abs_epsilon;
-      const float budget = display_budget();
-      if ((state[gain_display_limit] != 0.0f || state_valid) && state[gain_display_limit] != budget) {
-        return false;
+      return words;
+    }
+
+    std::string depth_state_error(const state_words_t &state, const frame &completed) {
+      if (!state_words_are_valid(state)) {
+        return "the depth state is not a valid record";
       }
-      // Missing or regressed source time can disarm an established camera despite usable
-      // current statistics. The sealed state admission still forbids false valid output.
-      const bool quantiles_valid = percentile_valid == 1.0f;
-      return !state_valid || (usable && quantiles_valid);
+      if (!state_is_authorised(state)) {
+        return "the depth state has no usable depth";
+      }
+      const auto number = [&state](const std::size_t index) {
+        return std::bit_cast<float>(state[index]);
+      };
+      if (number(state_in_front) != completed.depth_setting.front ||
+          number(state_behind) != completed.depth_setting.behind ||
+          number(state_window) != completed.window_multiplier) {
+        return "the depth state was made with another setting than the publication's";
+      }
+      const auto clock = state_clock(state);
+      const auto shown = completed.matched_observation_timestamp_us;
+      if (clock != shown && (!completed.gpu_undecided_completion || clock > shown)) {
+        return "the depth state belongs to another picture";
+      }
+      return {};
+    }
+
+    std::string base_parallax_error(const texture_snapshot &base, const frame &completed) {
+      const auto values = field_values(
+        base,
+        static_cast<std::size_t>(completed.field_width),
+        static_cast<std::size_t>(completed.field_height)
+      );
+      if (values.empty()) {
+        return "the scene's field is not one R32_FLOAT number per cell";
+      }
+      if (!std::all_of(values.begin(), values.end(), shift_is_within_limit)) {
+        return "the scene's field has a shift that is not a number or beyond the limit";
+      }
+      return {};
+    }
+
+    std::string eye_shifts_error(const texture_snapshot &eyes, const frame &completed) {
+      const auto width = static_cast<std::size_t>(completed.field_width);
+      const auto height = static_cast<std::size_t>(completed.field_height);
+      const auto values = field_values(eyes, width, 2u * height);
+      const auto cells = static_cast<float>(completed.field_content.width());
+      if (values.empty() || cells <= 0.0f) {
+        return "the eyes' field is not two R32_FLOAT fields, one above the other";
+      }
+      if (!std::all_of(values.begin(), values.end(), shift_is_within_limit)) {
+        return "the eyes' field has a shift that is not a number or beyond the limit";
+      }
+      for (std::size_t row = 0u; row < 2u * height; ++row) {
+        // A near thing covers the background to its right in the left eye, to its left in the right.
+        const bool right_eye = row >= height;
+        const float falls = (right_eye ? seen_slope : covered_slope) / cells + field_tolerance;
+        const float rises = (right_eye ? covered_slope : seen_slope) / cells + field_tolerance;
+        const auto *shift = values.data() + row * width;
+        for (std::size_t cell = 1u; cell < width; ++cell) {
+          const float change = shift[cell] - shift[cell - 1u];
+          if (change > rises || -change > falls) {
+            return std::string {"the "} + (right_eye ? "right" : "left") +
+                   " eye's field is steeper than the lookup allows";
+          }
+        }
+      }
+      return {};
+    }
+
+    std::string shown_rows_error(const texture_snapshot &rows, const frame &completed) {
+      const auto cells = completed.field_content.height();
+      const std::size_t width = (completed.field_content.width() + 3u) / 4u;
+      const std::size_t height = (cells + 3u) / 4u;
+      const auto values = field_values(rows, width, height);
+      if (values.empty()) {
+        return "the rows shown are not one R32_FLOAT number per 4 x 4 cells of the picture";
+      }
+      // All of it in shares of the height: a point stands for one output row and names the row of
+      // the picture shown there by its distance.
+      const float last = static_cast<float>(cells - 1u) / static_cast<float>(cells);
+      for (std::size_t point = 0u; point < values.size(); ++point) {
+        const auto row = static_cast<float>(point / width);
+        const float place = std::min((4.0f * row + 1.5f) / static_cast<float>(cells), last);
+        const float shown = place + values[point];
+        if (!(shown >= -field_tolerance && shown <= last + field_tolerance)) {
+          return "a row shown lies outside the picture";
+        }
+        if (point >= width) {
+          const float place_above = (4.0f * (row - 1.0f) + 1.5f) / static_cast<float>(cells);
+          if (shown < place_above + values[point - width] - field_tolerance) {
+            return "the rows shown run backwards";
+          }
+        }
+      }
+      return {};
     }
 
     bool composite_runtime_provenance_is_authenticated(const frame &completed) noexcept {
@@ -365,7 +427,6 @@ namespace platf::sbs_debug {
       const std::size_t byte_count,
       const frame &completed
     ) noexcept {
-      using namespace models::depth_coordinate_v2;
       const auto source_width = completed.depth_input_region.width();
       const auto source_height = completed.depth_input_region.height();
       if (source_width == 0u || source_height == 0u || completed.field_width <= 0 ||
@@ -386,19 +447,14 @@ namespace platf::sbs_debug {
 
     bool text_identity_matches_completion(
       const std::vector<std::uint8_t> &identity,
-      const std::vector<float> &state,
+      const state_words_t &state,
       const frame &completed
     ) noexcept {
-      using namespace models::depth_coordinate_v2;
-      if (identity.size() != text_identity_word_count * sizeof(std::uint32_t) ||
-          state.size() != state_float_count) return false;
+      if (identity.size() != text_identity_word_count * sizeof(std::uint32_t)) return false;
       const auto word = [&identity](std::size_t index) { return subtitle_word(identity, index); };
-      state_words_t scene {};
-      std::memcpy(scene.data(), state.data(), sizeof(scene));
       // Text belongs to this completion, including on depth reuse.
       const auto owner_frame = completed.matched_frame_id;
-      const auto scene_clock = static_cast<std::uint64_t>(scene[gain_last_observation_low]) |
-        (static_cast<std::uint64_t>(scene[gain_last_observation_high]) << 32u);
+      const auto scene_clock = state_clock(state);
       const auto source_width = completed.depth_input_region.width();
       const auto source_height = completed.depth_input_region.height();
       // The rows the mask covers: the mask network's whole picture, or a given mask's own rows.
@@ -437,10 +493,8 @@ namespace platf::sbs_debug {
           observation != completed.matched_observation_timestamp_us ||
           (clock != observation &&
            (!completed.gpu_undecided_completion || clock > observation || clock != scene_clock))) return false;
-      if (scene[control_reserved_0] != 0u) return false;
-      const bool scene_ready = state[frame_valid] == 1.0f &&
-        scene[renderer_authorization_bits] == contract_tag &&
-        scene[joint_plane_mode_bits] == adaptive_policy_id && clock == scene_clock;
+      const bool scene_ready = state_words_are_valid(state) && state_is_authorised(state) &&
+        clock == scene_clock;
       return word(26u) == unsigned(scene_ready) && word(27u) <= 1u &&
              (!word(27u) || (mask_current && completed.text_rows_given));
     }
@@ -450,9 +504,9 @@ namespace platf::sbs_debug {
       if (!active) {
         return true;
       }
-      if (!completed.v2_final_parallax ||
+      if (!completed.base_parallax ||
           !completed.text_band || completed.model_width <= 0 || completed.model_height <= 0 ||
-          !models::depth_coordinate_v2::text_mask_field_is_calibrated(
+          !text_mask_field_is_calibrated(
             static_cast<std::uint32_t>(completed.model_width),
             static_cast<std::uint32_t>(completed.model_height)
           )) {
@@ -489,40 +543,6 @@ namespace platf::sbs_debug {
              identity->source_macro_count == 0u &&
              identity->source_closure_sha256 ==
                models::host_sbs_shader_cache::gpu_trace_source_closure_sha256;
-    }
-
-    depth_dumpability decode_normalization_state(
-      const std::vector<std::uint8_t> &bytes,
-      normalization_state &state
-    ) {
-      if (bytes.size() != 4u * sizeof(float)) {
-        return depth_dumpability::unreadable;
-      }
-      std::array<float, 4> values {};
-      std::memcpy(values.data(), bytes.data(), bytes.size());
-      for (const float value : values) {
-        if (!std::isfinite(value)) {
-          return depth_dumpability::unreadable;
-        }
-      }
-      state = {values[0], values[1], values[2], values[3]};
-      return state.frame_state >= 0.5f ?
-               depth_dumpability::valid :
-               depth_dumpability::invalid;
-    }
-
-    bool v2_state_is_dumpable(
-      const std::vector<float> &state,
-      const float raw_coordinate_scale
-    ) {
-      using namespace models::depth_coordinate_v2;
-      if (state.size() != state_float_count) {
-        return false;
-      }
-      state_words_t words {};
-      std::memcpy(words.data(), state.data(), sizeof(words));
-      return words[frame_valid] == std::bit_cast<std::uint32_t>(1.0f) &&
-             parallax_state_words_are_authenticated(words, raw_coordinate_scale);
     }
 
     std::optional<models::depth_tensor_shape_t> calibrated_dav2_shape_for_dump(

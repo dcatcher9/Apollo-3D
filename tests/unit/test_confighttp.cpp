@@ -102,18 +102,34 @@ TEST(ConfigHttpErrorResponse, SerializesTheRealMalformedInputDiagnostic) {
   }
 }
 
-TEST(ConfigHttpMigration, RetiredOptionCannotBeSaved) {
+TEST(ConfigHttpMigration, AFormCannotSaveARetiredOptionOrADepth) {
   nlohmann::json payload {
     {"sunshine_name", "XR host"},
     {"sbs_3d_foreground_subtitles", "enabled"},
     {"virtual_display_restart_explorer", "enabled"},
+    {"local_ar_mode", "game"},
   };
+  for (const auto *option : {"sbs_3d_volume", "local_ar_pop_strength", "local_monitor_zero_adjustment", "local_ar_host_depth_front", "local_ar_host_depth_behind", "local_monitor_screen_width"}) {
+    EXPECT_TRUE(confighttp::keeps_saved_line(option)) << option;
+    payload[option] = "1.0";
+  }
 
-  confighttp::erase_retired_config_options(payload);
+  confighttp::erase_kept_options(payload);
 
   EXPECT_FALSE(payload.contains("sbs_3d_foreground_subtitles"));
-  EXPECT_EQ(payload.at("sunshine_name"), "XR host");
-  EXPECT_EQ(payload.at("virtual_display_restart_explorer"), "enabled");
+  EXPECT_EQ(payload, (nlohmann::json {
+                       {"sunshine_name", "XR host"},
+                       {"virtual_display_restart_explorer", "enabled"},
+                       {"local_ar_mode", "game"},
+                     }));
+  for (const auto &[option, value] : payload.items()) {
+    EXPECT_FALSE(confighttp::keeps_saved_line(option)) << option;
+  }
+
+  // A request that is not a form stays what it is, for the caller to refuse.
+  nlohmann::json list = nlohmann::json::array({"local_ar_host_depth_front"});
+  confighttp::erase_kept_options(list);
+  EXPECT_EQ(list.size(), 1u);
 }
 
 TEST(ConfigHttpRequestBoundary, AcceptsMissingAndInRangeContentLength) {

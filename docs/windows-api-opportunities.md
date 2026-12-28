@@ -74,13 +74,13 @@ renders **flat** SBS; there is no alternate renderer and no fallback geometry.
 The live path is, in order: desktop capture (DXGI Desktop Duplication, with a Windows.Graphics.Capture
 path alongside it) → cursor blend → exact foreground window-region attribution or full-frame selection →
 `convert()` → DAV2 depth inference → V2 coordinate mapping → signed post-limit field → text mask and
-spatial text-group protection ([Text mask](host-sbs.md#text-mask)) → an 11-iteration contractive
+the picture's own [letters](host-sbs.md#letters) → an exact single-valued
 inverse warp → SBS packing → NVENC. The retired generic overlay sanitizer/exclusion graph is not in
 this path.
 
 Only two configuration keys survive on this surface: `sbs_3d_subtitle_apps` and
-`sbs_3d_max_encode_width`. The strength belongs to whoever presents the conversion. Do not reintroduce removed keys; the deletion was
-deliberate.
+`sbs_3d_max_encode_width`. The [depth](host-sbs.md#depth-setting) belongs to the screen
+that shows the conversion. Do not reintroduce removed keys; the deletion was deliberate.
 
 ### A resolution constraint that will bite ROI work
 
@@ -163,16 +163,15 @@ inference, three things go wrong at once:
    ridge by construction.
 3. **It lands at inconsistent depth.** An overlay that should remain rigid on one comfortable plane
    instead inherits varying scene depth across its strokes. For burned-in text the implementation
-   samples a nearby post-limiter value to reduce the surrounding cliff; a separate cursor can use an
+   lays the original letters over the finished scene as one flat piece; a separate cursor can use an
    authored plane. Inconsistent stereo depth is uncomfortable and destroys cursor pointing accuracy.
 
 The conservative treatment has two forms. A separately available overlay such as the DDup cursor
 stays out of inference and is composited after the warp at an authored disparity. A burned-in
-overlay cannot be separated from the delivered color: keep that original color untouched for final
-rendering, make a sanitized **inference-only** copy, exclude its overlay cells from scene evidence,
-and hold each pooled glyph component to its own stable plane in the final parallax field. Each plane
-is sampled from ordinary post-limiter geometry rather than authored as zero, and a slope-safe collar
-preserves a contractive inverse. [W1](#w1-composite-the-cursor-after-the-warp-candidate-defect)
+overlay cannot be separated from the delivered color exactly: cut its original pixels out with the text
+mask, fill their place in the scene with the colors around them, and lay each text over the finished
+scene as one flat piece. Its depth is sampled from the scene under it rather than authored as zero, and
+the scene itself is neither analysed nor warped differently because of it. [W1](#w1-composite-the-cursor-after-the-warp-candidate-defect)
 uses the first form and [W2](#w2-subtitles-burned-into-the-picture) uses the second; W2 does not
 depend on W1's sprite compositor.
 
@@ -261,8 +260,8 @@ deterministic contract tests rather than a substitute for a real-video distribut
 
 ### W3. Overlay-mask reuse in scene evidence (deferred)
 
-Text protection does not sanitize DAV2 input and does not feed the text mask into V2 moments or
-the adaptive zero plane; no generic exclusion mask is published.
+Text protection does not sanitize DAV2 input and does not feed the text mask into the range of a
+scene or any other depth pass; no generic exclusion mask is published.
 
 Do not feed a subtitle box, cursor mask, HWND rectangle, browser chrome, or broad UI classifier into
 geometry reductions without authenticated traces proving that specific defect. Text-box evidence
@@ -452,9 +451,9 @@ fused map copies their raw padded tuple with exclusion `1`; DAV2 and the text ma
 directly inside the retained matched full texture; analysis remains ROI-local. There is no ordinary live
 ROI allocation or copy. Dump 3D may reconstruct a same-format crop only after the completed frame is
 known and live timing has closed. The full captured texture remains the renderer color source.
-After V2, local parallax is multiplied by `ROI_width / source_width` to preserve pixel shift, and an
-outside-only signed collar decays at the production slope limits to exact zero beyond the collar
-without changing any ROI-interior value.
+After V2, a shift inside the ROI is multiplied by `ROI_width / source_width` to preserve its size in
+pixels. Outside it fades to exact zero, by half a pixel per pixel sideways and by three cells per row
+up and down, without changing any ROI-interior value.
 
 The versioned machine record distinguishes strict `ok` geometry from relaxed `ok-fullscreen`
 client authority. The host accepts the latter only when its mapped rectangle equals the complete
@@ -627,13 +626,13 @@ found by those tests.
 
 `GetForegroundWindow`, process identity, window geometry, and optionally
 `GlobalSystemMediaTransportControlsSessionManager` are useful **evidence**, not permission to
-silently change pop strength. V2 no longer has movie/game profiles.
+silently change the depth. V2 no longer has movie/game profiles.
 
 Use this signal to choose only among explicit rendering routes whose contracts are independently
 validated: ordinary full-frame V2, conservative desktop planes, or an exact matched-frame
 window-region ROI. The implemented generic foreground-client route does not require this classifier.
-Ambiguous or stale evidence returns to full-frame V2. Any future automatic strength
-change needs a separate UI contract and evaluation gate.
+Ambiguous or stale evidence returns to full-frame V2. Any future automatic change of the depth
+needs a separate UI contract and evaluation gate.
 
 ---
 

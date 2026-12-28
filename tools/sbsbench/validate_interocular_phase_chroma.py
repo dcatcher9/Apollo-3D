@@ -23,6 +23,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import sbs_interocular_phase_chroma as phase_metric  # noqa: E402
 import authenticated_metric_sources as authenticated_sources  # noqa: E402
+from sbs_mapping_shape import with_straight_rows  # noqa: E402
 
 
 SCHEMA = 3
@@ -57,7 +58,7 @@ def intended_maps(width, height, fractional_px=0.43):
     right = left.copy()
     left += 0.5 * disparity[:, None] + fractional_px / width
     right -= 0.5 * disparity[:, None] + fractional_px / width
-    return left.astype(np.float32), right.astype(np.float32)
+    return with_straight_rows(left), with_straight_rows(right)
 
 
 def _measure(source, left, right, maps, shape, *, transform=None, return_maps=False,
@@ -70,10 +71,10 @@ def _measure(source, left, right, maps, shape, *, transform=None, return_maps=Fa
         min_phase_pixels=64, return_maps=return_maps)
 
 
-def _render(source, maps, shape, transform=None):
+def _render(source, maps, transform=None):
     eyes = []
     for mapping in maps:
-        eye = phase_metric._sample_source_eye(source, mapping, shape)
+        eye = phase_metric._sample_source(source, mapping)
         eyes.append(transform(eye) if transform is not None else eye)
     return eyes
 
@@ -188,7 +189,7 @@ def validate_source(source, source_id, analysis_width=640):
     height, width = source.shape[:2]
     shape = {"content_scale_x": 1.0, "content_scale_y": 1.0}
     maps = intended_maps(width, height)
-    clean_eyes = _render(source, maps, shape)
+    clean_eyes = _render(source, maps)
     clean = _measure(
         source, *clean_eyes, maps, shape, analysis_width=analysis_width)
     patch_y, patch_x = _detail_patch(source)
@@ -256,9 +257,8 @@ def validate_source(source, source_id, analysis_width=640):
     bar_shape = {"content_scale_x": 0.75, "content_scale_y": 1.0}
     output_u = (np.arange(width, dtype=np.float32) + 0.5) / width
     bar_u = (output_u - 0.125) / 0.75
-    bar_map = np.broadcast_to(bar_u[None, :], (height, width)).copy()
-    bar_maps = (bar_map, bar_map.copy())
-    bar_eyes = _render(source, bar_maps, bar_shape)
+    bar_maps = (with_straight_rows(np.broadcast_to(bar_u, (height, width))),) * 2
+    bar_eyes = _render(source, bar_maps)
     content = (output_u >= 0.125) & (output_u <= 0.875)
     hostile = ~np.broadcast_to(content[None, :], (height, width))
     yy, xx = np.indices((height, width))
@@ -279,7 +279,7 @@ def validate_source(source, source_id, analysis_width=640):
     def tonemap(value):
         return value / (1.0 + value)
 
-    hdr_eyes = _render(linear, maps, shape, tonemap)
+    hdr_eyes = _render(linear, maps, tonemap)
     hdr = _measure(
         linear, *hdr_eyes, maps, shape, transform=tonemap,
         analysis_width=analysis_width)

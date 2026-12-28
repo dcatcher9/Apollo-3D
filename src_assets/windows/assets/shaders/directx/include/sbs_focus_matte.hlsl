@@ -22,9 +22,9 @@ float PersonAlpha(float3 rgb, float2 ab) {
     return saturate(ab.x * guide + ab.y);
 }
 
-// Both passes filter the same native colour. Keep a linear sample intact if
-// any contributing texel is current ink, including fractional stereo shifts.
-// Packed diagnostic codes. Only 3 takes the unmodified source-colour path.
+// Both passes filter the same native colour. A linear sample counts as ink if any contributing
+// texel is current ink, including fractional stereo shifts. Packed diagnostic codes: 1 marked but
+// not authorized, 2 marked but the colour has changed, 3 ink.
 uint FocusTextRoute(float2 uv) {
     [branch] if (subtitle_render_control.x != 1u) return 0u;
     uint2 size;

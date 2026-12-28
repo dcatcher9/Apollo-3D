@@ -1,5 +1,6 @@
-// Current shared-warp source authority. No legacy selector, alternate UI map,
-// background reconstruction or replacement RGB is defined in this owner.
+// Which pixels of the current picture are the text of the completed observation? Read by the letter
+// passes and by Focus. Include sbs_reprojection_v2_common.hlsl first: it declares the bindings of
+// the picture and b3.
 #ifndef HOST_SBS_SHARED_TEXT_MATTE_HLSL
 #define HOST_SBS_SHARED_TEXT_MATTE_HLSL
 
@@ -11,11 +12,6 @@ Texture2D<float4> TextBand : register(t4);
 // (TEXT_IDENTITY_*_WORD). That file is not included here: its constants change the
 // register allocation of shaders that include this one, so the numbers stay raw.
 StructuredBuffer<uint> TextIdentity : register(t5);
-
-cbuffer HostSbsSubtitleRender : register(b3) {
-    uint4 subtitle_render_control; // enabled, color mode, analysis generation lo/hi
-    uint4 subtitle_render_source;  // exact analysis source left/top/width/height
-};
 
 bool SubtitleRenderAuthorized(out uint2 source_size) {
     source_size = 0u;
@@ -59,8 +55,8 @@ bool SubtitleRenderAuthorized(out uint2 source_size) {
         if (TextIdentity[word] != 0u) return false;
     }
     uint2 owner_clock = uint2(TextIdentity[20u], TextIdentity[21u]);
-    float4 clock_state = ParallaxState[V2_STATE_VECTOR_GAIN_LAST_OBSERVATION_LOW];
-    if (all(owner_clock == 0u) || any(owner_clock != asuint(clock_state.xy)) ||
+    uint2 scene_clock = uint2(ParallaxState[0].clock_low, ParallaxState[0].clock_high);
+    if (all(owner_clock == 0u) || any(owner_clock != scene_clock) ||
         TextIdentity[3u] != 0u)
         return false;
     if (video_roi_active == 1.0f) {
@@ -101,10 +97,5 @@ bool TextMatteContributor(int2 full_pixel) {
     float3 display = SubtitleDisplayRoundTrip(current);
     return all(isfinite(display)) &&
         all(abs(display - reference.rgb) <= V2_TEXT_BAND_RGB_DISTANCE);
-}
-
-float4 BackgroundOriginalSample(float2 uv) {
-    uv.x = saturate(uv.x);
-    return SourceColor.Sample(LinearSampler, uv);
 }
 #endif

@@ -150,41 +150,43 @@ namespace {
     EXPECT_GE(idle_waits, 2u);
   }
 
-  // Capture the actual pre-encode SBS raster once per position. This blocking
+  // Capture the actual pre-encode SBS raster once per setting. This blocking
   // staging read is confined to the test callback, outside any latency benchmark.
-  struct pad_pixels_t {
+  struct setting_pixels_t {
     using event_t = platf::dxgi::converter_test_observer::event_t;
     using event_e = platf::dxgi::converter_test_observer::event_e;
-    std::array<config::stereo_position_t, 5> positions {{
-      {2.f, 0.f}, {3.5f, 0.f}, {3.5f, .4f}, {2.f, -.1f}, {2.f, 0.f},
+    std::array<stereo_depth::setting_t, 5> settings {{
+      {5.f, 0.f}, {8.f, 0.f}, {5.f, 1.7f}, {2.5f, 0.f}, {5.f, 0.f},
     }};
+    static constexpr stereo_depth::setting_t last_of_drag {6.5f, .5f};
     std::atomic<unsigned> count {0};
-    bool volume = false;
     std::array<std::array<std::uint64_t, 2>, 5> eyes {};
     std::array<std::uint64_t, 5> frames {};
+    // The last picture is back at the first setting: how far both eyes are from the first picture, as
+    // the mean difference in codes and as the share of pixels that differ by more than 8.
+    std::vector<std::uint32_t> first_picture;
+    std::array<double, 2> mean_difference {}, changed_share {};
     unsigned flat = 0;
     std::atomic<bool> dragging {false}, settled {false};
     unsigned drag_draws = 0;
 
     static void record(void *user, const event_t &event) noexcept {
-      auto &s = *static_cast<pad_pixels_t *>(user);
+      auto &s = *static_cast<setting_pixels_t *>(user);
       const auto index = s.count.load();
       if (event.kind != event_e::convert_end) return;
-      if (index == s.positions.size()) {
+      if (index == s.settings.size()) {
         if (s.dragging && !s.settled) {
-          if (event.flat || !event.packed_texture || !event.volume) {
+          if (event.flat || !event.packed_texture) {
             ++s.flat;
           } else {
             ++s.drag_draws;
-            if (event.pop == 3.25f && event.adjustment == .25f) s.settled = true;
+            if (event.depth_setting == last_of_drag) s.settled = true;
           }
         }
         return;
       }
       if (event.flat && index) ++s.flat;
-      if (event.flat || !event.packed_texture || event.volume != (s.volume && s.positions[index].volume_percent != 0) ||
-          event.volume_percent != s.positions[index].volume_percent ||
-          event.pop != s.positions[index].strength || event.adjustment != s.positions[index].zero_adjustment) return;
+      if (event.flat || !event.packed_texture || event.depth_setting != s.settings[index]) return;
       using Microsoft::WRL::ComPtr;
       ComPtr<ID3D11Device> device;
       ComPtr<ID3D11DeviceContext> context;
@@ -201,9 +203,11 @@ namespace {
       context->CopyResource(staging.Get(), event.packed_texture);
       D3D11_MAPPED_SUBRESOURCE mapped {};
       if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return;
+      if (!index) s.first_picture.resize(std::size_t {desc.Width} * desc.Height);
       for (unsigned eye = 0; eye < 2; ++eye) {
         std::uint64_t hash = 14695981039346656037ull;
         unsigned lit = 0;
+        double difference = 0.0, changed = 0.0;
         for (UINT y = 0; y < desc.Height; ++y) {
           const auto *row = reinterpret_cast<const std::uint32_t *>(
             static_cast<const std::byte *>(mapped.pData) + y * mapped.RowPitch) + eye * desc.Width / 2;
@@ -211,8 +215,19 @@ namespace {
             const auto rgb = row[x] & 0xffffffu;
             lit += (rgb & 0xf0f0f0u) != 0;
             hash = (hash ^ rgb) * 1099511628211ull;
+            auto &first = s.first_picture[(std::size_t {eye} * desc.Height + y) * (desc.Width / 2) + x];
+            if (!index) first = rgb;
+            int most = 0;
+            for (const unsigned shift : {0u, 8u, 16u}) {
+              const int away = std::abs(int(rgb >> shift & 255u) - int(first >> shift & 255u));
+              difference += away;
+              most = std::max(most, away);
+            }
+            changed += most > 8;
           }
         }
+        s.mean_difference[eye] = difference / (3.0 * desc.Width / 2 * desc.Height);
+        s.changed_share[eye] = changed / (0.5 * desc.Width * desc.Height);
         s.eyes[index][eye] = lit > desc.Width * desc.Height / 200 ? hash : 0;
       }
       context->Unmap(staging.Get(), 0);
@@ -221,7 +236,7 @@ namespace {
     }
   };
 
-  void run_retained_pad_edits(bool ddup_volume, bool independent = false) {
+  void run_retained_setting_changes(const bool keeps_depth) {
     const auto *enabled = std::getenv("APOLLO_RUN_TENSORRT_TESTS");
     if (!enabled || std::string_view {enabled} != "1") {
       GTEST_SKIP() << "Set APOLLO_RUN_TENSORRT_TESTS=1 for the local NVIDIA/TensorRT integration check.";
@@ -235,13 +250,9 @@ namespace {
     });
     config::sunshine.diagnostics_enabled = true;
     constexpr unsigned width = 1280, height = 720;
-    pad_pixels_t output;
-    output.volume = ddup_volume;
-    if (independent) {
-      output.positions = {{{2.f, 0.f, 100}, {2.f, 0.f, 0}, {2.f, 0.f, 350}, {3.5f, 0.f, 350}, {2.f, 0.f, 100}}};
-    }
+    setting_pixels_t output;
     fixture::native_pacing_fixture_t binding;
-    binding.converter_observer = {&output, pad_pixels_t::record};
+    binding.converter_observer = {&output, setting_pixels_t::record};
     auto display = fixture::make_native_pacing_display(*adapter, width, height, binding);
     // This synthetic display bypasses the normal capture initialization.
     display->set_client_frame_rate(90, 9000);
@@ -271,11 +282,11 @@ namespace {
     config.sbs_telemetry_event = telemetry;
     config.sbs_telemetry_subscription = subscription;
     config.sbs_telemetry_generation = 1;
-    const auto strength = std::make_shared<config::live_stereo_t>();
-    config.sbs_config.live_pop_strength = strength;
-    config.sbs_config.volume = ddup_volume;
-    config.sbs_config.volume_percent = output.positions[0].volume_percent;
-    strength->store(output.positions[0]);
+    config.stream_gamma_state = std::make_shared<video::stream_gamma_publisher_t>();
+    config.encode_wake = std::make_shared<video::encode_wake_t>();
+    const auto depth = std::make_shared<stereo_depth::live_t>();
+    config.sbs_config.live_depth = depth;
+    depth->store(output.settings[0]);
 
     // Two visibly distinct shared images stay alive until their native encode ownership ends.
     std::vector<std::uint32_t> pixels(std::size_t(width) * height);
@@ -285,7 +296,7 @@ namespace {
           (x / 64 + y / 48) % 2 ? 0xff3853a0u : 0xffa48b45u;
       }
     }
-    if (const auto *path = std::getenv("APOLLO_PAD_720P_BGRA")) {
+    if (const auto *path = std::getenv("APOLLO_SETTING_720P_BGRA")) {
       std::ifstream file(path, std::ios::binary);
       ASSERT_TRUE(file.read(reinterpret_cast<char *>(pixels.data()), pixels.size() * 4));
     }
@@ -296,7 +307,7 @@ namespace {
     auto second = fixture::upload_native_pacing_image(*display, pixels);
     ASSERT_TRUE(first);
     ASSERT_TRUE(second);
-    if (ddup_volume) {
+    if (keeps_depth) {
       auto history = std::make_shared<platf::dxgi::detail::ddup_damage_history_t>();
       static_cast<platf::dxgi::img_d3d_t &>(*first).ddup_damage = history->commit({true, {}});
       static_cast<platf::dxgi::img_d3d_t &>(*second).ddup_damage =
@@ -338,62 +349,51 @@ namespace {
       const auto preparation_limit = clock_t::now() + 30s;
       while (packets->running() && clock_t::now() < preparation_limit) {
         const auto packet = next_packet();
-        const auto sample = telemetry->view(0ms);
         const auto pipeline_status = depth_status->view(0ms);
         if (packet && packet->content_timestamp == captured && packet->processing_started &&
-            pipeline_status && *pipeline_status == 2 &&
-            sample && sample->status == video::sbs_telemetry_sample_status_e::ready &&
-            sample->sampled_frame_id > 0 && sample->depth_width > 0) {
+            pipeline_status && *pipeline_status == 2 && output.count.load() == 1) {
           retained_source_published_depth = true;
           break;
         }
       }
       EXPECT_TRUE(retained_source_published_depth);
 
-      // First a horizontal move, then a vertical-only move, then a diagonal move.
+      // First more in front, then a far end behind the screen, then less of both.
       // No new capture, source timestamp or damaged pixels.
       ASSERT_EQ(output.count.load(), 1u);
-      for (unsigned i = 1; i < output.positions.size(); ++i) {
-        const auto position = output.positions[i];
+      for (unsigned i = 1; i < output.settings.size(); ++i) {
+        const auto setting = output.settings[i];
         if (!retained_source_published_depth) {
           break;
         }
-        const auto before = telemetry->view(0ms);
-        ASSERT_TRUE(before);
-        if (position.strength == 3.5f && position.zero_adjustment == 0.f) {
-          EXPECT_FLOAT_EQ(before->effective_pop, 2.0f);
-        }
-        strength->store(position);
-        images->wake();
+        depth->store(setting);
+        config.encode_wake->wake();
         const auto deadline = clock_t::now() + 3s;
         bool updated = false;
         while (packets->running() && clock_t::now() < deadline) {
           const auto packet = next_packet();
-          const auto sample = telemetry->view(0ms);
-          if (packet && packet->content_timestamp == captured && sample && output.count.load() == i + 1 &&
-              sample->status == video::sbs_telemetry_sample_status_e::ready &&
-              sample->sampled_frame_id > before->sampled_frame_id && sample->effective_pop == position.strength) {
+          if (packet && packet->content_timestamp == captured && output.count.load() == i + 1) {
             updated = true;
             break;
           }
         }
-        EXPECT_TRUE(updated) << "Retained frame did not refresh for " << position.strength
-                             << ", adjustment " << position.zero_adjustment;
+        EXPECT_TRUE(updated) << "Retained frame did not refresh for " << setting.front
+                             << " in front, " << setting.behind << " behind";
         if (!updated) break;
       }
 
-      if (!independent && ddup_volume && output.count.load() == output.positions.size()) {
-        // Do not wait for each edit. Let admission coalesce them while the
-        // encoder is busy and require the final diagonal position to arrive.
+      if (keeps_depth && output.count.load() == output.settings.size()) {
+        // Do not wait for each change. Let admission coalesce them while the
+        // encoder is busy and require the final setting to arrive.
         output.dragging = true;
         std::jthread drag([&] {
           for (int i = 0; i < 32; ++i) {
-            strength->store({1.5f + (i % 9) * .25f, (i % 7 - 3) * .125f});
-            images->wake();
+            depth->store({2.f + (i % 9) * .5f, (i % 7) * .25f});
+            config.encode_wake->wake();
             std::this_thread::sleep_for(11ms);
           }
-          strength->store({3.25f, .25f});
-          images->wake();
+          depth->store(setting_pixels_t::last_of_drag);
+          config.encode_wake->wake();
         });
         const auto limit = clock_t::now() + 3s;
         bool delivered = false;
@@ -440,67 +440,54 @@ namespace {
     EXPECT_TRUE(result.session_created);
     EXPECT_EQ(result.pipeline_depth, 2u);
     EXPECT_GT(result.next_frame_nr, 2);
-    ASSERT_EQ(output.count.load(), output.positions.size());
+    ASSERT_EQ(output.count.load(), output.settings.size());
     EXPECT_EQ(output.flat, 0u);
-    if (ddup_volume && !independent) {
+    if (keeps_depth) {
       EXPECT_GT(output.drag_draws, 1u);
-      std::cout << "Continuous pad drag: " << output.drag_draws << " stereo draws, "
+      std::cout << "Continuous drag of the depth setting: " << output.drag_draws << " stereo draws, "
                 << output.flat << " flat, settled=" << output.settled.load() << '\n';
     }
     for (unsigned eye = 0; eye < 2; ++eye) {
       for (unsigned i = 0; i < output.eyes.size(); ++i) {
-        EXPECT_NE(output.eyes[i][eye], 0u) << "Dark eye " << eye << " edit " << i;
+        EXPECT_NE(output.eyes[i][eye], 0u) << "Dark eye " << eye << " change " << i;
         if (i) {
-          EXPECT_NE(output.eyes[i][eye], output.eyes[i - 1][eye]) << "Unchanged eye " << eye << " edit " << i;
+          EXPECT_NE(output.eyes[i][eye], output.eyes[i - 1][eye]) << "Unchanged eye " << eye << " change " << i;
         }
       }
-      if (ddup_volume) {
-        EXPECT_EQ(output.eyes.front()[eye], output.eyes.back()[eye]);
+      if (keeps_depth) {
+        // The warp goes on from its last answer, so the way back ends next to the first picture, not on it.
+        EXPECT_LT(output.mean_difference[eye], 1.0);
+        EXPECT_LT(output.changed_share[eye], 0.02);
+        std::cout << "Back at the first setting: eye " << eye << " mean difference " << output.mean_difference[eye]
+                  << " codes, " << 100.0 * output.changed_share[eye] << " % of the pixels by more than 8\n";
       }
     }
-    // Require a receipt for each exact draw, including the vertical-only move.
-    // A real scene's half span may exceed the checkerboard's 1.25 floor.
+    // A picture that is known to be unchanged keeps its depth and only gets new fields.
     logging::log_flush();
     std::ifstream log("test_sunshine.log");
     ASSERT_TRUE(log);
     const std::string records((std::istreambuf_iterator<char>(log)), {});
-    for (unsigned i = 1; i < output.positions.size(); ++i) {
-      const auto id = std::to_string(output.frames[i]);
-      const auto start = records.rfind("Host SBS depth pad frame=" + id + " ");
-      ASSERT_NE(start, std::string::npos) << id;
-      const auto line = records.substr(start, records.find('\n', start) - start);
+    for (unsigned i = 1; i < output.settings.size(); ++i) {
+      EXPECT_GT(output.frames[i], output.frames[i - 1]);
       std::ostringstream expected;
-      expected << " strength=" << output.positions[i].strength
-               << " zero_adjustment=" << output.positions[i].zero_adjustment
-               << " volume_percent=" << output.positions[i].volume_percent
-               << " minimum_D=" << (independent || output.positions[i].strength == 3.5f ? 1.25f : 2.f)
-               << " scene_half_span=";
-      EXPECT_NE(line.find(expected.str()), std::string::npos) << line;
-      EXPECT_NE(line.find(ddup_volume ? " depth=reuse" : " depth=infer"), std::string::npos) << line;
-      if (ddup_volume) {
-        EXPECT_NE(records.find(" from frame " + id + "; depth=GPU decision, remap on reuse. matte=off"), std::string::npos);
-      }
-      if (i <= 2 && !std::getenv("APOLLO_PAD_720P_BGRA")) {
-        EXPECT_NE(line.find(" actual_D=1.25 target_D=1.25 "), std::string::npos) << line;
-      }
-      std::cout << line << " left=" << output.eyes[i][0] << " right=" << output.eyes[i][1] << '\n';
+      expected << "Host SBS depth is " << output.settings[i].front << " in front, " << output.settings[i].behind
+               << " behind from frame " << output.frames[i]
+               << (keeps_depth ? "; depth=GPU decision, remap on reuse." : "; depth=force infer.") << " matte=off";
+      EXPECT_NE(records.find(expected.str()), std::string::npos) << expected.str();
+      std::cout << expected.str() << " left=" << output.eyes[i][0] << " right=" << output.eyes[i][1] << '\n';
     }
   }
 
   TEST(LiveHostSbsPacingGpuTest, RetainedSourceReachesNativePacketsAfterModelReadiness) {
-    run_retained_pad_edits(false);
+    run_retained_setting_changes(false);
   }
 
-  TEST(LiveHostSbsPacingGpuTest, RetainedDdupPadVolumeOnly) {
-    run_retained_pad_edits(true, true);
-  }
-
-  TEST(LiveHostSbsPacingGpuTest, RetainedDdupPadRemapsVolumeAtNativeEncoder) {
-    run_retained_pad_edits(true);
+  TEST(LiveHostSbsPacingGpuTest, RetainedDdupPictureKeepsItsDepthForANewSetting) {
+    run_retained_setting_changes(true);
   }
 
   // Drive the real capture-to-HEVC path without a connected headset or desktop capture.
-  void run_focus_replay(const char *dump_root = nullptr, bool volume = false, bool drag = false, bool independent = false) {
+  void run_focus_replay(const char *dump_root = nullptr, const stereo_depth::setting_t setting = {}, bool drag = false) {
     const auto *stage_log = std::getenv("APOLLO_FOCUS_PERF_JSON");
     const bool prior_perf = sbs_perf::enabled();
     const auto restore_perf = util::fail_guard([&]() {
@@ -525,11 +512,12 @@ namespace {
     // Count actual changes at conversion, independently of encoder timestamps.
     // No staging readback on this timing path.
     constexpr unsigned warm = 36, count = 180;
+    static constexpr stereo_depth::setting_t last_of_drag {4.9f, 3.1f};
     struct drag_observer_t {
       std::mutex mutex;
       unsigned repeats = 0, longest_repeat = 0, applied = 0;
       struct request_t {
-        config::stereo_position_t position;
+        stereo_depth::setting_t setting;
         clock_t::time_point at;
       };
       std::array<request_t, count / 2> requests {};
@@ -537,50 +525,46 @@ namespace {
       unsigned issued = 0, next = 0;
       std::atomic<unsigned> changes {0}, flat {0}, timeouts {0};
       std::atomic<bool> measuring {false}, settled {false};
-      int percent = -1;
-      bool independent = false;
-      float pop = 0, zero = 0;  // Only written on the converter thread.
+      stereo_depth::setting_t drawn {};  // Only written on the converter thread.
     } observer;
-    observer.independent = independent;
     if (drag) {
-      probe.converter_observer = {&observer, [](void *state, const pad_pixels_t::event_t &e) noexcept {
+      probe.converter_observer = {&observer, [](void *state, const setting_pixels_t::event_t &e) noexcept {
         auto &s = *static_cast<drag_observer_t *>(state);
-        if (!s.measuring || (e.kind != pad_pixels_t::event_e::convert_end &&
-                             e.kind != pad_pixels_t::event_e::packed_repeat)) return;
+        if (!s.measuring || (e.kind != setting_pixels_t::event_e::convert_end &&
+                             e.kind != setting_pixels_t::event_e::packed_repeat)) return;
         std::lock_guard lock(s.mutex);
         if (!s.measuring) return;
-        if (e.kind == pad_pixels_t::event_e::packed_repeat) {
+        if (e.kind == setting_pixels_t::event_e::packed_repeat) {
           s.longest_repeat = std::max(s.longest_repeat, ++s.repeats);
           return;
         }
         s.repeats = 0;
-        if (e.flat || e.volume != (e.volume_percent != 0) || (s.independent && e.volume_percent < 0)) {
+        if (e.flat) {
           ++s.flat;
           return;
         }
-        if (s.pop != e.pop || s.zero != e.adjustment || s.percent != e.volume_percent) {
+        if (s.drawn != e.depth_setting) {
           ++s.changes;
           // Match only new conversions to outstanding requests. A newer
           // conversion supersedes any older updates coalesced by the host.
           for (unsigned i = s.next; i < s.issued; ++i) {
             const auto &request = s.requests[i];
-            if (request.position != config::stereo_position_t {e.pop, e.adjustment, e.volume_percent}) continue;
+            if (request.setting != e.depth_setting) continue;
             s.delay_ms[s.applied++] = std::chrono::duration<double, std::milli>(clock_t::now() - request.at).count();
             s.next = i + 1;
             break;
           }
         }
-        s.percent = e.volume_percent;
-        s.pop = e.pop;
-        s.zero = e.adjustment;
-        s.settled = e.pop == 3.5f && e.adjustment == .8f && (!s.independent || s.percent == 100);
+        s.drawn = e.depth_setting;
+        s.settled = e.depth_setting == last_of_drag;
       }};
       probe.record_poll = [](void *state, const fixture::native_pacing_poll_t &p) noexcept {
         auto &s = *static_cast<drag_observer_t *>(state);
         if (p.timed_out && s.measuring) ++s.timeouts;
       };
     }
-    if (dump_root) probe.text_context = {width, height, 0x464f435553ull, true};
+    // APOLLO_FOCUS_TEXT=1 also protects the text of the clip.
+    if (dump_root || std::getenv("APOLLO_FOCUS_TEXT")) probe.text_context = {width, height, 0x464f435553ull, true};
     auto display = fixture::make_native_pacing_display(*adapter, width, height, probe);
     ASSERT_TRUE(display);
     display->set_client_frame_rate(90, 9000);
@@ -611,10 +595,11 @@ namespace {
     config.sbs_telemetry_event = telemetry;
     config.sbs_telemetry_subscription = subscription;
     config.sbs_telemetry_generation = 1;
-    const auto strength = std::make_shared<config::live_stereo_t>();
-    config.sbs_config.live_pop_strength = strength;
-    config.sbs_config.volume = volume;
-    if (volume) strength->store({3.5f, .7f});
+    config.stream_gamma_state = std::make_shared<video::stream_gamma_publisher_t>();
+    config.encode_wake = std::make_shared<video::encode_wake_t>();
+    const auto depth = std::make_shared<stereo_depth::live_t>();
+    config.sbs_config.live_depth = depth;
+    depth->store(setting);
 
     auto focus = std::make_shared<config::focus_control_t>();
     config.sbs_config.live_focus = focus;
@@ -658,13 +643,22 @@ namespace {
       images->raise(frames[0]);
       const auto deadline = clock_t::now() + 30s;
       bool ready = false;
+      // A still picture is converted only once, so pictures keep coming until the depth is ready. The
+      // first frame is the last of them, because the timed pictures start with the second one.
+      unsigned shown = 0;
       while (packets->running() && clock_t::now() < deadline) {
-        const auto packet = read_packet(100ms);
+        const auto packet = read_packet(20ms);
         const auto sample = telemetry->view(0ms);
-        if (packet && sample && sample->status == video::sbs_telemetry_sample_status_e::ready &&
+        if (!shown && packet && sample && sample->status == video::sbs_telemetry_sample_status_e::ready &&
             sample->sampled_frame_id > 0 && sample->depth_width > 0) {
           ready = true;
           break;
+        }
+        const unsigned next = shown ? 0 : frames.size() / 2;
+        if (frames[next].use_count() == 1) {
+          frames[next]->frame_timestamp = frames[next]->content_timestamp = clock_t::now();
+          images->raise(frames[next]);
+          shown = next;
         }
       }
       ASSERT_TRUE(ready);
@@ -722,6 +716,9 @@ namespace {
           return true;
         };
         double peak_late_ms = 0;
+        // Each part starts at a new phase. After a pause the encode loop takes that phase over, instead
+        // of holding every picture until the time that the old one gives it.
+        std::this_thread::sleep_for(50ms);
         const auto epoch = clock_t::now();
         for (unsigned i = 0; i < warm + count; ++i) {
           const auto due = epoch + std::chrono::nanoseconds(1000000000LL * i / 90);
@@ -744,15 +741,13 @@ namespace {
           if (drag && i >= warm && i % 2 == 0) {
             const int step = ((i - warm) / 2) % 40;
             const int pos = step <= 20 ? step : 40 - step;
-            config::stereo_position_t update;
-            if (i >= warm + count - 8) update = {3.5f, .8f, independent ? 100 : -1};
-            else if (independent && i < warm + 80) update = {2.f, 0.f, (pos * 7 / 2) * 5};
-            else if (independent) update = {1.5f + pos * .1f, (pos * 5 - 20) / 100.f, (pos * 7 / 2) * 5};
-            else update = {2.5f + pos * .05f, (pos * 4 - 15) / 100.f};
+            // In front runs over its whole range while Behind follows more slowly.
+            const auto update = i >= warm + count - 8 ? last_of_drag :
+                                                        stereo_depth::setting_t {pos * .24f, (i - warm) / 40 * .7f};
             std::lock_guard lock(observer.mutex);
             const auto at = clock_t::now();
-            strength->store(update);
-            observer.requests[observer.issued++] = {strength->load(), at};
+            depth->store(update);
+            observer.requests[observer.issued++] = {depth->load(), at};
           }
           const auto now = clock_t::now();
           image->frame_timestamp = image->content_timestamp = now;
@@ -770,10 +765,10 @@ namespace {
           auto &delay = observer.delay_ms;
           std::sort(delay.begin(), delay.begin() + observer.applied);
           const double p95 = delay[observer.applied * 95 / 100];
-          std::cout << "Pad90 focus=" << enabled << " changes=" << observer.changes.load()
+          std::cout << "Setting90 focus=" << enabled << " changes=" << observer.changes.load()
                     << " flat=" << observer.flat.load() << " timeouts=" << observer.timeouts.load()
                     << " longest_repeat=" << observer.longest_repeat << " applied=" << observer.applied
-                    << " pad_to_convert_p95_ms=" << p95
+                    << " setting_to_convert_p95_ms=" << p95
                     << " settled=" << observer.settled.load() << std::endl;
           EXPECT_TRUE(observer.settled);
           EXPECT_EQ(observer.flat.load(), 0u);
@@ -813,16 +808,12 @@ namespace {
     run_focus_replay();
   }
 
-  TEST(LiveHostSbsPacingGpuTest, VolumeAtMaxPopWithFocusOffAndOnAt90Hz) {
-    run_focus_replay(nullptr, true);
+  TEST(LiveHostSbsPacingGpuTest, FullDepthWithFocusOffAndOnAt90Hz) {
+    run_focus_replay(nullptr, {8.f, 0.f});
   }
 
-  TEST(LiveHostSbsPacingGpuTest, IndependentPadAndVolumeWithFocusAt90Hz) {
-    run_focus_replay(nullptr, true, true, true);
-  }
-
-  TEST(LiveHostSbsPacingGpuTest, MovingDepthPadWithVolumeAndFocusAt90Hz) {
-    run_focus_replay(nullptr, true, true);
+  TEST(LiveHostSbsPacingGpuTest, MovingDepthSettingWithFocusAt90Hz) {
+    run_focus_replay(nullptr, {}, true);
   }
 
   TEST(LiveHostSbsPacingGpuTest, FocusDumpRecordsActualStereoDraw) {

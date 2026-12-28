@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -20,6 +21,10 @@ namespace ar_glasses {
     extern std::mutex device_mutex;
 
     std::optional<std::string> read_config_file_strict();
+    /** The complete lines of the file that set an option `wanted` accepts. Empty when there is no
+     * file, nothing when there is one that cannot be read completely.
+     */
+    std::optional<std::string> read_config_lines(const std::function<bool(std::string_view option)> &wanted);
     std::string replace_config_value(std::string contents, std::string_view key, std::string_view value);
     std::string replace_managed_config_value(std::string contents, std::string_view value);
     bool write_config_atomically(std::string_view contents);

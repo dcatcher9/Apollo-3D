@@ -1,21 +1,22 @@
 #ifndef SBS_REPROJECTION_V2_COMMON_HLSL
 #define SBS_REPROJECTION_V2_COMMON_HLSL
 
-// The authenticated per-eye inverse of the Host SBS V2 renderer, shared by the live, P010 and
-// Dump 3D pixel shaders and by the text group planes: the bindings (t0-t2, t13-t15, s0, b2),
-// the ROI and eye-field helpers, ReprojectIfAuthorized and main_ps. The includer declares
-// nothing first.
+// Which place of the source does one eye show at an output pixel? Shared by the live, P010, Focus
+// and Dump 3D pixel shaders and by the letter passes: the bindings (t0-t2, t14, t15, s0, b2), the
+// region helpers, SourcePlace() and main_ps. The includer declares nothing first.
+//
+// Sideways a point of the source goes to out(x) = x - eye_sign * shift(x), eye_sign -1 for the left
+// eye and +1 for the right one. Where a near thing covers the background the shift's slope is just one:
+// all of that background goes to one single place, so the picture jumps from the thing straight to
+// what is still seen beside it. Everywhere else the slope is below one, and every output place has
+// one origin. Up and down one field names, for both eyes alike, the row that is shown at that origin.
 
 Texture2D<float4> SourceColor : register(t0);
-Texture2D<float> BaseParallax : register(t1);
-StructuredBuffer<float4> ParallaxState : register(t2);
-// Eye-specific limiter field at depth or native resolution (left-eye rows first, then right-eye rows),
-// produced with Base from the same vertical share. Unbound reads as zero-sized and selects Base.
-// A sparse native field overrides the ordinary field only for the two
-// rows touched by the vertical filter. Field selection is invariant in X.
-Buffer<uint> NativeRows : register(t13);
-Texture2D<float> SceneEyes : register(t14);
-Texture2D<float> EyeParallax : register(t15);
+Texture2D<float> BaseParallax : register(t1);  // the scene's shift for one eye, without either eye's own part
+#include "include/depth_coordinate_v2_contract.generated.hlsl"
+StructuredBuffer<DepthFieldState> ParallaxState : register(t2);
+Texture2D<float> ShownRows : register(t14);    // (row shown - row) / height, on every 4th cell of the picture
+Texture2D<float> EyeShifts : register(t15);    // cells of the whole field, left eye above the right one
 SamplerState LinearSampler : register(s0);
 
 cbuffer HostSbsV2Geometry : register(b2) {
@@ -27,24 +28,18 @@ cbuffer HostSbsV2Geometry : register(b2) {
     uint4 video_roi_tensor_content_rect;
 };
 
-#include "include/depth_coordinate_v2_contract.generated.hlsl"
-
-// Renderer-local mirror of the producer's authenticated row-slope contract. Keeping the collar
-// bound here avoids making a renderer-only ROI feature part of the generated producer ABI. The
-// executable GPU test cross-checks this literal against depth_coordinate_v2::max_horizontal_slope.
-static const float VIDEO_ROI_MAX_HORIZONTAL_SLOPE = 0.5f;
+#include "include/host_sbs_letters.hlsl"
 
 struct PS_INPUT {
     float4 Pos : SV_POSITION;
     float2 TexCoord : TEXCOORD0;
 };
 
+// An unbound or unfinished state reads as zero and leaves the picture flat.
 bool WarpAuthorized() {
-    float4 mapping_state = ParallaxState[V2_STATE_VECTOR_CAMERA_CENTER_INTEGRITY_BITS];
-    bool roi_mode_valid = video_roi_active == 0.0f || video_roi_active == 1.0f;
-    bool roi_reserved_valid = geometry_reserved == 0.0f;
-    return asuint(V2_STATE_RENDERER_AUTHORIZATION_BITS(mapping_state)) == V2_CONTRACT_TAG &&
-        roi_mode_valid && roi_reserved_valid;
+    uint2 seal = uint2(ParallaxState[0].tag, ParallaxState[0].authorised);
+    return all(seal == V2_CONTRACT_TAG) && geometry_reserved == 0.0f &&
+        (video_roi_active == 0.0f || video_roi_active == 1.0f);
 }
 
 bool VideoRoiRectValid() {
@@ -74,168 +69,6 @@ bool ContentToSourceUV(float2 output_uv, out float2 source_uv) {
     return true;
 }
 
-// Rows per eye, normalized row height and signed width. An unbound
-// row view selects the original dense route, including a Base-only draw.
-float3 EyeFieldState(float v) {
-    uint w, h, rows;
-    NativeRows.GetDimensions(rows);
-    if (rows) {
-        if (video_roi_active != 0.0f)
-            v = saturate((v - video_roi_source_uv.y) / (video_roi_source_uv.w - video_roi_source_uv.y));
-        uint y = uint(clamp(v * rows - 0.5f, 0.0f, float(rows - 1u)));
-        if (!(NativeRows[y] | NativeRows[min(y + 1u, rows - 1u)])) {
-            SceneEyes.GetDimensions(w, h);
-            // A negative width selects the original companion in SceneParallax.
-            return h ? float3(0.5f * h, 1.0f / h, -float(w)) : 0.0f;
-        }
-    }
-    EyeParallax.GetDimensions(w, h);
-    return h ? float3(0.5f * h, 1.0f / h, float(w)) : 0.0f;
-}
-
-// Row coordinate inside this eye's half. The clamp reproduces the sampler's edge clamp on Base.
-float EyeFieldV(float3 eye, float field_v, float eye_sign) {
-    float row = clamp(field_v * eye.x, 0.5f, eye.x - 0.5f);
-    return (row + (eye_sign > 0.0f ? eye.x : 0.0f)) * eye.y;
-}
-
-// The scene's one-eye displacement.
-float SceneParallax(float2 field_uv, float eye_v, float eye_field) {
-    float parallax;
-    [branch]
-    if (eye_field < 0.0f) {
-        parallax = SceneEyes.SampleLevel(LinearSampler, float2(field_uv.x, eye_v), 0);
-    } else if (eye_field != 0.0f) {
-        parallax = EyeParallax.SampleLevel(LinearSampler, float2(field_uv.x, eye_v), 0);
-    } else {
-        parallax = BaseParallax.SampleLevel(LinearSampler, field_uv, 0);
-    }
-    return parallax;
-}
-
-float SampleVideoRoiParallax(
-    float source_x,
-    float roi_min_x,
-    float roi_max_x,
-    float roi_width,
-    float tensor_u_scale,
-    float tensor_u_bias,
-    float tensor_v,
-    float vertical_collar_budget,
-    float eye_v,
-    float eye_field
-) {
-    // The ROI-local field occupies its authenticated integer content rectangle within the fixed
-    // DAV2 grid. Convert its local-U displacement to full-source U before constructing the
-    // smallest signed exterior collar allowed by the same content-local slope contracts. The
-    // projection leaves every point inside the ROI untouched. Outside, soft-thresholding reaches
-    // exact zero as quickly as those slopes permit; the summed anisotropic distance gives the
-    // corresponding minimum diamond at a corner.
-    float projected_x = clamp(source_x, roi_min_x, roi_max_x);
-    float collar_budget =
-        VIDEO_ROI_MAX_HORIZONTAL_SLOPE * abs(source_x - projected_x) +
-        vertical_collar_budget;
-    float tensor_u = projected_x * tensor_u_scale + tensor_u_bias;
-    float roi_local_parallax = SceneParallax(float2(tensor_u, tensor_v), eye_v, eye_field);
-    float full_source_parallax = roi_width * roi_local_parallax;
-    float magnitude = abs(full_source_parallax);
-    if (collar_budget < magnitude) {
-        float retained_magnitude = magnitude - collar_budget;
-        return full_source_parallax < 0.0f ?
-            -retained_magnitude : retained_magnitude;
-    }
-    return 0.0f;
-}
-
-float2 ReprojectFull(float2 destination_uv, float eye_sign, float eye_v, Texture2D<float> field) {
-    // out(x) = x - eye_sign * parallax(x). The authenticated field is contractive, so this
-    // iteration converges to its unique inverse without ownership search or hole filling.
-    float source_x = destination_uv.x;
-    [loop]
-    for (int iteration = 0; iteration < 11; ++iteration) {
-        float parallax = field.SampleLevel(LinearSampler, float2(source_x, eye_v), 0);
-        float next_source_x = destination_uv.x + eye_sign * parallax;
-        bool exactly_settled = asuint(next_source_x) == asuint(source_x);
-        source_x = next_source_x;
-#if !defined(HOST_SBS_TEST_FIXED_ELEVEN_REFERENCE)
-        if (exactly_settled) {
-            break;
-        }
-#endif
-    }
-    return float2(source_x, destination_uv.y);
-}
-
-float2 ReprojectVideoRoi(float2 destination_uv, float eye_sign, uint2 depth_size, float3 eye) {
-    float source_x = destination_uv.x;
-    float2 roi_min = video_roi_source_uv.xy;
-    float2 roi_max = video_roi_source_uv.zw;
-    float2 roi_extent = roi_max - roi_min;
-    uint2 content_extent =
-        video_roi_tensor_content_rect.zw - video_roi_tensor_content_rect.xy;
-    float2 depth_size_f = float2(depth_size);
-    float2 content_min = float2(video_roi_tensor_content_rect.xy) / depth_size_f;
-    float2 content_max = float2(video_roi_tensor_content_rect.zw) / depth_size_f;
-    // A native eye field already covers exactly the analysis rectangle.
-    if (eye.z != 0.0f && any(abs(eye.zx) != depth_size_f)) {
-        content_min = 0.0f;
-        content_max = 1.0f;
-    }
-    // Hoist the ROI-to-tensor affine transform out of the inverse loop. Destination V is
-    // invariant across all fixed-point steps, so its projection, tensor coordinate, and vertical
-    // collar contribution are also one-time work.
-    float2 tensor_uv_scale = (content_max - content_min) / roi_extent;
-    float2 tensor_uv_bias = content_min - roi_min * tensor_uv_scale;
-    float projected_y = clamp(destination_uv.y, roi_min.y, roi_max.y);
-    float tensor_v = projected_y * tensor_uv_scale.y + tensor_uv_bias.y;
-    // The producer's vertical step is V2_MAX_VERTICAL_SHEAR / content_width per real-source
-    // row. The source-height/source-width factors in the local pixel aspect and source-V
-    // conversion cancel. Rect/content validation proves every divisor here is positive.
-    float vertical_budget_per_source_v =
-        V2_MAX_VERTICAL_SHEAR * (roi_extent.x / roi_extent.y) *
-        ((float)content_extent.y / (float)content_extent.x);
-    float vertical_collar_budget =
-        vertical_budget_per_source_v * abs(destination_uv.y - projected_y);
-    float maximum_full_source_parallax =
-        roi_extent.x * V2_DIRECT_CONTAINER_LIMIT;
-    // The authenticated Base field is bounded by V2_DIRECT_CONTAINER_LIMIT. If even that largest
-    // possible displacement cannot survive the destination's collar, the first inverse step is
-    // exactly the destination again and every later step is identical. Skip all eleven fetches.
-    // Equality also reduced to zero in the original soft-threshold rule.
-    float projected_destination_x = clamp(destination_uv.x, roi_min.x, roi_max.x);
-    float eye_v = EyeFieldV(eye, tensor_v, eye_sign);
-    float destination_collar_budget =
-        VIDEO_ROI_MAX_HORIZONTAL_SLOPE *
-            abs(destination_uv.x - projected_destination_x) +
-        vertical_collar_budget;
-    if (destination_collar_budget >= maximum_full_source_parallax) {
-        return destination_uv;
-    }
-    [loop]
-    for (int iteration = 0; iteration < 11; ++iteration) {
-        float next_source_x = destination_uv.x + eye_sign * SampleVideoRoiParallax(
-            source_x,
-            roi_min.x,
-            roi_max.x,
-            roi_extent.x,
-            tensor_uv_scale.x,
-            tensor_uv_bias.x,
-            tensor_v,
-            vertical_collar_budget,
-            eye_v,
-            eye.z
-        );
-        bool exactly_settled = asuint(next_source_x) == asuint(source_x);
-        source_x = next_source_x;
-#if !defined(HOST_SBS_TEST_FIXED_ELEVEN_REFERENCE)
-        if (exactly_settled) {
-            break;
-        }
-#endif
-    }
-    return float2(source_x, destination_uv.y);
-}
-
 bool PackedToSource(float2 packed_uv, out float2 source_uv, out float eye_sign) {
     bool right_eye = packed_uv.x > 0.5f;
     eye_sign = right_eye ? 1.0f : -1.0f;
@@ -244,48 +77,117 @@ bool PackedToSource(float2 packed_uv, out float2 source_uv, out float eye_sign) 
     return ContentToSourceUV(eye_uv, source_uv);
 }
 
-float2 ReprojectIfAuthorized(float2 source_uv, float eye_sign) {
-    float2 sample_uv = source_uv;
-    if (WarpAuthorized()) {
-        float3 eye = EyeFieldState(source_uv.y);
-        if (video_roi_active == 0.0f) {
-            // Choose the texture once, outside the fixed-point loop.
-            float v = EyeFieldV(eye, source_uv.y, eye_sign);
-            [branch] if (eye.z < 0.0f)
-                sample_uv = ReprojectFull(source_uv, eye_sign, v, SceneEyes);
-            else if (eye.z > 0.0f)
-                sample_uv = ReprojectFull(source_uv, eye_sign, v, EyeParallax);
-            else
-                sample_uv = ReprojectFull(source_uv, eye_sign, source_uv.y, BaseParallax);
-        } else if (VideoRoiRectValid()) {
-            uint depth_width;
-            uint depth_height;
-            BaseParallax.GetDimensions(depth_width, depth_height);
-            uint2 depth_size = uint2(depth_width, depth_height);
-            if (VideoRoiContentValid(depth_size)) {
-                sample_uv = ReprojectVideoRoi(source_uv, eye_sign, depth_size, eye);
-            }
-        }
+// The picture that was analysed: all of the source, or a video inside it.
+struct AnalysedPicture {
+    float4 area;      // left, top, right, bottom in the source, 0..1
+    uint4 content;    // its cells inside the field: left, top, right, bottom
+    uint2 field;      // cells of the whole field
+    uint2 row_grid;   // points of ShownRows
+};
+
+bool FindPicture(out AnalysedPicture picture) {
+    uint both_eyes;
+    EyeShifts.GetDimensions(picture.field.x, both_eyes);
+    ShownRows.GetDimensions(picture.row_grid.x, picture.row_grid.y);
+    picture.field.y = both_eyes / 2u;
+    picture.area = float4(0.0f, 0.0f, 1.0f, 1.0f);
+    picture.content = uint4(0u, 0u, picture.field);
+    bool valid = true;
+    if (video_roi_active != 0.0f) {
+        picture.area = video_roi_source_uv;
+        picture.content = video_roi_tensor_content_rect;
+        valid = VideoRoiRectValid() && VideoRoiContentValid(picture.field);
     }
-    return sample_uv;
+    uint2 cells = picture.content.zw - picture.content.xy;
+    return valid && all(cells >= 2u) && all(picture.row_grid == (cells + 3u) / 4u);
 }
 
-// The live renderer's entry point (sbs_reprojection_v2_live_ps.hlsl). It is defined here because
-// the P010 entry calls this same function so both draws produce the same packed picture, and it
-// cannot become a helper that the live file wraps: the compiler emits an entry point's early
-// return differently from an inlined one, which would change the live bytecode.
-float4 main_ps(PS_INPUT input) : SV_TARGET {
-    float2 source_uv;
-    float eye_sign;
-    if (!PackedToSource(input.TexCoord, source_uv, eye_sign)) {
-        return float4(0.0f, 0.0f, 0.0f, 0.0f);
-    }
+// The shift at `part` between two rows: evenly in between, but the closer row alone from twice the
+// step on. depth_field_eyes_cs.hlsl chooses between the rows of the depth in the same way.
+float2 BetweenRows(float2 upper, float2 lower, float part, float width) {
+    float2 closer = saturate(abs(lower - upper) * width / V2_ROW_STEP_CELLS - 1.0f);
+    return lerp(upper, lower, lerp(part, round(part), closer));
+}
 
-    // Null/uninitialized buffers read as an invalid contract. Keep the exact current color frame
-    // live while the producer starts or after it fails terminally.
-    float2 sample_uv = ReprojectIfAuthorized(source_uv, eye_sign);
-    sample_uv.x = saturate(sample_uv.x);
-    return SourceColor.Sample(LinearSampler, sample_uv);
+// Walks to the cell that the output place comes from. Within one cell the shift is a straight line,
+// so the origin follows exactly; a guess outside its cell narrows the bracket, and from the fifth
+// read on the bracket is halved. `place` is 0..1 over the analysed picture.
+//
+// Between two rows of the field the shift runs evenly. Where they lie far apart, right above a tip
+// for instance, there is nothing half way between them, and the closer row alone counts. At the ends
+// of such a step a few places have more than one origin; the walk finds one of them.
+//
+// The page beside a video follows the video's edge and returns to its own place no faster than the
+// picture's own shifts may change; a whole picture simply continues its edge.
+float OriginAcross(float2 place, float eye_sign, AnalysedPicture picture) {
+    float2 cells = (float2)(picture.content.zw - picture.content.xy);
+    bool page = video_roi_active != 0.0f;
+    float2 beyond = max(max(-place, place - 1.0f), 0.0f);
+    float lost_down = page ? V2_VERTICAL_SHIFT_CELLS * cells.y / cells.x * beyond.y : 0.0f;
+    if (page && V2_SEEN_SLOPE * beyond.x + lost_down >= V2_SHIFT_LIMIT) return place.x;
+
+    float row = clamp(place.y * cells.y - 0.5f, 0.0f, cells.y - 1.0f);
+    float upper = min(floor(row), cells.y - 2.0f);
+    float below = row - upper;
+    float2 texel = 1.0f / float2(picture.field.x, 2u * picture.field.y);
+    float first = (float)picture.content.x + 1.0f;
+    float gather_v = ((float)picture.content.y + upper + 1.0f + (eye_sign > 0.0f ? (float)picture.field.y : 0.0f)) * texel.y;
+
+    float origin = place.x;
+    float low = place.x - 1.07f * V2_SHIFT_LIMIT, high = place.x + 1.07f * V2_SHIFT_LIMIT;
+    [loop] for (int read = 0; read < 13; ++read) {
+        float at = origin * cells.x - 0.5f;
+        float cell = floor(at);
+        float4 corners = EyeShifts.GatherRed(LinearSampler, float2((first + cell) * texel.x, gather_v));
+        float2 ends = BetweenRows(corners.wz, corners.xy, below, cells.x);
+        if (page) {
+            float2 centre = cell + float2(0.5f, 1.5f);
+            float2 lost = V2_SEEN_SLOPE * max(max(-centre, centre - cells.x), 0.0f) / cells.x + lost_down;
+            ends = sign(ends) * max(abs(ends) - lost, 0.0f);
+        }
+        float slope = ends.y - ends.x;
+        float start = (cell + 0.5f) / cells.x;
+        float seen = 1.0f - eye_sign * slope * cells.x;  // zero in a covered cell: no output place comes from it
+        float share = (place.x - start + eye_sign * ends.x) * cells.x / max(seen, 1e-6f);
+        float exact = start + share / cells.x;
+        if (seen > 1e-3f && share >= -1e-3f && share <= 1.001f) {
+            origin = exact;
+            break;
+        }
+        if (origin - place.x - eye_sign * (ends.x + slope * (at - cell)) < 0.0f) low = origin;
+        else high = origin;
+        origin = read < 4 && exact > low && exact < high ? exact : 0.5f * (low + high);
+    }
+    return origin;
+}
+
+// The place of the source this eye shows at `shown`; both run 0..1 over the whole source. The
+// result may lie beside the picture; the draw repeats the picture's edge there.
+float2 SourcePlace(float2 shown, float eye_sign) {
+    AnalysedPicture picture;
+    if (!WarpAuthorized() || !FindPicture(picture)) return shown;
+    float2 extent = picture.area.zw - picture.area.xy;
+    float2 place = (shown - picture.area.xy) / extent;
+    float2 origin = float2(OriginAcross(place, eye_sign, picture), place.y);
+    float2 inside = saturate(origin);
+    if (video_roi_active == 0.0f || all(inside == origin)) {
+        float2 cells = (float2)(picture.content.zw - picture.content.xy);
+        origin.y = saturate(place.y + ShownRows.SampleLevel(LinearSampler, inside * cells / (4.0f * (float2)picture.row_grid), 0.0f));
+    }
+    return shown + (origin - place) * extent;
+}
+
+// The live renderer's entry point (sbs_reprojection_v2_live_ps.hlsl). It is defined here because the
+// P010 entry calls it too, so both draws produce the same packed picture.
+float4 main_ps(PS_INPUT input) : SV_TARGET {
+    float2 shown;
+    float eye_sign;
+    if (!PackedToSource(input.TexCoord, shown, eye_sign)) return 0.0f;
+    float taken;
+    float4 scene = SceneColour(saturate(SourcePlace(shown, eye_sign)), taken);
+    float3 letter;
+    float cover = LetterCover(shown, eye_sign, letter);
+    return float4(lerp(scene.rgb, letter, cover), scene.a);
 }
 
 #endif

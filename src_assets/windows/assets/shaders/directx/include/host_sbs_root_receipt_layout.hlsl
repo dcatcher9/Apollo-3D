@@ -35,16 +35,10 @@
 #define NEAR_IDENTICAL_REQUEST_WORK_FLAGS_OFFSET 52u
 #define NEAR_IDENTICAL_REQUEST_WORK_FLAGS_COOKIE_OFFSET 56u
 #define NEAR_IDENTICAL_REQUEST_RESERVED_OFFSET 60u
-// Argument records the finalizer writes for the passes that follow the root.
-#define NEAR_IDENTICAL_INFER_REDUCE_OFFSET 64u
+// Argument records the finalizer writes for the passes that follow the root. Bytes 64..79 and
+// 112..207 are reserved: the request's upload clears them and nothing writes them.
 #define NEAR_IDENTICAL_INFER_ONE_OFFSET 80u
 #define NEAR_IDENTICAL_INFER_GRID16_OFFSET 96u
-#define NEAR_IDENTICAL_INFER_COLUMNS_OFFSET 128u
-#define NEAR_IDENTICAL_INFER_ROWS_OFFSET 144u
-#define NEAR_IDENTICAL_REUSE_GRID16_OFFSET 160u
-// Bytes 176..207 are reserved. The finalizer publishes them as zero for every root.
-#define NEAR_IDENTICAL_RESERVED_176_OFFSET 176u
-#define NEAR_IDENTICAL_RESERVED_192_OFFSET 192u
 // Proof records: the mask network ran (208), an observation completed without it (224), an
 // observation completed (240).
 #define NEAR_IDENTICAL_OPTIONAL_ONE_OFFSET 208u

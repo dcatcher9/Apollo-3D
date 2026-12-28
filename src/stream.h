@@ -22,6 +22,7 @@
 // local includes
 #include "audio.h"
 #include "crypto.h"
+#include "stereo_depth.h"
 #include "video.h"
 
 namespace rtsp_stream {
@@ -316,29 +317,30 @@ namespace stream {
   constexpr std::size_t STREAM_GAMMA_ACK_PAYLOAD_SIZE = 16;
   constexpr std::uint32_t STREAM_GAMMA_QUEUE_LIMIT = video::stream_gamma_queue_limit;
 
-  // Encrypted Host 3D strength v1: client request 0x300E. There is no acknowledgement; the
-  // Host-SBS telemetry state reports the strength in effect.
-  constexpr std::uint8_t HOST_SBS_STRENGTH_VERSION = 1;
-  constexpr std::uint8_t HOST_SBS_PAD_VERSION = 2;
-  constexpr std::uint8_t HOST_SBS_VOLUME_VERSION = 3;
-  constexpr std::size_t HOST_SBS_STRENGTH_PAYLOAD_SIZE = 8;
+  // Encrypted 3D depth of the client's screen: client request 0x300E. The client keeps the depths of
+  // Host AI 3D and Game 3D and sends each when a stream starts and at every change.
+  constexpr std::uint8_t HOST_SBS_DEPTH_VERSION = 4;
+  constexpr std::size_t HOST_SBS_DEPTH_PAYLOAD_SIZE = 6;
+  /** The session description announces the request above under this number. */
+  constexpr int HOST_SBS_DEPTH_LAYOUT_VERSION = 1;
+  /** Announced as well: there are clients that offer Focus only when they see it. The 0x300E
+   * requests they send have an earlier version and are ignored. */
+  constexpr int HOST_SBS_STRENGTH_VERSION = 1;
 
-  /** Which conversion of the stream a strength is for. */
-  enum class strength_source_e : std::uint8_t {
-    host = 0,  ///< Host 3D: the literal strength of the converted picture.
-    game = 1,  ///< Game 3D: scales the game's own strength, the initial value leaving it as it is.
+  enum class host_sbs_depth_decode_e {
+    ok,
+    ignored,  ///< An earlier version. It sets other values than this host has.
+    invalid,
   };
 
-  struct host_sbs_strength_request_t {
-    strength_source_e source;
-    float strength;
-    float zero_adjustment;
-    int volume_percent = -1;
+  struct host_sbs_depth_request_t {
+    stereo_depth::mode_e mode;
+    stereo_depth::setting_t depth;
   };
 
-  /** What a 0x300E body asks for. Empty for a body of another size or version, an unknown source,
-   * one with a reserved byte set, and a value outside config::host_sbs_pop_strength's range. */
-  [[nodiscard]] std::optional<host_sbs_strength_request_t> decode_host_sbs_strength_payload(std::string_view payload) noexcept;
+  /** Read a 0x300E body: the version, the mode whose depth it is and two little-endian u16, which are
+   * the depth in front of the screen and behind it in tenths of a percent. Only ok changes `request`. */
+  [[nodiscard]] host_sbs_depth_decode_e decode_host_sbs_depth_payload(std::string_view payload, host_sbs_depth_request_t &request) noexcept;
 
   /** Reliable encrypted 0x300F, version 1, mode (0 off, 1 background blur), two reserved zeros. */
   [[nodiscard]] inline std::optional<std::uint8_t> decode_focus_payload(std::string_view body) noexcept {
@@ -927,7 +929,11 @@ namespace stream {
     void flush_platform_state();
 
     state_e state(session_t &session);
+
+    /** Take a depth of the client's screen from a 0x300E body. The stream's 3D follows it at once. */
+    void receive_host_sbs_depth(session_t &session, std::string_view payload);
 #ifdef SUNSHINE_TESTS
+    video::config_t &monitor_config_for_test(session_t &session);
     /** Observe lock availability from another thread without mutating platform lifecycle state. */
     bool platform_lifecycle_lock_available_for_test();
     void set_state_for_test(session_t &session, state_e state);

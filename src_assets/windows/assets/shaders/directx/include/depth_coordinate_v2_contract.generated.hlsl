@@ -3,10 +3,10 @@
 #ifndef DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 #define DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 
-#define V2_CONTRACT_SCHEMA 152u
-#define V2_CONTRACT_TAG 0x3744F729u
-#define V2_STATE_WORD_COUNT 28u
-#define V2_STATE_VECTOR_COUNT 7u
+#define V2_CONTRACT_SCHEMA 153u
+#define V2_CONTRACT_TAG 0xB3B1A1E4u
+#define V2_STATE_WORD_COUNT 24u
+#define V2_STATE_BYTE_COUNT 96u
 #define V2_TEXT_IDENTITY_SCHEMA 6u
 #define V2_TEXT_IDENTITY_RECIPE 28u
 #define V2_TEXT_IDENTITY_TAG 0x36544353u
@@ -23,14 +23,6 @@
 #define V2_TEXT_MASK_OUTPUT_WIDTH 960u
 #define V2_MODEL_CALIBRATED_SHAPE_COUNT 25u
 #define V2_MODEL_CALIBRATED_MAX_DIMENSION 1036u
-#define V2_LIMITER_SERIAL_MAX_LINES 32u
-#define V2_LIMITER_GROUP_LINES 8u
-#define V2_LIMITER_LINE_CHUNKS 8u
-#define V2_LIMITER_Q_FRACTION_BITS 30u
-#define V2_LIMITER_Q_SCALE 1073741824.0f
-#define V2_LIMITER_CONTAINER_Q_LIMIT 42949672
-#define V2_LIMITER_HORIZONTAL_STEP_Q_NUMERATOR 536870912u
-#define V2_LIMITER_VERTICAL_STEP_Q_NUMERATOR 2147483648u
 #define V2_MODEL_CALIBRATED_SHAPE_WIDTH_0 770u
 #define V2_MODEL_CALIBRATED_SHAPE_HEIGHT_0 434u
 #define V2_MODEL_CALIBRATED_SHAPE_WIDTH_1 1022u
@@ -132,39 +124,14 @@
 #define V2_SUBTITLE_LIVE_FIELD_WIDTH_24 868u
 #define V2_SUBTITLE_LIVE_FIELD_HEIGHT_24 868u
 #define V2_TEXT_MASK_CROP_WHOLE_PICTURE 1u
-#define V2_DIRECT_CONTAINER_LIMIT 0.04f
-#define V2_MAX_VERTICAL_SHEAR 2.0f
-#define V2_VERTICAL_MAJORANT_SHARE 0.75f
-#define V2_CONVERGENCE_CURVE_DEFAULT 0.0f
-#define V2_ADAPTIVE_POLICY_ID 3u
-#define V2_GAIN_PER_POP 0.00375f
-static const float v2_gain_per_pop = V2_GAIN_PER_POP;
-#define V2_HOST_FLOOR_NEUTRAL_STRENGTH 2.0f
-static const float v2_host_floor_neutral_strength = V2_HOST_FLOOR_NEUTRAL_STRENGTH;
-#define V2_HOST_FLOOR_SLOPE 0.25f
-static const float v2_host_floor_slope = V2_HOST_FLOOR_SLOPE;
-#define V2_HOST_FLOOR_MIN_RATIO 0.625f
-static const float v2_host_floor_min_ratio = V2_HOST_FLOOR_MIN_RATIO;
-#define V2_HOST_FLOOR_MAX_RATIO 1.125f
-static const float v2_host_floor_max_ratio = V2_HOST_FLOOR_MAX_RATIO;
-#define V2_ADAPTIVE_TIME_CONSTANT_SECONDS 0.5f
-static const float v2_adaptive_time_constant_seconds = V2_ADAPTIVE_TIME_CONSTANT_SECONDS;
-#define V2_ADAPTIVE_LOG_SCALE_RATE 0.693147181f
-static const float v2_adaptive_log_scale_rate = V2_ADAPTIVE_LOG_SCALE_RATE;
-#define V2_ADAPTIVE_ZERO_MIDPOINT_SHARE 0.5f
-static const float v2_adaptive_zero_midpoint_share = V2_ADAPTIVE_ZERO_MIDPOINT_SHARE;
-#define V2_ADAPTIVE_ZERO_MAX_HALF_SPAN_SHARE 0.25f
-static const float v2_adaptive_zero_max_half_span_share = V2_ADAPTIVE_ZERO_MAX_HALF_SPAN_SHARE;
-#define V2_ADAPTIVE_MAX_TICK_GAP_MS 250.0f
-static const float v2_adaptive_max_tick_gap_ms = V2_ADAPTIVE_MAX_TICK_GAP_MS;
-#define V2_HOST_PERCENTILE_BIN_COUNT 256.0f
-static const float v2_host_percentile_bin_count = V2_HOST_PERCENTILE_BIN_COUNT;
-#define V2_HOST_PERCENTILE_LOW 0.05f
-static const float v2_host_percentile_low = V2_HOST_PERCENTILE_LOW;
-#define V2_HOST_PERCENTILE_HIGH 0.95f
-static const float v2_host_percentile_high = V2_HOST_PERCENTILE_HIGH;
-static const float v2_max_vertical_shear = V2_MAX_VERTICAL_SHEAR;
-static const float v2_vertical_majorant_share = V2_VERTICAL_MAJORANT_SHARE;
+#define V2_SHIFT_LIMIT 0.1125f
+#define V2_SEEN_SLOPE 0.5f
+#define V2_COVERED_SLOPE 1.0f
+#define V2_VERTICAL_SHIFT_CELLS 3.0f
+#define V2_ROW_STEP_CELLS 4.0f
+#define V2_SETTING_TOTAL_MAXIMUM 8.0f
+#define V2_SETTING_BEHIND_MAXIMUM 3.1f
+#define V2_WINDOW_MULTIPLIER_MAXIMUM 1.5f
 
 uint V2TextMaskFieldCellScale(uint field_width, uint field_height) {
     if ((field_width == V2_MODEL_CALIBRATED_SHAPE_WIDTH_0 && field_height == V2_MODEL_CALIBRATED_SHAPE_HEIGHT_0) ||
@@ -235,150 +202,32 @@ bool V2TextMaskComputeCrop(
     return true;
 }
 
-cbuffer DepthCoordinateV2Constants : register(b1) {
-    float v2_raw_coordinate_scale;
-    float v2_collapse_abs_epsilon;
-    float v2_coordinate_reserved0;
-    float v2_coordinate_reserved1;
-    float v2_requested_gain;
-    float v2_max_horizontal_slope;
-    float v2_direct_container_limit;
-    float v2_convergence_curve_default;
-    uint v2_joint_plane_mode;
-    uint v2_joint_plane_reserved0;
-    uint v2_joint_plane_reserved1;
-    uint v2_joint_plane_reserved2;
-    uint v2_joint_observation_timestamp_low;
-    uint v2_joint_observation_timestamp_high;
-    uint v2_joint_observation_reserved0;
-    uint v2_joint_observation_reserved1;
+// The record a scene leaves from picture to picture.
+struct DepthFieldState {
+    uint tag;
+    uint authorised;
+    uint pictures;
+    uint cuts;
+    uint clock_low;
+    uint clock_high;
+    uint fresh;
+    uint restart;
+    float far_end;
+    float scale;
+    float page;
+    float elapsed;
+    float far_tail;
+    float near_tail;
+    float finite_share;
+    float reserved;
+    float no_match;
+    float colour_change;
+    float picture_change;
+    float no_match_held;
+    float colour_change_held;
+    float in_front;
+    float behind;
+    float window;
 };
-
-#define V2_CONSTANT_WORD_COUNT 16u
-#define V2_CONSTANT_VECTOR_COUNT 4u
-#define V2_FRAME_STATS_WORD_COUNT 12u
-#define V2_FRAME_STATS_VECTOR_COUNT 3u
-
-#define V2_FRAME_STATS_WORD_MEAN 0u
-#define V2_FRAME_STATS_VECTOR_MEAN 0u
-#define V2_FRAME_STATS_MEAN(value) ((value).x)
-#define V2_FRAME_STATS_WORD_POPULATION_STD 1u
-#define V2_FRAME_STATS_VECTOR_POPULATION_STD 0u
-#define V2_FRAME_STATS_POPULATION_STD(value) ((value).y)
-#define V2_FRAME_STATS_WORD_MINIMUM 2u
-#define V2_FRAME_STATS_VECTOR_MINIMUM 0u
-#define V2_FRAME_STATS_MINIMUM(value) ((value).z)
-#define V2_FRAME_STATS_WORD_MAXIMUM 3u
-#define V2_FRAME_STATS_VECTOR_MAXIMUM 0u
-#define V2_FRAME_STATS_MAXIMUM(value) ((value).w)
-#define V2_FRAME_STATS_WORD_VALID_COUNT 4u
-#define V2_FRAME_STATS_VECTOR_VALID_COUNT 1u
-#define V2_FRAME_STATS_VALID_COUNT(value) ((value).x)
-#define V2_FRAME_STATS_WORD_TEXEL_COUNT 5u
-#define V2_FRAME_STATS_VECTOR_TEXEL_COUNT 1u
-#define V2_FRAME_STATS_TEXEL_COUNT(value) ((value).y)
-#define V2_FRAME_STATS_WORD_VALID 6u
-#define V2_FRAME_STATS_VECTOR_VALID 1u
-#define V2_FRAME_STATS_VALID(value) ((value).z)
-#define V2_FRAME_STATS_WORD_RESERVED 7u
-#define V2_FRAME_STATS_VECTOR_RESERVED 1u
-#define V2_FRAME_STATS_RESERVED(value) ((value).w)
-#define V2_FRAME_STATS_WORD_PERCENTILE_LOW 8u
-#define V2_FRAME_STATS_VECTOR_PERCENTILE_LOW 2u
-#define V2_FRAME_STATS_PERCENTILE_LOW(value) ((value).x)
-#define V2_FRAME_STATS_WORD_PERCENTILE_HIGH 9u
-#define V2_FRAME_STATS_VECTOR_PERCENTILE_HIGH 2u
-#define V2_FRAME_STATS_PERCENTILE_HIGH(value) ((value).y)
-#define V2_FRAME_STATS_WORD_PERCENTILE_VALID 10u
-#define V2_FRAME_STATS_VECTOR_PERCENTILE_VALID 2u
-#define V2_FRAME_STATS_PERCENTILE_VALID(value) ((value).z)
-#define V2_FRAME_STATS_WORD_PERCENTILE_BIN_WIDTH 11u
-#define V2_FRAME_STATS_VECTOR_PERCENTILE_BIN_WIDTH 2u
-#define V2_FRAME_STATS_PERCENTILE_BIN_WIDTH(value) ((value).w)
-
-#define V2_STATE_WORD_CENTER 0u
-#define V2_STATE_VECTOR_CENTER 0u
-#define V2_STATE_CENTER(value) ((value).x)
-#define V2_STATE_WORD_INVERSE_SCALE 1u
-#define V2_STATE_VECTOR_INVERSE_SCALE 0u
-#define V2_STATE_INVERSE_SCALE(value) ((value).y)
-#define V2_STATE_WORD_CONVERGENCE_CURVE 2u
-#define V2_STATE_VECTOR_CONVERGENCE_CURVE 0u
-#define V2_STATE_CONVERGENCE_CURVE(value) ((value).z)
-#define V2_STATE_WORD_CONTAINER_SCALE 3u
-#define V2_STATE_VECTOR_CONTAINER_SCALE 0u
-#define V2_STATE_CONTAINER_SCALE(value) ((value).w)
-#define V2_STATE_WORD_CALIBRATION_REVISION 4u
-#define V2_STATE_VECTOR_CALIBRATION_REVISION 1u
-#define V2_STATE_CALIBRATION_REVISION(value) ((value).x)
-#define V2_STATE_WORD_FRAME_VALID 5u
-#define V2_STATE_VECTOR_FRAME_VALID 1u
-#define V2_STATE_FRAME_VALID(value) ((value).y)
-#define V2_STATE_WORD_CONTROL_RESERVED_0 6u
-#define V2_STATE_VECTOR_CONTROL_RESERVED_0 1u
-#define V2_STATE_CONTROL_RESERVED_0(value) ((value).z)
-#define V2_STATE_WORD_CONTRACT_TAG_BITS 7u
-#define V2_STATE_VECTOR_CONTRACT_TAG_BITS 1u
-#define V2_STATE_CONTRACT_TAG_BITS(value) ((value).w)
-#define V2_STATE_WORD_CAMERA_CENTER_INTEGRITY_BITS 8u
-#define V2_STATE_VECTOR_CAMERA_CENTER_INTEGRITY_BITS 2u
-#define V2_STATE_CAMERA_CENTER_INTEGRITY_BITS(value) ((value).x)
-#define V2_STATE_WORD_RENDERER_AUTHORIZATION_BITS 9u
-#define V2_STATE_VECTOR_RENDERER_AUTHORIZATION_BITS 2u
-#define V2_STATE_RENDERER_AUTHORIZATION_BITS(value) ((value).y)
-#define V2_STATE_WORD_JOINT_PLANE_MODE_BITS 10u
-#define V2_STATE_VECTOR_JOINT_PLANE_MODE_BITS 2u
-#define V2_STATE_JOINT_PLANE_MODE_BITS(value) ((value).z)
-#define V2_STATE_WORD_MAPPING_STATE_RESERVED_2 11u
-#define V2_STATE_VECTOR_MAPPING_STATE_RESERVED_2 2u
-#define V2_STATE_MAPPING_STATE_RESERVED_2(value) ((value).w)
-#define V2_STATE_WORD_GAIN_LAST_OBSERVATION_LOW 12u
-#define V2_STATE_VECTOR_GAIN_LAST_OBSERVATION_LOW 3u
-#define V2_STATE_GAIN_LAST_OBSERVATION_LOW(value) ((value).x)
-#define V2_STATE_WORD_GAIN_LAST_OBSERVATION_HIGH 13u
-#define V2_STATE_VECTOR_GAIN_LAST_OBSERVATION_HIGH 3u
-#define V2_STATE_GAIN_LAST_OBSERVATION_HIGH(value) ((value).y)
-#define V2_STATE_WORD_GAIN_CLOCK_ARMED 14u
-#define V2_STATE_VECTOR_GAIN_CLOCK_ARMED 3u
-#define V2_STATE_GAIN_CLOCK_ARMED(value) ((value).z)
-#define V2_STATE_WORD_GAIN_SEED_COUNT 15u
-#define V2_STATE_VECTOR_GAIN_SEED_COUNT 3u
-#define V2_STATE_GAIN_SEED_COUNT(value) ((value).w)
-#define V2_STATE_WORD_GAIN_TARGET_ZERO 16u
-#define V2_STATE_VECTOR_GAIN_TARGET_ZERO 4u
-#define V2_STATE_GAIN_TARGET_ZERO(value) ((value).x)
-#define V2_STATE_WORD_GAIN_TARGET_INVERSE_SCALE 17u
-#define V2_STATE_VECTOR_GAIN_TARGET_INVERSE_SCALE 4u
-#define V2_STATE_GAIN_TARGET_INVERSE_SCALE(value) ((value).y)
-#define V2_STATE_WORD_GAIN_TARGET_NEAREST 18u
-#define V2_STATE_VECTOR_GAIN_TARGET_NEAREST 4u
-#define V2_STATE_GAIN_TARGET_NEAREST(value) ((value).z)
-#define V2_STATE_WORD_GAIN_DISPLAY_LIMIT 19u
-#define V2_STATE_VECTOR_GAIN_DISPLAY_LIMIT 4u
-#define V2_STATE_GAIN_DISPLAY_LIMIT(value) ((value).w)
-#define V2_STATE_WORD_GAIN_SEED_FIRST_LOW 20u
-#define V2_STATE_VECTOR_GAIN_SEED_FIRST_LOW 5u
-#define V2_STATE_GAIN_SEED_FIRST_LOW(value) ((value).x)
-#define V2_STATE_WORD_GAIN_SEED_FIRST_HIGH 21u
-#define V2_STATE_VECTOR_GAIN_SEED_FIRST_HIGH 5u
-#define V2_STATE_GAIN_SEED_FIRST_HIGH(value) ((value).y)
-#define V2_STATE_WORD_GAIN_SEED_LAST_LOW 22u
-#define V2_STATE_VECTOR_GAIN_SEED_LAST_LOW 5u
-#define V2_STATE_GAIN_SEED_LAST_LOW(value) ((value).z)
-#define V2_STATE_WORD_GAIN_SEED_LAST_HIGH 23u
-#define V2_STATE_VECTOR_GAIN_SEED_LAST_HIGH 5u
-#define V2_STATE_GAIN_SEED_LAST_HIGH(value) ((value).w)
-#define V2_STATE_WORD_GAIN_SEED_MEAN_NEAREST 24u
-#define V2_STATE_VECTOR_GAIN_SEED_MEAN_NEAREST 6u
-#define V2_STATE_GAIN_SEED_MEAN_NEAREST(value) ((value).x)
-#define V2_STATE_WORD_GAIN_SEED_MEAN_ZERO 25u
-#define V2_STATE_VECTOR_GAIN_SEED_MEAN_ZERO 6u
-#define V2_STATE_GAIN_SEED_MEAN_ZERO(value) ((value).y)
-#define V2_STATE_WORD_GAIN_PENDING_FLOOR_RATIO_BITS 26u
-#define V2_STATE_VECTOR_GAIN_PENDING_FLOOR_RATIO_BITS 6u
-#define V2_STATE_GAIN_PENDING_FLOOR_RATIO_BITS(value) ((value).z)
-#define V2_STATE_WORD_GAIN_RESERVED1 27u
-#define V2_STATE_VECTOR_GAIN_RESERVED1 6u
-#define V2_STATE_GAIN_RESERVED1(value) ((value).w)
 
 #endif

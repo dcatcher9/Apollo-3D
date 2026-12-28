@@ -1,33 +1,27 @@
-"""Capture-grid, runtime-provenance and window-region rules of a depth-coordinate-v2 dump."""
+"""Grid, draw-shader and analysed-region rules of a depth-coordinate-v2 dump."""
 
 from __future__ import annotations
 
 import math
-import re
 from typing import Any, Dict
 
 try:
     from . import generate_depth_coordinate_v2_contract as generator
-    from . import prod_zipdepth_convex2x as convex2x_contract
-except ImportError:  # Direct script/module loading from tools/sbsbench.
-    import generate_depth_coordinate_v2_contract as generator  # type: ignore
-    import prod_zipdepth_convex2x as convex2x_contract  # type: ignore
-
-try:
     from .dump_contract_schema import (
-        DIAGNOSTIC_SOURCE_CLOSURE_SHA256, LIVE_RENDERER_SOURCE_CLOSURE_SHA256, WINDOW_REGION_AUTHORITY_KINDS,
-        WINDOW_REGION_SCHEMA, _AUTHENTICATED_DAV2_TENSOR_SHAPES, _AUTHENTICATED_SINGLE_HIGH_TENSOR_SHAPES,
-        _COMPOSITE_RUNTIME_PROVENANCE_KEYS, _DEFAULTS, _MAXIMUM_SOURCE_LONG_SIDE, _MAXIMUM_SOURCE_PIXELS,
+        DEPTH_INPUT_REGION_SCHEMA, DIAGNOSTIC_SOURCE_CLOSURE_SHA256, LIVE_RENDERER_SOURCE_CLOSURE_SHA256,
+        WINDOW_REGION_AUTHORITY_KINDS, WINDOW_REGION_SCHEMA, _AUTHENTICATED_DAV2_TENSOR_SHAPES,
+        _AUTHENTICATED_SINGLE_HIGH_TENSOR_SHAPES, _FIELD_LIMITS, _MAXIMUM_SOURCE_LONG_SIDE, _MAXIMUM_SOURCE_PIXELS,
         _PRODUCTION_CALIBRATION, _PRODUCTION_DEPTH_MAX_ASPECT, _PRODUCTION_DEPTH_SHORT_SIDE, _canonical_hwnd,
-        _float32, _int32, _uint32, _uint64,
+        _finite_number, _float32, _int32, _pixel_extent, _pixel_rect, _uint32, _uint64,
     )
 except ImportError:  # Direct script/module loading from tools/sbsbench.
+    import generate_depth_coordinate_v2_contract as generator  # type: ignore
     from dump_contract_schema import (  # type: ignore
-        DIAGNOSTIC_SOURCE_CLOSURE_SHA256, LIVE_RENDERER_SOURCE_CLOSURE_SHA256, WINDOW_REGION_AUTHORITY_KINDS,
-        WINDOW_REGION_SCHEMA, _AUTHENTICATED_DAV2_TENSOR_SHAPES, _AUTHENTICATED_SINGLE_HIGH_TENSOR_SHAPES,
-        _COMPOSITE_RUNTIME_PROVENANCE_KEYS, _DEFAULTS, _MAXIMUM_SOURCE_LONG_SIDE, _MAXIMUM_SOURCE_PIXELS,
+        DEPTH_INPUT_REGION_SCHEMA, DIAGNOSTIC_SOURCE_CLOSURE_SHA256, LIVE_RENDERER_SOURCE_CLOSURE_SHA256,
+        WINDOW_REGION_AUTHORITY_KINDS, WINDOW_REGION_SCHEMA, _AUTHENTICATED_DAV2_TENSOR_SHAPES,
+        _AUTHENTICATED_SINGLE_HIGH_TENSOR_SHAPES, _FIELD_LIMITS, _MAXIMUM_SOURCE_LONG_SIDE, _MAXIMUM_SOURCE_PIXELS,
         _PRODUCTION_CALIBRATION, _PRODUCTION_DEPTH_MAX_ASPECT, _PRODUCTION_DEPTH_SHORT_SIDE, _canonical_hwnd,
-        _float32, _int32, _uint32, _uint64,
+        _finite_number, _float32, _int32, _pixel_extent, _pixel_rect, _uint32, _uint64,
     )
 
 
@@ -81,9 +75,9 @@ def expected_capture_grid_for_source(
         source_width: int, source_height: int, *, scale: int) -> tuple[int, int] | None:
     """Return the exact calibrated coarse or single-high grid for a source extent.
 
-    ``scale=1`` selects the legacy DAV2 grid and ``scale=2`` selects the fused public grid.
-    Sources whose fitted DAV2 shape is not one of the calibrated point profiles have no
-    production grid and return ``None``.
+    ``scale=1`` selects the depth network's own grid and ``scale=2`` the grid of the joined network,
+    which every field has. A source whose fitted shape is not one of the calibrated ones has no
+    grid and returns ``None``.
     """
 
     if type(scale) is not int or scale not in (1, 2):
@@ -99,22 +93,7 @@ def expected_capture_grid_for_source(
     return high if high in _AUTHENTICATED_SINGLE_HIGH_TENSOR_SHAPES else None
 
 
-# Retain the private spelling for existing internal callers while keeping one implementation.
-_fit_host_sbs_v2_depth_tensor_shape = fit_host_sbs_v2_depth_tensor_shape
-
-
-def composite_engine_filename_matches(engine_name: Any, model: str, recipe: str, onnx_sha256: str) -> bool:
-    """Strict current cache tokens or historical explicit device/ONNX names; never paths."""
-    if not isinstance(engine_name, str):
-        return False
-    prefix = re.escape(f"{model}.{recipe}.")
-    current = prefix + r"cache-[0-9a-f]{64}\.engine"
-    legacy = (prefix + r"trt[0-9]+_[0-9]+_[0-9]+_[0-9]+-sm[0-9]+-gpu[0-9a-f]{1,16}" +
-              re.escape(f"-onnx{onnx_sha256}.engine"))
-    return bool(re.fullmatch(current, engine_name) or re.fullmatch(legacy, engine_name))
-
-
-def _live_shader_source(live_closure: str, diagnostic_closure: str) -> dict:
+def _draw_shaders(live_closure: str, diagnostic_closure: str) -> dict:
     return {
         "source_closure_schema": generator.SOURCE_CLOSURE_SCHEMA,
         "source_compile_flags": generator.SHADER_COMPILE_FLAGS,
@@ -131,70 +110,17 @@ def _live_shader_source(live_closure: str, diagnostic_closure: str) -> dict:
     }
 
 
-def _require_current_live_shader_source(manifest: dict) -> None:
-    """A capture names the current renderer and diagnostic closures, or none."""
-    renderer = manifest.get("renderer", {})
-    if not isinstance(renderer, dict):
-        raise ValueError("dump_manifest.json has malformed capture renderer attribution")
-    source = renderer.get("live_shader_source")
-    if source is not None and source != _live_shader_source(
-            LIVE_RENDERER_SOURCE_CLOSURE_SHA256, DIAGNOSTIC_SOURCE_CLOSURE_SHA256):
-        raise ValueError("dump_manifest.json has unknown V2 conditioner attribution")
-
-
-def validate_composite_runtime_provenance(
-        value: Any, *, expected_dav2_onnx_sha256: str | None = None,
-        expected_preprocess_source_closure_sha256: str | None = None,
-        capture_manifest: dict | None = None) -> Dict[str, Any]:
-    """Authenticate schema-2 fused runtime evidence against the frozen production contract."""
-
-    if not isinstance(value, dict) or set(value) != _COMPOSITE_RUNTIME_PROVENANCE_KEYS:
-        raise ValueError(
-            "dump_manifest.json lacks exact schema-2 fused composite runtime provenance")
-    contract = convex2x_contract.load_contract()
-    sources = contract["sources"]
-    fused = sources["fused_onnx"]
-    dav2 = sources["dav2"]
-    zipdepth = sources["zipdepth"]
-    tensorrt = contract["tensorrt"]
-    model = str(fused["logical_model"])
-    if capture_manifest is not None:
-        _require_current_live_shader_source(capture_manifest)
-    onnx_sha256 = str(fused["sha256"])
-    dav2_sha256 = str(dav2["onnx_sha256"])
-    zipdepth_sha256 = str(zipdepth["checkpoint_sha256"])
-    engine_recipe = str(tensorrt["engine_recipe"])
-    engine_artifact = value.get("engine_artifact")
-    active_manifest = f"{model}.active-engine.json"
-    if (value.get("schema") != int(contract["schema"]) or
-            value.get("runtime") != "dav2_zipdepth_convex2x_composite" or
-            value.get("model") != model or
-            value.get("onnx_sha256") != onnx_sha256 or
-            value.get("embedded_dav2_onnx_sha256") != dav2_sha256 or
-            value.get("zipdepth_checkpoint_sha256") != zipdepth_sha256 or
-            value.get("guidance_preprocess_source_closure_sha256") !=
-            _PRODUCTION_CALIBRATION.preprocess.source_closure_sha256 or
-            value.get("engine_recipe") != engine_recipe or
-            not composite_engine_filename_matches(engine_artifact, model, engine_recipe, onnx_sha256) or
-            value.get("active_engine_manifest") != active_manifest):
-        raise ValueError(
-            "dump_manifest.json has unauthenticated schema-2 fused composite runtime provenance")
-    if (expected_dav2_onnx_sha256 is not None and
-            dav2_sha256 != expected_dav2_onnx_sha256):
-        raise ValueError(
-            "dump_manifest.json fused composite does not embed the captured DAV2 model")
-    if (expected_preprocess_source_closure_sha256 is not None and
-            value["guidance_preprocess_source_closure_sha256"] !=
-            expected_preprocess_source_closure_sha256):
-        raise ValueError(
-            "dump_manifest.json fused composite does not bind the captured preprocess closure")
-    return dict(value)
+def require_current_draw_shaders(manifest: dict) -> None:
+    """The draw, and the pass that writes its map and mask, ran the current shaders."""
+    if manifest.get("renderer") != {"live_shader_source": _draw_shaders(
+            LIVE_RENDERER_SOURCE_CLOSURE_SHA256, DIAGNOSTIC_SOURCE_CLOSURE_SHA256)}:
+        raise ValueError("dump_manifest.json does not name the current draw shaders")
 
 
 def _window_content(
         width: int, height: int, plan_width: int, plan_height: int
 ) -> tuple[int, int, int, int]:
-    """Centered integer contain fit in coarse cells, with the odd spare cell at right/bottom."""
+    """Centred whole-cell fit without stretching; an odd spare cell is at the right or the bottom."""
     content_left = 0
     content_top = 0
     content_right = plan_width
@@ -210,31 +136,194 @@ def _window_content(
     return content_left, content_top, content_right, content_bottom
 
 
-def _roi_renderer_constants(
-        inference: tuple[int, int, int, int], source_width: int, source_height: int,
-        tensor_content: tuple[int, int, int, int]) -> tuple[float, float]:
-    """Mirror the production constant-buffer/shader float32 instruction order."""
-
-    left, top, right, bottom = inference
+def _field_to_source_scale(left: int, right: int, source_width: int) -> float:
+    """The analysed part's share of the source's width, in the shader's float32 steps."""
     width = _float32(float(source_width))
-    height = _float32(float(source_height))
-    roi_left = _float32(_float32(float(left)) / width)
-    roi_top = _float32(_float32(float(top)) / height)
-    roi_right = _float32(_float32(float(right)) / width)
-    roi_bottom = _float32(_float32(float(bottom)) / height)
-    roi_width = _float32(roi_right - roi_left)
-    roi_height = _float32(roi_bottom - roi_top)
-    source_height_in_source_u = _float32(height / max(width, _float32(1.0)))
-    roi_pixel_aspect = _float32(
-        _float32(roi_width * width) /
-        max(_float32(roi_height * height), _float32(1.0e-6)))
-    vertical_slope = _float32(
-        _float32(_float32(_DEFAULTS.max_vertical_shear) * roi_pixel_aspect) *
-        _float32(_float32(float(tensor_content[3] - tensor_content[1])) /
-                 max(_float32(float(tensor_content[2] - tensor_content[0])),
-                     _float32(1.0))))
-    vertical_budget = _float32(vertical_slope * source_height_in_source_u)
-    return roi_width, vertical_budget
+    return _float32(_float32(_float32(float(right)) / width) - _float32(_float32(float(left)) / width))
+
+
+def _page_around_window(tensor_content: tuple[int, int, int, int]) -> Dict[str, Any]:
+    """How the page around a window follows the window's edge: DUMP_FORMAT.md, Analysis domains."""
+    left, top, right, bottom = tensor_content
+    return {
+        "construction": "the shift at the rectangle's edge, less the loss, never past zero",
+        "loss_per_rectangle_width": _FIELD_LIMITS.seen_slope,
+        "loss_per_rectangle_height": _float32(
+            _float32(_FIELD_LIMITS.vertical_shift_cells * (bottom - top)) / (right - left)),
+        "in_place_from_loss": _FIELD_LIMITS.shift_limit,
+    }
+
+
+def _window_profile(
+        width: int, height: int, source_width: int, source_height: int) -> tuple[int, int] | None:
+    """The calibrated size that a window inside the source fills best."""
+    whole = expected_capture_grid_for_source(source_width, source_height, scale=1)
+    if (whole is None or not 0 < width <= source_width or not 0 < height <= source_height or
+            (width, height) == (source_width, source_height)):
+        return None
+    # Exact integer fill ratios: a rounded one could choose another size than the host. Of equal
+    # ones the whole source's size wins, then the first in the calibration's order.
+    best, best_cells, best_area = None, 0, 1
+    for shape in _PRODUCTION_CALIBRATION.calibrated_input_shapes:
+        left, top, right, bottom = _window_content(width, height, *shape)
+        cells = (right - left) * (bottom - top)
+        area = shape[0] * shape[1]
+        if (cells * best_area > best_cells * area or
+                (cells * best_area == best_cells * area and shape == whole)):
+            best, best_cells, best_area = shape, cells, area
+    return best
+
+
+def _plan_window_region(
+        semantic: tuple[int, int, int, int], source_width: int, source_height: int
+) -> tuple[tuple[int, int], tuple[int, int, int, int], float] | None:
+    """Field size, the window's cells in it and the padded share that belong to one observed window.
+
+    The window is fitted into the calibrated size in whole cells, and the field is exactly twice that.
+    """
+    left, top, right, bottom = semantic
+    if left < 0 or top < 0 or right > source_width or bottom > source_height:
+        return None
+    profile = _window_profile(right - left, bottom - top, source_width, source_height)
+    if profile is None:
+        return None
+    content = _window_content(right - left, bottom - top, *profile)
+    cells = (content[2] - content[0]) * (content[3] - content[1])
+    return ((2 * profile[0], 2 * profile[1]), tuple(2 * value for value in content),
+            _float32(1.0 - cells / (profile[0] * profile[1])))
+
+
+def _validate_region_authorization(value: Any) -> Dict[str, Any]:
+    """Who named the window: the identity that window_region.json tells in full."""
+    if not isinstance(value, dict) or set(value) != {
+            "authority_kind", "observer_generation", "hwnd", "process_id", "document_id", "video_id"}:
+        raise ValueError("depth_input_region.json has an unknown authorization layout")
+    kind = value["authority_kind"]
+    if kind not in WINDOW_REGION_AUTHORITY_KINDS:
+        raise ValueError("depth_input_region.json has an unknown authority kind")
+    hwnd_text, hwnd = _canonical_hwnd(value["hwnd"], "depth input HWND")
+    authorization = {
+        "authority_kind": kind,
+        "observer_generation": _uint64(value["observer_generation"], "observer generation"),
+        "hwnd": hwnd,
+        "hwnd_text": hwnd_text,
+        "process_id": _uint32(value["process_id"], "process id"),
+        "document_id": _int32(value["document_id"], "document id"),
+        "video_id": _int32(value["video_id"], "video id"),
+    }
+    if authorization["observer_generation"] == 0 or authorization["process_id"] == 0:
+        raise ValueError("depth_input_region.json has an incomplete window identity")
+    if kind == "chromium-video" and (authorization["document_id"] == 0 or authorization["video_id"] == 0):
+        raise ValueError("depth_input_region.json has an incomplete Chromium identity")
+    if kind == "foreground-client" and (authorization["document_id"] != 0 or authorization["video_id"] != 0):
+        raise ValueError("depth_input_region.json foreground authority carries DOM identity")
+    return authorization
+
+
+def validate_depth_input_region_document(
+        document: Any, *, matched_frame_id: int | None = None,
+        source_width: int | None = None, source_height: int | None = None,
+        tensor_width: int | None = None, tensor_height: int | None = None) -> Dict[str, Any]:
+    """Check ``depth_input_region.json``: the analysed part of the source, and how the fields belong to it."""
+    if not isinstance(document, dict) or set(document) != {
+            "schema", "capture", "role", "matched_frame_id", "mode",
+            "coordinate_space", "analysis", "renderer", "authorization"}:
+        raise ValueError("depth_input_region.json has an unknown layout")
+    if document["schema"] != DEPTH_INPUT_REGION_SCHEMA:
+        raise ValueError("depth_input_region.json has an unknown serialization schema")
+    if (document["capture"] !=
+            "same matched source/color/model/depth/render frame as the parent Dump 3D package" or
+            document["role"] !=
+            "authoritative analysis-domain placement and live-render embedding contract"):
+        raise ValueError("depth_input_region.json has unknown capture semantics")
+    frame_id = _uint64(document["matched_frame_id"], "depth input matched frame id")
+    if frame_id == 0 or (matched_frame_id is not None and frame_id != matched_frame_id):
+        raise ValueError("depth_input_region.json does not match the parent frame")
+    mode = document["mode"]
+    if mode not in {"full-source", "window-region"}:
+        raise ValueError("depth_input_region.json has an unknown analysis mode")
+    window = mode == "window-region"
+
+    space = document["coordinate_space"]
+    if (not isinstance(space, dict) or set(space) != {
+            "name", "rect_semantics", "source_extent_px", "semantic_rect_px", "inference_rect_px"} or
+            space["name"] != "matched-source-pixels" or
+            space["rect_semantics"] != "half-open [left, top, right, bottom)"):
+        raise ValueError("depth_input_region.json has an unknown coordinate layout")
+    width, height = _pixel_extent(space["source_extent_px"], "depth input source extent")
+    if ((source_width is not None and width != source_width) or
+            (source_height is not None and height != source_height)):
+        raise ValueError("depth_input_region.json source extent does not match the dump")
+    inference = _pixel_rect(space["inference_rect_px"], "depth input inference rectangle")
+    semantic = (_pixel_rect(space["semantic_rect_px"], "depth input semantic rectangle") if window else
+                space["semantic_rect_px"])
+    authorization = _validate_region_authorization(document["authorization"]) if window else document["authorization"]
+
+    analysis = document["analysis"]
+    if not isinstance(analysis, dict) or set(analysis) != {
+            "analysis_generation", "tensor_extent_px", "tensor_content_rect_px",
+            "padded_area_fraction", "fit_method", "crop_method",
+            "scene_analysis_domain", "input_domain_reset"}:
+        raise ValueError("depth_input_region.json has an unknown analysis layout")
+    generation = _uint64(analysis["analysis_generation"], "analysis generation")
+    tensor = _pixel_extent(analysis["tensor_extent_px"], "depth input tensor extent")
+    if ((tensor_width is not None and tensor[0] != tensor_width) or
+            (tensor_height is not None and tensor[1] != tensor_height)):
+        raise ValueError("depth_input_region.json tensor extent does not match dumped geometry")
+    content = _pixel_rect(analysis["tensor_content_rect_px"], "depth input tensor content rectangle")
+    padding = _finite_number(analysis["padded_area_fraction"], "padded area fraction")
+    if not isinstance(analysis["input_domain_reset"], bool):
+        raise ValueError("depth_input_region.json input_domain_reset must be boolean")
+
+    renderer = document["renderer"]
+    if not isinstance(renderer, dict) or set(renderer) != {
+            "final_parallax_units", "full_source_parallax_scale",
+            "inside_inference_rect", "outside", "source_sampling", "inverse_iterations"}:
+        raise ValueError("depth_input_region.json has an unknown renderer layout")
+    if (renderer["inside_inference_rect"] != "no taper" or
+            renderer["source_sampling"] != "full matched source; never clamp to inference rectangle" or
+            renderer["inverse_iterations"] != 13):
+        raise ValueError("depth_input_region.json has unknown renderer semantics")
+
+    if window:
+        if generation == 0 or inference != semantic:
+            raise ValueError("depth_input_region.json did not analyse the window it names")
+        plan = _plan_window_region(semantic, width, height)
+        if plan is None or plan != (tensor, content, padding):
+            raise ValueError("depth_input_region.json is not the fit that belongs to this window")
+        words = ("centered-integer-contain-with-edge-replicated-excluded-padding",
+                 "direct retained-source rectangle sampling", "inference-rectangle-only", "roi-local-source-u")
+        embedding = (_field_to_source_scale(inference[0], inference[2], width), _page_around_window(content))
+    else:
+        if semantic is not None or authorization is not None or generation != 0 or inference != (0, 0, width, height):
+            raise ValueError("depth_input_region.json names a window for the whole source")
+        if (tensor != expected_capture_grid_for_source(width, height, scale=2) or
+                content != (0, 0, *tensor) or padding != 0.0):
+            raise ValueError("depth_input_region.json is not the field that belongs to this source")
+        words = ("full-tensor", "full-source", "full-source", "full-source-u")
+        embedding = (1.0, None)
+    if words != (analysis["fit_method"], analysis["crop_method"], analysis["scene_analysis_domain"],
+                 renderer["final_parallax_units"]):
+        raise ValueError("depth_input_region.json describes its fit in unknown words")
+    if embedding != (renderer["full_source_parallax_scale"], renderer["outside"]):
+        raise ValueError("depth_input_region.json places the field in the source by another rule")
+    return {
+        "matched_frame_id": frame_id,
+        "mode": mode,
+        "source_width": width,
+        "source_height": height,
+        "inference_rect": inference,
+        "inference_width": inference[2] - inference[0],
+        "inference_height": inference[3] - inference[1],
+        "tensor_width": tensor[0],
+        "tensor_height": tensor[1],
+        "tensor_content_rect": content,
+        "padded_area_fraction": padding,
+        "analysis_generation": generation,
+        "input_domain_reset": analysis["input_domain_reset"],
+        "authorization": authorization,
+        "outside": renderer["outside"],
+    }
 
 
 def validate_window_region_document(

@@ -2,7 +2,10 @@ import unittest
 
 import numpy as np
 
-from tools.sbsbench import raft_stereo_oracle as oracle
+try:
+    import raft_stereo_oracle as oracle
+except ImportError:  # Package discovery from the repository root.
+    from . import raft_stereo_oracle as oracle
 
 
 def textured_image(height=48, width=96):

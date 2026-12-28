@@ -14,6 +14,8 @@ from PIL import Image
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
+import harness_contract  # noqa: E402
+import harness_test_support as support  # noqa: E402
 import rescore_run  # noqa: E402
 import run_eval  # noqa: E402
 
@@ -42,33 +44,15 @@ class RescoreMetadataTests(unittest.TestCase):
             os.path.join(artifact_dir, "depth_00000.png"))
         Image.fromarray(np.zeros((8, 24, 3), np.uint8), "RGB").save(
             os.path.join(artifact_dir, "warp_mask_00000.png"))
-        np.zeros((8, 24), np.float32).tofile(
+        np.zeros((8, 24, 2), np.float32).tofile(
             os.path.join(artifact_dir, "warp_map_00000.f32"))
+        support.write_drawn_frame(Path(artifact_dir), "00000", 12, 8, clock=1)
         timeline = run_eval.prepare_clip_observation_timeline(
             Path(artifact_dir), 1, {})
-        contract = {
-            "schema": run_eval.whole_clip_raw_contract.HARNESS_CONTRACT_SCHEMA,
-            "model": "depth_anything_v2_fp16",
-            "joint_plane_mode": 3,
-            "observation_timeline": {
-                "schema": 1, "timestamp_unit": "monotonic-source-us-plus-one",
-                "count": 1, "sha256": timeline["sha256"],
-            },
-            "depth_step": "current-once",
-            "depth_reuse_interval": 1,
-            "pop_strength": 1.2,
-            "cuda_graph": True,
-            "cuda_graph_captured": True,
-            "parallax_v2_render": True,
-            "parallax_v2_live": {
-                "enabled": True,
-                "renderer": run_eval.PARALLAX_V2_LIVE_RENDERER,
-                "producer_source_closure_sha256": "0" * 64,
-                "contract_schema": run_eval.PARALLAX_V2_CONTRACT_SCHEMA,
-                "legacy_levers_applied": False,
-            },
-            "raw_model_provenance": {"raw_width": 12, "raw_height": 8},
-        }
+        contract = support.contract_document(12, 8, observation_timeline={
+            "schema": 1, "timestamp_unit": "monotonic-source-us-plus-one",
+            "count": 1, "sha256": timeline["sha256"],
+        })
         with open(os.path.join(artifact_dir, "contract.json"), "w",
                   encoding="utf-8") as stream:
             json.dump(contract, stream)
@@ -76,14 +60,10 @@ class RescoreMetadataTests(unittest.TestCase):
         data = {
             "meta": {
                 "suite": "core",
-                "joint_plane_mode": 3,
                 "observation_timeline_artifacts": {"demo": timeline},
                 "clip_set_sha1": {"demo": run_eval.sha1_dir(source_dir)},
                 "scored_artifact_sha256": {"demo": artifact_hash},
-                **{key: contract[key] for key in (
-                    "model", "depth_step", "depth_reuse_interval",
-                    "pop_strength", "cuda_graph",
-                    "parallax_v2_render")},
+                **{key: contract[key] for key in harness_contract.RUN_IDENTITY_KEYS},
             },
             "clips": {"demo": {"meta": {
                 "name": "forged cache",
@@ -104,24 +84,30 @@ class RescoreMetadataTests(unittest.TestCase):
             self.assertEqual(rebuilt["source_frame_count"], 1)
             self.assertEqual(rebuilt["model"], "depth_anything_v2_fp16")
 
-    def test_adaptive_policy_identity_cannot_be_shadowed_or_omitted(self):
+    def test_what_the_results_name_is_what_the_harness_wrote(self):
         with tempfile.TemporaryDirectory() as root:
             data, clips_root, run_dir, _ = self._fixture(root)
-            data["meta"].pop("joint_plane_mode")
-            with self.assertRaisesRegex(SystemExit, "adaptive policy identity"):
-                rescore_run.authoritative_clip_meta(data, "demo", clips_root, run_dir)
-            data["meta"]["joint_plane_mode"] = 3
-            data["meta"]["joint_plane_experiment"] = True
-            with self.assertRaisesRegex(SystemExit, "retired pipeline-selection"):
-                rescore_run.authoritative_clip_meta(data, "demo", clips_root, run_dir)
-            data["meta"].pop("joint_plane_experiment")
             path = Path(run_dir) / "demo/contract.json"
-            contract = json.loads(path.read_text())
-            contract["joint_plane_mode"] = 0
-            path.write_text(json.dumps(contract))
-            data["meta"]["scored_artifact_sha256"]["demo"] = run_eval.scored_artifact_sha256(str(path.parent))
-            with self.assertRaisesRegex(SystemExit, "adaptive policy identity"):
-                rescore_run.authoritative_clip_meta(data, "demo", clips_root, run_dir)
+            contract = json.loads(path.read_text(encoding="utf-8"))
+            for key in harness_contract.RUN_IDENTITY_KEYS:
+                named = data["meta"].pop(key)
+                with self.subTest(key=key):
+                    with self.assertRaisesRegex(SystemExit, f"results do not name the run's {key}"):
+                        rescore_run.authoritative_clip_meta(data, "demo", clips_root, run_dir)
+                    data["meta"][key] = "another"
+                    with self.assertRaisesRegex(SystemExit, f"harness contract mismatch.*'{key}'"):
+                        rescore_run.authoritative_clip_meta(data, "demo", clips_root, run_dir)
+                    # A contract without the key does not agree with results that name nothing.
+                    data["meta"][key] = None
+                    support.write_json(path, {name: contract[name] for name in contract if name != key})
+                    data["meta"]["scored_artifact_sha256"]["demo"] = run_eval.scored_artifact_sha256(path.parent)
+                    with self.assertRaisesRegex(SystemExit, f"harness contract mismatch.*'{key}'"):
+                        rescore_run.authoritative_clip_meta(data, "demo", clips_root, run_dir)
+                support.write_json(path, contract)
+                data["meta"]["scored_artifact_sha256"]["demo"] = run_eval.scored_artifact_sha256(path.parent)
+                data["meta"][key] = named
+            self.assertEqual(rescore_run.authoritative_clip_meta(
+                data, "demo", clips_root, run_dir)["model"], "depth_anything_v2_fp16")
 
     def test_report_authentication_rejects_cached_scoring_meta(self):
         with tempfile.TemporaryDirectory() as root:

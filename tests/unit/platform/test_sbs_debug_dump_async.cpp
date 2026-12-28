@@ -1,6 +1,7 @@
 /**
  * @file tests/unit/platform/test_sbs_debug_dump_async.cpp
- * @brief Behavioral tests for Dump 3D publication lifetime and request ordering.
+ * @brief Behavioral tests for Dump 3D: what a package holds, which capture is refused, publication
+ *        lifetime and request ordering.
  */
 // Boost.Asio must precede Windows headers included by the test and D3D helpers.
 #include <src/stream.h>
@@ -37,6 +38,7 @@
 #include <src/platform/windows/sbs_debug_dump_package.h>
 #include <src/platform/windows/sbs_debug_dump_validate.h>
 #include <src/prod_zipdepth_convex2x.h>
+#include <tests/fixtures/host_sbs_depth_state.h>
 
 namespace {
   using namespace std::chrono_literals;
@@ -49,6 +51,22 @@ namespace {
     std::vector<std::uint8_t> bytes(sizeof(words));
     std::memcpy(bytes.data(), words.data(), sizeof(words));
     return bytes;
+  }
+
+  std::uint32_t float_word(const float value) {
+    return std::bit_cast<std::uint32_t>(value);
+  }
+
+  void set_state_clock(v2::state_words_t &state, const std::uint64_t clock) {
+    state[v2::state_clock_low] = static_cast<std::uint32_t>(clock);
+    state[v2::state_clock_high] = static_cast<std::uint32_t>(clock >> 32u);
+  }
+
+  // What the card writes for a usable depth of this very picture, laid out with the setting that
+  // the publication names.
+  v2::state_words_t usable_depth_state(const platf::sbs_debug::frame &completed) {
+    return host_sbs_test::depth_state(
+      completed.depth_setting, completed.matched_observation_timestamp_us, completed.window_multiplier);
   }
 
   platf::sbs_debug::frame subtitle_frame(
@@ -66,7 +84,6 @@ namespace {
     frame.field_content = content;
     frame.matched_frame_id = 41u;
     frame.matched_observation_timestamp_us = 1'000'000u + frame.matched_frame_id;
-    frame.parallax_v2_requested_gain = v2::requested_gain_for_config(1.0f);
     frame.depth_input_region = {
       .source_width = 3840u,
       .source_height = 2160u,
@@ -92,7 +109,6 @@ namespace {
     frame.field_content = {0u, 0u, 770u, 434u};
     frame.matched_frame_id = 41u;
     frame.matched_observation_timestamp_us = 1'000'000u + frame.matched_frame_id;
-    frame.parallax_v2_requested_gain = v2::requested_gain_for_config(1.0f);
     frame.color_space = models::input_color_space::srgb;
     frame.depth_input_region = {
       .source_width = 1920u,
@@ -182,7 +198,7 @@ namespace {
     const bool branch_gated =
       submission_class == gpu_trace::submission_class_e::gpu_undecided;
     // The text of a frame is observed whether its depth was inferred or kept: a reuse carries
-    // its own frame's plane state like an infer. A forced root that claims a reuse has no
+    // its own frame's observation like an infer. A forced root that claims a reuse has no
     // authenticated receipt, so nothing proves the mask network's child for it.
     const bool receipt_authenticated =
       branch_gated || branch == cuda_conditional_graph::branch_e::infer;
@@ -274,15 +290,14 @@ namespace {
     std::memcpy(bytes.data() + index * sizeof(value), &value, sizeof(value));
   }
 
-
   struct text_protection_fixture {
     platf::sbs_debug::frame completed;
     std::array<std::uint32_t, v2::text_identity_word_count> identity {};
-    std::vector<float> state;
+    v2::state_words_t state {};
   };
 
-  // One completed observation whose mask is current and protects pixels: its plane state, the
-  // identity that names it, and a scene state published for the same source time.
+  // One completed observation whose mask is current and protects pixels: the identity that names
+  // it, and the state of a depth of the same picture.
   text_protection_fixture current_text_protection_fixture() {
     text_protection_fixture fixture;
     auto &completed = fixture.completed;
@@ -319,20 +334,40 @@ namespace {
     identity[25] = identity[21];
     identity[26] = 1u;
 
-    // The scene-state tests validate its seal separately; these tests join the identity to
-    // a full-sized completed state.
-    fixture.state.resize(v2::state_float_count, 0.0f);
-    fixture.state[v2::frame_valid] = 1.0f;
-    fixture.state[v2::renderer_authorization_bits] = std::bit_cast<float>(v2::contract_tag);
-    fixture.state[v2::joint_plane_mode_bits] = std::bit_cast<float>(v2::adaptive_policy_id);
-    fixture.state[v2::gain_last_observation_low] = std::bit_cast<float>(identity[20u]);
-    fixture.state[v2::gain_last_observation_high] = std::bit_cast<float>(identity[21u]);
+    fixture.state = usable_depth_state(completed);
     return fixture;
   }
 
   bool identity_matches(const text_protection_fixture &fixture) {
     return dump_detail::text_identity_matches_completion(
       word_bytes(fixture.identity), fixture.state, fixture.completed);
+  }
+
+  // An ordinary draw of a picture with text: its mask, its letters and its two constant buffers.
+  void bind_letters(dump_detail::captured_dump_job &job, const UINT width, const UINT height, const std::size_t texts) {
+    auto &draw = job.completed.actual_draw;
+    draw.requested = draw.captured = true;
+    draw.program = "ordinary-v2";
+    draw.unavailable_reason.clear();
+    const auto texture = [&](const std::size_t index, const UINT columns, const UINT rows, const DXGI_FORMAT format,
+                             const std::size_t pixel_bytes) {
+      auto &snapshot = job.actual_draw_textures[dump_detail::actual_draw_storage_index(index)];
+      snapshot.desc.Width = columns;
+      snapshot.desc.Height = rows;
+      snapshot.desc.Format = format;
+      snapshot.row_bytes = columns * pixel_bytes;
+      snapshot.bytes.assign(snapshot.row_bytes * rows, 0u);
+      job.actual_draw_available[index] = true;
+    };
+    texture(0u, width, height, DXGI_FORMAT_R32_UINT, 4u);
+    texture(dump_detail::letter_map_index, width / 2u, height, DXGI_FORMAT_R32_UINT, 4u);
+    texture(dump_detail::letter_ink_index, width, height, DXGI_FORMAT_R8_UNORM, 1u);
+    texture(dump_detail::letter_behind_index, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 4u);
+    const std::array<std::size_t, dump_detail::actual_draw_buffer_count> buffer_bytes {texts * 16u, 48u, 32u};
+    for (std::size_t buffer = 0u; buffer < buffer_bytes.size(); ++buffer) {
+      job.actual_draw_buffers[buffer].assign(buffer_bytes[buffer], 0u);
+      job.actual_draw_available[dump_detail::letter_shifts_index + buffer] = true;
+    }
   }
 
   class scoped_dump_trigger_environment {
@@ -603,7 +638,7 @@ namespace {
       completed.depth_input_region.right = test_case.source_width;
       completed.depth_input_region.bottom = test_case.source_height;
       completed.depth_input_region.tensor_content = completed.field_content;
-      completed.v2_final_parallax = resource;
+      completed.base_parallax = resource;
       completed.text_identity = resource;
       completed.text_band = resource;
       completed.text_mask_width = 544u;
@@ -618,7 +653,7 @@ namespace {
       std::swap(wrong_mask.text_mask_width, wrong_mask.text_mask_height);
       EXPECT_FALSE(dump_detail::subtitle_capture_resources_are_authenticated(wrong_mask));
       for (auto member : {
-             &platf::sbs_debug::frame::v2_final_parallax,
+             &platf::sbs_debug::frame::base_parallax,
              &platf::sbs_debug::frame::text_band,
            }) {
         auto partial = completed;
@@ -647,7 +682,7 @@ namespace {
     int sentinel = 0;
     auto *const resource = reinterpret_cast<ID3D11ShaderResourceView *>(&sentinel);
     auto frame = gpu_trace_frame();
-    frame.v2_final_parallax = resource;
+    frame.base_parallax = resource;
     frame.text_identity = frame.text_band = resource;
     const auto set_crop = [&](const UINT width, const UINT height) {
       const models::depth_source_rect_t rect {10u, 20u, 10u + width, 20u + height};
@@ -681,7 +716,7 @@ namespace {
     EXPECT_FALSE(accepts(832u, 608u));
   }
 
-  TEST(SbsDebugDumpTextProtectionTest, IdentityNamesTheObservationOfThePlaneState) {
+  TEST(SbsDebugDumpTextProtectionTest, EveryWordOfTheIdentityAndTheDepthStateMustAgree) {
     const auto fixture = current_text_protection_fixture();
     ASSERT_TRUE(identity_matches(fixture));
     for (std::size_t index = 0u; index < fixture.identity.size(); ++index) {
@@ -692,8 +727,9 @@ namespace {
     auto forged = fixture;
     forged.identity[2u] = forged.identity[v2::text_identity_matte_valid_word] = 2u;
     EXPECT_FALSE(identity_matches(forged));
+    // The identity says that the scene was ready, which a broken record cannot have been.
     forged = fixture;
-    forged.state[v2::control_reserved_0] = std::bit_cast<float>(1u);
+    forged.state[v2::state_tag] = 0u;
     EXPECT_FALSE(identity_matches(forged));
     forged = fixture;
     forged.identity.back() = 1u;
@@ -708,8 +744,8 @@ namespace {
     ASSERT_TRUE(identity_matches(fixture));
     fixture.identity[26] = 0;
     EXPECT_FALSE(identity_matches(fixture));
-    fixture.state[v2::frame_valid] = 0.0f;
-    EXPECT_TRUE(identity_matches(fixture));
+    fixture.state[v2::state_authorised] = 0u;
+    EXPECT_TRUE(identity_matches(fixture)) << "a picture without a usable depth has no ready scene";
     fixture.identity[27] = 1;
     EXPECT_FALSE(identity_matches(fixture));
   }
@@ -719,20 +755,15 @@ namespace {
     fixture.identity[21u] = static_cast<std::uint32_t>(clock >> 32u);
   }
 
-  void set_scene_clock(text_protection_fixture &fixture, const std::uint64_t clock) {
-    fixture.state[v2::gain_last_observation_low] = std::bit_cast<float>(static_cast<std::uint32_t>(clock));
-    fixture.state[v2::gain_last_observation_high] = std::bit_cast<float>(static_cast<std::uint32_t>(clock >> 32u));
-  }
-
-  TEST(SbsDebugDumpTextProtectionTest, KeptDepthIdentityCarriesTheScenesOlderClockUnderTheFramesOwnPlane) {
-    // The completed frame's text was observed against a kept depth: the plane state is the
-    // completed frame's, while the identity and the scene's state carry the earlier clock of
-    // the frame the depth was inferred for.
+  TEST(SbsDebugDumpTextProtectionTest, IdentityOfAKeptDepthCarriesTheDepthsEarlierClock) {
+    // The completed frame's text was observed against a kept depth: the identity names the
+    // completed frame, while its clock and the state's are the earlier one of the picture the
+    // depth is of.
     auto kept = current_text_protection_fixture();
     const auto frame_clock = kept.completed.matched_observation_timestamp_us;
     const auto scene_clock = frame_clock - 33333u;
     set_identity_clock(kept, scene_clock);
-    set_scene_clock(kept, scene_clock);
+    set_state_clock(kept.state, scene_clock);
     kept.completed.gpu_undecided_completion = true;
     ASSERT_TRUE(identity_matches(kept));
 
@@ -744,7 +775,7 @@ namespace {
     // The kept depth is never newer than the frame observed against it.
     auto newer = kept;
     set_identity_clock(newer, frame_clock + 1u);
-    set_scene_clock(newer, frame_clock + 1u);
+    set_state_clock(newer.state, frame_clock + 1u);
     EXPECT_FALSE(identity_matches(newer));
 
     // The clock is the one the scene's state carries, not any earlier one.
@@ -752,20 +783,20 @@ namespace {
     set_identity_clock(other_clock, scene_clock - 1u);
     EXPECT_FALSE(identity_matches(other_clock));
     auto other_scene = kept;
-    set_scene_clock(other_scene, scene_clock + 1u);
+    set_state_clock(other_scene.state, scene_clock + 1u);
     EXPECT_FALSE(identity_matches(other_scene));
 
     // An equal clock is the frame's own and needs no kept depth.
     auto own = kept;
     set_identity_clock(own, frame_clock);
-    set_scene_clock(own, frame_clock);
+    set_state_clock(own.state, frame_clock);
     own.completed.gpu_undecided_completion = false;
     EXPECT_TRUE(identity_matches(own));
   }
 
-  TEST(SbsDebugDumpTextProtectionTest, RetiredHeldShapeNamingAnOlderFrameIsRejected) {
-    // The retired shape of a reuse: the plane state and the identity of an earlier frame, held
-    // under a later completion. The text is now always the completed frame's own observation.
+  TEST(SbsDebugDumpTextProtectionTest, IdentityOfAnEarlierFrameIsRejected) {
+    // The text of a completion is always its own observation: an identity of an earlier frame does
+    // not stand in for it, whether the depth was kept or not.
     auto held = current_text_protection_fixture();
     ++held.completed.matched_frame_id;
     held.completed.matched_observation_timestamp_us += 33333u;
@@ -778,7 +809,7 @@ namespace {
     same_time.completed.gpu_undecided_completion = true;
     EXPECT_FALSE(identity_matches(same_time));
 
-    // An identity renamed to the completed frame does not make the older plane state current.
+    // Renaming it to the completed frame does not change when the picture was observed.
     auto renamed = held;
     renamed.identity[4u] = static_cast<std::uint32_t>(held.completed.matched_frame_id);
     renamed.identity[5u] = static_cast<std::uint32_t>(held.completed.matched_frame_id >> 32u);
@@ -860,8 +891,6 @@ namespace {
     dump_detail::describe_game_layers(job, conditioning);
     EXPECT_EQ(conditioning["mode"], "game-text-layers-v2");
     EXPECT_EQ(conditioning["protection"], "ink-p95-overlay");
-    EXPECT_EQ(conditioning["native_input"], false);
-    EXPECT_EQ(conditioning["background_pixels"]["native"], 0);
     EXPECT_EQ(conditioning["background_pixels"]["estimated"], 2);
     EXPECT_EQ(conditioning["background_pixels"]["unresolved"], 1);
     dump_detail::write_actual_draw_evidence(job, path, artifacts);
@@ -1023,13 +1052,11 @@ namespace {
     EXPECT_FALSE(dump_detail::capture_tensor_grid_is_authenticated(high_grid_planner));
   }
 
-  TEST(SbsDebugDumpTensorGridTest, PortraitWindowOnLandscapeRequiresItsOwnExactProfile) {
-    constexpr models::depth_source_rect_t crop {200u, 100u, 650u, 900u};
-    const auto plan = models::plan_host_sbs_v2_adaptive_video_region(crop, 1920u, 1080u);
-    ASSERT_TRUE(plan);
-    EXPECT_EQ(plan->tensor_shape, (models::depth_tensor_shape_t {434, 770}));
-    // The odd spare coarse column is on the right. A high-grid refit can move the phase.
-    EXPECT_EQ(plan->tensor_content, (models::depth_tensor_content_rect_t {0u, 0u, 433u, 770u}));
+  constexpr models::depth_source_rect_t portrait_video {200u, 100u, 650u, 900u};
+
+  // A tall video in a browser window on a 1920 x 1080 desktop.
+  platf::sbs_debug::frame portrait_video_frame() {
+    constexpr auto crop = portrait_video;
     auto frame = gpu_trace_frame();
     frame.model_width = frame.raw_width = frame.field_width = 868;
     frame.model_height = frame.raw_height = frame.field_height = 1540;
@@ -1045,7 +1072,7 @@ namespace {
       .analysis_generation = 7u,
       .authority = models::depth_analysis_authority_e::chromium_video,
     };
-    frame.depth_video_plan = plan;
+    frame.depth_video_plan = models::plan_host_sbs_v2_adaptive_video_region(crop, 1920u, 1080u);
     frame.window_region = platf::sbs_debug::window_region_snapshot {
       .authority_kind = platf::sbs_debug::window_region_authority_kind_e::chromium_video,
       .matched_frame_id = frame.matched_frame_id,
@@ -1064,6 +1091,16 @@ namespace {
     };
     frame.window_region_observer_status = "ok";
     frame.window_region_mapping_status = "ok";
+    return frame;
+  }
+
+  TEST(SbsDebugDumpTensorGridTest, PortraitWindowOnLandscapeRequiresItsOwnExactProfile) {
+    constexpr auto crop = portrait_video;
+    const auto frame = portrait_video_frame();
+    ASSERT_TRUE(frame.depth_video_plan);
+    EXPECT_EQ(frame.depth_video_plan->tensor_shape, (models::depth_tensor_shape_t {434, 770}));
+    // The odd spare coarse column is on the right. A high-grid refit can move the phase.
+    EXPECT_EQ(frame.depth_video_plan->tensor_content, (models::depth_tensor_content_rect_t {0u, 0u, 433u, 770u}));
     EXPECT_TRUE(dump_detail::capture_tensor_grid_is_authenticated(frame));
 
     auto player = frame;
@@ -1523,7 +1560,6 @@ namespace {
     }
     EXPECT_EQ(copied, representative_4k_dump_bytes);
     EXPECT_EQ(polls, 7u);
-    EXPECT_LT(polls, 99u);  // The former 4 MiB budget needed about 99 polls.
   }
 
   TEST(SbsDebugDumpAsyncTest, WideTextureRowGetsOneEmptyPollOvershoot) {
@@ -1553,165 +1589,443 @@ namespace {
     );
   }
 
-  TEST(SbsDebugDumpAsyncTest, NativeAdaptiveStateSerializationAdmitsStartupAndDisarmedFlatTuples) {
+  constexpr UINT field_test_width = 40u, field_test_height = 24u;
+
+  // A field so small that a test can name its cells, without padding around the picture.
+  platf::sbs_debug::frame small_field_frame() {
+    platf::sbs_debug::frame frame;
+    frame.field_width = static_cast<int>(field_test_width);
+    frame.field_height = static_cast<int>(field_test_height);
+    frame.field_content = {0u, 0u, field_test_width, field_test_height};
+    return frame;
+  }
+
+  // A captured R32_FLOAT texture with `value` everywhere.
+  dump_detail::texture_snapshot number_texture(const UINT width, const UINT height, const float value = 0.0f) {
+    dump_detail::texture_snapshot snapshot;
+    snapshot.desc.Width = width;
+    snapshot.desc.Height = height;
+    snapshot.desc.Format = DXGI_FORMAT_R32_FLOAT;
+    snapshot.row_bytes = width * sizeof(float);
+    const std::vector<float> values(static_cast<std::size_t>(width) * height, value);
+    snapshot.bytes.resize(values.size() * sizeof(float));
+    std::memcpy(snapshot.bytes.data(), values.data(), snapshot.bytes.size());
+    return snapshot;
+  }
+
+  // Sets one row from column `first` to its end.
+  void set_numbers(dump_detail::texture_snapshot &snapshot, const UINT first, const UINT row, const float value) {
+    for (UINT x = first; x < snapshot.desc.Width; ++x) {
+      std::memcpy(snapshot.bytes.data() + snapshot.row_bytes * row + x * sizeof(value), &value, sizeof(value));
+    }
+  }
+
+  constexpr float not_a_number = std::numeric_limits<float>::quiet_NaN();
+
+  TEST(SbsDebugDumpFieldsTest, DepthStateIsUsableAndMadeWithThePublicationsSetting) {
     auto frame = gpu_trace_frame();
-    frame.parallax_v2_joint_plane_mode = 3u;
-    frame.parallax_v2_raw_coordinate_scale = v2::model_calibrations.front().raw_coordinate_scale;
-    frame.parallax_v2_requested_pop_strength = 1.75f;
-    frame.parallax_v2_requested_gain = v2::requested_gain_for_config(1.75f);
-    std::vector<float> stats {2.0f, 0.5f, 1.0f, 4.0f, 16.0f, 16.0f, 1.0f, 0.0f};
-    stats.resize(v2::frame_stats_float_count, 0.0f);
-    stats[v2::frame_stat_percentile_low] = 1.0f;
-    stats[v2::frame_stat_percentile_high] = 4.0f;
-    stats[v2::frame_stat_percentile_valid] = 1.0f;
-    stats[v2::frame_stat_percentile_bin_width] = 3.0f / 256.0f;
-    v2::state_words_t words {};
-    words[v2::container_scale] = std::bit_cast<std::uint32_t>(1.0f);
-    words[v2::contract_tag_bits] = v2::contract_tag;
-    words[v2::joint_plane_mode_bits] = 3u;
-    const auto matches = [&] {
-      words[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(words);
-      std::vector<float> state(v2::state_float_count);
-      std::memcpy(state.data(), words.data(), sizeof(words));
-      return dump_detail::parallax_v2_state_matches_frame(state, stats, frame);
+    frame.depth_setting = {4.5f, 1.2f};
+    frame.window_multiplier = 1.25f;
+    const auto good = usable_depth_state(frame);
+    EXPECT_EQ(dump_detail::depth_state_error(good, frame), "");
+
+    const auto bytes = word_bytes(good);
+    EXPECT_EQ(dump_detail::captured_state_words(bytes), good);
+    const auto cut_short = dump_detail::captured_state_words({bytes.begin(), bytes.end() - 4});
+    EXPECT_NE(dump_detail::depth_state_error(cut_short, frame), "");
+
+    for (const auto &[word, value] : std::array<std::pair<std::size_t, std::uint32_t>, 8u> {{
+           {v2::state_tag, v2::contract_tag ^ 1u},
+           {v2::state_authorised, 0u},
+           {v2::state_authorised, 1u},
+           {v2::state_far_end, float_word(not_a_number)},
+           {v2::state_scale, float_word(0.0f)},
+           {v2::state_in_front, float_word(4.6f)},
+           {v2::state_behind, float_word(1.1f)},
+           {v2::state_window, float_word(1.0f)},
+         }}) {
+      auto state = good;
+      state[word] = value;
+      EXPECT_NE(dump_detail::depth_state_error(state, frame), "") << v2::state_field_names[word];
+    }
+  }
+
+  TEST(SbsDebugDumpFieldsTest, OnlyAKeptDepthMayBeOfAnEarlierPicture) {
+    auto frame = gpu_trace_frame();
+    auto state = usable_depth_state(frame);
+    const auto shown = frame.matched_observation_timestamp_us;
+    set_state_clock(state, shown - 11111u);
+    EXPECT_NE(dump_detail::depth_state_error(state, frame), "");
+    // Whether a depth was kept is the card's decision, so only such a completion can show one.
+    frame.gpu_undecided_completion = true;
+    EXPECT_EQ(dump_detail::depth_state_error(state, frame), "");
+    set_state_clock(state, shown + 1u);
+    EXPECT_NE(dump_detail::depth_state_error(state, frame), "");
+  }
+
+  TEST(SbsDebugDumpFieldsTest, SceneShiftIsOneNumberPerCellWithinTheLimit) {
+    const auto frame = small_field_frame();
+    const auto error_with = [&](const float value) {
+      auto base = number_texture(field_test_width, field_test_height);
+      set_numbers(base, 7u, 3u, value);
+      return dump_detail::base_parallax_error(base, frame);
     };
-    // An empty controller is an authenticated flat diagnostic before its first valid clock.
-    ASSERT_TRUE(matches());
-    words[v2::gain_last_observation_low] = 1000001u;
-    words[v2::gain_clock_armed] = 1u;
-    words[v2::gain_seed_count] = 1u;
-    words[v2::gain_target_zero] = std::bit_cast<std::uint32_t>(2.0f);
-    words[v2::gain_target_inverse_scale] = std::bit_cast<std::uint32_t>(0.25f);
-    words[v2::gain_target_nearest] = std::bit_cast<std::uint32_t>(4.0f);
-    words[v2::gain_display_limit] = std::bit_cast<std::uint32_t>(v2::direct_container_limit);
-    words[v2::gain_seed_first_low] = words[v2::gain_seed_last_low] = 1000001u;
-    words[v2::gain_seed_mean_nearest] = std::bit_cast<std::uint32_t>(4.0f);
-    words[v2::gain_seed_mean_zero] = std::bit_cast<std::uint32_t>(2.0f);
-    words[v2::center] = std::bit_cast<std::uint32_t>(2.0f);
-    words[v2::inverse_scale] = std::bit_cast<std::uint32_t>(0.25f);
-    words[v2::calibration_revision] = 1u;
-    words[v2::frame_valid] = std::bit_cast<std::uint32_t>(1.0f);
-    words[v2::renderer_authorization_bits] = v2::contract_tag;
-    ASSERT_TRUE(matches());
-    frame.parallax_v2_zero_adjustment = .8f;
-    EXPECT_TRUE(matches());
-    frame.parallax_v2_zero_adjustment = .81f;
-    EXPECT_FALSE(matches());
-    frame.parallax_v2_zero_adjustment = -.21f;
-    EXPECT_FALSE(matches());
-    frame.parallax_v2_zero_adjustment = -.2f;
-    words[v2::frame_valid] = 0u;
-    words[v2::renderer_authorization_bits] = 0u;
-    words[v2::gain_clock_armed] = 0u;
-    words[v2::gain_target_zero] = words[v2::gain_target_inverse_scale] = words[v2::gain_target_nearest] = 0u;
-    ASSERT_TRUE(matches());
-    for (const auto mode : {0u, 1u, 2u}) {
-      frame.parallax_v2_joint_plane_mode = mode;
-      EXPECT_FALSE(matches());
-    }
-    frame.parallax_v2_joint_plane_mode = 3u;
-    frame.parallax_v2_requested_pop_strength = 1.0f;
-    // A different valid requested gain remains independent of the retained scale and guard.
-    frame.parallax_v2_requested_gain = v2::requested_gain_for_config(1.0f);
-    EXPECT_TRUE(matches());
+    EXPECT_EQ(error_with(v2::shift_limit), "");
+    EXPECT_EQ(error_with(-v2::shift_limit), "");
+    EXPECT_NE(error_with(v2::shift_limit + 1.0e-4f), "");
+    EXPECT_NE(error_with(-v2::shift_limit - 1.0e-4f), "");
+    EXPECT_NE(error_with(not_a_number), "");
+
+    EXPECT_NE(dump_detail::base_parallax_error(number_texture(field_test_width, field_test_height - 1u), frame), "");
+    EXPECT_NE(dump_detail::base_parallax_error(number_texture(field_test_width - 1u, field_test_height), frame), "");
+    auto other_format = number_texture(field_test_width, field_test_height);
+    other_format.desc.Format = DXGI_FORMAT_R32_UINT;
+    EXPECT_NE(dump_detail::base_parallax_error(other_format, frame), "");
+    auto cut_short = number_texture(field_test_width, field_test_height);
+    cut_short.bytes.pop_back();
+    EXPECT_NE(dump_detail::base_parallax_error(cut_short, frame), "");
   }
 
-  TEST(SbsDebugDumpAsyncTest, NativeAdaptiveSerializationRequiresQuantilesForValidOutput) {
-    auto frame = gpu_trace_frame();
-    frame.parallax_v2_joint_plane_mode = 3u;
-    frame.parallax_v2_raw_coordinate_scale = v2::model_calibrations.front().raw_coordinate_scale;
-    frame.parallax_v2_requested_pop_strength = 1.0f;
-    frame.parallax_v2_requested_gain = v2::requested_gain_for_config(1.0f);
-    v2::state_words_t words {};
-    words[v2::center] = std::bit_cast<std::uint32_t>(-2.0f);
-    words[v2::inverse_scale] = std::bit_cast<std::uint32_t>(0.25f);
-    words[v2::container_scale] = std::bit_cast<std::uint32_t>(1.0f);
-    words[v2::calibration_revision] = 1u;
-    words[v2::frame_valid] = std::bit_cast<std::uint32_t>(1.0f);
-    words[v2::contract_tag_bits] = words[v2::renderer_authorization_bits] = v2::contract_tag;
-    words[v2::joint_plane_mode_bits] = 3u;
-    words[v2::gain_last_observation_low] = words[v2::gain_seed_first_low] = words[v2::gain_seed_last_low] = 1000001u;
-    words[v2::gain_clock_armed] = words[v2::gain_seed_count] = 1u;
-    words[v2::gain_target_zero] = words[v2::gain_seed_mean_zero] = words[v2::center];
-    words[v2::gain_target_inverse_scale] = words[v2::inverse_scale];
-    words[v2::gain_target_nearest] = words[v2::gain_seed_mean_nearest] = std::bit_cast<std::uint32_t>(4.0f);
-    words[v2::gain_display_limit] = std::bit_cast<std::uint32_t>(v2::direct_container_limit);
-    words[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(words);
-    std::vector<float> state(v2::state_float_count);
-    std::memcpy(state.data(), words.data(), sizeof(words));
-    // Signed raw depth is valid Host evidence; no positive Game3D nearest-depth assumption.
-    std::vector<float> stats {-2.0f, 0.5f, -5.0f, 0.0f, 16.0f, 16.0f, 1.0f, 0.0f};
-    stats.resize(v2::frame_stats_float_count, 0.0f);
-    stats[v2::frame_stat_percentile_low] = -4.0f;
-    stats[v2::frame_stat_percentile_high] = 0.0f;
-    stats[v2::frame_stat_percentile_valid] = 1.0f;
-    stats[v2::frame_stat_percentile_bin_width] = 5.0f / 256.0f;
-    ASSERT_TRUE(dump_detail::parallax_v2_state_matches_frame(state, stats, frame));
-    stats[v2::frame_stat_percentile_valid] = 0.0f;
-    EXPECT_FALSE(dump_detail::parallax_v2_state_matches_frame(state, stats, frame));
-    stats[v2::frame_stat_percentile_valid] = 1.0f;
-    stats[v2::frame_stat_percentile_high] = 1.0f;
-    EXPECT_FALSE(dump_detail::parallax_v2_state_matches_frame(state, stats, frame));
-    stats[v2::frame_stat_percentile_high] = 0.0f;
-    stats[v2::frame_stat_population_std] = 0.0f;
-    EXPECT_FALSE(dump_detail::parallax_v2_state_matches_frame(state, stats, frame));
+  TEST(SbsDebugDumpFieldsTest, EachEyesShiftChangesNoFasterThanTheLookupAllows) {
+    auto frame = small_field_frame();
+    // One row of one eye steps from no shift to `change`, from one cell to the next.
+    const auto accepts = [&](const bool right_eye, const float change) {
+      auto eyes = number_texture(field_test_width, 2u * field_test_height);
+      set_numbers(eyes, 20u, (right_eye ? field_test_height : 0u) + 5u, change);
+      return dump_detail::eye_shifts_error(eyes, frame).empty();
+    };
+    constexpr float covered = v2::covered_slope / field_test_width, seen = v2::seen_slope / field_test_width;
+    // A near thing covers what lies to its right in the left eye, and to its left in the right eye.
+    EXPECT_TRUE(accepts(false, -covered));
+    EXPECT_FALSE(accepts(false, -1.01f * covered));
+    EXPECT_TRUE(accepts(false, seen));
+    EXPECT_FALSE(accepts(false, 1.01f * seen));
+    EXPECT_TRUE(accepts(true, covered));
+    EXPECT_FALSE(accepts(true, 1.01f * covered));
+    EXPECT_TRUE(accepts(true, -seen));
+    EXPECT_FALSE(accepts(true, -1.01f * seen));
+
+    // The slopes count in widths of the analysed picture, which is narrower than a padded field.
+    frame.field_content = {10u, 0u, 30u, field_test_height};
+    EXPECT_TRUE(accepts(false, 2.0f * seen));
+    EXPECT_FALSE(accepts(false, 2.02f * seen));
   }
 
-  TEST(SbsDebugDumpAsyncTest, NativeFlatSerializationRejectsMalformedQuantileTails) {
-    auto frame = gpu_trace_frame();
-    frame.parallax_v2_raw_coordinate_scale = v2::model_calibrations.front().raw_coordinate_scale;
-    frame.parallax_v2_requested_pop_strength = 1.0f;
-    frame.parallax_v2_requested_gain = v2::requested_gain_for_config(1.0f);
-    for (const auto mode : {v2::adaptive_policy_id}) {
-      SCOPED_TRACE(mode);
-      frame.parallax_v2_joint_plane_mode = mode;
-      v2::state_words_t words {};
-      words[v2::container_scale] = std::bit_cast<std::uint32_t>(1.0f);
-      words[v2::contract_tag_bits] = v2::contract_tag;
-      words[v2::joint_plane_mode_bits] = mode;
-      words[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(words);
-      std::vector<float> state(v2::state_float_count);
-      std::memcpy(state.data(), words.data(), sizeof(words));
-      std::vector<float> unavailable(v2::frame_stats_float_count, 0.0f);
-      unavailable[v2::frame_stat_valid_count] = unavailable[v2::frame_stat_texel_count] = 16.0f;
-      const auto matches = [&](const std::vector<float> &stats) {
-        return dump_detail::parallax_v2_state_matches_frame(state, stats, frame);
-      };
-      ASSERT_TRUE(matches(unavailable));
-      for (const auto invalid_flag : {-1.0f, 0.5f, 2.0f}) {
-        auto corrupt = unavailable;
-        corrupt[v2::frame_stat_percentile_valid] = invalid_flag;
-        EXPECT_FALSE(matches(corrupt));
-      }
-      for (const auto field : {v2::frame_stat_percentile_low, v2::frame_stat_percentile_high,
-             v2::frame_stat_percentile_bin_width}) {
-        auto corrupt = unavailable;
-        corrupt[field] = 0.001f;
-        EXPECT_FALSE(matches(corrupt));
-      }
-      auto declared = unavailable;
-      declared[v2::frame_stat_percentile_valid] = 1.0f;
-      EXPECT_FALSE(matches(declared)); // Quantiles cannot authorize invalid moments.
+  TEST(SbsDebugDumpFieldsTest, EyeShiftsAreTwoFieldsWithinTheLimit) {
+    const auto frame = small_field_frame();
+    EXPECT_EQ(dump_detail::eye_shifts_error(number_texture(field_test_width, 2u * field_test_height, v2::shift_limit), frame), "");
+    EXPECT_NE(dump_detail::eye_shifts_error(number_texture(field_test_width, 2u * field_test_height, v2::shift_limit + 1.0e-4f), frame), "");
+    EXPECT_NE(dump_detail::eye_shifts_error(number_texture(field_test_width, 2u * field_test_height, not_a_number), frame), "");
+    EXPECT_NE(dump_detail::eye_shifts_error(number_texture(field_test_width, field_test_height), frame), "")
+      << "one eye alone is not enough";
+  }
 
-      // Collapsed current statistics keep output flat, but their independent tail must still
-      // obey the same flag, range and width contract as the Python diagnostic reader.
-      declared[v2::frame_stat_valid] = 1.0f;
-      declared[v2::frame_stat_minimum] = -1.0f;
-      declared[v2::frame_stat_maximum] = 1.0f;
-      declared[v2::frame_stat_percentile_low] = -0.5f;
-      declared[v2::frame_stat_percentile_high] = 0.5f;
-      declared[v2::frame_stat_percentile_bin_width] = 2.0f / 256.0f;
-      ASSERT_TRUE(matches(declared));
-      for (const auto field : {v2::frame_stat_percentile_low, v2::frame_stat_percentile_high,
-             v2::frame_stat_percentile_bin_width}) {
-        auto corrupt = declared;
-        corrupt[field] = field == v2::frame_stat_percentile_high ? 2.0f : -2.0f;
-        EXPECT_FALSE(matches(corrupt));
-      }
-      auto reversed = declared;
-      reversed[v2::frame_stat_percentile_low] = 0.75f;
-      EXPECT_FALSE(matches(reversed));
+  TEST(SbsDebugDumpFieldsTest, ShownRowsLieInsideThePictureAndNeverRunBackwards) {
+    auto frame = small_field_frame();
+    constexpr UINT points_across = field_test_width / 4u, points_down = field_test_height / 4u;
+    const auto accepts = [&](const UINT row, const float value) {
+      auto rows = number_texture(points_across, points_down);
+      set_numbers(rows, 3u, row, value);
+      return dump_detail::shown_rows_error(rows, frame).empty();
+    };
+    EXPECT_TRUE(accepts(2u, 0.0f));
+    // The first point stands for cell 1.5 and the last one for cell 21.5 of the cells 0 to 23.
+    constexpr float cell = 1.0f / field_test_height;
+    EXPECT_TRUE(accepts(0u, -1.5f * cell));
+    EXPECT_FALSE(accepts(0u, -1.6f * cell));
+    EXPECT_TRUE(accepts(points_down - 1u, 1.5f * cell));
+    EXPECT_FALSE(accepts(points_down - 1u, 1.6f * cell));
+    // Four cells lie between two points: a row may come to stand on the next one, not below it.
+    EXPECT_TRUE(accepts(2u, 4.0f * cell));
+    EXPECT_FALSE(accepts(2u, 4.1f * cell));
+    EXPECT_FALSE(accepts(2u, not_a_number));
+    EXPECT_NE(dump_detail::shown_rows_error(number_texture(points_across, points_down - 1u), frame), "");
+
+    // The grid follows the analysed picture, not the padded field, and covers a started step.
+    frame.field_content = {3u, 0u, 32u, 21u};
+    EXPECT_EQ(dump_detail::shown_rows_error(number_texture(8u, 6u), frame), "");
+    EXPECT_NE(dump_detail::shown_rows_error(number_texture(points_across, points_down), frame), "");
+  }
+
+  TEST(SbsDebugDumpTextProtectionTest, DrawEvidenceNamesTheLettersThatTheDrawHadBound) {
+    scoped_dump_trigger_environment directory;
+    ASSERT_TRUE(directory.ready());
+    const std::filesystem::path path {std::getenv("APOLLO_SBS_DUMP")};
+    dump_detail::captured_dump_job job;
+    bind_letters(job, 4u, 2u, 3u);
+    const auto evidence = [&]() {
+      nlohmann::json artifacts;
+      dump_detail::write_actual_draw_evidence(job, path, artifacts);
+      return nlohmann::json::parse(std::ifstream(path / "actual_draw_evidence.json"));
+    };
+    const auto letters = evidence();
+    EXPECT_EQ(letters["binding_roles"]["pixel_t8"], "letter_map.u32");
+    EXPECT_EQ(letters["binding_roles"]["pixel_t9"], "letter_ink.u8");
+    EXPECT_EQ(letters["binding_roles"]["pixel_t10"], "letter_behind.bin");
+    EXPECT_EQ(letters["binding_roles"]["pixel_t11"], "letter_shifts.f32");
+    EXPECT_EQ(letters["letters_shader_sha256"], models::host_sbs_shader_cache::text_group_planes_source_closure_sha256);
+    EXPECT_EQ(letters["artifacts"]["letter_map.u32"]["texture"]["height"], 2);
+    EXPECT_EQ(letters["artifacts"]["letter_ink.u8"]["byte_count"], 8);
+    EXPECT_EQ(letters["artifacts"]["letter_behind.bin"]["texture"]["format"], "DXGI_FORMAT_R8G8B8A8_UNORM");
+    EXPECT_EQ(letters["artifacts"]["letter_shifts.f32"]["shape"], nlohmann::json::array({3, 4}));
+    EXPECT_EQ(std::filesystem::file_size(path / "letter_shifts.f32"), 3u * 16u);
+
+    // A picture without text binds none.
+    job.actual_draw_available[dump_detail::letter_map_index] = false;
+    job.actual_draw_unavailable[dump_detail::letter_map_index] = "not bound";
+    const auto none = evidence();
+    EXPECT_EQ(none["letters_shader_sha256"], "");
+    EXPECT_EQ(none["artifacts"]["letter_map.u32"]["available"], false);
+    EXPECT_EQ(none["artifacts"]["letter_map.u32"]["unavailable_reason"], "not bound");
+
+    // A text game's own text is laid over the scene in its own pass.
+    job.completed.actual_draw.game_layers = true;
+    for (const auto *name : {"letter_map.u32", "letter_ink.u8", "letter_behind.bin", "letter_shifts.f32"}) {
+      EXPECT_FALSE(evidence()["artifacts"].contains(name)) << name;
     }
+  }
+
+  // A whole source that is about as small as the calibrated fit accepts.
+  platf::sbs_debug::frame square_frame() {
+    auto frame = gpu_trace_frame();
+    frame.model_width = frame.raw_width = frame.field_width = 868;
+    frame.model_height = frame.raw_height = frame.field_height = 868;
+    frame.field_content = {0u, 0u, 868u, 868u};
+    frame.depth_input_region = {
+      .source_width = 512u,
+      .source_height = 512u,
+      .right = 512u,
+      .bottom = 512u,
+      .tensor_content = frame.field_content,
+    };
+    frame.depth_setting = {4.5f, 1.25f};
+    return frame;
+  }
+
+  dump_detail::texture_snapshot black_picture(const UINT width, const UINT height, const DXGI_FORMAT format,
+                                              const std::size_t pixel_bytes) {
+    dump_detail::texture_snapshot snapshot;
+    snapshot.desc.Width = width;
+    snapshot.desc.Height = height;
+    snapshot.desc.Format = format;
+    snapshot.row_bytes = width * pixel_bytes;
+    snapshot.bytes.resize(snapshot.row_bytes * height);
+    return snapshot;
+  }
+
+  // The whole captured set of a black picture with a flat scene and without text.
+  dump_detail::captured_dump_job package_job(const std::filesystem::path &root, const platf::sbs_debug::frame &frame) {
+    const auto &calibration = v2::model_calibrations.front();
+    dump_detail::captured_dump_job job;
+    job.root = root;
+    job.by_button = true;
+    job.preprocess = &calibration.preprocess;
+    job.completed = frame;
+    job.completed.depth_model = std::string {calibration.depth_model};
+    job.completed.raw_model_provenance = std::make_shared<models::raw_model_provenance_t>(models::raw_model_provenance_t {
+      .depth_model = std::string {calibration.depth_model},
+      .depth_model_url = std::string {calibration.depth_model_url},
+      .onnx_sha256 = std::string {calibration.onnx_sha256},
+      .preprocess_profile = std::string {calibration.preprocess.profile},
+      .preprocess_source_closure_sha256 = std::string {calibration.preprocess.source_closure_sha256},
+    });
+    job.completed.parallax_v2_shader_provenance = std::make_shared<models::parallax_v2_shader_provenance_t>();
+
+    const auto &region = frame.depth_input_region;
+    const auto width = static_cast<UINT>(frame.field_width), height = static_cast<UINT>(frame.field_height);
+    constexpr UINT eye_width = 128u, eye_height = 96u;
+    job.source = black_picture(region.source_width, region.source_height, DXGI_FORMAT_B8G8R8A8_UNORM, 4u);
+    if (region.is_video_region()) {
+      job.depth_input_source = black_picture(region.width(), region.height(), DXGI_FORMAT_B8G8R8A8_UNORM, 4u);
+    }
+    job.model_input.resize(std::size_t {3u} * width * height);
+    job.raw_depth.assign(std::size_t {width} * height, 1.0f);
+    job.base = number_texture(width, height, 0.01f);
+    job.eyes = number_texture(width, 2u * height, 0.01f);
+    job.rows = number_texture((frame.field_content.width() + 3u) / 4u, (frame.field_content.height() + 3u) / 4u);
+    job.v2_state = word_bytes(usable_depth_state(frame));
+    job.sbs = black_picture(2u * eye_width, eye_height, DXGI_FORMAT_B8G8R8A8_UNORM, 4u);
+    job.warp_map_available = job.warp_mask_available = true;
+    job.warp_map = black_picture(2u * eye_width, eye_height, DXGI_FORMAT_R32G32_FLOAT, 8u);
+    job.warp_mask = black_picture(2u * eye_width, eye_height, DXGI_FORMAT_B8G8R8A8_UNORM, 4u);
+    return job;
+  }
+
+  // The same with a text: the mask network read the whole picture, and the draw laid letters over it.
+  dump_detail::captured_dump_job text_package_job(const std::filesystem::path &root) {
+    auto job = package_job(root, square_frame());
+    auto &completed = job.completed;
+    const auto &region = completed.depth_input_region;
+    completed.text_mask_width = completed.text_mask_height = 704u;
+    std::array<std::uint32_t, v2::text_identity_word_count> identity {};
+    identity[0u] = v2::text_identity_schema;
+    identity[1u] = v2::text_identity_tag;
+    identity[2u] = identity[v2::text_identity_matte_valid_word] = 1u;
+    identity[4u] = static_cast<std::uint32_t>(completed.matched_frame_id);
+    identity[8u] = region.width();
+    identity[9u] = identity[11u] = region.height();
+    identity[12u] = identity[18u] = static_cast<std::uint32_t>(completed.field_width);
+    identity[13u] = identity[19u] = static_cast<std::uint32_t>(completed.field_height);
+    identity[20u] = identity[24u] = static_cast<std::uint32_t>(completed.matched_observation_timestamp_us);
+    identity[22u] = v2::text_identity_recipe;
+    identity[26u] = 1u;
+    job.text_identity = word_bytes(identity);
+    job.text_band = black_picture(region.width(), region.height(), DXGI_FORMAT_R16G16B16A16_FLOAT, 8u);
+    bind_letters(job, region.width(), region.height(), 58u);
+    return job;
+  }
+
+  TEST(SbsDebugDumpPackageTest, PackageHoldsTheFieldsTheirStateAndTheSetting) {
+    scoped_dump_trigger_environment directory;
+    ASSERT_TRUE(directory.ready());
+    const auto job = text_package_job(std::getenv("APOLLO_SBS_DUMP"));
+    const auto result = dump_detail::publish_captured_dump(job);
+    ASSERT_TRUE(result.success) << result.error;
+    const auto read = [&](const char *name) {
+      return nlohmann::json::parse(std::ifstream(result.published_path / name));
+    };
+    const auto manifest = read("dump_manifest.json");
+    EXPECT_EQ(manifest["schema"], 56);
+    EXPECT_EQ(manifest["depth_setting"], (nlohmann::json {{"in_front", 4.5}, {"behind", 1.25}, {"window_multiplier", 1.0}}));
+    EXPECT_EQ(manifest["depth_state"],
+              (nlohmann::json {{"artifact", "v2_state.json"}, {"observation_timestamp_us", 1'000'041}, {"kept", false}}));
+
+    // Every file has an entry, and every entry says truly whether its file is there.
+    const auto &artifacts = manifest["artifacts"];
+    std::size_t files = 0u;
+    for (const auto &entry : std::filesystem::directory_iterator(result.published_path)) {
+      EXPECT_TRUE(artifacts.contains(entry.path().filename().string())) << entry.path().filename();
+      ++files;
+    }
+    std::size_t available = 0u;
+    for (const auto &[name, entry] : artifacts.items()) {
+      EXPECT_EQ(std::filesystem::is_regular_file(result.published_path / name), entry["available"]) << name;
+      available += entry["available"].get<bool>() ? 1u : 0u;
+      if (entry.contains("sha256") && entry["available"].get<bool>()) {
+        EXPECT_EQ(entry["sha256"], models::file_sha256_hex(result.published_path / name)) << name;
+      }
+    }
+    EXPECT_EQ(available, files);
+
+    // The fields: their files, their sizes and what the manifest says of them.
+    struct field_case_t {
+      const char *file, *dimension;
+      std::uint64_t width, height, numbers;
+      const char *format;
+    };
+    for (const auto &field : std::array<field_case_t, 4u> {{
+           {"base_parallax.f32", "base_parallax", 868u, 868u, 1u, "DXGI_FORMAT_R32_FLOAT"},
+           {"eye_shifts.f32", "eye_shifts", 868u, 1736u, 1u, "DXGI_FORMAT_R32_FLOAT"},
+           {"shown_rows.f32", "shown_rows", 217u, 217u, 1u, "DXGI_FORMAT_R32_FLOAT"},
+           {"warp_map.f32", "warp_map", 256u, 96u, 2u, "DXGI_FORMAT_R32G32_FLOAT"},
+         }}) {
+      const auto &dimension = manifest["dimensions"][field.dimension];
+      EXPECT_EQ(dimension["width"], field.width) << field.file;
+      EXPECT_EQ(dimension["height"], field.height) << field.file;
+      EXPECT_EQ(dimension["format"], field.format) << field.file;
+      EXPECT_EQ(std::filesystem::file_size(result.published_path / field.file),
+                field.width * field.height * field.numbers * sizeof(float)) << field.file;
+    }
+    EXPECT_EQ(manifest["warp_map_contract"]["channels"], nlohmann::json::array({"source_x", "source_y"}));
+    EXPECT_EQ(manifest["final_parallax"]["artifact"], "base_parallax.f32");
+    EXPECT_EQ(manifest["final_parallax"]["eyes_artifact"], "eye_shifts.f32");
+    EXPECT_EQ(manifest["final_parallax"]["rows_artifact"], "shown_rows.f32");
+    EXPECT_EQ(manifest["subtitle_conditioning"]["mode"], "text-letters-v1");
+    EXPECT_EQ(manifest["subtitle_conditioning"]["protection"], v2::subtitle_geometry_authority);
+    EXPECT_EQ(manifest["subtitle_conditioning"], read("subtitle_conditioning.json"));
+
+    // The state, word by word, with whole numbers where the card keeps whole numbers.
+    const auto state = read("v2_state.json");
+    EXPECT_EQ(state["schema"], v2::v2_state_dump_schema);
+    const auto &values = state["named_values"];
+    const auto words = usable_depth_state(job.completed);
+    EXPECT_EQ(values.size(), v2::state_word_count);
+    for (std::size_t index = 0u; index < v2::state_word_count; ++index) {
+      const auto &value = values[v2::state_field_names[index]];
+      if (v2::state_word_is_uint_bits(v2::state_fields[index].word)) {
+        EXPECT_TRUE(value.is_number_unsigned()) << v2::state_field_names[index];
+        EXPECT_EQ(value, words[index]) << v2::state_field_names[index];
+      } else {
+        EXPECT_TRUE(value.is_number_float()) << v2::state_field_names[index];
+        EXPECT_EQ(value.get<float>(), std::bit_cast<float>(words[index])) << v2::state_field_names[index];
+      }
+    }
+  }
+
+  TEST(SbsDebugDumpPackageTest, KeptDepthIsNamedWithItsOwnTime) {
+    scoped_dump_trigger_environment directory;
+    ASSERT_TRUE(directory.ready());
+    auto job = package_job(std::getenv("APOLLO_SBS_DUMP"), square_frame());
+    job.completed.gpu_undecided_completion = true;
+    auto state = usable_depth_state(job.completed);
+    set_state_clock(state, 989'000u);
+    job.v2_state = word_bytes(state);
+    const auto result = dump_detail::publish_captured_dump(job);
+    ASSERT_TRUE(result.success) << result.error;
+    const auto manifest = nlohmann::json::parse(std::ifstream(result.published_path / "dump_manifest.json"));
+    EXPECT_EQ(manifest["matched_observation_timestamp_us"], 1'000'041);
+    EXPECT_EQ(manifest["depth_state"]["observation_timestamp_us"], 989'000);
+    EXPECT_EQ(manifest["depth_state"]["kept"], true);
+    EXPECT_EQ(manifest["subtitle_conditioning"]["mode"], "none");
+  }
+
+  TEST(SbsDebugDumpPackageTest, VideoInAPageNamesItsPlaceAndHowThePageAroundItFollows) {
+    scoped_dump_trigger_environment directory;
+    ASSERT_TRUE(directory.ready());
+    auto frame = portrait_video_frame();
+    frame.window_multiplier = 1.5f;
+    auto job = package_job(std::getenv("APOLLO_SBS_DUMP"), frame);
+    const auto result = dump_detail::publish_captured_dump(job);
+    ASSERT_TRUE(result.success) << result.error;
+    const auto read = [&](const char *name) {
+      return nlohmann::json::parse(std::ifstream(result.published_path / name));
+    };
+    const auto manifest = read("dump_manifest.json");
+    EXPECT_EQ(manifest["depth_setting"]["window_multiplier"], 1.5);
+    for (const auto *name : {"warp_map.f32", "warp_mask.png", "window_region.json", "depth_input_region.json"}) {
+      EXPECT_EQ(manifest["artifacts"][name]["required"], true) << name;
+      EXPECT_EQ(manifest["artifacts"][name]["sha256"], models::file_sha256_hex(result.published_path / name)) << name;
+    }
+    // The rows' grid is that of the video's 866 x 1540 cells, not of the field's 868.
+    EXPECT_EQ(manifest["dimensions"]["shown_rows"]["width"], 217);
+    EXPECT_EQ(manifest["dimensions"]["shown_rows"]["height"], 385);
+
+    const auto region = read("depth_input_region.json");
+    EXPECT_EQ(region["schema"], 5);
+    EXPECT_EQ(region["mode"], "window-region");
+    const auto &outside = region["renderer"]["outside"];
+    EXPECT_EQ(outside["loss_per_rectangle_width"].get<float>(), v2::seen_slope);
+    EXPECT_FLOAT_EQ(outside["loss_per_rectangle_height"].get<float>(), v2::vertical_shift_cells * 1540.0f / 866.0f);
+    EXPECT_EQ(outside["in_place_from_loss"].get<float>(), v2::shift_limit);
+
+    // Without the map or the page's provenance nobody can say where the video was.
+    const auto refused = [&](const auto &spoil) {
+      auto incomplete = job;
+      spoil(incomplete);
+      return !dump_detail::publish_captured_dump(incomplete).success;
+    };
+    EXPECT_TRUE(refused([](auto &incomplete) { incomplete.warp_map_available = false; }));
+    EXPECT_TRUE(refused([](auto &incomplete) { incomplete.completed.window_region.reset(); }));
+  }
+
+  TEST(SbsDebugDumpPackageTest, NothingIsPublishedWhenAFieldBreaksWhatTheDrawReliesOn) {
+    scoped_dump_trigger_environment directory;
+    ASSERT_TRUE(directory.ready());
+    const std::filesystem::path root = std::filesystem::path {std::getenv("APOLLO_SBS_DUMP")} / "packages";
+    const auto good = text_package_job(root);
+    const auto refused = [&](const auto &spoil) {
+      auto job = good;
+      spoil(job);
+      const bool published = dump_detail::publish_captured_dump(job).success;
+      return !published && std::filesystem::is_empty(root);
+    };
+    EXPECT_TRUE(refused([](auto &job) { set_numbers(job.base, 0u, 0u, 1.0f); }));
+    EXPECT_TRUE(refused([](auto &job) { set_numbers(job.eyes, 400u, 9u, -0.05f); }));
+    EXPECT_TRUE(refused([](auto &job) { set_numbers(job.rows, 0u, 100u, 0.5f); }));
+    EXPECT_TRUE(refused([](auto &job) { job.v2_state.clear(); }));
+    EXPECT_TRUE(refused([](auto &job) { job.completed.depth_setting.front = 5.0f; }));
+    EXPECT_TRUE(refused([](auto &job) { job.text_identity[16u] ^= 1u; }));
+    EXPECT_TRUE(dump_detail::publish_captured_dump(good).success);
   }
 
 }  // namespace

@@ -12,8 +12,8 @@ Startup encoder probes intentionally try unsupported combinations and can print 
 the later selected encoder and stream, not an isolated probe line.
 
 For a repeatable Host 3D visual defect, switch to Host 3D and use **Dump 3D**. A completed dump is
-an atomic source/depth/render package. Its numeric contract and replay commands are documented in
-[Dump 3D and exact replay](../tools/sbsbench/DUMP_FORMAT.md).
+an atomic source/depth/render package. Its format is documented in
+[Dump 3D format](../tools/sbsbench/DUMP_FORMAT.md).
 
 ## Web UI or pairing
 
@@ -118,19 +118,26 @@ errors. V2 fails flat when current geometry is invalid; it does not silently fal
 deleted V1 renderer or CPU depth. Rebuild the TensorRT engine after changing the model, TensorRT
 version, GPU, or authenticated shape contract.
 
-### Depth or pop changes between shots
+### The depth sliders in the headset change nothing
 
-V2 updates the foreground-adjusted zero plane on each fresh valid depth frame and smooths
-the depth scale. A cut or a change in foreground coverage can shift placement immediately,
-while separation may continue to settle. Capture a Dump 3D frame and exact frame identity before tuning
-geometry constants. The controller is owned by
-[Host SBS pipeline](host-sbs.md#adaptive-geometry-and-subtitle-plane).
+The sliders Pop, Closer and Volume belong to an older headset app, and this host ignores them. A
+current app shows **In front** and **Behind** instead, one pair for Host 3D and one for Game 3D. The
+**3D depth** on the host's web page belongs to AR glasses and the shutter monitor on that PC, not to
+the headset. See [Depth setting](host-sbs.md#depth-setting).
+
+### Depth changes between shots
+
+Host 3D follows the nearest and the farthest depth of a scene over about a second and takes them at
+once when the picture cuts to another scene. After a cut that it misses, the depth settles within
+about a second. A flash, or something large that appears at once, can count as a cut. Capture a
+Dump 3D frame and its exact frame identity before tuning geometry constants. The rule is owned by
+[Host SBS pipeline](host-sbs.md).
 
 ### Transparent crowns, duplicated edges, or stretched object rims
 
 These are generally occlusion or raw monocular-depth boundary failures, not encoder blur. Capture a
-Dump 3D package and compare `raw_depth.f32`, candidate parallax, vertical-conditioned parallax,
-final parallax, and the two-eye warp map. PNG heat maps stretch
+Dump 3D package and compare `raw_depth.f32`, `base_parallax.f32`, `eye_shifts.f32`,
+`shown_rows.f32` and `warp_map.f32`. PNG heat maps stretch
 their own ranges and cannot prove the size of a depth cliff.
 
 The current limitations and qualification order are tracked in

@@ -232,7 +232,12 @@ test('changing the surface changes the running-settings fingerprint, the earlier
 })
 
 test('live adjustments and inactive hardware do not block starting local 3D', () => {
-  const live = { local_monitor_pop_strength: '2.0', local_monitor_zero_adjustment: '0.0', local_monitor_mode: 'game' }
+  const live = {
+    local_monitor_host_depth_front: '6.0',
+    local_monitor_host_depth_behind: '0.0',
+    local_monitor_screen_width: '0.6',
+    local_monitor_mode: 'game',
+  }
   const ar = { local_display_surface: 'ar_glasses', local_ar_virtual_display_only: 'enabled' }
   assert.equal(
     localDisplayNeedsRestart({ ...config, ...ar, ...live, local_monitor_display_id: 'old' }, ar, false),

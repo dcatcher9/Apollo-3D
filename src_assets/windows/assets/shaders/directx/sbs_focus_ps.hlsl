@@ -1,4 +1,4 @@
-// Share the original backward warp and one matched person matte between eyes.
+// The ordinary draw with one matched person matte for both eyes and a blurred background.
 #include "include/sbs_focus_matte.hlsl"
 #include "include/common.hlsl"
 
@@ -20,10 +20,17 @@ float3 ForegroundResidual(uint2 p, float3 guide) {
 float4 main_ps(PS_INPUT input, out uint text_route : SV_Target1) : SV_Target0 {
     text_route = 0u;
     const float4 black = float4(0, 0, 0, 1);
-    float2 dst;
-    float sign_eye;
-    if (!PackedToSource(input.TexCoord, dst, sign_eye)) return black;
-    float2 uv = WarpAuthorized() ? ReprojectIfAuthorized(dst, sign_eye) : dst;
+    float2 shown;
+    float eye_sign;
+    if (!PackedToSource(input.TexCoord, shown, eye_sign)) return black;
+    // Letters lie over the finished scene, in Focus as everywhere.
+    float3 letter;
+    float cover = LetterCover(shown, eye_sign, letter);
+    [branch] if (cover >= 1.0) {
+        text_route = 3u;
+        return float4(letter, 1);
+    }
+    float2 uv = SourcePlace(shown, eye_sign);
     float2 local = saturate(uv);
     if (video_roi_active != 0) {
         if (!VideoRoiRectValid() || any(uv < video_roi_source_uv.xy) || any(uv >= video_roi_source_uv.zw))
@@ -34,9 +41,12 @@ float4 main_ps(PS_INPUT input, out uint text_route : SV_Target1) : SV_Target0 {
         uv = clamp(uv, video_roi_source_uv.xy + inset, video_roi_source_uv.zw - inset);
         local = (uv - video_roi_source_uv.xy) / (video_roi_source_uv.zw - video_roi_source_uv.xy);
     }
-    float3 rgb = SourceColor.SampleLevel(LinearSampler, saturate(uv), 0).rgb;
-    text_route = FocusTextRoute(uv);
-    [branch] if (text_route == 3u) return float4(rgb, 1);
+    float taken;
+    float3 rgb = SceneColour(saturate(uv), taken).rgb;
+    // Ink that is too small to be laid over the scene as a text stays sharp where it is.
+    text_route = taken > 0 ? 0u : FocusTextRoute(uv);
+    [branch] if (text_route == 3u) return float4(lerp(rgb, letter, cover), 1);
+    if (cover >= 0.5) text_route = 3u;
     // RVM's final guided-filter layer, evaluated at the original source UV. Only
     // the guide is display-referred. Preserve scRGB range in the opaque output.
     float2 p = max(0, local * fitted - 0.5);
@@ -47,7 +57,7 @@ float4 main_ps(PS_INPUT input, out uint text_route : SV_Target1) : SV_Target0 {
     float alpha = PersonAlpha(rgb, ab);
     float4 blurred = Background.SampleLevel(LinearSampler, local, 0);
     // Where the filter sees only the person, keep the original source colour.
-    if (blurred.a < 0.0001 || alpha >= 1.0) return float4(rgb, 1);
+    if (blurred.a < 0.0001 || alpha >= 1.0) return float4(lerp(rgb, letter, cover), 1);
     float3 bg = blurred.rgb / blurred.a;
     if (color_space == 0) bg = DepthLinearToSrgb(bg);
     [branch] if (alpha > 0) {
@@ -67,5 +77,5 @@ float4 main_ps(PS_INPUT input, out uint text_route : SV_Target1) : SV_Target0 {
         }
         rgb += delta * (1 - smoothstep(0.95, 1.0, alpha));
     }
-    return float4(lerp(bg, rgb, alpha), 1);
+    return float4(lerp(lerp(bg, rgb, alpha), letter, cover), 1);
 }

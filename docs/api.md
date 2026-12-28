@@ -44,7 +44,7 @@ response fields and should never write configuration files behind Sunshine 3D's 
 | `POST` | `/api/clients/unpair` | Remove one paired client |
 | `POST` | `/api/clients/unpair-all` | Remove every paired client |
 | `GET`, `POST` | `/api/ar-glasses` | Inspect or select the Windows local-AR display |
-| `GET`, `POST` | `/api/local-monitor` | Read the local display state, or start, stop, switch the 3D source, or adjust local 3D. When `position_control` is true, POST `{"action":"position","strength":2.00,"zero_adjustment":0.00}` to set both axes together. The single-axis actions remain available |
+| `GET`, `POST` | `/api/local-monitor` | Read the local display state with its 3D depth, or start, stop or switch the 3D source of local 3D, or set its depth or the screen's width |
 | `GET` | `/api/game3d/setup` | Read the Game 3D setup offer for the current game |
 | `POST` | `/api/game3d/setup/decision` | Record the install or never choice for an offered game |
 
@@ -170,6 +170,62 @@ Content-Type: application/json
 
 > [!IMPORTANT]
 > It is recommended to save only the settings that differ from the default behavior.
+
+### GET /api/local-monitor
+
+Read the state of local 3D on AR glasses or the shutter monitor. `?inventory=1` also lists the
+displays and serial ports. `depth` is the 3D depth of the `source` in use, or `null` while no local
+display is turned on; Host 3D and Game 3D each have their own.
+[Configuration](configuration.md#local_ar_host_depth_front) says what the numbers mean.
+
+```http
+GET /api/local-monitor
+```
+
+```json
+{
+  "status": true,
+  "surface": "ar_glasses",
+  "source": "host",
+  "depth": {
+    "front": 5.0,
+    "behind": 0.0,
+    "front_default": 5.0,
+    "behind_default": 0.0,
+    "total_limit": 8.0,
+    "behind_limit": 1.7,
+    "behind_maximum": 3.1,
+    "screen_width": 0.0,
+    "reference_width": 3.56
+  }
+}
+```
+
+`front` and `behind` are what was asked for: a picture uses `behind` only up to `behind_limit`,
+which follows from `screen_width` in metres. A width of 0 is not known.
+
+### POST /api/local-monitor
+
+`action` is `start`, `stop`, `source`, `depth` or `screen_width`.
+
+`depth` sets both numbers of one `source`, in percent of the picture's width; `screen_width` sets the
+width in metres for both sources. A running session changes at once and the values are saved. The
+answer holds the depth of that source as it is then. A value out of range answers 400 and
+changes nothing.
+
+```http
+POST /api/local-monitor
+Content-Type: application/json
+
+{"action": "depth", "source": "host", "front": 4.5, "behind": 1.0}
+```
+
+```http
+POST /api/local-monitor
+Content-Type: application/json
+
+{"action": "screen_width", "source": "host", "screen_width": 2.4}
+```
 
 ### POST /api/pin
 

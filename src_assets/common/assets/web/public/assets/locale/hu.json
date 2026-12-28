@@ -578,13 +578,6 @@
     "end_session_confirm": "Befejezi a jelenlegi munkamenetet ezen a gépen? A csatlakoztatott eszköz leválasztásra kerül."
   },
   "local_monitor_session": {
-    "strength_default": "Alapérték",
-    "closer": "Közelebb",
-    "farther": "Távolabb",
-    "less_depth": "Kisebb mélység",
-    "more_depth": "Nagyobb mélység",
-    "screen": "Képernyő",
-    "viewer": "Ön",
     "help": "Használat",
     "connect": "Csatlakoztassa a szemüveget, majd válassza ki AR-szemüvegként a helyi kijelző beállításaiban.",
     "other_displays": "Más kijelzők",
@@ -612,13 +605,6 @@
     "source_label": "3D forrás",
     "source_game_desc": "A játék saját sztereóját jeleníti meg a ReShade-en keresztül a Sunshine 3D bővítménnyel. Kompatibilis játék nélkül a kép lapos.",
     "source_host_desc": "Az asztalon lévő tartalmat a Sunshine MI-folyamatával alakítja át.",
-    "strength_label": "3D erősség",
-    "strength_desc": "Azonnal érvényesül, 3D futása közben is. Minden helyi kijelző megőrzi a saját erősségét.",
-    "strength_game_desc": "A játék Sunshine 3D bővítménypaneljén beállított erősséget skálázza: 1.75 változatlanul hagyja. Azonnal érvényesül, 3D futása közben is.",
-    "strength_failed": "A 3D erősség módosítása nem sikerült: {error}",
-    "placement_label": "Közelebb / távolabb",
-    "placement_desc": "Az egész képet Ön felé (pozitív) vagy Öntől távolabb (negatív) mozgatja. Azonnal érvényes, 3D futása közben is. Minden helyi kijelző megőrzi a saját elhelyezését.",
-    "placement_failed": "A 3D elhelyezését nem sikerült módosítani: {error}",
     "starting": "Indítás…",
     "start_3d": "3D indítása",
     "returning": "Visszatérés…",
@@ -895,6 +881,11 @@
     "third_party_notice": "Harmadik fél közleménye",
     "support": "Támogatás",
     "project": "Projekt"
+  },
+  "stereo_depth": {
+    "default": "Alapérték",
+    "screen": "Képernyő",
+    "viewer": "Ön"
   },
   "theme": {
     "light": "Világos",

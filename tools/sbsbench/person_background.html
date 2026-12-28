@@ -34,9 +34,6 @@
       <option value="near">深度阈值</option><option value="surface">深度连通 · 反向映射</option>
       <option value="strip">深度连通 · 正向投影</option>
       <option value="forward">深度连通 · 正向投影＋边缘修正</option>
-      <option value="candidate">限坡前视差 · 正向投影</option>
-      <option value="candidate_edge">限坡前视差 · 正向投影＋边缘修正</option>
-      <option value="guarded">前景内部限坡＋边缘修正</option>
       <option value="person">人物抠图 · RVM</option>
       <option value="depth">深度图</option><option value="original">原始 3D</option>
     </select>
@@ -216,9 +213,6 @@
     mode.querySelector('[value=surface]').disabled = !clips[clip.value].seed_depth;
     for (const value of ['strip', 'forward']) {
       mode.querySelector('[value=' + value + ']').hidden = !clips[clip.value].forward;
-    }
-    for (const value of ['candidate', 'candidate_edge', 'guarded']) {
-      mode.querySelector('[value=' + value + ']').hidden = !clips[clip.value].candidate;
     }
     time.max = clips[clip.value].frames.length - 1;
     time.value = 0;

@@ -5,9 +5,8 @@
 #pragma once
 
 // standard includes
-#include <atomic>
+#include <array>
 #include <bitset>
-#include <cmath>
 #include <cstdint>
 #include <chrono>
 #include <memory>
@@ -20,6 +19,11 @@
 // local includes
 #include "nvenc/nvenc_config.h"
 #include "focus_control.h"
+#include "stereo_depth.h"
+
+namespace stereo_depth_settings {
+  enum class screen_e;
+}  // namespace stereo_depth_settings
 
 namespace config {
   // Invalid tokens stay distinct from an explicit off for settings with stricter validation.
@@ -27,79 +31,12 @@ namespace config {
 
   inline constexpr bool default_local_ar_virtual_display_only = true;
 
-  // Authenticated Host SBS V2 policy: the fixed inference-shape budget and the private
-  // normalized-depth analysis and its health reduction. This calibration is not configurable; every
+  // Authenticated Host SBS V2 policy: the fixed inference-shape budget. It is not configurable; every
   // depth estimator (live, offline conversion, and the evaluation harness) uses these values.
   namespace host_sbs_v2_live_calibration {
-    inline constexpr double depth_ema = 0.5;
-    inline constexpr double edge_change = 0.05;
-    inline constexpr double edge_gradient = 0.02;
-    inline constexpr double edge_strength = 0.25;
-    inline constexpr double minmax_ema = 0.18;
     inline constexpr int depth_short_side = 432;
     inline constexpr double depth_max_aspect = 4.0;
   }
-
-  /// Range and initial value for live surfaces and remote streams.
-  namespace host_sbs_pop_strength {
-    inline constexpr double minimum = 1.5;
-    inline constexpr double maximum = 3.5;
-    inline constexpr double initial = 2.0;
-
-    [[nodiscard]] constexpr bool valid(const double strength) noexcept {
-      return strength >= minimum && strength <= maximum;
-    }
-  }  // namespace host_sbs_pop_strength
-
-  /// Range and initial value of the Closer/Farther adjustment of a live conversion. Positive
-  /// moves the picture toward the viewer.
-  namespace host_sbs_zero_adjustment {
-    inline constexpr double minimum = -0.20;
-    inline constexpr double maximum = 0.80;
-    inline constexpr double initial = 0.0;
-
-    [[nodiscard]] constexpr bool valid(const double adjustment) noexcept {
-      return adjustment >= minimum && adjustment <= maximum;
-    }
-  }  // namespace host_sbs_zero_adjustment
-
-  // Commit both coordinates in one atomic operation, including diagonal gestures.
-  struct stereo_position_t {
-    float strength = static_cast<float>(host_sbs_pop_strength::initial);
-    float zero_adjustment = 0.f;
-    int volume_percent = -1;  ///< -1 keeps the original Pop-linked controls.
-    bool operator==(const stereo_position_t &) const = default;
-  };
-  // One lock-free snapshot even when a diagonal drag and a Volume edit
-  // arrive in the same encode slot. Wire adjustment steps are hundredths.
-  class live_stereo_t {
-    struct packed_t {
-      float strength;
-      std::int16_t zero;
-      std::int16_t volume;
-    };
-    static_assert(std::atomic<packed_t>::is_always_lock_free);
-    std::atomic<packed_t> value_;
-
-    static packed_t pack(stereo_position_t p) noexcept {
-      return {p.strength, static_cast<std::int16_t>(std::lround(p.zero_adjustment * 10000.f)), static_cast<std::int16_t>(p.volume_percent)};
-    }
-    static stereo_position_t unpack(packed_t p) noexcept {
-      return {p.strength, p.zero / 10000.f, p.volume};
-    }
-
-  public:
-    explicit live_stereo_t(stereo_position_t p = {}) noexcept: value_(pack(p)) {}
-    stereo_position_t load(std::memory_order order = std::memory_order_seq_cst) const noexcept {
-      return unpack(value_.load(order));
-    }
-    void store(stereo_position_t p, std::memory_order order = std::memory_order_seq_cst) noexcept {
-      value_.store(pack(p), order);
-    }
-    stereo_position_t exchange(stereo_position_t p, std::memory_order order = std::memory_order_seq_cst) noexcept {
-      return unpack(value_.exchange(pack(p), order));
-    }
-  };
 
   // track modified config options
   inline std::unordered_map<std::string, std::string> modified_config_settings;
@@ -155,33 +92,30 @@ namespace config {
     // Sunshine-generated live/offline geometry uses the Depth Coordinate V2 pipeline with its
     // fixed calibration. A session's Game 3D route is its sbs_mode, not a setting here.
     struct sbs_t {
-      double pop_strength = 1.75;  ///< Literal V2 stereo strength a conversion starts with. No setting changes it: the evaluator keeps it, a Web UI conversion uses host_sbs_pop_strength::initial, a live conversion follows live_pop_strength.
-      float zero_adjustment = 0.f;
-      int volume_percent = -1;
-      /// Whoever presents a live Host 3D conversion owns its strength and may change it while
-      /// the conversion runs: the client of a remote stream, or the web UI's slider of a local
-      /// surface. Empty for the evaluator and the offline pass.
-      std::shared_ptr<live_stereo_t> live_pop_strength;
-      /// The same owner's Game 3D strength, in the same range. It does not set a separation: the
-      /// add-on multiplies the game's own strength by this / 1.75.
-      std::shared_ptr<live_stereo_t> live_game_strength;
+      /// The depth a conversion starts with. A live conversion follows one of the two below.
+      stereo_depth::setting_t depth;
+      /// Whoever shows a live conversion owns its Host 3D depth and may change it while the
+      /// conversion runs: the client of a remote stream, or the web UI for a screen on this PC.
+      /// Empty for the evaluator and the offline pass.
+      std::shared_ptr<stereo_depth::live_t> live_depth;
+      /// The same owner's Game 3D depth.
+      std::shared_ptr<stereo_depth::live_t> live_game_depth;
       // Session-only Focus output: 0 ordinary, 1 people in focus over a blurred background.
       std::shared_ptr<focus_control_t> live_focus;
-      bool volume = false;  ///< Opt-in local relief on continuous depth surfaces, fixed for an estimator's lifetime.
       int max_encode_width = 8192;  ///< Configured packed Host SBS width cap. Output also respects both runtime NVENC axes (RTX 5080: H.264 4096x4096, HEVC/AV1 8192x8192) with aspect-preserving scaling.
     };
 
     sbs_t sbs;
 
-    // Each local surface keeps its own Host 3D strength. Its slider in the web UI changes it
-    // while 3D runs, so it is read from here only at start-up.
-    double local_ar_pop_strength = host_sbs_pop_strength::initial;
-    double local_monitor_pop_strength = host_sbs_pop_strength::initial;
-    // Each local surface also keeps its own Closer/Farther adjustment, changed the same way.
-    int local_ar_volume_percent = 100;
-    int local_monitor_volume_percent = 100;
-    double local_ar_zero_adjustment = host_sbs_zero_adjustment::initial;
-    double local_monitor_zero_adjustment = host_sbs_zero_adjustment::initial;
+    /// The depths of a screen on this PC. The web UI changes them while 3D runs, so they are read
+    /// from here only at start-up; src/stereo_depth_settings.h owns the running values.
+    struct screen_depth_t {
+      /// By stereo_depth::mode_e. Unset: what a screen of this width starts with.
+      std::array<std::optional<stereo_depth::setting_t>, stereo_depth::modes.size()> depth;
+      double width = 0;  ///< Metres; 0 = nobody has entered it.
+    };
+    screen_depth_t local_ar_depth;
+    screen_depth_t local_monitor_depth;
   };
 
   // Consume this surface's keys together so invalid timing or mode cannot accidentally activate it.
@@ -190,6 +124,8 @@ namespace config {
   video_t::local_monitor_t parse_local_monitor_config(std::unordered_map<std::string, std::string> &vars, video_t::local_surface_e *surface = nullptr);
   /** The glasses' saved 3D source, host or game, from local_ar_mode or its older name sbs_reshade. */
   std::string parse_local_ar_mode(std::unordered_map<std::string, std::string> &vars);
+  /** One screen's depths and width. The two ends of a depth count only together and in range. */
+  video_t::screen_depth_t parse_screen_depth(std::unordered_map<std::string, std::string> &vars, stereo_depth_settings::screen_e screen);
   std::string_view local_surface_name(video_t::local_surface_e surface);
   /** The name a log gives a local session: one on a shutter monitor, or one on AR glasses. */
   constexpr std::string_view local_session_label(bool shutter_monitor) {
@@ -324,6 +260,7 @@ namespace config {
   extern sunshine_t sunshine;
 
   int parse(int argc, char *argv[]);
+  /** An option that means nothing to this version. It is neither read nor an error. */
   [[nodiscard]] bool is_retired_config_option(std::string_view name);
   std::unordered_map<std::string, std::string> parse_config(const std::string_view &file_content);
 }  // namespace config

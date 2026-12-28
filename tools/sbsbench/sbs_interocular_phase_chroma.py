@@ -4,10 +4,11 @@ Exact mapped-source conformance catches unilateral blur and missing texture, but
 detail does not imply binocular compatibility: two eyes can preserve the same gradient energy
 while disagreeing in local phase or orientation.
 
-This module measures that gap directly.  It first inverts each eye's exact production
-output-to-source U map onto a common source-coordinate raster.  Only mutually visible, locally
-unique samples vote; bars, clamps, holes, and folded inverse-map regions are excluded.  No optical
-flow or image matching is used, so legitimate stereo disparity cannot be mistaken for a defect.
+This module measures that gap directly.  It first inverts the columns of each eye's exact production
+output-to-source map onto a common raster of source columns and output rows.  Only mutually visible,
+locally unique samples vote; bars, clamps, holes, and folded inverse-map regions are excluded.  No
+optical flow or image matching is used, so legitimate stereo disparity cannot be mistaken for a
+defect.  The mono source that both eyes are compared on is taken at the rows that the map shows.
 
 ``interocular_phase_orientation_burden_pct``
     A multiscale complex-gradient response disagreement.  Directed horizontal/vertical responses
@@ -84,39 +85,20 @@ def _as_rgb(image, name):
     return value
 
 
-def _sample_source_rgb(source, width, height):
-    return np.stack([
-        _registration._sample_source_grid(source[..., channel], width, height)
-        for channel in range(3)
-    ], axis=2)
-
-
-def _sample_source_eye(source, source_u_map, shape):
-    """Bilinearly sample raw source RGB at exact output coordinates."""
-    source_u_map = np.asarray(source_u_map, dtype=np.float32)
-    output_height, output_width = source_u_map.shape
+def _sample_source(source, places):
+    """Bilinearly sample raw source RGB at places x, y that run 0 to 1 over the source."""
+    places = np.asarray(places, dtype=np.float32)
     source_height, source_width = source.shape[:2]
-    scale_y = float(shape.get("content_scale_y", 0.0))
-    if not 0.0 < scale_y <= 1.0:
-        raise ValueError("exact interocular metric requires a valid content_scale_y")
-    lo_y = 0.5 * (1.0 - scale_y)
-    output_v = (np.arange(output_height, dtype=np.float32) + 0.5) / output_height
-    source_v = (output_v - lo_y) / scale_y
-
-    x = np.clip(source_u_map, 0.0, 1.0) * source_width - 0.5
-    y = np.clip(source_v, 0.0, 1.0) * source_height - 0.5
-    x = np.clip(x, 0.0, source_width - 1.0)
-    y = np.clip(y, 0.0, source_height - 1.0)
+    x = np.clip(places[..., 0] * source_width - 0.5, 0.0, source_width - 1.0)
+    y = np.clip(places[..., 1] * source_height - 0.5, 0.0, source_height - 1.0)
     x0 = np.floor(x).astype(np.int32)
     y0 = np.floor(y).astype(np.int32)
     x1 = np.minimum(x0 + 1, source_width - 1)
     y1 = np.minimum(y0 + 1, source_height - 1)
     fx = (x - x0)[..., None]
-    fy = (y - y0)[:, None, None]
-    rows0 = y0[:, None]
-    rows1 = y1[:, None]
-    top = (1.0 - fx) * source[rows0, x0] + fx * source[rows0, x1]
-    bottom = (1.0 - fx) * source[rows1, x0] + fx * source[rows1, x1]
+    fy = (y - y0)[..., None]
+    top = (1.0 - fx) * source[y0, x0] + fx * source[y0, x1]
+    bottom = (1.0 - fx) * source[y1, x0] + fx * source[y1, x1]
     return ((1.0 - fy) * top + fy * bottom).astype(np.float32)
 
 
@@ -161,15 +143,16 @@ def _invert_row_channels(eye_row, source_u_row, content_x, target_u):
     return registered, unique
 
 
-def _register_rgb(eye, source_u_map, shape, width, height):
+def _register_rgb(eye, source_places, shape, width, height):
     """Register N image channels while traversing the exact inverse map only once."""
     eye = np.asarray(eye, dtype=np.float32)
-    source_u_map = np.asarray(source_u_map, dtype=np.float32)
-    if eye.ndim != 3 or source_u_map.shape != eye.shape[:2]:
-        raise ValueError("source-U map must match an HxWxC eye")
-    if not np.isfinite(source_u_map).all():
-        raise ValueError("source-U map contains non-finite values")
+    source_places = np.asarray(source_places, dtype=np.float32)
+    if eye.ndim != 3 or source_places.shape != (*eye.shape[:2], 2):
+        raise ValueError("the map must have x and y for each pixel of an HxWxC eye")
+    if not np.isfinite(source_places).all():
+        raise ValueError("the map contains non-finite values")
 
+    source_u_map = source_places[..., 0]
     output_height, output_width = source_u_map.shape
     scale_x = float(shape.get("content_scale_x", 0.0))
     scale_y = float(shape.get("content_scale_y", 0.0))
@@ -183,8 +166,8 @@ def _register_rgb(eye, source_u_map, shape, width, height):
 
     registered = np.full((height, width, eye.shape[2]), np.nan, dtype=np.float32)
     valid = np.zeros((height, width), dtype=bool)
-    for row, source_v in enumerate(target_v):
-        output_y = (lo_y + source_v * scale_y) * output_height - 0.5
+    for row, output_v in enumerate(target_v):
+        output_y = (lo_y + output_v * scale_y) * output_height - 0.5
         eye_row = _registration._sample_output_row(eye, output_y)
         map_row = _registration._sample_output_row(source_u_map, output_y)
         registered[row], valid[row] = _invert_row_channels(
@@ -223,20 +206,37 @@ def _split_hole_masks(warp_mask, eye_shape):
     return tuple(result)
 
 
-def _registered_evidence(source, eye, source_u_map, shape, width, height,
+def _registered_evidence(source, eye, source_places, shape, width, height,
                          source_sample_transform, hole_mask):
+    """The eye, what its map says it must show, the source rows it shows, and where they are known."""
     expected_eye = _apply_sample_transform(
-        _sample_source_eye(source, source_u_map, shape), source_sample_transform, eye.shape)
-    channels = [eye, expected_eye]
+        _sample_source(source, source_places), source_sample_transform, eye.shape)
+    channels = [eye, expected_eye, source_places[..., 1:]]
     if hole_mask is not None:
         channels.append(hole_mask[..., None])
     registered, valid = _register_rgb(
-        np.concatenate(channels, axis=2), source_u_map, shape, width, height)
-    actual = registered[..., :3]
-    expected = registered[..., 3:6]
+        np.concatenate(channels, axis=2), source_places, shape, width, height)
+    rows = np.where(valid, registered[..., 6], np.nan)
     if hole_mask is not None:
-        valid &= registered[..., 6] <= 1e-6
-    return actual, expected, valid
+        valid &= registered[..., 7] <= 1e-6
+    return registered[..., :3], registered[..., 3:6], rows, valid
+
+
+def _reference_places(rows_left, rows_right):
+    """Where the mono source lies on the common raster: every column, at the row that is shown there.
+
+    Both eyes show the same row at the same column. Where only one of them shows a column, its row
+    counts, and where none does, the row that is shown when nothing is moved.
+    """
+    height, width = rows_left.shape
+    places = np.empty((height, width, 2), dtype=np.float32)
+    places[..., 0] = (np.arange(width, dtype=np.float32) + 0.5) / width
+    straight = np.broadcast_to(
+        ((np.arange(height, dtype=np.float32) + 0.5) / height)[:, None], (height, width))
+    rows_left = np.where(np.isfinite(rows_left), rows_left, rows_right)
+    rows_right = np.where(np.isfinite(rows_right), rows_right, rows_left)
+    places[..., 1] = np.where(np.isfinite(rows_left), 0.5 * (rows_left + rows_right), straight)
+    return places
 
 
 def _native_equivalent_count(mask, evidence_basis):
@@ -264,9 +264,10 @@ def prepare_interocular_evidence(
     right = _as_rgb(right_rgb, "right_rgb")
     if left.shape != right.shape:
         raise ValueError(f"eye geometry differs: {left.shape} != {right.shape}")
-    if np.asarray(map_left).shape != left.shape[:2]:
+    map_left, map_right = (np.asarray(places, dtype=np.float32) for places in (map_left, map_right))
+    if map_left.shape != (*left.shape[:2], 2):
         raise ValueError("map_left must match the left eye geometry")
-    if np.asarray(map_right).shape != right.shape[:2]:
+    if map_right.shape != (*right.shape[:2], 2):
         raise ValueError("map_right must match the right eye geometry")
     hole_left, hole_right = _split_hole_masks(warp_mask, left.shape[:2])
 
@@ -276,15 +277,15 @@ def prepare_interocular_evidence(
     )
     analysis_width = max(16, int(round(source.shape[1] * analysis_scale)))
     analysis_height = max(12, int(round(source.shape[0] * analysis_scale)))
-    reference = _apply_sample_transform(
-        _sample_source_rgb(source, analysis_width, analysis_height),
-        source_sample_transform, (analysis_height, analysis_width, 3))
-    registered_left, expected_left, valid_left = _registered_evidence(
+    registered_left, expected_left, rows_left, valid_left = _registered_evidence(
         source, left, map_left, shape, analysis_width, analysis_height,
         source_sample_transform, hole_left)
-    registered_right, expected_right, valid_right = _registered_evidence(
+    registered_right, expected_right, rows_right, valid_right = _registered_evidence(
         source, right, map_right, shape, analysis_width, analysis_height,
         source_sample_transform, hole_right)
+    reference = _apply_sample_transform(
+        _sample_source(source, _reference_places(rows_left, rows_right)),
+        source_sample_transform, (analysis_height, analysis_width, 3))
     common = _erode_support(valid_left & valid_right, 1)
 
     content_samples = int(round(
@@ -432,7 +433,8 @@ def measure_interocular_phase_chroma(
     Args:
         source_rgb: mono RGB source image (integer or float).
         left_rgb, right_rgb: synthesized RGB eyes with equal dimensions.
-        map_left, map_right: exact production output-to-source normalized-U maps.
+        map_left, map_right: exact production maps, HxWx2: the place x, y of the source, 0 to 1,
+            that each output pixel shows.
         shape: warp shape metadata containing valid ``content_scale_x/y``.
         warp_mask: optional packed or per-eye forward-hole mask. Any bilinear footprint touching
             a renderer hole is excluded so disocclusion fill cannot double-count as phase rivalry.

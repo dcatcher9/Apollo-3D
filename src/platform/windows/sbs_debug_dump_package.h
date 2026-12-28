@@ -40,15 +40,18 @@ namespace platf::sbs_debug {
       std::size_t row_bytes = 0;
     };
 
-    inline constexpr std::array<const char *, 9u> actual_draw_artifacts {{
-      "actual_draw_M.u32", "actual_eye_field.f32",
+    // What the observed draw had bound: the textures first, then the buffers.
+    inline constexpr std::array<const char *, 12u> actual_draw_artifacts {{
+      "actual_draw_M.u32", "letter_map.u32", "letter_ink.u8", "letter_behind.bin",
       "game_original.bin", "game_ink.bin", "game_background_kind.u8",
       "focus_text_routes.u8", "focus_text_counts.u32",
-      "actual_geometry_constants.u32", "actual_subtitle_constants.u32",
+      "letter_shifts.f32", "actual_geometry_constants.u32", "actual_subtitle_constants.u32",
     }};
-    inline constexpr std::size_t actual_draw_texture_count = 7u, actual_draw_buffer_count = 2u;
-    inline constexpr std::size_t focus_routes_index = 5u, focus_stats_index = 6u;
-    inline constexpr std::size_t game_original_index = 2u, game_ink_index = 3u, game_kind_index = 4u;
+    inline constexpr std::size_t actual_draw_texture_count = 9u, actual_draw_buffer_count = 3u;
+    inline constexpr std::size_t letter_map_index = 1u, letter_ink_index = 2u, letter_behind_index = 3u;
+    inline constexpr std::size_t game_original_index = 4u, game_ink_index = 5u, game_kind_index = 6u;
+    inline constexpr std::size_t focus_routes_index = 7u, focus_stats_index = 8u;
+    inline constexpr std::size_t letter_shifts_index = 9u;
     constexpr bool actual_draw_is_texture(std::size_t index) {
       return index < actual_draw_texture_count;
     }
@@ -84,8 +87,7 @@ namespace platf::sbs_debug {
       config::video_t::sbs_t cfg;
       const models::depth_coordinate_v2::model_preprocess_contract_t *preprocess = nullptr;
 
-      normalization_state normalization {};
-      bool depth_health_state_available = false;
+      // Empty when the picture came without the record of the depth's health.
       std::vector<std::uint8_t> adaptive_state;
 
       texture_snapshot source;
@@ -93,17 +95,15 @@ namespace platf::sbs_debug {
       std::vector<float> model_input;
       std::vector<float> raw_depth;
       texture_snapshot sbs;
-      texture_snapshot v2_coordinate;
-      texture_snapshot v2_candidate;
-      texture_snapshot v2_vertical;
-      texture_snapshot v2_vertical_conditioned;
-      texture_snapshot v2_final;
+      // The scene's field, and the two fields the draw looks the picture up with.
+      texture_snapshot base;
+      texture_snapshot eyes;
+      texture_snapshot rows;
       // Both records are empty when this frame has no text evidence.
       std::vector<std::uint8_t> text_identity;
       texture_snapshot text_band;
       std::vector<std::uint8_t> gpu_trace_ring;
-      std::vector<float> v2_state;
-      std::vector<float> v2_frame_stats;
+      std::vector<std::uint8_t> v2_state;
       bool warp_map_available = false;
       texture_snapshot warp_map;
       bool warp_mask_available = false;

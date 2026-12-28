@@ -1,13 +1,12 @@
 {
-  "schema": 152,
-  "vector_width": 4,
+  "schema": 153,
   "capture_provenance": {
     "schema": 3,
     "manifest_key": "raw_model_provenance",
     "binding": "raw-depth-model-input-and-preprocess-source-produced-by-calibrated-identity-v3"
   },
   "text_mask": {
-    "schema": 47,
+    "schema": 48,
     "logical_model": "text_mask_small_modelopt_fp16",
     "asset_path": "models/text_mask_small_mixed_fp16_fp32io.onnx",
     "artifact_onnx_sha256": "ff576e5958a4391a4c3d1333117d6b0888d85d0571647aed9a77fb16982c8afd",
@@ -182,7 +181,7 @@
       ],
       "source_crop_whole_picture": true
     },
-    "geometry_authority": "per-group-p05-p95-on-final-parallax",
+    "geometry_authority": "one-flat-piece-per-text-at-the-p95-of-the-scenes-shift-under-its-letters",
     "identity_policy": {
       "schema": 6,
       "recipe": 28,
@@ -196,10 +195,10 @@
     }
   },
   "final_parallax": {
-    "schema": 4,
-    "authority": "authenticated-subtitle-conditioned-r32f-diagnostic-only",
-    "publication_policy": "atomic-joined-publication-retains-independent-final-diagnostic",
-    "reuse_policy": "reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame",
+    "schema": 5,
+    "authority": "the-scenes-shift-for-one-eye-without-text",
+    "publication_policy": "base-with-its-eye-and-row-fields-state-and-text-mask-are-published-together",
+    "reuse_policy": "reuse-keeps-depth-and-clock-remakes-the-fields-only-for-a-changed-setting-and-observes-the-text-of-every-submitted-frame",
     "invalid_policy": "fail-closed-flat",
     "current_rgb_policy": "bounded-matched-color-reuse-current-draw-can-only-revoke-matte"
   },
@@ -219,73 +218,263 @@
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "buffer_to_tex_cs.hlsl",
-        "source_entrypoint": "domain_main",
+        "source_file": "depth_field_cut_cs.hlsl",
+        "source_entrypoint": "picture_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "buffer_to_tex_cs.hlsl",
-        "source_entrypoint": "domain_pad_main",
+        "source_file": "depth_field_cut_cs.hlsl",
+        "source_entrypoint": "match_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_coordinate_v2_moments_cs.hlsl",
-        "source_entrypoint": "domain_main",
+        "source_file": "depth_field_cut_cs.hlsl",
+        "source_entrypoint": "decide_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_coordinate_v2_frame_resolve_cs.hlsl",
+        "source_file": "depth_field_range_cs.hlsl",
+        "source_entrypoint": "change_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_range_cs.hlsl",
+        "source_entrypoint": "moved_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_range_cs.hlsl",
+        "source_entrypoint": "calm_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_range_cs.hlsl",
+        "source_entrypoint": "tails_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_range_cs.hlsl",
+        "source_entrypoint": "state_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_cs.hlsl",
+        "source_entrypoint": "slopes_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_cs.hlsl",
+        "source_entrypoint": "blur_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_cs.hlsl",
+        "source_entrypoint": "rims_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_cs.hlsl",
+        "source_entrypoint": "spread_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_cs.hlsl",
+        "source_entrypoint": "wish_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_cs.hlsl",
+        "source_entrypoint": "depth_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_solve_cs.hlsl",
+        "source_entrypoint": "relax_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_solve_cs.hlsl",
+        "source_entrypoint": "residual_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_solve_cs.hlsl",
+        "source_entrypoint": "restrict_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_solve_cs.hlsl",
+        "source_entrypoint": "restrict_wish_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_solve_cs.hlsl",
+        "source_entrypoint": "coarsen_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_solve_cs.hlsl",
+        "source_entrypoint": "small_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_shape_solve_cs.hlsl",
+        "source_entrypoint": "pair_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_limit_cs.hlsl",
         "source_entrypoint": "main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_coordinate_v2_histogram_cs.hlsl",
-        "source_entrypoint": "domain_main",
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "gaps_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_coordinate_v2_quantiles_cs.hlsl",
-        "source_entrypoint": "publish_main",
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "sides_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_coordinate_v2_state_resolve_cs.hlsl",
-        "source_entrypoint": "pad_main",
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "equation_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_coordinate_v2_map_cs.hlsl",
-        "source_entrypoint": "domain_main",
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "coarser_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_coordinate_v2_map_cs.hlsl",
-        "source_entrypoint": "compact_domain_main",
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "raise_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_coordinate_v2_relief_cs.hlsl",
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "system_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "add_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "relax_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "rest_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "small_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "pair_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "flags_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "finish_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "sweep_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_cs.hlsl",
+        "source_entrypoint": "pool_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_cs.hlsl",
+        "source_entrypoint": "links_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_cs.hlsl",
+        "source_entrypoint": "rows_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_entrypoint": "relax_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_entrypoint": "residual_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_entrypoint": "restrict_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_entrypoint": "restrict_wish_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_entrypoint": "coarsen_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_entrypoint": "inverse_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_entrypoint": "small_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_entrypoint": "pair_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_eyes_cs.hlsl",
         "source_entrypoint": "main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_coordinate_v2_vertical_limit_cs.hlsl",
+        "source_file": "depth_field_plan_cs.hlsl",
+        "source_entrypoint": "dispatch_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_plan_cs.hlsl",
+        "source_entrypoint": "begin_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_plan_cs.hlsl",
+        "source_entrypoint": "done_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_history_cs.hlsl",
         "source_entrypoint": "main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_coordinate_v2_limit_cs.hlsl",
-        "source_entrypoint": "main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_coordinate_v2_vertical_limit_cs.hlsl",
-        "source_entrypoint": "compact_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_coordinate_v2_limit_cs.hlsl",
-        "source_entrypoint": "compact_main",
         "source_target": "cs_5_0"
       },
       {
@@ -304,30 +493,17 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "924a2026fdae912cd6733f629bf790145e6c7a029758e3e2913b87ecc02b9bd2"
+    "source_closure_sha256": "7867e88c672266b14c4dc95cfd57ebca33159403fa5a065e503a985b4239ed53"
   },
-  "calibrated_defaults": {
-    "collapse_abs_epsilon": 1e-06,
-    "gain_per_pop": 0.00375,
-    "host_floor_neutral_strength": 2.0,
-    "host_floor_slope": 0.25,
-    "host_floor_min_ratio": 0.625,
-    "host_floor_max_ratio": 1.125,
-    "reference_pop_strength": 1.0,
-    "direct_container_limit": 0.04,
-    "max_horizontal_slope": 0.5,
-    "max_vertical_shear": 2.0,
-    "vertical_majorant_share": 0.75,
-    "convergence_curve_default": 0.0,
-    "adaptive_time_constant_seconds": 0.5,
-    "adaptive_log_scale_rate": 0.6931471805599453,
-    "adaptive_zero_midpoint_share": 0.5,
-    "adaptive_zero_max_half_span_share": 0.25,
-    "adaptive_max_tick_gap_ms": 250.0,
-    "host_percentile_bin_count": 256.0,
-    "host_percentile_low": 0.05,
-    "host_percentile_high": 0.95,
-    "adaptive_policy_id": 3
+  "field_limits": {
+    "shift_limit": 0.1125,
+    "seen_slope": 0.5,
+    "covered_slope": 1.0,
+    "vertical_shift_cells": 3.0,
+    "row_step_cells": 4.0,
+    "setting_total_maximum": 8.0,
+    "setting_behind_maximum": 3.1,
+    "window_multiplier_maximum": 1.5
   },
   "model_calibrations": [
     {
@@ -335,7 +511,6 @@
       "depth_model": "depth_anything_v2_fp16",
       "depth_model_url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx",
       "onnx_sha256": "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
-      "raw_coordinate_scale": 2.0,
       "calibrated_input_shapes": [
         {
           "width": 770,
@@ -446,7 +621,7 @@
         "source_target": "cs_5_0",
         "source_compile_flags": 34816,
         "source_macro_count": 0,
-        "source_closure_sha256": "e3c2d621aa2d66c6a663680d4b348b69647c0598b0ce77083eecda6f4340bfe3",
+        "source_closure_sha256": "4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427",
         "model_input_schema": 1,
         "dtype": "float32-le",
         "layout": "NCHW",
@@ -471,368 +646,189 @@
       }
     }
   ],
-  "constant_buffer": {
-    "name": "DepthCoordinateV2Constants",
-    "register": "b1",
-    "fields": [
-      {
-        "index": 0,
-        "name": "raw_coordinate_scale",
-        "type": "float32"
-      },
-      {
-        "index": 1,
-        "name": "collapse_abs_epsilon",
-        "type": "float32"
-      },
-      {
-        "index": 2,
-        "name": "coordinate_reserved0",
-        "type": "float32"
-      },
-      {
-        "index": 3,
-        "name": "coordinate_reserved1",
-        "type": "float32"
-      },
-      {
-        "index": 4,
-        "name": "requested_gain",
-        "type": "float32"
-      },
-      {
-        "index": 5,
-        "name": "max_horizontal_slope",
-        "type": "float32"
-      },
-      {
-        "index": 6,
-        "name": "direct_container_limit",
-        "type": "float32"
-      },
-      {
-        "index": 7,
-        "name": "convergence_curve_default",
-        "type": "float32"
-      },
-      {
-        "index": 8,
-        "name": "joint_plane_mode",
-        "type": "uint32"
-      },
-      {
-        "index": 9,
-        "name": "joint_plane_reserved0",
-        "type": "uint32"
-      },
-      {
-        "index": 10,
-        "name": "joint_plane_reserved1",
-        "type": "uint32"
-      },
-      {
-        "index": 11,
-        "name": "joint_plane_reserved2",
-        "type": "uint32"
-      },
-      {
-        "index": 12,
-        "name": "joint_observation_timestamp_low",
-        "type": "uint32"
-      },
-      {
-        "index": 13,
-        "name": "joint_observation_timestamp_high",
-        "type": "uint32"
-      },
-      {
-        "index": 14,
-        "name": "joint_observation_reserved0",
-        "type": "uint32"
-      },
-      {
-        "index": 15,
-        "name": "joint_observation_reserved1",
-        "type": "uint32"
-      }
-    ]
-  },
-  "frame_stats": {
-    "source": "depth_coordinate_v2_frame_resolve_cs.FrameStats",
-    "fields": [
-      {
-        "index": 0,
-        "name": "mean",
-        "type": "float32"
-      },
-      {
-        "index": 1,
-        "name": "population_std",
-        "type": "float32"
-      },
-      {
-        "index": 2,
-        "name": "minimum",
-        "type": "float32"
-      },
-      {
-        "index": 3,
-        "name": "maximum",
-        "type": "float32"
-      },
-      {
-        "index": 4,
-        "name": "valid_count",
-        "type": "float32"
-      },
-      {
-        "index": 5,
-        "name": "texel_count",
-        "type": "float32"
-      },
-      {
-        "index": 6,
-        "name": "valid",
-        "type": "float32"
-      },
-      {
-        "index": 7,
-        "name": "reserved",
-        "type": "float32"
-      },
-      {
-        "index": 8,
-        "name": "percentile_low",
-        "type": "float32"
-      },
-      {
-        "index": 9,
-        "name": "percentile_high",
-        "type": "float32"
-      },
-      {
-        "index": 10,
-        "name": "percentile_valid",
-        "type": "float32"
-      },
-      {
-        "index": 11,
-        "name": "percentile_bin_width",
-        "type": "float32"
-      }
-    ]
-  },
   "v2_state": {
-    "source": "depth_coordinate_v2_state_resolve_cs.V2State",
-    "capture": "after-every-complete-depth-coordinate-v2-state-update",
+    "source": "depth_field_range_cs.DepthFieldState",
+    "capture": "after-every-complete-depth-field",
     "fields": [
       {
         "index": 0,
-        "name": "center",
-        "type": "float32",
-        "gpu_encoding": "float",
-        "initial": 0.0
+        "name": "tag",
+        "type": "uint32",
+        "gpu_encoding": "uint_bits",
+        "initial": 0
       },
       {
         "index": 1,
-        "name": "inverse_scale",
-        "type": "float32",
-        "gpu_encoding": "float",
-        "initial": 0.0
+        "name": "authorised",
+        "type": "uint32",
+        "gpu_encoding": "uint_bits",
+        "initial": 0
       },
       {
         "index": 2,
-        "name": "convergence_curve",
-        "type": "float32",
-        "gpu_encoding": "float",
-        "initial": 0.0
+        "name": "pictures",
+        "type": "uint32",
+        "gpu_encoding": "uint_bits",
+        "initial": 0
       },
       {
         "index": 3,
-        "name": "container_scale",
-        "type": "float32",
-        "gpu_encoding": "float",
-        "initial": 1.0
+        "name": "cuts",
+        "type": "uint32",
+        "gpu_encoding": "uint_bits",
+        "initial": 0
       },
       {
         "index": 4,
-        "name": "calibration_revision",
+        "name": "clock_low",
         "type": "uint32",
         "gpu_encoding": "uint_bits",
         "initial": 0
       },
       {
         "index": 5,
-        "name": "frame_valid",
-        "type": "float32",
-        "gpu_encoding": "float",
-        "initial": 0.0
+        "name": "clock_high",
+        "type": "uint32",
+        "gpu_encoding": "uint_bits",
+        "initial": 0
       },
       {
         "index": 6,
-        "name": "control_reserved_0",
+        "name": "fresh",
         "type": "uint32",
         "gpu_encoding": "uint_bits",
         "initial": 0
       },
       {
         "index": 7,
-        "name": "contract_tag_bits",
+        "name": "restart",
         "type": "uint32",
         "gpu_encoding": "uint_bits",
-        "initial": "contract_tag"
+        "initial": 0
       },
       {
         "index": 8,
-        "name": "camera_center_integrity_bits",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 120202489
+        "name": "far_end",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 9,
-        "name": "renderer_authorization_bits",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
+        "name": "scale",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 10,
-        "name": "joint_plane_mode_bits",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 3
+        "name": "page",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 11,
-        "name": "mapping_state_reserved_2",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
+        "name": "elapsed",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 12,
-        "name": "gain_last_observation_low",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
+        "name": "far_tail",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 13,
-        "name": "gain_last_observation_high",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
+        "name": "near_tail",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 14,
-        "name": "gain_clock_armed",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
+        "name": "finite_share",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 15,
-        "name": "gain_seed_count",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
+        "name": "reserved",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 16,
-        "name": "gain_target_zero",
+        "name": "no_match",
         "type": "float32",
         "gpu_encoding": "float",
         "initial": 0.0
       },
       {
         "index": 17,
-        "name": "gain_target_inverse_scale",
+        "name": "colour_change",
         "type": "float32",
         "gpu_encoding": "float",
         "initial": 0.0
       },
       {
         "index": 18,
-        "name": "gain_target_nearest",
+        "name": "picture_change",
         "type": "float32",
         "gpu_encoding": "float",
         "initial": 0.0
       },
       {
         "index": 19,
-        "name": "gain_display_limit",
+        "name": "no_match_held",
         "type": "float32",
         "gpu_encoding": "float",
         "initial": 0.0
       },
       {
         "index": 20,
-        "name": "gain_seed_first_low",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
+        "name": "colour_change_held",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 21,
-        "name": "gain_seed_first_high",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
+        "name": "in_front",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 22,
-        "name": "gain_seed_last_low",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
+        "name": "behind",
+        "type": "float32",
+        "gpu_encoding": "float",
+        "initial": 0.0
       },
       {
         "index": 23,
-        "name": "gain_seed_last_high",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
-      },
-      {
-        "index": 24,
-        "name": "gain_seed_mean_nearest",
+        "name": "window",
         "type": "float32",
         "gpu_encoding": "float",
         "initial": 0.0
-      },
-      {
-        "index": 25,
-        "name": "gain_seed_mean_zero",
-        "type": "float32",
-        "gpu_encoding": "float",
-        "initial": 0.0
-      },
-      {
-        "index": 26,
-        "name": "gain_pending_floor_ratio_bits",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
-      },
-      {
-        "index": 27,
-        "name": "gain_reserved1",
-        "type": "uint32",
-        "gpu_encoding": "uint_bits",
-        "initial": 0
       }
     ]
   },
   "selected_map": {
-    "schema": 2,
-    "authority": "authenticated-ordinary-base-inverse-v2",
-    "base_inverse": "at-most-11-step-contractive-fixed-point-on-ordinary-base-with-existing-roi-embedding",
-    "sample_policy": "one-native-bilinear-color-sample-at-authenticated-base-uv",
-    "subtitle_policy": "ordinary-renderers-have-no-subtitle-selector",
-    "shared_map": "separate-authenticated-same-draw-native-shared-pin-field-and-inverse-not-this-base-diagnostic",
-    "invalid_subtitle_policy": "preserve-authorized-base-with-subtitle-permission-disabled",
+    "schema": 3,
+    "authority": "authenticated-eye-fields-inverse-v3",
+    "base_inverse": "exact-cell-by-cell-search-in-the-output-row-then-one-row-lookup",
+    "sample_policy": "one-native-bilinear-color-sample-at-the-scene-place-or-at-the-letter-place",
+    "subtitle_policy": "letters-are-the-frames-own-pixels-moved-flat-over-the-finished-scene",
+    "shared_map": "one-row-map-for-both-eyes-and-one-sideways-field-per-eye",
+    "invalid_subtitle_policy": "the-scene-stays-as-it-is-and-letters-stay-in-it",
     "invalid_depth_policy": "independent-flat-identity-renderer",
-    "empty_policy": "joined-new-empty-matte-zero-scp-inactive-immediate-base-no-added-frame-delay"
+    "empty_policy": "without-letters-the-scene-is-drawn-alone-without-delay"
   }
 }

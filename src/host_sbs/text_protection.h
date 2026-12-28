@@ -43,7 +43,7 @@ namespace models::host_sbs_text_protection {
     UINT map_width = 0u, map_height = 0u;  // the size of the network's picture of this frame
     ID3D11ShaderResourceView *root = nullptr;  // the conditional root, raw view
     ID3D11ShaderResourceView *scene_state = nullptr, *depth_health = nullptr;
-    ID3D11Buffer *depth_constants = nullptr, *coordinate_constants = nullptr;
+    ID3D11Buffer *depth_constants = nullptr;
     // The estimator's own records, written here.
     ID3D11UnorderedAccessView *identity = nullptr;
   };
@@ -300,7 +300,7 @@ namespace models::host_sbs_text_protection {
     /** Queues the observation's protection. False when a resource it needs is missing. */
     bool dispatch(ID3D11DeviceContext *context, const frame_t &f) {
       if (!ready() || !f.root || !f.scene_state || !f.depth_health ||
-          !f.depth_constants || !f.coordinate_constants || !f.identity) {
+          !f.depth_constants || !f.identity) {
         return false;
       }
       // A given mask is usable when it was made for exactly these rows; the network's when its
@@ -328,7 +328,7 @@ namespace models::host_sbs_text_protection {
       {
         const compute_state_t restore(context);
         compute_state_t::unbind(context);
-        ID3D11Buffer *const buffers[3] {f.depth_constants, f.coordinate_constants, constants_.Get()};
+        ID3D11Buffer *const buffers[3] {f.depth_constants, nullptr, constants_.Get()};
         context->CSSetConstantBuffers(0u, 3u, buffers);
         // The scene state names the depth a kept observation was made against.
         ID3D11ShaderResourceView *inputs[] {f.scene_state, f.depth_health, f.given ? given_verdict_.srv.Get() : nullptr, f.root};

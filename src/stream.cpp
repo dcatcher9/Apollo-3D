@@ -30,6 +30,7 @@ extern "C" {
 #include "platform/common.h"
 #include "rtsp.h"
 #include "session_join_watchdog.h"
+#include "stereo_depth.h"
 #include "stream.h"
 #include "stream_internal.h"
 #include "sync.h"
@@ -790,13 +791,10 @@ namespace stream {
       session->config.monitor.stream_gamma_state = std::make_shared<video::stream_gamma_publisher_t>(
         session->config.monitor.stream_gamma
       );
-      // The client owns this stream's Host 3D and Game 3D strengths (0x300E). One that never
-      // sends them has the initial strength.
-      session->config.monitor.sbs_config.live_pop_strength =
-        std::make_shared<config::live_stereo_t>();
-      session->config.monitor.sbs_config.live_game_strength =
-        std::make_shared<config::live_stereo_t>();
-
+      // The client owns this stream's Host 3D and Game 3D depths (0x300E). One that never sends
+      // them has the default.
+      session->config.monitor.sbs_config.live_depth = std::make_shared<stereo_depth::live_t>();
+      session->config.monitor.sbs_config.live_game_depth = std::make_shared<stereo_depth::live_t>();
       session->config.monitor.sbs_config.live_focus = std::make_shared<config::focus_control_t>();
       session->video = std::make_shared<video_channel_t>();
       session->video->packet_size = config.packetsize;

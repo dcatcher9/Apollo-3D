@@ -11,36 +11,32 @@ namespace {
   namespace graph = cuda_conditional_graph;
   namespace v2 = models::depth_coordinate_v2;
 
-  struct grouped_limiter_shape_t {
+  struct history_grid_t {
     std::uint32_t width;
     std::uint32_t height;
     std::uint32_t columns;
     std::uint32_t rows;
   };
-  constexpr std::array grouped_limiter_shapes {
-    grouped_limiter_shape_t {770u, 434u, 97u, 55u},
-    grouped_limiter_shape_t {1540u, 868u, 193u, 109u},
+  // The groups of 16 x 16 cells in which the comparison picture and its owner are kept.
+  constexpr std::array history_grids {
+    history_grid_t {770u, 434u, 49u, 28u},
+    history_grid_t {1540u, 868u, 97u, 55u},
   };
 
-  // Gives the receipt's geometry a clock, sealed as the fixture seals its own.
+  // Gives the receipt's geometry another picture's clock.
   void publish_geometry_clock(receipt::snapshot_words_t &words, const std::uint64_t timestamp_us) {
-    v2::state_words_t state {};
-    std::copy_n(words.begin() + receipt::parallax_state_begin, state.size(), state.begin());
-    state[v2::gain_last_observation_low] = static_cast<std::uint32_t>(timestamp_us);
-    state[v2::gain_last_observation_high] = static_cast<std::uint32_t>(timestamp_us >> 32u);
-    state[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(state);
-    std::copy(state.begin(), state.end(), words.begin() + receipt::parallax_state_begin);
+    fixture::put_u64(words, receipt::parallax_state_begin + v2::state_clock_low, timestamp_us);
   }
 
-  TEST(HostSbsGpuCompletionReceipt, ConditionalInferAuthenticatesNativeGroupedLimiterCounts) {
-    for (const auto &shape : grouped_limiter_shapes) {
+  TEST(HostSbsGpuCompletionReceipt, ConditionalInferAuthenticatesTheHistoryGrid) {
+    for (const auto &shape : history_grids) {
       SCOPED_TRACE(std::to_string(shape.width) + 'x' + std::to_string(shape.height));
       auto expected = fixture::expected();
       expected.width = shape.width;
       expected.height = shape.height;
       const auto words = fixture::snapshot(expected, graph::branch_e::infer);
-      EXPECT_EQ(words[32u], shape.columns);
-      EXPECT_EQ(words[36u], shape.rows);
+      EXPECT_EQ(words[24u], shape.columns);
+      EXPECT_EQ(words[25u], shape.rows);
       const auto decoded = receipt::decode(words, expected);
       ASSERT_TRUE(decoded);
       EXPECT_EQ(decoded->depth, receipt::depth_disposition_e::infer);
@@ -49,8 +45,8 @@ namespace {
     }
   }
 
-  TEST(HostSbsGpuCompletionReceipt, ConditionalInferRejectsLegacyAndOffByOneLimiterCounts) {
-    for (const auto &shape : grouped_limiter_shapes) {
+  TEST(HostSbsGpuCompletionReceipt, ConditionalInferRejectsAnotherHistoryGrid) {
+    for (const auto &shape : history_grids) {
       SCOPED_TRACE(std::to_string(shape.width) + 'x' + std::to_string(shape.height));
       auto expected = fixture::expected();
       expected.width = shape.width;
@@ -59,37 +55,37 @@ namespace {
       ASSERT_TRUE(receipt::decode(good, expected));
       for (const auto bad_columns : {shape.width, shape.columns - 1u, shape.columns + 1u, 0u}) {
         auto words = good;
-        words[32u] = bad_columns;
+        words[24u] = bad_columns;
         EXPECT_FALSE(receipt::decode(words, expected)) << "columns=" << bad_columns;
       }
       for (const auto bad_rows : {shape.height, shape.rows - 1u, shape.rows + 1u, 0u}) {
         auto words = good;
-        words[36u] = bad_rows;
+        words[25u] = bad_rows;
         EXPECT_FALSE(receipt::decode(words, expected)) << "rows=" << bad_rows;
       }
     }
   }
 
-  TEST(HostSbsGpuCompletionReceipt, ConditionalReuseStillRequiresZeroLimiterCounts) {
-    for (const auto &shape : grouped_limiter_shapes) {
+  TEST(HostSbsGpuCompletionReceipt, ConditionalReuseRequiresAnEmptyHistoryGrid) {
+    for (const auto &shape : history_grids) {
       SCOPED_TRACE(std::to_string(shape.width) + 'x' + std::to_string(shape.height));
       auto expected = fixture::expected();
       expected.width = shape.width;
       expected.height = shape.height;
       const auto good = fixture::snapshot(expected, graph::branch_e::reuse);
-      EXPECT_EQ(good[32u], 0u);
-      EXPECT_EQ(good[36u], 0u);
+      EXPECT_EQ(good[24u], 0u);
+      EXPECT_EQ(good[25u], 1u);
       const auto decoded = receipt::decode(good, expected);
       ASSERT_TRUE(decoded);
       EXPECT_EQ(decoded->depth, receipt::depth_disposition_e::reuse);
       for (const auto bad_columns : {1u, shape.columns, shape.width}) {
         auto words = good;
-        words[32u] = bad_columns;
+        words[24u] = bad_columns;
         EXPECT_FALSE(receipt::decode(words, expected)) << "columns=" << bad_columns;
       }
-      for (const auto bad_rows : {1u, shape.rows, shape.height}) {
+      for (const auto bad_rows : {0u, shape.rows, shape.height}) {
         auto words = good;
-        words[36u] = bad_rows;
+        words[25u] = bad_rows;
         EXPECT_FALSE(receipt::decode(words, expected)) << "rows=" << bad_rows;
       }
     }
@@ -123,8 +119,8 @@ namespace {
       expected.observation_timestamp_us);
     EXPECT_EQ(
       models::host_sbs_gpu_trace::join_u64(
-        words[receipt::parallax_state_begin + v2::gain_last_observation_low],
-        words[receipt::parallax_state_begin + v2::gain_last_observation_high]),
+        words[receipt::parallax_state_begin + v2::state_clock_low],
+        words[receipt::parallax_state_begin + v2::state_clock_high]),
       decoded->depth_owner_timestamp_us);
     EXPECT_LT(decoded->depth_owner_timestamp_us, expected.observation_timestamp_us);
   }
@@ -164,7 +160,6 @@ namespace {
     const auto expected = fixture::expected(graph::work_flag_e::optional_text_mask);
     auto words = fixture::snapshot(expected, graph::branch_e::infer);
     words[receipt::history_owner_begin] = 0u;
-    words[receipt::depth_frame_state_begin + 3u] = std::bit_cast<std::uint32_t>(0.0f);
     const auto decoded = receipt::decode(words, expected);
     ASSERT_TRUE(decoded);
     EXPECT_EQ(decoded->depth, receipt::depth_disposition_e::infer);
@@ -287,8 +282,8 @@ namespace {
       words[corrupt_word] ^= 1u;
       EXPECT_FALSE(receipt::decode(words, expected)) << corrupt_word;
     }
-    // Words 44..51 are reserved: a record with any of them set is refused.
-    for (std::size_t reserved_word = 44u; reserved_word < 52u; ++reserved_word) {
+    // Words 28..51 are reserved: a record with any of them set is refused.
+    for (std::size_t reserved_word = 28u; reserved_word < 52u; ++reserved_word) {
       EXPECT_EQ(good[reserved_word], 0u) << reserved_word;
       auto words = good;
       words[reserved_word] = 1u;
@@ -314,32 +309,52 @@ namespace {
     fixture::put_u64(words, receipt::history_owner_begin + 8u, expected.observation_timestamp_us + 1u);
     EXPECT_FALSE(receipt::decode(words, expected));
     words = good;
-    words[receipt::depth_frame_state_begin + 3u] = 0u;
+    words[receipt::parallax_state_begin + v2::state_authorised] = 0u;
     EXPECT_FALSE(receipt::decode(words, expected));
   }
 
-  TEST(HostSbsGpuCompletionReceipt, MalformedParallaxOrMinmaxStateNeverAuthorizesCache) {
+  TEST(HostSbsGpuCompletionReceipt, MalformedDepthStateNeverAuthorizesCache) {
     const auto expected = fixture::expected();
     const auto good = fixture::snapshot(expected);
-    for (const auto offset : {v2::contract_tag_bits, v2::camera_center_integrity_bits, v2::renderer_authorization_bits}) {
+    const auto refuses = [&](const std::size_t offset, const std::uint32_t value) {
       auto words = good;
-      words[receipt::parallax_state_begin + offset] ^= 1u;
-      EXPECT_FALSE(receipt::decode(words, expected));
+      words[receipt::parallax_state_begin + offset] = value;
+      return !receipt::decode(words, expected);
+    };
+    for (const auto offset : {v2::state_tag, v2::state_authorised}) {
+      EXPECT_TRUE(refuses(offset, v2::contract_tag ^ 1u)) << offset;
     }
-    for (std::size_t offset = 0u; offset < receipt::depth_frame_state_word_count; ++offset) {
-      auto words = good;
-      words[receipt::depth_frame_state_begin + offset] = std::bit_cast<std::uint32_t>(std::numeric_limits<float>::quiet_NaN());
-      EXPECT_FALSE(receipt::decode(words, expected));
+    for (auto offset = v2::state_far_end; offset < v2::state_word_count; ++offset) {
+      EXPECT_TRUE(refuses(offset, std::bit_cast<std::uint32_t>(std::numeric_limits<float>::quiet_NaN()))) << offset;
+      EXPECT_TRUE(refuses(offset, std::bit_cast<std::uint32_t>(std::numeric_limits<float>::infinity()))) << offset;
     }
+    EXPECT_TRUE(refuses(v2::state_scale, 0u));
     auto words = good;
-    words[receipt::depth_frame_state_begin + 3u] = std::bit_cast<std::uint32_t>(3.0f);
+    publish_geometry_clock(words, 0u);
     EXPECT_FALSE(receipt::decode(words, expected));
-    words = good;
-    words[receipt::depth_frame_state_begin + 2u] = 0u;
-    EXPECT_FALSE(receipt::decode(words, expected));
-    words = good;
-    words[receipt::depth_frame_state_begin] = std::bit_cast<std::uint32_t>(2.0f);
-    EXPECT_FALSE(receipt::decode(words, expected));
+  }
+
+  TEST(HostSbsGpuCompletionReceipt, DepthOfAnotherSettingOrWindowIsRefused) {
+    const auto expected = fixture::expected();
+    for (const auto branch : {graph::branch_e::infer, graph::branch_e::reuse}) {
+      const auto words = fixture::snapshot(expected, branch);
+      ASSERT_TRUE(receipt::decode(words, expected));
+      auto other = expected;
+      other.depth_setting.front += 0.5f;
+      EXPECT_FALSE(receipt::decode(words, other));
+      other = expected;
+      other.depth_setting.behind = 0.0f;
+      EXPECT_FALSE(receipt::decode(words, other));
+      other = expected;
+      other.window_multiplier = 1.0f;
+      EXPECT_FALSE(receipt::decode(words, other));
+    }
+    auto invalid = expected;
+    invalid.depth_setting = {8.0f, 3.0f};
+    EXPECT_FALSE(receipt::valid_expected(invalid));
+    invalid = expected;
+    invalid.window_multiplier = v2::window_multiplier_maximum + 0.1f;
+    EXPECT_FALSE(receipt::valid_expected(invalid));
   }
 
   TEST(HostSbsGpuCompletionReceipt, SubtitleUsesAnalysisGenerationAndRejectsStaleObservation) {
@@ -507,15 +522,15 @@ namespace {
     EXPECT_TRUE(slot.reserve(expected));
   }
 
-  TEST(HostSbsGpuCompletionReceipt, DelayedDiagnosticsRetainTheSampledStrength) {
+  TEST(HostSbsGpuCompletionReceipt, DelayedDiagnosticsRetainTheSampledDepthSetting) {
     auto current = fixture::expected();
-    current.pop_strength = 1.5f;
+    current.depth_setting = {1.5f, 0.0f};
     receipt::slot_state_t slot;
     ASSERT_TRUE(slot.reserve(current));
     const auto words = fixture::snapshot(current);
-    current.pop_strength = 2.5f;
+    current.depth_setting = {2.5f, 0.0f};
     const auto diagnostics = receipt::decode_diagnostics(words, *slot.expected(), true, true, {});
-    EXPECT_FLOAT_EQ(diagnostics.expected.pop_strength, 1.5f);
+    EXPECT_FLOAT_EQ(diagnostics.expected.depth_setting.front, 1.5f);
     EXPECT_NE(diagnostics.expected, current);
   }
 

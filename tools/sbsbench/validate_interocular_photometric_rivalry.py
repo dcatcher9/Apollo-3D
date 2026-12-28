@@ -25,6 +25,7 @@ from PIL import Image
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import sbs_interocular_photometric_rivalry as rivalry  # noqa: E402
+from sbsbench_io import load_warp_mapping  # noqa: E402
 
 
 EXPOSURE = "interocular_exposure_rivalry_burden_pct"
@@ -122,13 +123,9 @@ def _load_case(run_dir, clips_root, clip_dir):
                    for path in (map_path, mask_path, source_path, shape_path)):
             continue
         shape = json.loads(shape_path.read_text(encoding="utf-8"))
-        packed = np.fromfile(map_path, dtype="<f4")
-        expected_size = int(shape["width"]) * int(shape["height"])
-        if packed.size != expected_size:
-            raise ValueError(f"{map_path}: expected {expected_size} floats, got {packed.size}")
-        mapping = packed.reshape(int(shape["height"]), int(shape["width"]))
+        mapping = load_warp_mapping(map_path, shape)
         sbs = _load_rgb(sbs_path)
-        if sbs.shape[:2] != mapping.shape:
+        if sbs.shape[:2] != mapping.shape[:2]:
             raise ValueError(f"{sbs_path}: SBS and exact map geometry differ")
         eye_width = int(shape["eye_width"])
         return {
@@ -172,8 +169,7 @@ def _record(case):
     global_hue_excitation = float(np.sqrt(np.mean(np.square(
         global_hue_eye - case["eyes"][1]))))
 
-    expected = rivalry._exact._sample_source_eye(
-        case["source"], case["maps"][1], case["shape"])
+    expected = rivalry._exact._sample_source(case["source"], case["maps"][1])
     right_hole = case["mask"][:, case["eyes"][0].shape[1]:, 0] > 0.0
     valid = ~right_hole
     expected_linear = rivalry._linearize_srgb(expected)

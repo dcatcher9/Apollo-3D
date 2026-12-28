@@ -136,19 +136,19 @@ namespace {
           std::fill_n(matte.begin() + row * width + x * scale, w * scale, kind);
         }
       };
-      // Two independently positioned corner labels, a title, a bilingual
-      // caption with detached punctuation and a short decoration.
+      // Two independently positioned corner labels, a title, and well below it a
+      // bilingual caption with detached punctuation and a short decoration.
       rect(8, 4, 24, 12);
       rect(34, 16, 1, 1);
       rect(76, 88, 5, 2, 2u);
       rect(284, 4, 22, 13);
       rect(110, 65, 38, 27);
       rect(183, 65, 30, 27);
-      rect(90, 154, 42, 20);
-      rect(151, 154, 50, 20);
-      rect(205, 170, 3, 4);
-      rect(104, 181, 90, 13);
-      rect(116, 197, 64, 2, 2u);
+      rect(90, 204, 42, 20);
+      rect(151, 204, 50, 20);
+      rect(205, 220, 3, 4);
+      rect(104, 231, 90, 13);
+      rect(116, 247, 64, 2, 2u);
       // The first group is one depth cell below the cutoff. The second
       // touches the last (partial neighbourhood) cell and meets it exactly.
       // Run both at 1:1 and at four source pixels per depth cell.
@@ -229,13 +229,13 @@ namespace {
         EXPECT_EQ(at(8, 4), at(34, 16));
         EXPECT_EQ(at(76, 88), at(110, 65));
         EXPECT_EQ(at(110, 65), at(183, 65));
-        EXPECT_EQ(at(90, 154), at(205, 170));
-        EXPECT_EQ(at(90, 154), at(104, 181));
-        EXPECT_EQ(at(90, 154), at(116, 197));
-        EXPECT_EQ(at(142, 161), 0u);
+        EXPECT_EQ(at(90, 204), at(205, 220));
+        EXPECT_EQ(at(90, 204), at(104, 231));
+        EXPECT_EQ(at(90, 204), at(116, 247));
+        EXPECT_EQ(at(142, 211), 0u);
         const auto corner = ids[cell(width - 1, height - 1).first];
         EXPECT_EQ(corner != 0u, exact_cells);
-        std::array distinct {at(8, 4), at(284, 4), at(110, 65), at(90, 154), corner};
+        std::array distinct {at(8, 4), at(284, 4), at(110, 65), at(90, 204), corner};
         std::sort(distinct.begin(), distinct.end());
         EXPECT_EQ(std::adjacent_find(distinct.begin(), distinct.end()), distinct.end());
       }

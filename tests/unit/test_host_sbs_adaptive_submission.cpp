@@ -18,7 +18,6 @@ namespace {
         .baseline_frame_id = 40u,
         .width = 320u,
         .height = 180u,
-        .raw_coordinate_scale = 1.0f,
         .expected_work = 2u,
         .submission_class = receipt::submission_class_e::gpu_undecided,
       },

@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include "depth_field.h"
 #include "src/cuda_driver_api.h"
 #include "telemetry_perf.h"
 
@@ -18,30 +19,21 @@
 
 namespace models::host_sbs_depth_gpu_timing {
   // The timestamp queries of one estimator frame. The estimator ends the start and end markers
-  // of each pass it records; the has_* flags say which pairs the frame contains.
+  // of each pass it records; the has_* flags say which of them the frame contains.
   struct d3d_slot_t {
     Microsoft::WRL::ComPtr<ID3D11Query> disjoint;
     Microsoft::WRL::ComPtr<ID3D11Query> post_start;
+    // Where each stage of the depth field begins, and the end of the last one.
+    std::array<Microsoft::WRL::ComPtr<ID3D11Query>, host_sbs_depth_field::stage_count + 1u> field;
+    Microsoft::WRL::ComPtr<ID3D11Query> text_start;
+    Microsoft::WRL::ComPtr<ID3D11Query> text_end;
     Microsoft::WRL::ComPtr<ID3D11Query> post_end;
-    Microsoft::WRL::ComPtr<ID3D11Query> parallax_frame_stats_start;
-    Microsoft::WRL::ComPtr<ID3D11Query> parallax_frame_stats_end;
-    Microsoft::WRL::ComPtr<ID3D11Query> parallax_start;
-    Microsoft::WRL::ComPtr<ID3D11Query> parallax_end;
-    Microsoft::WRL::ComPtr<ID3D11Query> parallax_map_start;
-    Microsoft::WRL::ComPtr<ID3D11Query> parallax_limits_start;
-    Microsoft::WRL::ComPtr<ID3D11Query> remap_map_start;
-    Microsoft::WRL::ComPtr<ID3D11Query> remap_limits_start;
-    Microsoft::WRL::ComPtr<ID3D11Query> parallax_subtitle_start;
     Microsoft::WRL::ComPtr<ID3D11Query> pre_start;
     Microsoft::WRL::ComPtr<ID3D11Query> pre_end;
     bool pending = false;
     bool has_post = false;
-    bool has_parallax_frame_stats = false;
-    bool has_parallax = false;
-    bool has_parallax_map_start = false;
-    bool has_parallax_limits_start = false;
-    bool has_remap = false;
-    bool has_parallax_subtitle_start = false;
+    bool has_field = false;
+    bool has_text = false;
     bool has_pre = false;
     std::uint64_t perf_generation = 0;
   };

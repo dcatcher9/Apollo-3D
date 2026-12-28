@@ -578,13 +578,6 @@
     "end_session_confirm": "この PC の現在のセッションを終了しますか？接続中のデバイスは切断されます。"
   },
   "local_monitor_session": {
-    "strength_default": "初期値",
-    "closer": "近く",
-    "farther": "遠く",
-    "less_depth": "奥行き 弱",
-    "more_depth": "奥行き 強",
-    "screen": "画面",
-    "viewer": "自分",
     "help": "使い方",
     "connect": "メガネを接続し、ローカルディスプレイで AR グラスとして使用するよう設定してください。",
     "other_displays": "その他の画面",
@@ -612,13 +605,6 @@
     "source_label": "3D ソース",
     "source_game_desc": "Sunshine 3D アドオン付きの ReShade を通して、ゲーム自体のステレオを表示します。対応するゲームでない場合、映像は平面になります。",
     "source_host_desc": "デスクトップ上のすべてを Sunshine の AI パイプラインで変換します。",
-    "strength_label": "3D の強さ",
-    "strength_desc": "すぐに反映されます。3D の実行中でも同じです。ローカルディスプレイごとに強さを保持します。",
-    "strength_game_desc": "ゲーム内の Sunshine 3D アドオンパネルで設定した強さを拡大・縮小します。1.75 ではそのままです。すぐに反映され、3D の実行中でも同じです。",
-    "strength_failed": "3D の強さを変更できませんでした: {error}",
-    "placement_label": "近く / 遠く",
-    "placement_desc": "画面全体を手前(正の値)または奥(負の値)に移動します。3D の実行中でもすぐに反映されます。ローカルディスプレイごとに位置を保持します。",
-    "placement_failed": "3D の位置を変更できませんでした: {error}",
     "starting": "開始しています…",
     "start_3d": "3D を開始",
     "returning": "戻しています…",
@@ -895,6 +881,11 @@
     "third_party_notice": "第三者通知",
     "support": "サポート",
     "project": "プロジェクト"
+  },
+  "stereo_depth": {
+    "default": "初期値",
+    "screen": "画面",
+    "viewer": "自分"
   },
   "theme": {
     "light": "ライト",

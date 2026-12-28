@@ -354,9 +354,7 @@ TEST(DirectxShaderSourceTest, PendingCompletionReusesThePreparedConstantBuffer) 
   ASSERT_NE(finish_begin, std::string::npos);
   ASSERT_NE(finish_end, std::string::npos);
   const auto helper = estimator.substr(helper_begin, finish_begin - helper_begin);
-  EXPECT_NE(helper.find("d3d_perf_slot *d3d_timer"), std::string::npos);
-  EXPECT_NE(helper.find("const bool snapshot_requested"), std::string::npos);
-  EXPECT_NE(helper.find("normalize_depth_output("), std::string::npos);
+  EXPECT_NE(helper.find("publish_completed_root("), std::string::npos);
   for (const auto *caller_owned : {"ensure_cbuffers(", "ensure_source_region_cbuffer(", "begin_d3d_perf(", "mark_d3d_pre_start(", "end_d3d_perf("}) {
     EXPECT_EQ(helper.find(caller_owned), std::string::npos) << caller_owned;
   }
@@ -372,7 +370,6 @@ TEST(DirectxShaderSourceTest, PendingCompletionReusesThePreparedConstantBuffer) 
   EXPECT_LT(finish_constants, finish_timer);
   EXPECT_LT(finish_region, finish_timer);
   EXPECT_LT(finish_timer, finish_complete);
-  EXPECT_EQ(finish.find("normalize_depth_output("), std::string::npos);
 
   const auto constants = estimator.find("// Keep the pending transfer and crop constants");
   const auto complete = estimator.find("completed = complete_ready_pending(", constants);
@@ -387,7 +384,6 @@ TEST(DirectxShaderSourceTest, PendingCompletionReusesThePreparedConstantBuffer) 
     ++ensures;
   }
   EXPECT_EQ(ensures, 1u);
-  EXPECT_EQ(completion_setup.find("normalize_depth_output("), std::string::npos);
   EXPECT_NE(
     completion_setup.find(
       "pending_root ? pending_root->color_space : color_space"
@@ -410,15 +406,6 @@ TEST(DirectxShaderSourceTest, V2ProducerFailureUsesTheCanonicalTerminalLatch) {
   const auto ensure = estimator.find("bool ensure_parallax_v2_resources()", failure);
   ASSERT_NE(failure, std::string::npos);
   ASSERT_NE(ensure, std::string::npos);
-  std::size_t ensure_occurrences = 0u;
-  for (std::size_t offset = 0u;
-       (offset = estimator.find("ensure_parallax_v2_resources()", offset)) !=
-       std::string::npos;
-       ++offset) {
-    ++ensure_occurrences;
-  }
-  EXPECT_EQ(ensure_occurrences, 2u)
-    << "The lazy resource initializer must retain one terminal-latching caller.";
   const auto failure_body = estimator.substr(failure, ensure - failure);
   EXPECT_NE(
     failure_body.find("Host SBS V2 producer failed:"),
@@ -430,7 +417,7 @@ TEST(DirectxShaderSourceTest, V2ProducerFailureUsesTheCanonicalTerminalLatch) {
   );
 
   const auto terminal = estimator.find(
-    "if (!ensure_parallax_v2_resources())",
+    "if (!ensure_parallax_v2_resources() || !lay_out_depth_field(input_region)) {",
     ensure
   );
   ASSERT_NE(terminal, std::string::npos);
@@ -443,10 +430,6 @@ TEST(DirectxShaderSourceTest, V2ProducerFailureUsesTheCanonicalTerminalLatch) {
     std::string::npos
   );
 
-  EXPECT_NE(
-    estimator.find("enum class lifecycle_state_e : std::uint8_t"),
-    std::string::npos
-  );
   EXPECT_NE(
     estimator.find("if (!is_operational())"),
     std::string::npos
@@ -719,7 +702,7 @@ TEST(DirectxShaderSourceTest, AdaptiveReuseUsesExactCurrentPublicationAndActualD
   ASSERT_NE(late_poll, std::string::npos);
   ASSERT_NE(candidate, std::string::npos);
   ASSERT_NE(enqueue, std::string::npos);
-  EXPECT_LT(receipt_consume, early_poll);  // Drain before normalization can replace borrowed fields.
+  EXPECT_LT(receipt_consume, early_poll);  // Drain before a new depth can replace borrowed fields.
   EXPECT_LT(early_poll, admission);
   EXPECT_LT(matched_source, source_prepared);  // Secure the source and recheck authority first.
   EXPECT_LT(source_prepared, late_poll);
@@ -737,10 +720,10 @@ TEST(DirectxShaderSourceTest, AdaptiveReuseUsesExactCurrentPublicationAndActualD
   EXPECT_NE(authorization.find("models::depth_optional_work_allows_gpu_undecided("), std::string::npos);
   EXPECT_NE(authorization.find("!inference_pending &&"), std::string::npos);
   EXPECT_NE(authorization.find("publication_is_current(latest_v2_lineage.estimate().publication)"), std::string::npos);
-  // Only a pad edit of the same paused picture, or text that its game's helper
+  // Only another depth setting for the same paused picture, or text that its game's helper
   // reported after it, may compare the identical endpoint. Changed content must
   // advance within the same DDup history.
-  EXPECT_NE(authorization.find("pad_edit || source_admission.text_changed"), std::string::npos);
+  EXPECT_NE(authorization.find("setting_edit || source_admission.text_changed"), std::string::npos);
   // The converter asks for that report before the frame takes its text, and counts it as this
   // frame's only once the frame was submitted.
   const auto report_asked = display.find(".text_changed = text_game_text.uses_host_depth() && text_game_text.text_changed(),");
@@ -828,12 +811,7 @@ TEST(DirectxShaderSourceTest, AdaptiveReuseUsesExactCurrentPublicationAndActualD
 TEST(DirectxShaderSourceTest, HostSbsRejectsRotationAndUsesMatchedV2Frames) {
   const auto display =
     read_source_file(SUNSHINE_SOURCE_DIR "/src/platform/windows/display_vram.cpp");
-  const auto live_shader = read_source_file(
-    SUNSHINE_SOURCE_DIR
-    "/src_assets/windows/assets/shaders/directx/include/sbs_reprojection_v2_common.hlsl"
-  );
   ASSERT_FALSE(display.empty());
-  ASSERT_FALSE(live_shader.empty());
   EXPECT_NE(
     display.find("display->display_rotation != DXGI_MODE_ROTATION_IDENTITY"),
     std::string::npos
@@ -843,10 +821,6 @@ TEST(DirectxShaderSourceTest, HostSbsRejectsRotationAndUsesMatchedV2Frames) {
   const auto live_selection = display.find("const bool v2_live_warp_selected =");
   ASSERT_NE(live_selection, std::string::npos);
   EXPECT_NE(display.find("est.v2_base_final_parallax && est.v2_state;", live_selection), std::string::npos);
-  EXPECT_NE(
-    live_shader.find("return SourceColor.Sample(LinearSampler, sample_uv);"),
-    std::string::npos
-  );
 }
 
 TEST(DirectxShaderSourceTest, LocalRgbPresentationPreservesTheTransferContract) {
@@ -896,19 +870,6 @@ TEST(DirectxShaderSourceTest, LocalRgbPresentationPreservesTheTransferContract) 
 TEST(DirectxShaderSourceTest, TextMaskResolveConstantsNameOnlyTheFieldTheFinalizerCompares) {
   const auto estimator = read_video_depth_estimator_sources();
   ASSERT_FALSE(estimator.empty());
-  EXPECT_NE(
-    estimator.find("using text_mask_resolve_constants_t = std::array<std::uint32_t, 8u>"),
-    std::string::npos
-  );
-  EXPECT_NE(
-    estimator.find("static_assert(sizeof(text_mask_resolve_constants_t) == 32u)"),
-    std::string::npos
-  );
-  EXPECT_NE(
-    estimator.find("ensure_subtitle_constant_buffer(sizeof(text_mask_resolve_constants_t), text_mask_resolve_cbuffer)"),
-    std::string::npos
-  );
-
   const auto function = estimator.find("bool update_pending_text_mask_constants()");
   const auto initializer = estimator.find(
     "const text_mask_resolve_constants_t constants {", function
@@ -935,125 +896,18 @@ TEST(DirectxShaderSourceTest, TextMaskResolveConstantsNameOnlyTheFieldTheFinaliz
   for (const auto *absent : {"frame_id", "analysis_generation", "observation_timestamp_us", "input_domain_reset", "roi", "crop_height"}) {
     EXPECT_EQ(layout.find(absent), std::string::npos) << absent;
   }
-  // A subtitle publication is finalized only with these constants written.
-  EXPECT_NE(
-    estimator.find("!update_pending_text_mask_constants()"),
-    std::string::npos
-  );
-  const auto normalize = estimator.find("bool normalize_depth_output(");
-  ASSERT_NE(normalize, std::string::npos);
-  EXPECT_NE(
-    estimator.find("!dispatch_near_identical_finalizer()", normalize),
-    std::string::npos
-  );
-}
-
-TEST(DirectxShaderSourceTest, FusedDepthMapperUsesResolvedReferenceGridGradients) {
-  const std::string shader_dir =
-    SUNSHINE_SOURCE_DIR "/src_assets/windows/assets/shaders/directx/";
-  const auto mapper = read_source_file(shader_dir + "buffer_to_tex_cs.hlsl");
-  const auto constants = read_source_file(shader_dir + "include/depth_constants.hlsl");
-
-  ASSERT_FALSE(mapper.empty());
-  ASSERT_FALSE(constants.empty());
-  EXPECT_NE(
-    constants.find("#define DEPTH_GRADIENT_REFERENCE_SHORT_SIDE 434.0f"),
-    std::string::npos
-  );
-  EXPECT_NE(
-    constants.find(
-      "return (float)min(content.z - content.x, content.w - content.y) /"
-    ),
-    std::string::npos
-  );
-  EXPECT_NE(
-    mapper.find("reference_gradient = gradient * DepthReferenceTexelScale()"),
-    std::string::npos
-  );
-  EXPECT_NE(
-    mapper.find("reference_gradient >= ema_edge_gradient"),
-    std::string::npos
-  );
-  const auto change_rejection = mapper.find(
-    "if (!(change >= ema_edge_change))"
-  );
-  const auto exclusion_stencil = mapper.find("TensorAnalysisCellAdmitted(uint2(neighbor)");
-  const auto depth_stencil = mapper.find("float gradient = 0.0f");
-  ASSERT_NE(change_rejection, std::string::npos);
-  ASSERT_NE(exclusion_stencil, std::string::npos);
-  ASSERT_NE(depth_stencil, std::string::npos);
-  EXPECT_LT(change_rejection, exclusion_stencil);
-  EXPECT_LT(change_rejection, depth_stencil);
-  EXPECT_NE(
-    mapper.find("float change = abs(current - previous)"),
-    std::string::npos
-  );
-  EXPECT_NE(
-    mapper.find(
-      "IsMovingEdge(int2(sample_position), mapped, previous, mm,"
-    ),
-    std::string::npos
-  );
-  EXPECT_NE(
-    mapper.find("RWTexture2D<uint>         MotionMask : register(u1)"),
-    std::string::npos
-  );
-  EXPECT_NE(
-    mapper.find("OutputTexture[DTid.xy] = moving ?"),
-    std::string::npos
-  );
-}
-
-TEST(DirectxShaderSourceTest, FusedDepthMapperSpecializesSyntheticPadding) {
-  const std::string shader_dir =
-    SUNSHINE_SOURCE_DIR "/src_assets/windows/assets/shaders/directx/";
-  const auto mapper = read_source_file(shader_dir + "buffer_to_tex_cs.hlsl");
-
-  ASSERT_FALSE(mapper.empty());
-  EXPECT_NE(mapper.find("void pad_main"), std::string::npos);
-  EXPECT_NE(
-    mapper.find("OutputTexture[TensorAnalysisClampCell(DTid.xy, use_domain, domain_rectangle)]"),
-    std::string::npos
-  );
-  EXPECT_NE(mapper.find("MotionMask[DTid.xy] = 0u"), std::string::npos);
 }
 
 TEST(DirectxShaderSourceTest, HostTelemetrySharesPublicationReadbackWithTheDepthHealthState) {
-  const std::string shader_dir =
-    SUNSHINE_SOURCE_DIR "/src_assets/windows/assets/shaders/directx/";
-  const auto minmax = read_source_file(shader_dir + "include/depth_minmax_ema_common.hlsl");
   const auto estimator = read_video_depth_estimator_sources();
-  const auto receipt_decoder =
-    read_source_file(SUNSHINE_SOURCE_DIR "/src/host_sbs/gpu_completion_receipt.h");
   const auto display =
     read_source_file(SUNSHINE_SOURCE_DIR "/src/platform/windows/display_vram.cpp");
 
-  ASSERT_FALSE(minmax.empty());
   ASSERT_FALSE(estimator.empty());
-  ASSERT_FALSE(receipt_decoder.empty());
   ASSERT_FALSE(display.empty());
-
-  // The transport is a fixed 8-word tagged state whose only GPU producer is the min/max
-  // health pass; renderer geometry is carried by the separate V2 state contract.
-  EXPECT_EQ(sbs_adaptive_state::word_count, 8u);
-  EXPECT_NE(
-    receipt_decoder.find("sbs_adaptive_state::word_count"),
-    std::string::npos
-  );
-  EXPECT_NE(
-    receipt_decoder.find("sbs_adaptive_state::initial_words"),
-    std::string::npos
-  );
-  for (const auto *health_vector : {
-         "DepthHealthState[SBS_STATE_VECTOR_EMPTY_RAW_COUNT]",
-         "DepthHealthState[SBS_STATE_VECTOR_VALID_DEPTH_FRACTION]",
-       }) {
-    EXPECT_NE(minmax.find(health_vector), std::string::npos);
-  }
 
   // Health diagnostics use the production publication transport; no second staging/query ring
   // or caller-supplied frame label can race the resources captured by that publication.
-  EXPECT_NE(estimator.find("decode_telemetry_words("), std::string::npos);
   const auto cached_health = estimator.find("latest_depth_telemetry() const");
   ASSERT_NE(cached_health, std::string::npos);
   const auto cached_health_end = estimator.find("\n  }", cached_health);
@@ -1104,8 +958,6 @@ TEST(DirectxShaderSourceTest, HostTelemetrySharesPublicationReadbackWithTheDepth
   ASSERT_NE(telemetry_publish, std::string::npos);
   EXPECT_LT(output_end, telemetry_publish);
 
-  // The shipped V2 renderer has no legacy subject, edge-risk, range, or anchor authority. Keep
-  // those payload slots invalid instead of publishing stale bridge diagnostics as rendered state.
   // The renderer never sets a reserved valid or runtime wire bit.
   const auto display_sources = read_display_vram_sources();
   for (const auto *reserved_bits : {

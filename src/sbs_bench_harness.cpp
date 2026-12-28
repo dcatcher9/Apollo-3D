@@ -26,11 +26,9 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <limits>
-#include <locale>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -54,6 +52,7 @@
 #include "config.h"
 #include "depth_coordinate_v2.h"
 #include "generated/sbs_adaptive_state_contract.h"
+#include "host_sbs/eye_field.h"
 #include "host_sbs/gpu_trace.h"
 #include "host_sbs/observation_timeline.h"
 #include "host_sbs/resolution.h"
@@ -71,8 +70,8 @@
 #include "host_sbs/text_groups.h"
 #include "host_sbs/text_protection.h"
 #include "sbs_bench_subtitle_qualification.h"
-#include "sbs_bench_depth_coordinate_v2.h"
 #include "sbs_perf.h"
+#include "stereo_depth.h"
 #include "video.h"
 #include "video_depth_estimator.h"
 
@@ -90,17 +89,14 @@ namespace sbs_bench {
 
   namespace {
 
-    constexpr float direct_parallax_source_u_limit =
-      models::depth_coordinate_v2::direct_container_limit;
-    constexpr float direct_parallax_max_horizontal_slope =
-      models::depth_coordinate_v2::max_horizontal_slope;
-    constexpr float direct_parallax_slope_tolerance = 2.0e-5f;
-    constexpr unsigned direct_geometry_contract_schema = 25u;
-    constexpr unsigned direct_geometry_manifest_schema = 6u;
-    constexpr std::string_view direct_geometry_warp_input =
-      "external-final-parallax-with-diagnostic-order-v6";
+    // The layout of contract.json. The adaptive replay and its force-infer control are private
+    // runs with numbers of their own, so that neither is ever taken for an ordinary evaluation.
+    constexpr unsigned evaluation_contract_schema = 23u;
+    constexpr unsigned adaptive_replay_contract_schema = 31u;
+    constexpr unsigned adaptive_control_contract_schema = 32u;
     constexpr std::string_view convex2x_diagnostics_filename =
       "prod_zipdepth_convex2x_diagnostics.json";
+
     struct rgba_image {
       UINT w = 0, h = 0;
       std::vector<uint8_t> bgra;  // tightly packed B,G,R,A rows, top-to-bottom
@@ -112,49 +108,6 @@ namespace sbs_bench {
       // loading into the live texture format once keeps the actual SBS path unchanged.
       std::vector<uint16_t> rgba16;
     };
-
-    std::string json_string(std::string_view value) {
-      static constexpr char hex[] = "0123456789abcdef";
-      std::string escaped;
-      escaped.reserve(value.size() + 2);
-      escaped.push_back('"');
-      for (unsigned char c : value) {
-        switch (c) {
-          case '"':
-            escaped += "\\\"";
-            break;
-          case '\\':
-            escaped += "\\\\";
-            break;
-          case '\b':
-            escaped += "\\b";
-            break;
-          case '\f':
-            escaped += "\\f";
-            break;
-          case '\n':
-            escaped += "\\n";
-            break;
-          case '\r':
-            escaped += "\\r";
-            break;
-          case '\t':
-            escaped += "\\t";
-            break;
-          default:
-            if (c < 0x20) {
-              escaped += "\\u00";
-              escaped.push_back(hex[c >> 4]);
-              escaped.push_back(hex[c & 0x0f]);
-            } else {
-              escaped.push_back((char) c);
-            }
-            break;
-        }
-      }
-      escaped.push_back('"');
-      return escaped;
-    }
 
     using offline_sbs::sha256_hex;
 
@@ -461,7 +414,8 @@ namespace sbs_bench {
       return decode_wic_bgra(dec.Get(), out);
     }
 
-    bool load_png(std::string_view bytes, rgba_image &out, bool require_png) {
+    // The exact bytes that are hashed as a qualification's source.
+    bool load_png(std::string_view bytes, rgba_image &out) {
       if (bytes.empty() || bytes.size() > std::numeric_limits<DWORD>::max()) {
         return false;
       }
@@ -480,13 +434,10 @@ namespace sbs_bench {
           ))) {
         return false;
       }
-      // WIC auto-detects formats. Check the decoder for the exact snapshot we hash
-      // and upload, so renaming a JPEG cannot make it a qualification PNG.
-      if (require_png) {
-        GUID container {};
-        if (dec->GetContainerFormat(&container) != S_OK || !IsEqualGUID(container, GUID_ContainerFormatPng)) {
-          return false;
-        }
+      // WIC detects formats itself, so a renamed JPEG would pass for a PNG.
+      GUID container {};
+      if (dec->GetContainerFormat(&container) != S_OK || !IsEqualGUID(container, GUID_ContainerFormatPng)) {
+        return false;
       }
       return decode_wic_bgra(dec.Get(), out);
     }
@@ -526,177 +477,55 @@ namespace sbs_bench {
       return save_wic_png(path, w, h, GUID_WICPixelFormat16bppGray, 2, gray.data(), gray.size() * sizeof(uint16_t));
     }
 
-    bool dump_uint_mask(ID3D11Device *dev, ID3D11DeviceContext *ctx,
-                        ID3D11ShaderResourceView *srv, const fs::path &path,
-                        ComPtr<ID3D11Texture2D> &stage_cache) {
-      if (!srv) {
-        return false;
-      }
-      auto texture = readback::source_of<ID3D11Texture2D>(srv);
-      if (!texture) {
-        return false;
-      }
-      D3D11_TEXTURE2D_DESC desc {};
-      texture->GetDesc(&desc);
-      if (desc.Format != DXGI_FORMAT_R32_UINT) return false;
-      if (!readback::queue_copy(dev, ctx, texture.Get(), desc, stage_cache)) {
-        return false;
-      }
-      readback::mapped_read_t mapped {ctx, stage_cache.Get(), desc.Width * sizeof(std::uint32_t)};
-      if (!mapped) {
-        return false;
-      }
-      std::vector<uint16_t> gray((size_t) desc.Width * desc.Height);
-      for (UINT y = 0; y < desc.Height; ++y) {
-        const auto *row = (const uint32_t *) ((const uint8_t *) mapped.pData +
-                                              (size_t) y * mapped.RowPitch);
-        for (UINT x = 0; x < desc.Width; ++x) {
-          gray[(size_t) y * desc.Width + x] = row[x] ? 65535u : 0u;
-        }
-      }
-      mapped.unmap();
-      return save_gray16_png(path, desc.Width, desc.Height, gray);
-    }
-
     // Read back a harness-only B8G8R8A8 diagnostic target without coupling it to the stream's
-    // SDR/HDR format. Disocclusion masks use R=pre-fill hole and G=still unresolved after fill.
+    // SDR/HDR format.
     bool dump_bgra8_texture(ID3D11Device *dev, ID3D11DeviceContext *ctx,
                             ID3D11Texture2D *texture, const fs::path &path,
                             ComPtr<ID3D11Texture2D> &stage_cache) {
-      if (!texture) {
-        return false;
-      }
-      D3D11_TEXTURE2D_DESC d = {};
-      texture->GetDesc(&d);
-      if (d.Format != DXGI_FORMAT_B8G8R8A8_UNORM) return false;
-      if (!readback::queue_copy(dev, ctx, texture, d, stage_cache)) {
-        return false;
-      }
-      readback::mapped_read_t mapped {ctx, stage_cache.Get(), d.Width * 4u};
-      if (!mapped) {
-        return false;
-      }
-      std::vector<uint8_t> pixels((size_t) d.Width * d.Height * 4);
-      for (UINT y = 0; y < d.Height; ++y) {
-        std::memcpy(pixels.data() + (size_t) y * d.Width * 4,
-                    (const uint8_t *) mapped.pData + (size_t) y * mapped.RowPitch,
-                    (size_t) d.Width * 4);
-      }
-      mapped.unmap();
-      return save_png(path, d.Width, d.Height, pixels);
-    }
-
-    // Preserve the harness-only R32_FLOAT mapping target without quantization. Rows are
-    // written tightly packed even though D3D11 staging resources may have a padded RowPitch.
-    // Windows/D3D11 targets are little-endian, matching the sidecar's declared float32-le dtype.
-    bool dump_float_texture(ID3D11Device *dev, ID3D11DeviceContext *ctx,
-                            ID3D11Texture2D *texture, const fs::path &path,
-                            ComPtr<ID3D11Texture2D> &stage_cache) {
-      if (!texture) {
-        return false;
-      }
       D3D11_TEXTURE2D_DESC desc {};
-      texture->GetDesc(&desc);
-      if (desc.Format != DXGI_FORMAT_R32_FLOAT) {
-        return false;
+      if (texture) {
+        texture->GetDesc(&desc);
       }
-      if (!readback::queue_copy(dev, ctx, texture, desc, stage_cache)) {
-        return false;
-      }
-      readback::mapped_read_t mapped {ctx, stage_cache.Get(), desc.Width * sizeof(float)};
-      if (!mapped) {
-        return false;
-      }
-      std::ofstream out(path, std::ios::binary);
-      const std::streamsize row_bytes = (std::streamsize) desc.Width * sizeof(float);
-      if (out) {
-        for (UINT y = 0; y < desc.Height; ++y) {
-          out.write((const char *) mapped.pData + (size_t) y * mapped.RowPitch, row_bytes);
-        }
-      }
-      out.flush();
-      const bool succeeded = out.good();
-      mapped.unmap();
-      return succeeded;
+      return save_png(path, desc.Width, desc.Height,
+                      readback::texels<uint8_t>(dev, ctx, texture, DXGI_FORMAT_B8G8R8A8_UNORM, stage_cache));
     }
 
-    // Diagnostic-only opaque texture export. Preserve native band values exactly; PNG previews
-    // cannot authenticate these fields.
-    bool dump_text_band_texture(
-      ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *srv,
-      const DXGI_FORMAT expected_format, const std::size_t bytes_per_pixel,
-      const fs::path &path, ComPtr<ID3D11Texture2D> &stage_cache
-    ) {
-      if (!dev || !ctx || !srv) return false;
-      ComPtr<ID3D11Resource> resource;
-      ComPtr<ID3D11Texture2D> texture;
-      srv->GetResource(&resource);
-      if (!resource || FAILED(resource.As(&texture))) return false;
-      D3D11_TEXTURE2D_DESC desc {};
-      texture->GetDesc(&desc);
-      if (desc.Format != expected_format || desc.Width == 0u || desc.Height == 0u ||
-          desc.MipLevels != 1u || desc.ArraySize != 1u || desc.SampleDesc.Count != 1u) return false;
-      if (!readback::queue_copy(dev, ctx, texture.Get(), desc, stage_cache)) {
-        return false;
-      }
-      const std::size_t row_bytes = desc.Width * bytes_per_pixel;
-      readback::mapped_read_t mapped {ctx, stage_cache.Get(), row_bytes};
-      if (!mapped) {
-        return false;
-      }
+    bool write_floats(const fs::path &path, const std::vector<float> &values) {
       std::ofstream out(path, std::ios::binary | std::ios::trunc);
-      if (out) {
-        for (UINT y = 0u; y < desc.Height; ++y) {
-          const auto *source = static_cast<const std::uint8_t *>(mapped.pData) +
-            static_cast<std::size_t>(y) * mapped.RowPitch;
-          out.write(reinterpret_cast<const char *>(source), static_cast<std::streamsize>(row_bytes));
-        }
-        out.flush();
-      }
-      const bool succeeded = out.good();
-      mapped.unmap();
-      return succeeded;
-    }
-
-    bool export_native_band_texture(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11ShaderResourceView *view,
-                                  DXGI_FORMAT format, const char *encoding, const fs::path &directory,
-                                  const fs::path &relative, std::array<UINT, 4u> rect,
-                                  ComPtr<ID3D11Texture2D> &staging, nlohmann::json &output) {
-      const auto file = directory / relative;
-      const UINT width = rect[2u] - rect[0u], height = rect[3u] - rect[1u];
-      const std::size_t pixel_bytes = format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8u : 4u;
-      const auto bytes = static_cast<std::uint64_t>(width) * height * pixel_bytes;
-      std::error_code error;
-      if (!publish_file_atomically(file, [&](const fs::path &temporary) {
-            return dump_text_band_texture(device, context, view, format, pixel_bytes, temporary, staging);
-          }) || fs::file_size(file, error) != bytes || error) {
-        return false;
-      }
-      const auto digest = sha256_file_hex(file);
-      if (digest.empty()) {
-        return false;
-      }
-      output = {{"file", relative.generic_string()}, {"sha256", digest}, {"size", {width, height}},
-                {"source_rect", rect}, {"byte_count", bytes}, {"format", encoding}};
-      return true;
-    }
-
-    bool write_buffer(
-      ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Buffer *buffer,
-      const D3D11_BUFFER_DESC &desc, std::size_t byte_count, const fs::path &path,
-      ComPtr<ID3D11Buffer> &stage_cache
-    ) {
-      if (!readback::queue_copy(dev, ctx, buffer, desc, stage_cache)) {
-        return false;
-      }
-      readback::mapped_read_t mapped {ctx, stage_cache.Get()};
-      if (!mapped) {
-        return false;
-      }
-      std::ofstream out(path, std::ios::binary | std::ios::trunc);
-      out.write(static_cast<const char *>(mapped.pData), static_cast<std::streamsize>(byte_count));
+      out.write(reinterpret_cast<const char *>(values.data()), static_cast<std::streamsize>(values.size() * sizeof(float)));
       out.close();
-      return out.good();
+      return !values.empty() && out.good();
+    }
+
+    // Preserve a float texture without quantization, its channels side by side. Windows/D3D11
+    // targets are little-endian, matching the declared float32-le dtype.
+    bool dump_float_texture(ID3D11Device *dev, ID3D11DeviceContext *ctx,
+                            ID3D11Texture2D *texture, const DXGI_FORMAT format, const fs::path &path,
+                            ComPtr<ID3D11Texture2D> &stage_cache) {
+      return write_floats(path, readback::texels<float>(dev, ctx, texture, format, stage_cache));
+    }
+
+    template<class Value>
+    std::string_view bytes_of(const std::vector<Value> &values) {
+      return {reinterpret_cast<const char *>(values.data()), values.size() * sizeof(Value)};
+    }
+
+    // Write a qualification's texture as it is and describe the file. PNG previews cannot
+    // authenticate these fields. Returns the texels, empty on failure.
+    template<class Value>
+    std::vector<Value> export_native_texture(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11ShaderResourceView *view,
+                                             DXGI_FORMAT format, const char *encoding, const fs::path &directory,
+                                             const fs::path &relative, std::array<UINT, 4u> rect,
+                                             ComPtr<ID3D11Texture2D> &staging, nlohmann::json &output) {
+      auto texels = readback::texels<Value>(device, context, view, format, staging);
+      const UINT width = rect[2u] - rect[0u], height = rect[3u] - rect[1u];
+      const auto bytes = static_cast<std::uint64_t>(width) * height * readback::texel_bytes(format);
+      if (texels.empty() || bytes_of(texels).size() != bytes || !publish_bytes_atomically(directory / relative, bytes_of(texels))) {
+        return {};
+      }
+      output = {{"file", relative.generic_string()}, {"sha256", sha256_hex(bytes_of(texels))}, {"size", {width, height}},
+                {"source_rect", rect}, {"byte_count", bytes}, {"format", encoding}};
+      return texels;
     }
 
     // Preserve the exact raw model output for stage-by-stage parity checks. Unlike the display
@@ -709,65 +538,23 @@ namespace sbs_bench {
       const fs::path &path,
       ComPtr<ID3D11Buffer> &stage_cache
     ) {
-      if (!dev || !ctx || !srv || element_count == 0u ||
-          element_count > std::numeric_limits<std::size_t>::max() / sizeof(float)) {
+      auto values = readback::contents<float>(dev, ctx, readback::source_of<ID3D11Buffer>(srv).Get(), stage_cache);
+      if (element_count == 0u || values.size() < element_count) {
         return false;
       }
-      auto buffer = readback::source_of<ID3D11Buffer>(srv);
-      if (!buffer) {
-        return false;
-      }
-      D3D11_BUFFER_DESC source_desc {};
-      buffer->GetDesc(&source_desc);
-      const std::size_t byte_count = element_count * sizeof(float);
-      if (byte_count > source_desc.ByteWidth) {
-        return false;
-      }
-      return write_buffer(dev, ctx, buffer.Get(), source_desc, byte_count, path, stage_cache);
+      values.resize(element_count);
+      return write_floats(path, values);
     }
 
-    // Research-only full opaque buffer export, including a constant buffer without an SRV.
-    // Requiring the exact allocation size prevents a partial readback from hiding tail words.
-    bool dump_text_mask_working_buffer(
-      ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Buffer *buffer,
-      const std::size_t byte_count, const fs::path &path,
-      ComPtr<ID3D11Buffer> &stage_cache
-    ) {
-      if (!dev || !ctx || !buffer || byte_count == 0u) return false;
-      D3D11_BUFFER_DESC source_desc {};
-      buffer->GetDesc(&source_desc);
-      if (byte_count != source_desc.ByteWidth) return false;
-      return write_buffer(dev, ctx, buffer, source_desc, byte_count, path, stage_cache);
-    }
-
-    // V2 evaluation depth artifact. Under host_sbs_v2 the estimator's normalized depth SRV is a
-    // private normalized field with no geometry authority, so the scored depth_<frame>.png is produced
-    // from the authenticated raw model output instead. The container matches the historical
-    // depth dump (16-bit grayscale PNG, values clamped to [0,1] scaled to 0-65535); the [0,1] normalization
-    // est.depth received upstream is replicated here as an explicit per-frame finite min/max
-    // normalization of the raw float buffer. Non-finite and degenerate-range values map to 0.
+    // The evaluator's picture of the network's depth, depth_<frame>.png: 16-bit gray, each picture
+    // stretched over its own finite range. A value that is not finite, and a picture without a
+    // range, become 0. The values themselves are in raw_<frame>.f32.
     bool dump_raw_model_depth_png(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *srv, int width, int height, const fs::path &path, ComPtr<ID3D11Buffer> &stage_cache) {
-      if (!srv || width <= 0 || height <= 0) {
+      const auto values = readback::contents<float>(dev, ctx, readback::source_of<ID3D11Buffer>(srv).Get(), stage_cache);
+      const size_t count = width > 0 && height > 0 ? (size_t) width * height : 0u;
+      if (!count || values.size() < count) {
         return false;
       }
-      auto buf = readback::source_of<ID3D11Buffer>(srv);
-      if (!buf) {
-        return false;
-      }
-      D3D11_BUFFER_DESC d = {};
-      buf->GetDesc(&d);
-      if (width <= 0 || height <= 0 || static_cast<std::uint64_t>(width) * height > d.ByteWidth / sizeof(float)) {
-        return false;
-      }
-      if (!readback::queue_copy(dev, ctx, buf.Get(), d, stage_cache)) {
-        return false;
-      }
-      readback::mapped_read_t m {ctx, stage_cache.Get()};
-      if (!m) {
-        return false;
-      }
-      const auto *values = (const float *) m.pData;
-      const size_t count = (size_t) width * height;
       float lo = std::numeric_limits<float>::infinity();
       float hi = -std::numeric_limits<float>::infinity();
       for (size_t i = 0; i < count; i++) {
@@ -785,75 +572,39 @@ namespace sbs_bench {
         v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
         gray[i] = (uint16_t) (v * 65535.0f + 0.5f);
       }
-      m.unmap();
       return save_gray16_png(path, (UINT) width, (UINT) height, gray);
     }
 
-    // V2 evaluation structure artifact. Structure-consistency metrics (polarity/plateau) must
-    // score the geometry the shipped V2 renderer intends, not raw model ordering: on thin
-    // structure the raw model and the V2-limited field legitimately disagree. The canonical
-    // coordinate SRV (est.v2_coordinate) is Dump-3D-gated and never published in evaluation
-    // mode, so this dumps est.v2_candidate_parallax instead -- the signed
-    // candidate parallax, monotone in the canonical coordinate. Container matches
-    // dump_raw_model_depth_png exactly: 16-bit grayscale PNG under an explicit per-frame finite
-    // min/max normalization; non-finite and degenerate-range values map to 0.
-    bool dump_structure_field_png(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *srv, const fs::path &path, ComPtr<ID3D11Texture2D> &stage_cache, const fs::path &candidate_path) {
-      if (!srv) {
-        return false;
-      }
-      auto tex = readback::source_of<ID3D11Texture2D>(srv);
-      if (!tex) {
-        return false;
-      }
-      D3D11_TEXTURE2D_DESC d = {};
-      tex->GetDesc(&d);
-      if (d.Format != DXGI_FORMAT_R32_FLOAT || !d.Width || !d.Height) {
-        return false;
-      }
-      if (!readback::queue_copy(dev, ctx, tex.Get(), d, stage_cache)) {
-        return false;
-      }
-      readback::mapped_read_t m {ctx, stage_cache.Get(), d.Width * sizeof(float)};
-      if (!m) {
-        return false;
-      }
-      // Save the signed pre-limiter samples before PNG normalization, using this same readback.
-      if (!candidate_path.empty() && !publish_file_atomically(candidate_path, [&](const fs::path &temporary) {
-            std::ofstream output(temporary, std::ios::binary);
-            for (UINT y = 0; y < d.Height && output; ++y) {
-              output.write(static_cast<const char *>(m.pData) + (size_t) y * m.RowPitch, d.Width * sizeof(float));
-            }
-            output.close();
-            return output.good();
-          })) {
-        return false;
-      }
-      const size_t count = (size_t) d.Width * d.Height;
-      float lo = std::numeric_limits<float>::infinity();
-      float hi = -std::numeric_limits<float>::infinity();
-      for (UINT y = 0; y < d.Height; y++) {
-        const float *row = (const float *) ((const uint8_t *) m.pData + (size_t) y * m.RowPitch);
-        for (UINT x = 0; x < d.Width; x++) {
-          const float v = row[x];
-          if (std::isfinite(v)) {
-            lo = std::min(lo, v);
-            hi = std::max(hi, v);
-          }
+    using depth_state_words_t = models::depth_coordinate_v2::state_words_t;
+
+    // The depth field's record of one picture, laid out like the v2_state.json of a dump.
+    nlohmann::ordered_json depth_state_json(const depth_state_words_t &words) {
+      namespace contract = models::depth_coordinate_v2;
+      auto named_values = nlohmann::ordered_json::object();
+      for (const auto &field : contract::state_fields) {
+        auto &value = named_values[std::string {field.name}];
+        const auto word = words[contract::state_index(field.word)];
+        if (field.gpu_encoding == contract::state_gpu_encoding_e::uint_bits) {
+          value = word;
+        } else {
+          value = std::bit_cast<float>(word);
         }
       }
-      const float range = hi - lo;
-      std::vector<uint16_t> gray(count);
-      for (UINT y = 0; y < d.Height; y++) {
-        const float *row = (const float *) ((const uint8_t *) m.pData + (size_t) y * m.RowPitch);
-        for (UINT x = 0; x < d.Width; x++) {
-          const float raw = row[x];
-          float v = (std::isfinite(raw) && range > 0.0f) ? (raw - lo) / range : 0.0f;
-          v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
-          gray[(size_t) y * d.Width + x] = (uint16_t) (v * 65535.0f + 0.5f);
-        }
-      }
-      m.unmap();
-      return save_gray16_png(path, d.Width, d.Height, gray);
+      return {
+        {"schema", contract::v2_state_dump_schema},
+        {"source", contract::v2_state_source},
+        {"capture", contract::v2_state_capture},
+        {"coordinate_contract", {
+          {"source_closure_schema", contract::shader_source_closure_schema},
+          {"source_compile_flags", contract::shader_source_compile_flags},
+          {"source_macro_count", contract::shader_source_macro_count},
+          {"source_closure_sha256", contract::shader_source_closure_sha256},
+          {"schema", contract::contract_schema},
+          {"tag", contract::contract_tag},
+          {"state_word_count", contract::state_word_count},
+        }},
+        {"named_values", std::move(named_values)},
+      };
     }
 
     using adaptive_state_words_t = sbs_adaptive_state::words_t;
@@ -975,116 +726,6 @@ namespace sbs_bench {
   }  // namespace detail
 
   namespace {
-
-    bool read_exact_file(const fs::path &path, void *data, std::size_t size) {
-      std::error_code ec;
-      if (!fs::is_regular_file(path, ec) || ec ||
-          fs::file_size(path, ec) != size || ec ||
-          size > static_cast<std::size_t>(
-                   std::numeric_limits<std::streamsize>::max())) {
-        return false;
-      }
-      std::ifstream stream(path, std::ios::binary);
-      return stream &&
-             static_cast<bool>(stream.read(
-               static_cast<char *>(data),
-               static_cast<std::streamsize>(size)
-             ));
-    }
-
-    bool create_cached_float_srv(ID3D11Device *dev,
-                                 const fs::path &path,
-                                 UINT width,
-                                 UINT height,
-                                 ComPtr<ID3D11Texture2D> &texture,
-                                 ComPtr<ID3D11ShaderResourceView> &srv,
-                                 bool require_unit_range = true,
-                                 float *field_minimum = nullptr,
-                                 float *field_maximum = nullptr,
-                                 std::string *content_sha256 = nullptr,
-                                 std::vector<float> *uploaded_values = nullptr) {
-      static_assert(std::endian::native == std::endian::little);
-      if (!width || !height ||
-          width > std::numeric_limits<UINT>::max() / sizeof(float) ||
-          static_cast<std::uint64_t>(width) * height >
-            std::numeric_limits<std::size_t>::max() / sizeof(float)) {
-        return false;
-      }
-      std::vector<float> values(static_cast<std::size_t>(width) * height);
-      if (!read_exact_file(
-            path,
-            values.data(),
-            values.size() * sizeof(float)
-          ) ||
-          !std::all_of(values.begin(), values.end(), [require_unit_range](float value) {
-            return std::isfinite(value) &&
-                   (!require_unit_range || (value >= 0.0f && value <= 1.0f));
-          })) {
-        return false;
-      }
-      const auto [minimum_it, maximum_it] = std::minmax_element(values.begin(), values.end());
-      if (field_minimum) {
-        *field_minimum = *minimum_it;
-      }
-      if (field_maximum) {
-        *field_maximum = *maximum_it;
-      }
-      if (content_sha256) {
-        *content_sha256 = sha256_hex(std::string_view {
-          reinterpret_cast<const char *>(values.data()),
-          values.size() * sizeof(float)
-        });
-      }
-      if (uploaded_values) {
-        *uploaded_values = values;
-      }
-      D3D11_TEXTURE2D_DESC desc {};
-      desc.Width = width;
-      desc.Height = height;
-      desc.MipLevels = 1;
-      desc.ArraySize = 1;
-      desc.Format = DXGI_FORMAT_R32_FLOAT;
-      desc.SampleDesc.Count = 1;
-      desc.Usage = D3D11_USAGE_IMMUTABLE;
-      desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-      D3D11_SUBRESOURCE_DATA initial = {
-        values.data(),
-        static_cast<UINT>(width * sizeof(float)),
-        0
-      };
-      return SUCCEEDED(dev->CreateTexture2D(&desc, &initial, &texture)) &&
-             SUCCEEDED(dev->CreateShaderResourceView(texture.Get(), nullptr, &srv));
-    }
-
-    float measured_horizontal_source_u_slope(
-      const std::vector<float> &values,
-      const UINT width,
-      const UINT height,
-      const double source_u_per_stored_unit
-    ) {
-      float maximum = 0.0f;
-      for (UINT y = 0; y < height; ++y) {
-        const auto row = static_cast<std::size_t>(y) * width;
-        for (UINT x = 1; x < width; ++x) {
-          const auto index = row + x;
-          const double slope = std::abs(
-            static_cast<double>(values[index]) - values[index - 1u]
-          ) * source_u_per_stored_unit * width;
-          maximum = std::max(maximum, static_cast<float>(slope));
-        }
-      }
-      return maximum;
-    }
-
-    bool publish_float_field(const fs::path &path, const std::vector<float> &values) {
-      if (values.empty()) {
-        return false;
-      }
-      return publish_bytes_atomically(
-        path,
-        std::string_view(reinterpret_cast<const char *>(values.data()), values.size() * sizeof(float))
-      );
-    }
 
     // Whole-clip modes consume the complete append-only state. Slots 16..19 are uint bit
     // patterns, not floats; retaining the raw words prevents counter precision loss and avoids
@@ -1466,19 +1107,6 @@ namespace sbs_bench {
       return blob;
     }
 
-    template<class T>
-    ComPtr<ID3D11Buffer> const_buffer(ID3D11Device *dev, const T &params) {
-      static_assert(sizeof(T) % 16u == 0u, "cbuffer must be 16-byte aligned");
-      D3D11_BUFFER_DESC bd = {};
-      bd.ByteWidth = static_cast<UINT>(sizeof(T));
-      bd.Usage = D3D11_USAGE_IMMUTABLE;
-      bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-      D3D11_SUBRESOURCE_DATA sd = {&params, 0, 0};
-      ComPtr<ID3D11Buffer> b;
-      dev->CreateBuffer(&bd, &sd, &b);
-      return b;
-    }
-
     // ---- argument parsing ----
 
     const char *artifact_mode_name(artifact_mode_e mode) {
@@ -1527,29 +1155,21 @@ namespace sbs_bench {
         } else if (a == "--text-groups") {
           if (o.text_groups) return false;
           o.text_groups = true;
-        } else if (a == "--text-group-planes") {
-          if (o.text_group_planes) return false;
-          o.text_group_planes = true;
-        } else if (a == "--capture-candidate") {
-          if (o.capture_candidate) return false;
-          o.capture_candidate = true;
         } else if (a == "--text-mask-qualification") {
           if (o.text_mask_qualification) return false;
           o.text_mask_qualification = true;
         } else if (a == "--out") {
           o.out = next("--out");
-        } else if (a == "--pop-strength") {
-          o.pop_strength = std::stod(next("--pop-strength"));
+        } else if (a == "--depth-front") {
+          o.depth.front = std::stof(next("--depth-front"));
+        } else if (a == "--depth-behind") {
+          o.depth.behind = std::stof(next("--depth-behind"));
         } else if (a == "--max-width") {
           o.max_width = std::stoi(next("--max-width"));
         } else if (a == "--limit") {
           o.limit = std::stoi(next("--limit"));
         } else if (a == "--output-every") {
           o.output_every = std::max(1, std::stoi(next("--output-every")));
-        } else if (a == "--direct-parallax-root") {
-          o.direct_parallax_root = next("--direct-parallax-root");
-        } else if (a == "--depth-coordinate-v2-manifest") {
-          o.depth_coordinate_v2_manifest = next("--depth-coordinate-v2-manifest");
         } else {
           BOOST_LOG(error) << "sbs-bench: unknown arg '" << a << "'";
           return false;
@@ -1561,46 +1181,25 @@ namespace sbs_bench {
   }  // namespace
 
   bool validate_opts(const opts &o) {
-    if (o.frames.empty() || o.out.empty()) {
-      BOOST_LOG(error) << "sbs-bench: --frames DIR and --out DIR are required";
+    // The depth follows the time between pictures, and texts are held and moved by it.
+    if (o.frames.empty() || o.out.empty() || o.observation_timeline.empty()) {
+      BOOST_LOG(error) << "sbs-bench: --frames DIR, --out DIR and --observation-timeline FILE are required";
       return false;
     }
-    const unsigned direct_geometry_input_count =
-      (!o.direct_parallax_root.empty() ? 1u : 0u) +
-      (!o.depth_coordinate_v2_manifest.empty() ? 1u : 0u);
-    if (o.capture_candidate && (o.artifacts != artifact_mode_e::evaluation || o.follow ||
-                                direct_geometry_input_count != 0u || o.output_every != 1 ||
-                                o.device_conditional_replay || o.device_conditional_replay_control ||
-                                o.text_mask_qualification)) {
-      BOOST_LOG(error) << "sbs-bench: --capture-candidate requires ordinary per-frame estimator evaluation";
+    if (!stereo_depth::valid(o.depth)) {
+      BOOST_LOG(error) << "sbs-bench: --depth-front and --depth-behind are percent of the picture's width: "
+                       << "behind 0 to " << stereo_depth::behind_maximum << ", both together 0 to " << stereo_depth::total_maximum;
       return false;
     }
-    if (o.text_group_planes && !o.text_groups) {
-      BOOST_LOG(error) << "sbs-bench: --text-group-planes requires --text-groups";
-      return false;
-    }
+    const bool conditional_replay = o.device_conditional_replay || o.device_conditional_replay_control;
     if (o.text_groups && !o.text_mask_qualification) {
       BOOST_LOG(error) << "sbs-bench: --text-groups requires --text-mask-qualification";
       return false;
     }
-    if (o.text_mask_qualification && (o.observation_timeline.empty() || o.follow || direct_geometry_input_count != 0u || o.device_conditional_replay || o.device_conditional_replay_control || o.artifacts != artifact_mode_e::evaluation || o.output_every != 1)) {
+    if (o.text_mask_qualification && (o.follow || conditional_replay || o.artifacts != artifact_mode_e::evaluation || o.output_every != 1)) {
       BOOST_LOG(error) << "sbs-bench: --text-mask-qualification requires ordinary SDR evaluation, "
-                          "an explicit timeline, cadence1, and no replay/follow protocol";
+                          "--output-every 1 and no device-conditional replay";
       return false;
-    }
-    if (direct_geometry_input_count > 0u) {
-      if (o.artifacts != artifact_mode_e::evaluation || o.follow || o.output_every != 1) {
-        BOOST_LOG(error)
-          << "sbs-bench: direct/v2 GPU replay requires evaluation artifacts and output "
-             "cadence 1, and forbids follow";
-        return false;
-      }
-      if (direct_geometry_input_count > 1u) {
-        BOOST_LOG(error)
-          << "sbs-bench: --direct-parallax-root and --depth-coordinate-v2-manifest "
-             "are mutually exclusive";
-        return false;
-      }
     }
     if (o.device_conditional_replay && o.device_conditional_replay_control) {
       BOOST_LOG(error)
@@ -1608,22 +1207,11 @@ namespace sbs_bench {
            "--device-conditional-replay-control are mutually exclusive";
       return false;
     }
-    if ((o.device_conditional_replay || o.device_conditional_replay_control) &&
-        o.observation_timeline.empty()) {
-      BOOST_LOG(error)
-        << "sbs-bench: device-conditional replay/control requires --observation-timeline";
-      return false;
-    }
-    if (
-      (o.device_conditional_replay || o.device_conditional_replay_control) &&
-      (
-        o.artifacts != artifact_mode_e::evaluation || o.follow ||
-        direct_geometry_input_count != 0u || o.output_every != 1
-      )
-    ) {
+    if (conditional_replay &&
+        (o.artifacts != artifact_mode_e::evaluation || o.follow || o.output_every != 1)) {
       BOOST_LOG(error)
         << "sbs-bench: device-conditional replay evidence requires evaluation artifacts, "
-           "output cadence 1, and forbids follow and direct replay";
+           "output cadence 1, and forbids follow";
       return false;
     }
     if (o.follow != (o.artifacts != artifact_mode_e::evaluation)) {
@@ -1641,21 +1229,8 @@ namespace sbs_bench {
       BOOST_LOG(error) << "sbs-bench: the transient-raster hard cap requires raw transport conversion";
       return false;
     }
-    if (o.pop_strength >= 0.0 && !(o.pop_strength >= 0.25 && o.pop_strength <= 3.5)) {
-      BOOST_LOG(error) << "sbs-bench: --pop-strength must be between 0.25 and 3.5";
-      return false;
-    }
     if (o.artifacts == artifact_mode_e::conversion && o.output_every != 1) {
       BOOST_LOG(error) << "sbs-bench: conversion artifacts require --output-every 1";
-      return false;
-    }
-    if (!o.direct_parallax_root.empty() && !fs::is_directory(o.direct_parallax_root)) {
-      BOOST_LOG(error) << "sbs-bench: --direct-parallax-root is not a directory";
-      return false;
-    }
-    if (!o.depth_coordinate_v2_manifest.empty() &&
-        !fs::is_regular_file(o.depth_coordinate_v2_manifest)) {
-      BOOST_LOG(error) << "sbs-bench: --depth-coordinate-v2-manifest is not a file";
       return false;
     }
     return true;
@@ -1750,30 +1325,27 @@ namespace sbs_bench {
       sdr_raster_format = "png";
     }
     std::vector<std::uint64_t> observation_timestamps;
-    std::string observation_timeline_sha256;
-    if (!o.observation_timeline.empty()) {
-      std::string timeline_error;
-      if (!models::host_sbs_observation_timeline::read(
-            o.observation_timeline,
-            observation_timestamps,
-            timeline_error
-          )) {
-        BOOST_LOG(error) << "sbs-bench: invalid --observation-timeline: " << timeline_error;
-        return 4;
-      }
-      const auto expected_timeline_count = o.follow ? o.follow_count : frames.size();
-      if (expected_timeline_count == 0u ||
-          observation_timestamps.size() != expected_timeline_count) {
-        BOOST_LOG(error)
-          << "sbs-bench: observation timeline count " << observation_timestamps.size()
-          << " does not match the selected source frame count " << expected_timeline_count;
-        return 4;
-      }
-      observation_timeline_sha256 = sha256_file_hex(o.observation_timeline);
-      if (observation_timeline_sha256.empty()) {
-        BOOST_LOG(error) << "sbs-bench: could not hash --observation-timeline";
-        return 4;
-      }
+    std::string timeline_error;
+    if (!models::host_sbs_observation_timeline::read(
+          o.observation_timeline,
+          observation_timestamps,
+          timeline_error
+        )) {
+      BOOST_LOG(error) << "sbs-bench: invalid --observation-timeline: " << timeline_error;
+      return 4;
+    }
+    const auto expected_timeline_count = o.follow ? o.follow_count : frames.size();
+    if (expected_timeline_count == 0u ||
+        observation_timestamps.size() != expected_timeline_count) {
+      BOOST_LOG(error)
+        << "sbs-bench: observation timeline count " << observation_timestamps.size()
+        << " does not match the selected source frame count " << expected_timeline_count;
+      return 4;
+    }
+    const std::string observation_timeline_sha256 = sha256_file_hex(o.observation_timeline);
+    if (observation_timeline_sha256.empty()) {
+      BOOST_LOG(error) << "sbs-bench: could not hash --observation-timeline";
+      return 4;
     }
     fs::create_directories(o.out, ec);
     if (ec) {
@@ -1790,16 +1362,9 @@ namespace sbs_bench {
 
     // Inherit the loaded config, then pin one depth update per source frame. The benchmark is
     // frame-driven rather than wall-clock-driven, so cadence throttling would make the result
-    // depend on machine speed.
+    // depend on machine speed. A conversion has no control of its own: its depth is the default.
     auto sbs_cfg = config::video.sbs;
-    constexpr auto estimator_joint_plane_mode = models::depth_coordinate_v2::adaptive_policy_id;
-    if (o.pop_strength >= 0.0) {
-      sbs_cfg.pop_strength = o.pop_strength;
-    } else if (transport) {
-      // A Web UI conversion is watched like a live one, so it starts where a live one does.
-      // The evaluator keeps the configured strength its baselines were scored with.
-      sbs_cfg.pop_strength = config::host_sbs_pop_strength::initial;
-    }
+    sbs_cfg.depth = o.depth;
     if (!transport) {
       // Benchmark processes always measure. A Web UI conversion (raw transport) keeps the
       // user's own diagnostics setting: nobody reads its timings otherwise.
@@ -1808,41 +1373,22 @@ namespace sbs_bench {
       sbs_perf::reset();
     }
     const auto model = video::host_sbs_v2_depth_model();
-    // Direct replay supplies an authenticated, horizontally contractive final field plus an
-    // independent canonical order. Native V2 sequence replay runs
-    // the production coordinate pipeline and feeds its exact final field through the
-    // same fixed-point renderer contract.
-    const bool depth_coordinate_v2_gpu_mode =
-      !o.depth_coordinate_v2_manifest.empty();
-    const bool external_direct_parallax_mode = !o.direct_parallax_root.empty();
-    const bool direct_parallax_mode =
-      external_direct_parallax_mode || depth_coordinate_v2_gpu_mode;
-    const bool estimator_geometry = !direct_parallax_mode;
-    if (estimator_geometry && observation_timestamps.empty()) {
-      BOOST_LOG(error)
-        << "sbs-bench: adaptive estimator geometry requires an explicit --observation-timeline";
-      return 2;
-    }
     // The fused model has one public high-resolution input/output pair. Capture the exact input
     // snapshot for ordinary production evaluation; raw_<frame-id>.f32 already publishes the same
     // high-resolution refined output, so diagnostics must not create a second output artifact or
-    // GPU resource. Direct geometry and adaptive branch replay do not publish this model-boundary
-    // evidence.
+    // GPU resource. Adaptive branch replay does not publish this model-boundary evidence.
     const bool capture_convex2x_diagnostics =
-      o.artifacts == artifact_mode_e::evaluation && !direct_parallax_mode &&
+      o.artifacts == artifact_mode_e::evaluation &&
       !o.device_conditional_replay && !o.device_conditional_replay_control &&
       o.output_every == 1;
-    // This is provenance, not a mode switch. Every inference-producing run requires the joined
-    // conditional wrapper. Reference replays perform no TensorRT inference at all.
-    const bool inference_wrapper_required = !direct_parallax_mode;
     const bool whole_clip_mode = o.artifacts != artifact_mode_e::evaluation;
     const bool device_conditional_replay_evidence =
       o.device_conditional_replay || o.device_conditional_replay_control;
     const std::string discovered_input_frame_format =
       transport ? (hdr_source ? "linear-scRGB-f32-planar" : "sRGB-BGRA8-raw") :
       (sdr_raster_format == "jpeg" ? "sRGB-JPEG-WIC" : "sRGB-PNG-WIC");
-    // The V2 camera and depth history are stateful per frame, so depth cadence is always one
-    // inference per source frame.
+    // The depth field remembers the picture before, so depth cadence is always one inference per
+    // source frame.
     constexpr int effective_depth_every = 1;
     const int max_width =
       o.max_width > 0 ? o.max_width : config::video.sbs.max_encode_width;
@@ -1859,7 +1405,8 @@ namespace sbs_bench {
         header.fields[index].type = sbs_adaptive_state::fields[index].json_type;
       }
       header.model = model.name;
-      header.pop_strength = sbs_cfg.pop_strength;
+      header.depth_front = sbs_cfg.depth.front;
+      header.depth_behind = sbs_cfg.depth.behind;
       header.depth_reuse_interval = effective_depth_every;
       header.source_format = o.follow_format == "bgra8" ?
                                offline_sbs::raw_pixel_format::bgra8 :
@@ -1874,11 +1421,7 @@ namespace sbs_bench {
                     << (o.follow ? "following producer frames" :
                                    std::to_string(frames.size()) + " frames")
                     << ", model '" << model.name
-                    << "', depth_step current-once"
-                    << (depth_coordinate_v2_gpu_mode ?
-                          ", native depth-coordinate-v2 final-field GPU sequence replay" :
-                          (external_direct_parallax_mode ?
-                             ", external direct final-parallax replay" : ""))
+                    << "', in front " << sbs_cfg.depth.front << " %, behind " << sbs_cfg.depth.behind << " %"
                     << " -> " << o.out;
 
     // ---- D3D device + shaders ----
@@ -1908,47 +1451,27 @@ namespace sbs_bench {
       }
     }
 
-    // External final-field replay has a deliberately separate renderer. All native analysis uses
-    // the exact production V2 renderer; diagnostic entry points remain in their dump-only shader
-    // so they cannot grow the live shader root.
-    const auto *diagnostic_shader = direct_parallax_mode ?
-      SUNSHINE_SHADERS_DIR "/sbs_direct_replay_ps.hlsl" :
-      SUNSHINE_SHADERS_DIR "/sbs_reprojection_v2_diagnostics_ps.hlsl";
+    // The picture is drawn by the production V2 renderer itself. Diagnostic entry points remain in
+    // their dump-only shader so they cannot grow the live shader root.
+    constexpr auto diagnostic_shader = SUNSHINE_SHADERS_DIR "/sbs_reprojection_v2_diagnostics_ps.hlsl";
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps, mask_ps, mapping_ps;
     if (o.artifacts != artifact_mode_e::adaptive) {
-      if (direct_parallax_mode) {
-        auto vs_blob = compile(
-          SUNSHINE_SHADERS_DIR "/sbs_reprojection_vs.hlsl", "main_vs", "vs_5_0"
-        );
-        auto ps_blob = compile(
-          SUNSHINE_SHADERS_DIR "/sbs_direct_replay_ps.hlsl", "main_ps", "ps_5_0"
-        );
-        if (!vs_blob || !ps_blob ||
-            FAILED(dev->CreateVertexShader(
-              vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), nullptr, &vs)) ||
-            FAILED(dev->CreatePixelShader(
-              ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(), nullptr, &ps))) {
-          BOOST_LOG(error) << "sbs-bench: direct replay shader creation failed";
-          return 6;
-        }
-      } else {
-        const auto renderer = host_pass::load_renderer(fs::path {SUNSHINE_SHADERS_DIR});
-        if (!renderer.authenticated) {
-          BOOST_LOG(error)
-            << "sbs-bench: production V2 renderer source closure is unauthenticated";
-          return 6;
-        }
-        const auto &vs_bytecode = renderer.vertex;
-        const auto &ps_bytecode = renderer.pixel;
-        if (!vs_bytecode || !ps_bytecode ||
-            FAILED(dev->CreateVertexShader(
-              vs_bytecode->data(), vs_bytecode->size(), nullptr, &vs)) ||
-            FAILED(dev->CreatePixelShader(
-              ps_bytecode->data(), ps_bytecode->size(), nullptr, &ps))) {
-          BOOST_LOG(error) << "sbs-bench: authenticated V2 renderer creation failed";
-          return 6;
-        }
+      const auto renderer = host_pass::load_renderer(fs::path {SUNSHINE_SHADERS_DIR});
+      if (!renderer.authenticated) {
+        BOOST_LOG(error)
+          << "sbs-bench: production V2 renderer source closure is unauthenticated";
+        return 6;
+      }
+      const auto &vs_bytecode = renderer.vertex;
+      const auto &ps_bytecode = renderer.pixel;
+      if (!vs_bytecode || !ps_bytecode ||
+          FAILED(dev->CreateVertexShader(
+            vs_bytecode->data(), vs_bytecode->size(), nullptr, &vs)) ||
+          FAILED(dev->CreatePixelShader(
+            ps_bytecode->data(), ps_bytecode->size(), nullptr, &ps))) {
+        BOOST_LOG(error) << "sbs-bench: authenticated V2 renderer creation failed";
+        return 6;
       }
     }
     if (o.artifacts == artifact_mode_e::evaluation) {
@@ -1977,80 +1500,42 @@ namespace sbs_bench {
     }
 
     // The production V2 pass shared with live Host 3D: b2/b3, the text mask programs and the
-    // draw-local eye grid. b2 is uploaded after the first source frame reveals the source/output
-    // aspect relationship.
+    // letters. b2 is uploaded after the first source frame reveals the source/output aspect
+    // relationship.
     host_pass::pass_t production_pass;
 
-    std::unique_ptr<depth_coordinate_v2_gpu_replay> depth_coordinate_v2_gpu;
-    if (depth_coordinate_v2_gpu_mode) {
-      std::string gpu_replay_error;
-      depth_coordinate_v2_gpu = depth_coordinate_v2_gpu_replay::create(
-        dev.Get(),
-        ctx.Get(),
-        o.depth_coordinate_v2_manifest,
-        gpu_replay_error
-      );
-      if (!depth_coordinate_v2_gpu ||
-          depth_coordinate_v2_gpu->frame_count() != frames.size() ||
-          depth_coordinate_v2_gpu->model_name() != model.name) {
-        BOOST_LOG(error)
-          << "sbs-bench: cannot initialize native v2 GPU sequence replay"
-          << (gpu_replay_error.empty() ? "" : ": " + gpu_replay_error);
-        return 6;
-      }
-    }
-
     // ---- estimator ----
-    // Raw-v2 replay is deliberately a pure D3D render pass: do not construct the TensorRT
-    // estimator. The GPU replay path uploads authenticated model output directly into
-    // the production V2 compute shaders. External final-parallax replay still runs the fixed
-    // production estimator so its depth-health and resolved-shape evidence remain representative.
-    std::unique_ptr<models::video_depth_estimator> estimator;
     const bool conversion_subtitle_model = transport && o.artifacts == artifact_mode_e::conversion;
-    if (sbs_cfg.volume && (depth_coordinate_v2_gpu_mode || direct_parallax_mode)) {
-      BOOST_LOG(error) << "sbs-bench: Volume requires the live depth estimator";
+    const auto estimator = std::make_unique<models::video_depth_estimator>(
+      dev,
+      ctx,
+      fs::path(SUNSHINE_ASSETS_DIR),
+      sbs_cfg,
+      model
+    );
+    if (estimator->has_terminal_failure()) {
+      BOOST_LOG(error)
+        << "sbs-bench: the production V2 estimator failed to initialize; refusing to "
+           "emit output without authenticated depth-health and resolved-shape evidence";
       return 5;
     }
-    if (!depth_coordinate_v2_gpu_mode) {
-      using normalized_depth_e = models::video_depth_estimator::normalized_depth_diagnostics_e;
-      // Only evaluation artifacts read the normalized depth and EMA motion mask (ema_mask_*.png
-      // and direct-parallax replay). Whole-clip analysis and Convert Video skip both passes.
-      estimator = std::make_unique<models::video_depth_estimator>(
-        dev,
-        ctx,
-        fs::path(SUNSHINE_ASSETS_DIR),
-        sbs_cfg,
-        model,
-        o.artifacts == artifact_mode_e::evaluation ? normalized_depth_e::enabled : normalized_depth_e::disabled
-      );
-      if (estimator->has_terminal_failure()) {
-        BOOST_LOG(error)
-          << "sbs-bench: the production V2 estimator failed to initialize; refusing to "
-             "emit output without authenticated depth-health and resolved-shape evidence";
-        return 5;
-      }
-    }
-    subtitle_qualification::draw_t subtitle_draw;
     bool subtitle_draw_ready = false;
     bool follow_subtitle_fallback_logged = false;
     if (o.follow || o.text_mask_qualification) {
-      std::string qualification_error;
       // Follow conversion and qualification both take the live route.
-      if (estimator) {
-        auto programs = host_pass::prepare_subtitle_programs(*estimator, dev.Get(), {fs::path(SUNSHINE_SHADERS_DIR).string(), o.text_mask_qualification});
-        qualification_error = programs.error;
-        production_pass.adopt(std::move(programs));
-        subtitle_draw_ready = production_pass.subtitles_ready();
-      }
+      auto programs = host_pass::prepare_subtitle_programs(*estimator, dev.Get(), {fs::path(SUNSHINE_SHADERS_DIR).string(), o.text_mask_qualification});
+      const auto setup_error = programs.error;
+      production_pass.adopt(std::move(programs));
+      subtitle_draw_ready = production_pass.subtitles_ready();
       if (subtitle_draw_ready && conversion_subtitle_model) {
         BOOST_LOG(info) << "Offline conversion uses the text mask model";
       }
       if (!subtitle_draw_ready) {
         if (o.text_mask_qualification) {
-          BOOST_LOG(error) << "sbs-bench: text mask qualification setup failed: " << qualification_error;
+          BOOST_LOG(error) << "sbs-bench: text mask qualification setup failed: " << setup_error;
           return 5;
         }
-        BOOST_LOG(warning) << "sbs-bench: shared subtitles unavailable; follow conversion retains ordinary Base: " << qualification_error;
+        BOOST_LOG(warning) << "sbs-bench: letters unavailable, the scene is drawn without them: " << setup_error;
         follow_subtitle_fallback_logged = true;
       }
     }
@@ -2061,26 +1546,33 @@ namespace sbs_bench {
     ComPtr<ID3D11ShaderResourceView> sbs_srv;
     ComPtr<ID3D11Texture2D> qualified_sbs_tex, qualified_sbs_stage, qualified_mask_stage;
     ComPtr<ID3D11RenderTargetView> qualified_sbs_rtv;
-    ComPtr<ID3D11Texture2D> evidence_field_stage;
-    ComPtr<ID3D11Buffer> evidence_buffer_stage;
+    std::array<ComPtr<ID3D11Texture2D>, 3> letter_stages;
+    ComPtr<ID3D11Buffer> letter_shift_stage, evidence_buffer_stage;
     nlohmann::json qualified_text_mask_frames = nlohmann::json::array();
     auto &text_groups = production_pass.groups();
     nlohmann::json grouped_frames = nlohmann::json::array();
     ComPtr<ID3D11Texture2D> group_stage;
-    ComPtr<ID3D11Texture2D> group_eyes_stage;
-    ComPtr<ID3D11Buffer> group_stats_stage;
     ComPtr<ID3D11Texture2D> warp_mask_tex, warp_mask_stage;
     ComPtr<ID3D11RenderTargetView> warp_mask_rtv;
     ComPtr<ID3D11Texture2D> warp_mapping_tex, warp_mapping_stage;
     ComPtr<ID3D11RenderTargetView> warp_mapping_rtv;
     D3D11_VIEWPORT vp = {};
     UINT sbs_w = 0, sbs_h = 0;
-    ComPtr<ID3D11Texture2D> ema_mask_stage;
     ComPtr<ID3D11Buffer> raw_depth_stage;
     ComPtr<ID3D11Buffer> convex2x_model_input_stage;
-    ComPtr<ID3D11Texture2D> structure_field_stage;
-    nlohmann::json candidate_hashes = nlohmann::json::object();
-    ComPtr<ID3D11Texture2D> final_parallax_field_stage;
+    // What every evaluated picture was drawn with: Base and the two fields that travel with it.
+    struct drawn_field_t {
+      const char *name;
+      const char *meaning;
+      std::array<UINT, 2> size {};
+      ComPtr<ID3D11Texture2D> stage;
+    };
+    std::array<drawn_field_t, 3> drawn_fields {{
+      {"base_parallax", "the scene's shift for one eye in shares of the width, positive in front of the screen"},
+      {"eye_shifts", "left eye above right eye: a place x of the source is seen at x + shift by the left eye and at x - shift by the right one, in shares of the width"},
+      {"shown_rows", "on every fourth cell of the content: the source row shown minus the output row in shares of the height, the same for both eyes"},
+    }};
+    ComPtr<ID3D11Buffer> depth_state_stage;
     ComPtr<ID3D11Buffer> depth_health_state_stage;
     // Evaluation authenticates the tagged depth-health state of every source observation.
     // Whole-clip follow/conversion already emits the adaptive-state transport instead.
@@ -2112,9 +1604,6 @@ namespace sbs_bench {
     std::size_t publication_receipt_stale = 0u;
     std::size_t publication_receipt_failures = 0u;
     const auto observe_publications = [&]() {
-      if (!estimator) {
-        return;
-      }
       publication_transport = estimator->poll_publication_receipts();
       publication_receipt_failures += publication_transport.failed ? 1u : 0u;
       device_conditional_publication = publication_transport.current_publication;
@@ -2138,43 +1627,6 @@ namespace sbs_bench {
     UINT source_height = 0;
     std::optional<detail::resolved_sbs_geometry> resolved_output_geometry;
     bool conversion_raster_budget_admitted = false;
-    // Match the depth-override clip layout so a root may hold several clips without filename
-    // collisions. External direct replay reads parallax_<id> plus order_<id>.
-    const fs::path direct_geometry_root = fs::path(o.direct_parallax_root);
-    const fs::path direct_parallax_dir = direct_geometry_root.empty() ? fs::path() :
-                                           direct_geometry_root /
-                                             fs::path(o.frames).filename();
-    size_t applied_direct_parallax_frames = 0;
-    nlohmann::ordered_json direct_parallax_fields = nlohmann::ordered_json::array();
-    if (!direct_parallax_dir.empty()) {
-      if (!fs::is_directory(direct_parallax_dir)) {
-        BOOST_LOG(error) << "sbs-bench: direct-parallax clip directory is missing: "
-                         << direct_parallax_dir;
-        return 7;
-      }
-      size_t actual_direct_parallax_frames = 0;
-      size_t actual_direct_order_frames = 0;
-      for (const auto &entry : fs::directory_iterator(direct_parallax_dir)) {
-        const auto filename = entry.path().filename().string();
-        if (entry.is_regular_file() && filename.starts_with("parallax_") &&
-            entry.path().extension() == ".f32") {
-          ++actual_direct_parallax_frames;
-        }
-        if (entry.is_regular_file() && filename.starts_with("order_") &&
-            entry.path().extension() == ".f32") {
-          ++actual_direct_order_frames;
-        }
-      }
-        if (actual_direct_parallax_frames != frames.size() ||
-            actual_direct_order_frames != frames.size()) {
-          BOOST_LOG(error) << "sbs-bench: expected " << frames.size()
-                         << " direct-parallax and order fields in "
-                         << direct_parallax_dir
-                         << ", found displacement=" << actual_direct_parallax_frames
-                         << " order=" << actual_direct_order_frames;
-        return 7;
-      }
-    }
     std::size_t processed_frame_count = 0;
     // Declared before the post-render owner: its destructor joins before these counts are read.
     auto native_counts_guard = util::fail_guard([&]() {
@@ -2262,7 +1714,6 @@ namespace sbs_bench {
       std::string exact_source_sha256;
       std::uint64_t source_raster_bytes = 0;
       bool loaded = false;
-      const bool snapshot_source = depth_coordinate_v2_gpu_mode || o.text_mask_qualification;
       if (transport) {
         const auto &header = raw_source->header;
         source_raster_bytes = raw_source->bytes();
@@ -2295,16 +1746,16 @@ namespace sbs_bench {
           img.bgra = std::move(raw_source->bgra);
         }
         loaded = true;
-      } else if (snapshot_source) {
-        // Direct replay and qualification hash the exact byte snapshot they decode, so
-        // authentication and the uploaded SRV cannot diverge.
+      } else if (o.text_mask_qualification) {
+        // The qualification hashes the exact byte snapshot it decodes, so its record and the
+        // uploaded SRV cannot diverge.
         std::string exact_source_snapshot;
         loaded = read_file_snapshot(current_frame, exact_source_snapshot);
         source_raster_bytes = static_cast<std::uint64_t>(
           exact_source_snapshot.size()
         );
         if (loaded) {
-          loaded = load_png(std::string_view(exact_source_snapshot), img, o.text_mask_qualification);
+          loaded = load_png(std::string_view(exact_source_snapshot), img);
         }
         if (loaded) {
           exact_source_sha256 = sha256_hex(exact_source_snapshot);
@@ -2334,15 +1785,12 @@ namespace sbs_bench {
         return 9;
       }
       if (source_width == 0) {
-        // Preflight the full clip before uploading its first image. Raw field replay
-        // has its own geometry contract and never submits the source to TensorRT.
-        if (estimator) {
-          const auto rejection = models::host_sbs_v2_source_resolution_rejection_reason(frame_width, frame_height);
-          if (!rejection.empty()) {
-            BOOST_LOG(error) << "sbs-bench: unsupported estimator source " << frame_width << 'x'
-                             << frame_height << ": " << rejection;
-            return 9;
-          }
+        // Preflight the full clip before uploading its first image.
+        const auto rejection = models::host_sbs_v2_source_resolution_rejection_reason(frame_width, frame_height);
+        if (!rejection.empty()) {
+          BOOST_LOG(error) << "sbs-bench: unsupported estimator source " << frame_width << 'x'
+                           << frame_height << ": " << rejection;
+          return 9;
         }
         source_width = frame_width;
         source_height = frame_height;
@@ -2430,7 +1878,7 @@ namespace sbs_bench {
         const auto &geometry = *resolved_output_geometry;
         sbs_w = geometry.sbs_width;
         sbs_h = geometry.sbs_height;
-        // Bench/replay stays full-frame, so ROI is disabled. Upload the exact shared 48-byte
+        // The offline source is always full-frame, so ROI is disabled. Upload the exact shared 48-byte
         // production b2 ABI, including its dormant tensor-content register.
         const auto repro_geometry = host_pass::geometry_constants(
           geometry.content_scale_x,
@@ -2468,7 +1916,7 @@ namespace sbs_bench {
             return 6;
           }
           D3D11_TEXTURE2D_DESC mapping_desc = td;
-          mapping_desc.Format = DXGI_FORMAT_R32_FLOAT;
+          mapping_desc.Format = DXGI_FORMAT_R32G32_FLOAT;
           mapping_desc.BindFlags = D3D11_BIND_RENDER_TARGET;
           if (FAILED(dev->CreateTexture2D(&mapping_desc, nullptr, &warp_mapping_tex)) ||
               FAILED(dev->CreateRenderTargetView(warp_mapping_tex.Get(), nullptr,
@@ -2487,37 +1935,31 @@ namespace sbs_bench {
         }
         vp = {0, 0, (float) sbs_w, (float) sbs_h, 0, 1};
         if (o.artifacts == artifact_mode_e::evaluation) {
-          std::ofstream mapping_shape(fs::path(o.out) / "warp_map_shape.json");
-          if (!mapping_shape) {
+          // Two numbers per output pixel: the place of the source the scene is sampled at.
+          const nlohmann::ordered_json mapping_shape {
+            {"schema", 2u},
+            {"width", sbs_w},
+            {"height", sbs_h},
+            {"eye_width", geometry.eye_width},
+            {"eye_height", geometry.eye_height},
+            {"source_width", frame_width},
+            {"source_height", frame_height},
+            {"content_scale_x", geometry.content_scale_x},
+            {"content_scale_y", geometry.content_scale_y},
+            {"format", "R32G32_FLOAT"},
+            {"dtype", "float32-le"},
+            {"layout", "row-major"},
+            {"channels", 2u},
+            {"channel_names", nlohmann::ordered_json::array({"source_x", "source_y"})},
+            {"range", "0 to 1 over the source, outside of it beside the picture"},
+            {"validity", {
+              {"content", "derive from content_scale_x/content_scale_y and packed output coordinate; 0, 0 outside"},
+              {"beside_the_picture", "warp_mask_<frame-id>.png red == 1, where source_x left [0,1]"},
+            }},
+            {"live_sample", "clamp(source, 0, 1)"},
+          };
+          if (!publish_json_atomically(fs::path(o.out) / "warp_map_shape.json", mapping_shape)) {
             BOOST_LOG(error) << "sbs-bench: cannot write warp_map_shape.json";
-            return 6;
-          }
-          mapping_shape.imbue(std::locale::classic());
-          mapping_shape << std::setprecision(std::numeric_limits<float>::max_digits10);
-          mapping_shape
-            << "{\n"
-            << "  \"schema\": 1,\n"
-            << "  \"width\": " << sbs_w << ",\n"
-            << "  \"height\": " << sbs_h << ",\n"
-            << "  \"eye_width\": " << geometry.eye_width << ",\n"
-            << "  \"eye_height\": " << geometry.eye_height << ",\n"
-            << "  \"source_width\": " << frame_width << ",\n"
-            << "  \"source_height\": " << frame_height << ",\n"
-            << "  \"content_scale_x\": " << geometry.content_scale_x << ",\n"
-            << "  \"content_scale_y\": " << geometry.content_scale_y << ",\n"
-            << "  \"dtype\": \"float32-le\",\n"
-            << "  \"layout\": \"row-major\",\n"
-            << "  \"channels\": [\n"
-            << "    \"raw_reproject_source_u_normalized\"\n"
-            << "  ],\n"
-            << "  \"validity\": {\"content\": \"derive from content_scale_x/content_scale_y and packed output coordinate\", \"boundary_extrapolation\": \"warp_mask_<frame-id>.png red == 1 where the inverse sample left [0,1] source U\"},\n"
-            << "  \"live_sample_source_u_normalized\": \"clamp(raw_reproject_source_u_normalized, 0, 1)\",\n"
-            << "  \"derived_inverse_displacement_output_eye_px\": \"(raw_reproject_source_u_normalized - aspect_fitted_unwarped_source_u) * content_scale_x * eye_width\",\n"
-            << "  \"derived_signed_binocular_disparity_px\": \"invert both eye maps at common source-U samples; x_right - x_left\"\n"
-            << "}\n";
-          mapping_shape.flush();
-          if (!mapping_shape.good()) {
-            BOOST_LOG(error) << "sbs-bench: failed writing warp_map_shape.json";
             return 6;
           }
           warp_mapping_shape_written = true;
@@ -2535,382 +1977,225 @@ namespace sbs_bench {
       const bool depth_updated = true;
       adaptive_state_words_t words {};
       const bool defer_adaptive_state_readback = o.artifacts == artifact_mode_e::conversion;
-      depth_coordinate_v2_gpu_frame v2_gpu_frame;
-      if (depth_coordinate_v2_gpu_mode) {
-        std::string gpu_replay_error;
-        if (!depth_coordinate_v2_gpu->dispatch(
-              fi,
-              output_id,
-              exact_source_sha256,
-              v2_gpu_frame,
-              gpu_replay_error
-            )) {
-          BOOST_LOG(error) << "sbs-bench: native v2 GPU replay failed for frame "
-                           << output_id << ": " << gpu_replay_error;
-          return 7;
-        }
-        est.depth = v2_gpu_frame.encoded_final_parallax;
-        est.depth_health_state = v2_gpu_frame.depth_health_state;
-        est.raw_model_depth = v2_gpu_frame.raw_depth;
-        est.raw_width = static_cast<int>(depth_coordinate_v2_gpu->width());
-        est.raw_height = static_cast<int>(depth_coordinate_v2_gpu->height());
-        est.field_width = est.raw_width;
-        est.field_height = est.raw_height;
-      } else {
-        // The V2 authentication contract rejects frame id 0, so the estimator is always fed
-        // the 1-based global sequence.
-        // Consume the same exact, nonblocking publication receipt as the live converter before
-        // admission. A pending/missing receipt uses force inference without an additional wait.
-        observe_publications();
-        const auto estimator_frame_id =
-          static_cast<std::uint64_t>(global_sequence);
-        const auto observation_timestamp_us = observation_timestamps.empty() ?
-                                                0u :
-                                                observation_timestamps.at(global_sequence - 1u);
-        constexpr auto replay_optional_work = models::depth_optional_work_mode_e::ordinary;
-        // An empty, non-ROI request is resolved by the estimator to the complete supplied
-        // raster. State it explicitly here so this headless selected-file path can never inherit
-        // a live window-region request from another caller.
-        const models::depth_input_region_t offline_full_frame_request {};
-        models::gpu_adaptive_reuse_request replay_request {
-          .observation_timestamp_us = observation_timestamp_us,
-        };
-        if (o.device_conditional_replay) {
-          const auto *receipt = device_conditional_publication ? &*device_conditional_publication : nullptr;
-          replay_request = models::make_gpu_adaptive_request(
-            estimator_frame_id, true, receipt,
-            receipt && estimator->publication_is_current(receipt->expected) ?
-              receipt->expected : models::host_sbs_gpu_completion_receipt::expected_t {},
-            observation_timestamp_us
-          );
-        }
-        const auto submitted = estimator->estimate_depth(
-          in_srv.Get(),
-          input_color,
-          estimator_frame_id,
-          false,
-          offline_full_frame_request,
-          replay_optional_work,
-          replay_request
+      // The V2 authentication contract rejects frame id 0, so the estimator is always fed
+      // the 1-based global sequence.
+      // Consume the same exact, nonblocking publication receipt as the live converter before
+      // admission. A pending/missing receipt uses force inference without an additional wait.
+      observe_publications();
+      const auto estimator_frame_id =
+        static_cast<std::uint64_t>(global_sequence);
+      const auto observation_timestamp_us = observation_timestamps.at(global_sequence - 1u);
+      constexpr auto replay_optional_work = models::depth_optional_work_mode_e::ordinary;
+      // An empty, non-ROI request is resolved by the estimator to the complete supplied
+      // raster. State it explicitly here so this headless selected-file path can never inherit
+      // a live window-region request from another caller.
+      const models::depth_input_region_t offline_full_frame_request {};
+      models::gpu_adaptive_reuse_request replay_request {
+        .observation_timestamp_us = observation_timestamp_us,
+      };
+      if (o.device_conditional_replay) {
+        const auto *receipt = device_conditional_publication ? &*device_conditional_publication : nullptr;
+        replay_request = models::make_gpu_adaptive_request(
+          estimator_frame_id, true, receipt,
+          receipt && estimator->publication_is_current(receipt->expected) ?
+            receipt->expected : models::host_sbs_gpu_completion_receipt::expected_t {},
+          observation_timestamp_us
         );
-        const bool submitted_force = submitted.submission.inference_enqueued;
-        const bool submitted_gpu_undecided =
-          submitted.submission.gpu_undecided_transaction_enqueued;
-        const auto replay_submission_class =
-          o.device_conditional_replay ?
-            models::classify_gpu_adaptive_submission(
-              estimator_frame_id,
-              replay_request,
-              submitted_force,
-              submitted_gpu_undecided
-            ) :
-            (o.device_conditional_replay_control && submitted_force &&
-             !submitted_gpu_undecided ?
-               models::gpu_adaptive_submission_class_e::force_infer :
-               models::gpu_adaptive_submission_class_e::invalid);
-        if (o.device_conditional_replay &&
-            replay_submission_class ==
-              models::gpu_adaptive_submission_class_e::invalid) {
+      }
+      const auto submitted = estimator->estimate_depth(
+        in_srv.Get(),
+        input_color,
+        estimator_frame_id,
+        false,
+        offline_full_frame_request,
+        replay_optional_work,
+        replay_request
+      );
+      const bool submitted_force = submitted.submission.inference_enqueued;
+      const bool submitted_gpu_undecided =
+        submitted.submission.gpu_undecided_transaction_enqueued;
+      const auto replay_submission_class =
+        o.device_conditional_replay ?
+          models::classify_gpu_adaptive_submission(
+            estimator_frame_id,
+            replay_request,
+            submitted_force,
+            submitted_gpu_undecided
+          ) :
+          (o.device_conditional_replay_control && submitted_force &&
+           !submitted_gpu_undecided ?
+             models::gpu_adaptive_submission_class_e::force_infer :
+             models::gpu_adaptive_submission_class_e::invalid);
+      if (o.device_conditional_replay &&
+          replay_submission_class ==
+            models::gpu_adaptive_submission_class_e::invalid) {
+        BOOST_LOG(error)
+          << "sbs-bench: device-conditional replay frame " << output_id
+          << " violated the shared production adaptive transaction policy";
+        return 6;
+      }
+      auto finished = estimator->finish_pending_depth_for_evaluation(
+        input_color,
+        capture_convex2x_diagnostics
+      );
+      est = std::move(finished.observation);
+      completion = finished.completion;
+      call_status = finished.status;
+      if ((whole_clip_mode || o.device_conditional_replay) &&
+          (!est.completed_frame_valid ||
+           est.completed_frame_id != estimator_frame_id)) {
+        BOOST_LOG(error) << "sbs-bench: scheduled depth update for source frame "
+                         << output_id << " did not complete the expected current-frame oracle "
+                         << "(valid=" << (est.completed_frame_valid ? "true" : "false")
+                         << ", completed_frame_id=" << est.completed_frame_id
+                         << ", expected=" << estimator_frame_id << ')';
+        return 6;
+      }
+      // Never degrade to silently flat output: every frame must publish the complete
+      // authenticated V2 geometry chain.
+      if (estimator->has_terminal_failure() ||
+          !models::parallax_v2_result_is_authenticated(est)) {
+        BOOST_LOG(error)
+          << "sbs-bench: frame " << output_id
+          << " did not publish authenticated V2 geometry (terminal="
+          << (estimator->has_terminal_failure() ? "true" : "false")
+          << "); aborting the run";
+        return 6;
+      }
+      if (capture_convex2x_diagnostics) {
+        const bool have_composite_runtime =
+          est.composite_depth_runtime_provenance != nullptr;
+        const bool have_any_composite_tensor =
+          est.guidance_model_input_snapshot || est.refined_model_depth_snapshot ||
+          est.guidance_width != 0 || est.guidance_height != 0 ||
+          est.refined_width != 0 || est.refined_height != 0;
+        if (!have_composite_runtime && have_any_composite_tensor) {
           BOOST_LOG(error)
-            << "sbs-bench: device-conditional replay frame " << output_id
-            << " violated the shared production adaptive transaction policy";
-          return 6;
-        }
-        auto finished = estimator->finish_pending_depth_for_evaluation(
-          input_color,
-          capture_convex2x_diagnostics
-        );
-        est = std::move(finished.observation);
-        if (sbs_cfg.volume && !est.parallax_v2_volume) {
-          BOOST_LOG(error) << "sbs-bench: Volume disabled unexpectedly at frame " << output_id;
-          return 6;
-        }
-        completion = finished.completion;
-        call_status = finished.status;
-        if ((whole_clip_mode || o.device_conditional_replay) &&
-            (!est.completed_frame_valid ||
-             est.completed_frame_id != estimator_frame_id)) {
-          BOOST_LOG(error) << "sbs-bench: scheduled depth update for source frame "
-                           << output_id << " did not complete the expected current-frame oracle "
-                           << "(valid=" << (est.completed_frame_valid ? "true" : "false")
-                           << ", completed_frame_id=" << est.completed_frame_id
-                           << ", expected=" << estimator_frame_id << ')';
-          return 6;
-        }
-        // Never degrade to silently flat output: every frame must publish the complete
-        // authenticated V2 geometry chain.
-        if (estimator->has_terminal_failure() ||
-            !models::parallax_v2_result_is_authenticated(est)) {
-          BOOST_LOG(error)
-            << "sbs-bench: frame " << output_id
-            << " did not publish authenticated V2 geometry (terminal="
-            << (estimator->has_terminal_failure() ? "true" : "false")
-            << "); aborting the run";
-          return 6;
-        }
-        if (capture_convex2x_diagnostics) {
-          const bool have_composite_runtime =
-            est.composite_depth_runtime_provenance != nullptr;
-          const bool have_any_composite_tensor =
-            est.guidance_model_input_snapshot || est.refined_model_depth_snapshot ||
-            est.guidance_width != 0 || est.guidance_height != 0 ||
-            est.refined_width != 0 || est.refined_height != 0;
-          if (!have_composite_runtime && have_any_composite_tensor) {
-            BOOST_LOG(error)
-              << "sbs-bench: fused diagnostic tensors appeared without authenticated "
-                 "composite runtime provenance on frame "
-              << output_id;
-            return 6;
-          }
-          if (have_composite_runtime) {
-            const bool dimensions_are_exact =
-              est.raw_width > 0 && est.raw_height > 0 &&
-              est.field_width == est.raw_width &&
-              est.field_height == est.raw_height &&
-              est.guidance_width == est.raw_width &&
-              est.guidance_height == est.raw_height &&
-              est.refined_width == est.raw_width &&
-              est.refined_height == est.raw_height;
-            const bool diagnostic_aliases_are_exact =
-              est.model_input_snapshot && est.raw_model_depth_snapshot &&
-              est.guidance_model_input_snapshot &&
-              est.refined_model_depth_snapshot &&
-              est.guidance_model_input_snapshot.Get() ==
-                est.model_input_snapshot.Get() &&
-              est.refined_model_depth_snapshot.Get() ==
-                est.raw_model_depth_snapshot.Get();
-            const auto &runtime = *est.composite_depth_runtime_provenance;
-            const std::string expected_active_manifest =
-              std::string {models::prod_zipdepth_convex2x::logical_model} +
-              ".active-engine.json";
-            const bool provenance_complete =
-              est.raw_model_provenance &&
-              runtime.model == models::prod_zipdepth_convex2x::logical_model &&
-              runtime.onnx_sha256 ==
-                models::prod_zipdepth_convex2x::fused_onnx_sha256 &&
-              runtime.embedded_dav2_onnx_sha256 ==
-                models::prod_zipdepth_convex2x::dav2_onnx_sha256 &&
-              runtime.zipdepth_checkpoint_sha256 ==
-                models::prod_zipdepth_convex2x::zipdepth_checkpoint_sha256 &&
-              runtime.guidance_preprocess_source_closure_sha256 ==
-                est.raw_model_provenance->preprocess_source_closure_sha256 &&
-              runtime.engine_recipe ==
-                models::prod_zipdepth_convex2x::engine_recipe &&
-              runtime.active_engine_manifest == expected_active_manifest &&
-              runtime.embedded_dav2_onnx_sha256 ==
-                est.raw_model_provenance->onnx_sha256 &&
-              !runtime.engine_artifact.empty();
-            if (!dimensions_are_exact || !diagnostic_aliases_are_exact ||
-                !provenance_complete) {
-              BOOST_LOG(error)
-                << "sbs-bench: fused frame " << output_id
-                << " lacks its exact same-frame single-high input/output snapshot, "
-                   "resource-alias identity, or runtime provenance";
-              return 6;
-            }
-            if (!convex2x_runtime_provenance) {
-              convex2x_runtime_provenance =
-                est.composite_depth_runtime_provenance;
-              convex2x_high_width = est.raw_width;
-              convex2x_high_height = est.raw_height;
-            } else {
-              const auto &latched = *convex2x_runtime_provenance;
-              const bool shape_unchanged =
-                convex2x_high_width == est.raw_width &&
-                convex2x_high_height == est.raw_height;
-              if (latched != runtime || !shape_unchanged) {
-                BOOST_LOG(error)
-                  << "sbs-bench: fused single-high shape/provenance changed within one run at frame "
-                  << output_id;
-                return 6;
-              }
-            }
-
-            const std::size_t model_input_elements =
-              static_cast<std::size_t>(3u) *
-              static_cast<std::size_t>(est.raw_width) *
-              static_cast<std::size_t>(est.raw_height);
-            const fs::path model_input_path =
-              fs::path(o.out) / ("model_input_" + output_id + ".f32");
-            if (!dump_float_buffer(
-                  dev.Get(),
-                  ctx.Get(),
-                  est.model_input_snapshot.Get(),
-                  model_input_elements,
-                  model_input_path,
-                  convex2x_model_input_stage
-                )) {
-              BOOST_LOG(error)
-                << "sbs-bench: cannot write fused single-high model input for frame "
-                << output_id;
-              return 6;
-            }
-            ++convex2x_diagnostic_frame_count;
-          }
-        }
-        if (o.device_conditional_replay) {
-          switch (replay_submission_class) {
-            case models::gpu_adaptive_submission_class_e::gpu_undecided:
-              ++device_conditional_gpu_submissions;
-              break;
-            case models::gpu_adaptive_submission_class_e::force_infer:
-              ++device_conditional_force_submissions;
-              break;
-            case models::gpu_adaptive_submission_class_e::invalid:
-              return 6;
-          }
-        }
-        if (
-          (whole_clip_mode || o.capture_candidate) &&
-          (
-            !est.input_region.valid() || est.input_region.is_video_region() ||
-            est.input_region.authority !=
-              models::depth_analysis_authority_e::full_source ||
-            est.input_region.source_width != frame_width ||
-            est.input_region.source_height != frame_height ||
-            est.input_region.left != 0u || est.input_region.top != 0u ||
-            est.input_region.right != frame_width ||
-            est.input_region.bottom != frame_height
-          )
-        ) {
-          BOOST_LOG(error)
-            << "sbs-bench: offline analysis produced a non-full-frame input region for frame "
+            << "sbs-bench: fused diagnostic tensors appeared without authenticated "
+               "composite runtime provenance on frame "
             << output_id;
           return 6;
         }
-        cuda_graph_captured = cuda_graph_captured || call_status.cuda_graph_active;
-        ++tensorrt_enqueue_count;
-      }
-
-      // Direct geometry replay consumes only the encoded slope-limited final field. Canonical
-      // order remains independent finite, unbounded semantic evidence; it does not control the
-      // production fixed-point renderer.
-      ComPtr<ID3D11Texture2D> direct_parallax_texture;
-      ComPtr<ID3D11ShaderResourceView> direct_parallax_srv;
-      ComPtr<ID3D11Texture2D> direct_order_texture;
-      ComPtr<ID3D11ShaderResourceView> direct_order_srv;
-      ComPtr<ID3D11Buffer> direct_parallax_cb;
-      float direct_parallax_encoded_min = 0.5f;
-      float direct_parallax_encoded_max = 0.5f;
-      float direct_parallax_max_abs = 0.0f;
-      std::string direct_parallax_sha256;
-      float direct_order_min = 0.0f;
-      float direct_order_max = 0.0f;
-      std::string direct_order_sha256;
-      std::vector<float> direct_parallax_values;
-      std::vector<float> direct_order_values;
-      if (direct_parallax_mode) {
-        D3D11_TEXTURE2D_DESC depth_desc {};
-        fs::path field_path;
-        if (depth_coordinate_v2_gpu_mode) {
-          depth_desc.Width = depth_coordinate_v2_gpu->width();
-          depth_desc.Height = depth_coordinate_v2_gpu->height();
-          depth_desc.Format = DXGI_FORMAT_R32_FLOAT;
-          direct_parallax_srv = v2_gpu_frame.encoded_final_parallax;
-          direct_order_srv = v2_gpu_frame.canonical_order;
-          direct_parallax_encoded_min = v2_gpu_frame.encoded_minimum;
-          direct_parallax_encoded_max = v2_gpu_frame.encoded_maximum;
-          direct_parallax_sha256 = v2_gpu_frame.parallax_sha256;
-          direct_order_min = v2_gpu_frame.order_minimum;
-          direct_order_max = v2_gpu_frame.order_maximum;
-          direct_order_sha256 = v2_gpu_frame.order_sha256;
-          direct_parallax_values = v2_gpu_frame.encoded_parallax_values;
-          direct_order_values = v2_gpu_frame.canonical_values;
-          field_path = fs::path(o.depth_coordinate_v2_manifest);
-        } else {
-          ComPtr<ID3D11Resource> depth_resource;
-          ComPtr<ID3D11Texture2D> depth_texture;
-          if (!est.depth ||
-              (est.depth->GetResource(&depth_resource),
-               FAILED(depth_resource.As(&depth_texture)))) {
-            BOOST_LOG(error) << "sbs-bench: direct-parallax replay needs a valid depth texture";
-            return 7;
+        if (have_composite_runtime) {
+          const bool dimensions_are_exact =
+            est.raw_width > 0 && est.raw_height > 0 &&
+            est.field_width == est.raw_width &&
+            est.field_height == est.raw_height &&
+            est.guidance_width == est.raw_width &&
+            est.guidance_height == est.raw_height &&
+            est.refined_width == est.raw_width &&
+            est.refined_height == est.raw_height;
+          const bool diagnostic_aliases_are_exact =
+            est.model_input_snapshot && est.raw_model_depth_snapshot &&
+            est.guidance_model_input_snapshot &&
+            est.refined_model_depth_snapshot &&
+            est.guidance_model_input_snapshot.Get() ==
+              est.model_input_snapshot.Get() &&
+            est.refined_model_depth_snapshot.Get() ==
+              est.raw_model_depth_snapshot.Get();
+          const auto &runtime = *est.composite_depth_runtime_provenance;
+          const std::string expected_active_manifest =
+            std::string {models::prod_zipdepth_convex2x::logical_model} +
+            ".active-engine.json";
+          const bool provenance_complete =
+            est.raw_model_provenance &&
+            runtime.model == models::prod_zipdepth_convex2x::logical_model &&
+            runtime.onnx_sha256 ==
+              models::prod_zipdepth_convex2x::fused_onnx_sha256 &&
+            runtime.embedded_dav2_onnx_sha256 ==
+              models::prod_zipdepth_convex2x::dav2_onnx_sha256 &&
+            runtime.zipdepth_checkpoint_sha256 ==
+              models::prod_zipdepth_convex2x::zipdepth_checkpoint_sha256 &&
+            runtime.guidance_preprocess_source_closure_sha256 ==
+              est.raw_model_provenance->preprocess_source_closure_sha256 &&
+            runtime.engine_recipe ==
+              models::prod_zipdepth_convex2x::engine_recipe &&
+            runtime.active_engine_manifest == expected_active_manifest &&
+            runtime.embedded_dav2_onnx_sha256 ==
+              est.raw_model_provenance->onnx_sha256 &&
+            !runtime.engine_artifact.empty();
+          if (!dimensions_are_exact || !diagnostic_aliases_are_exact ||
+              !provenance_complete) {
+            BOOST_LOG(error)
+              << "sbs-bench: fused frame " << output_id
+              << " lacks its exact same-frame single-high input/output snapshot, "
+                 "resource-alias identity, or runtime provenance";
+            return 6;
           }
-          depth_texture->GetDesc(&depth_desc);
-          field_path = direct_parallax_dir / ("parallax_" + output_id + ".f32");
-          const fs::path order_path =
-            direct_parallax_dir / ("order_" + output_id + ".f32");
-          if (depth_desc.Format != DXGI_FORMAT_R32_FLOAT ||
-              !create_cached_float_srv(
-                dev.Get(), field_path, depth_desc.Width, depth_desc.Height,
-                direct_parallax_texture, direct_parallax_srv,
-                true,
-                &direct_parallax_encoded_min, &direct_parallax_encoded_max,
-                &direct_parallax_sha256, &direct_parallax_values
-              ) ||
-              !create_cached_float_srv(
-                dev.Get(), order_path, depth_desc.Width, depth_desc.Height,
-                direct_order_texture, direct_order_srv,
-                false, &direct_order_min, &direct_order_max, &direct_order_sha256,
-                &direct_order_values
+          if (!convex2x_runtime_provenance) {
+            convex2x_runtime_provenance =
+              est.composite_depth_runtime_provenance;
+            convex2x_high_width = est.raw_width;
+            convex2x_high_height = est.raw_height;
+          } else {
+            const auto &latched = *convex2x_runtime_provenance;
+            const bool shape_unchanged =
+              convex2x_high_width == est.raw_width &&
+              convex2x_high_height == est.raw_height;
+            if (latched != runtime || !shape_unchanged) {
+              BOOST_LOG(error)
+                << "sbs-bench: fused single-high shape/provenance changed within one run at frame "
+                << output_id;
+              return 6;
+            }
+          }
+
+          const std::size_t model_input_elements =
+            static_cast<std::size_t>(3u) *
+            static_cast<std::size_t>(est.raw_width) *
+            static_cast<std::size_t>(est.raw_height);
+          const fs::path model_input_path =
+            fs::path(o.out) / ("model_input_" + output_id + ".f32");
+          if (!dump_float_buffer(
+                dev.Get(),
+                ctx.Get(),
+                est.model_input_snapshot.Get(),
+                model_input_elements,
+                model_input_path,
+                convex2x_model_input_stage
               )) {
             BOOST_LOG(error)
-              << "sbs-bench: missing or invalid direct geometry fields " << field_path
-              << " and " << order_path << " (expected finite float32-le encoded parallax [0,1]"
-              << " and unbounded order at " << depth_desc.Width << 'x'
-              << depth_desc.Height << ')';
-            return 7;
+              << "sbs-bench: cannot write fused single-high model input for frame "
+              << output_id;
+            return 6;
           }
+          ++convex2x_diagnostic_frame_count;
         }
-        direct_parallax_max_abs = std::max(
-            std::abs(
-              (direct_parallax_encoded_min * 2.0f - 1.0f) *
-              direct_parallax_source_u_limit
-            ),
-            std::abs(
-              (direct_parallax_encoded_max * 2.0f - 1.0f) *
-              direct_parallax_source_u_limit
-            )
-          );
-        if (direct_parallax_max_abs > direct_parallax_source_u_limit + 2.0e-7f) {
-          BOOST_LOG(error) << "sbs-bench: direct geometry field " << field_path
-                           << " exceeds the generated source-U container ("
-                           << direct_parallax_max_abs << " > "
-                           << direct_parallax_source_u_limit << ')';
-          return 7;
-        }
-        const float direct_parallax_measured_slope =
-          measured_horizontal_source_u_slope(
-            direct_parallax_values,
-            depth_desc.Width,
-            depth_desc.Height,
-            2.0 * direct_parallax_source_u_limit
-          );
-        if (direct_parallax_measured_slope >
-            direct_parallax_max_horizontal_slope + direct_parallax_slope_tolerance) {
-          BOOST_LOG(error)
-            << "sbs-bench: direct-parallax field " << field_path
-            << " violates the generated horizontal slope contract ("
-            << direct_parallax_measured_slope << " > "
-            << direct_parallax_max_horizontal_slope << ')';
-          return 7;
-        }
-        // b4 is harness-only. The final field's authenticated sub-unit source-U slope makes its
-        // inverse contractive, so the renderer needs only the encoded container limit; the other
-        // words remain reserved to preserve the 16-byte constant-buffer ABI.
-        const float direct_params[4] = {
-          direct_parallax_source_u_limit,
-          0.0f,
-          0.0f,
-          0.0f,
-        };
-        direct_parallax_cb = const_buffer(dev.Get(), direct_params);
-        if (!direct_parallax_cb) {
-          BOOST_LOG(error) << "sbs-bench: cannot create direct-parallax constants";
-          return 7;
-        }
-        direct_parallax_fields.push_back({
-          {"frame_id", output_id},
-          {"width", depth_desc.Width},
-          {"height", depth_desc.Height},
-          {"parallax_sha256", direct_parallax_sha256},
-          {"maximum_absolute_source_u", direct_parallax_max_abs},
-          {"order_sha256", direct_order_sha256},
-          {"order_minimum", direct_order_min},
-          {"order_maximum", direct_order_max},
-        });
-        ++applied_direct_parallax_frames;
       }
+      if (o.device_conditional_replay) {
+        switch (replay_submission_class) {
+          case models::gpu_adaptive_submission_class_e::gpu_undecided:
+            ++device_conditional_gpu_submissions;
+            break;
+          case models::gpu_adaptive_submission_class_e::force_infer:
+            ++device_conditional_force_submissions;
+            break;
+          case models::gpu_adaptive_submission_class_e::invalid:
+            return 6;
+        }
+      }
+      if (
+        !est.input_region.valid() || est.input_region.is_video_region() ||
+        est.input_region.authority !=
+          models::depth_analysis_authority_e::full_source ||
+        est.input_region.source_width != frame_width ||
+        est.input_region.source_height != frame_height ||
+        est.input_region.left != 0u || est.input_region.top != 0u ||
+        est.input_region.right != frame_width ||
+        est.input_region.bottom != frame_height
+      ) {
+        BOOST_LOG(error)
+          << "sbs-bench: offline analysis produced a non-full-frame input region for frame "
+          << output_id;
+        return 6;
+      }
+      if (est.depth_setting != sbs_cfg.depth || est.window_multiplier != 1.0f) {
+        BOOST_LOG(error) << "sbs-bench: frame " << output_id
+                         << " was laid out with another depth setting than the run's";
+        return 6;
+      }
+      cuda_graph_captured = cuda_graph_captured || call_status.cuda_graph_active;
+      ++tensorrt_enqueue_count;
 
       // Export one state sample for every source frame, even when --output-every skips composite
       // artifacts, without adding any synchronization or readback to production.
@@ -2953,62 +2238,48 @@ namespace sbs_bench {
         continue;
       }
 
-      // Sampling output must never sample the depth/EMA pipeline itself. Every source
+      // Sampling output must never sample the depth pipeline itself. Every source
       // frame above was inferred and consumed; only expensive composite/readback is skipped.
       if (fi % static_cast<std::size_t>(o.output_every) != 0u) {
         continue;
       }
 
-      // Base diagnostic for evaluation, grouped scene for conversion.
       const auto comp_t0 = std::chrono::steady_clock::now();
       const bool time_warp = warp_disjoint && warp_start && warp_end;
       if (time_warp) {
         ctx->Begin(warp_disjoint.Get());
         ctx->End(warp_start.Get());
       }
-      // Ordinary evaluation uses Base. Direct replay binds its uploaded encoded field with the
-      // estimator's tagged depth-health state.
-      ID3D11ShaderResourceView *warp_depth =
-        direct_parallax_mode ? direct_parallax_srv.Get() :
-                               est.v2_base_final_parallax.Get();
-      ID3D11ShaderResourceView *warp_state =
-        direct_parallax_mode ? est.depth_health_state.Get() : est.v2_state.Get();
-      if (direct_parallax_cb) {
-        ctx->PSSetConstantBuffers(4, 1, direct_parallax_cb.GetAddressOf());
-      }
       // The offline source is always the complete raster, so b3 covers the full-source region.
-      auto subtitle_render = host_pass::subtitle_constants(
-        !direct_parallax_mode && !est.subtitle_work_suppressed, input_color, est.input_region
+      const auto subtitle_render = host_pass::subtitle_constants(
+        !est.subtitle_work_suppressed, input_color, est.input_region
       );
       bool subtitle_render_ready = false;
       if (subtitle_draw_ready) {
         subtitle_render_ready = SUCCEEDED(production_pass.upload_subtitle_constants(dev.Get(), ctx.Get(), subtitle_render));
         if (!subtitle_render_ready && o.text_mask_qualification) return 6;
       }
-      const host_pass::frame_t production_frame {in_srv.Get(), warp_depth, warp_state};
+      const host_pass::frame_t production_frame {in_srv.Get(), est.final_parallax(), est.v2_state.Get()};
       const auto production_subtitles = host_pass::subtitle_inputs(est);
-      // Ordinary evaluation draws Base only; follow conversion carries the completed subtitle
-      // operands and takes the live text mask route.
-      const bool follow_subtitles = o.follow && subtitle_draw_ready && subtitle_render_ready;
+      // A conversion lays the letters over the scene as live. An evaluation picture is the scene
+      // alone, so its metrics measure the depth; the qualification below adds the letters to a
+      // picture of its own.
+      const bool with_letters = o.follow && subtitle_render_ready;
       auto draw_command = production_pass.command(
         {sbs_rtv.Get(), vs.Get(), ps.Get(), vp, sampler.Get()},
         production_frame,
-        follow_subtitles ? &production_subtitles : nullptr
+        with_letters ? &production_subtitles : nullptr
       );
-      const auto ordinary_command = draw_command;
-      if (follow_subtitles) {
-        const bool grouped =
-          production_pass.prepare_group_field(ctx.Get(), draw_command, subtitle_render, production_subtitles).groups != nullptr;
-        if (!grouped && !follow_subtitle_fallback_logged) {
-          BOOST_LOG(warning) << "sbs-bench: grouped text unavailable, retaining ordinary Base";
-          follow_subtitle_fallback_logged = true;
-        }
+      if (with_letters &&
+          !production_pass.prepare_letters(ctx.Get(), draw_command, subtitle_render, production_subtitles).groups &&
+          !follow_subtitle_fallback_logged) {
+        BOOST_LOG(warning) << "sbs-bench: letters unavailable, the scene is drawn without them";
+        follow_subtitle_fallback_logged = true;
       }
       if (!platf::dxgi::record_host_sbs_v2_draw(ctx.Get(), draw_command)) {
         BOOST_LOG(error) << "sbs-bench: production V2 draw operands are incomplete";
         return 6;
       }
-      ID3D11Texture2D *final_sbs_tex = sbs_tex.Get();
       if (time_warp) {
         ctx->End(warp_end.Get());
         ctx->End(warp_disjoint.Get());
@@ -3064,8 +2335,36 @@ namespace sbs_bench {
       }
       sbs_perf::tick();
 
+      if (o.artifacts == artifact_mode_e::evaluation) {
+        // Offline-only mask pass, deliberately outside the production warp timestamp/CPU sample.
+        // Red marks places beside the picture, where the draw repeats its edge. Green is letter,
+        // so it stays empty for these pictures of the scene alone.
+        auto diagnostic_draw = draw_command;
+        diagnostic_draw.render_targets[0] = warp_mask_rtv.Get();
+        diagnostic_draw.pixel_shader = mask_ps.Get();
+        if (!platf::dxgi::record_host_sbs_v2_draw(ctx.Get(), diagnostic_draw)) return 6;
+
+        // Offline-only exact inverse-warp mapping. This deliberately repeats the production
+        // lookup after timing has ended: metric labels receive the shader's actual sampled
+        // source place instead of estimating correspondence again from the rendered colors.
+        diagnostic_draw.render_targets[0] = warp_mapping_rtv.Get();
+        diagnostic_draw.pixel_shader = mapping_ps.Get();
+        if (!platf::dxgi::record_host_sbs_v2_draw(ctx.Get(), diagnostic_draw)) return 6;
+
+        const auto mapping_name = "warp_map_" + output_id + ".f32";
+        if (!dump_float_texture(dev.Get(), ctx.Get(), warp_mapping_tex.Get(), DXGI_FORMAT_R32G32_FLOAT,
+                                fs::path(o.out) / mapping_name, warp_mapping_stage)) {
+          BOOST_LOG(error) << "sbs-bench: failed writing " << mapping_name;
+          return 6;
+        }
+        if (!dump_bgra8_texture(dev.Get(), ctx.Get(), warp_mask_tex.Get(),
+                                fs::path(o.out) / ("warp_mask_" + output_id + ".png"), warp_mask_stage)) {
+          return 6;
+        }
+      }
+
       if (o.text_mask_qualification) {
-        if (!est.completed_frame_valid || est.completed_frame_id != global_sequence || est.publication.frame_id != global_sequence || est.publication.observation_timestamp_us != observation_timestamps.at(global_sequence - 1u) || exact_source_sha256.empty()) {
+        if (!est.completed_frame_valid || est.completed_frame_id != global_sequence || est.publication.frame_id != global_sequence || est.publication.observation_timestamp_us != observation_timestamp_us || exact_source_sha256.empty()) {
           BOOST_LOG(error) << "sbs-bench: text mask qualification cannot attribute the current source";
           return 6;
         }
@@ -3081,14 +2380,13 @@ namespace sbs_bench {
         std::string qualification_error;
         const auto qualified_draw = production_pass.command(
           {qualified_sbs_rtv.Get(), vs.Get(), ps.Get(), vp, sampler.Get()}, production_frame, &production_subtitles);
-        const bool rendered = subtitle_draw.record(dev.Get(), ctx.Get(), production_pass, qualified_draw,
-          est, subtitle_render, &evidence, qualification_error);
-        if (!rendered) {
+        if (!subtitle_qualification::record(dev.Get(), ctx.Get(), production_pass, qualified_draw, est,
+                                            subtitle_render, evidence, qualification_error)) {
           BOOST_LOG(error) << "sbs-bench: text mask draw qualification failed: " << qualification_error;
           return 6;
         }
         // These synchronous evidence copies are outside ordinary timing and metric artifacts.
-        // They describe the actual selected draw, including its legitimate GPU fallback kinds.
+        // They describe the actual selected draw.
         observe_publications();
         if (!device_conditional_publication || !models::host_sbs_gpu_completion_receipt::matches_publication(*device_conditional_publication, est.publication) || !estimator->publication_is_current(est.publication) || device_conditional_publication->depth != models::host_sbs_gpu_completion_receipt::depth_disposition_e::infer || !device_conditional_publication->depth_cache_authorized() || !device_conditional_publication->subtitle_is_current()) {
           BOOST_LOG(error) << "sbs-bench: text mask qualification evidence lacks its current authenticated completion receipt";
@@ -3107,26 +2405,25 @@ namespace sbs_bench {
         if (output_digest.empty()) {
           return 6;
         }
+        // One texture of the evidence: its file, its record and its texels.
+        const auto export_texture = [&]<class Value>(std::vector<Value> &texels, nlohmann::json &record, ID3D11ShaderResourceView *view,
+                                                     DXGI_FORMAT format, const char *name, const char *encoding,
+                                                     std::array<UINT, 4u> rect, ComPtr<ID3D11Texture2D> &stage) {
+          texels = export_native_texture<Value>(dev.Get(), ctx.Get(), view, format, encoding, fs::path(o.out),
+                                                evidence_directory / name, rect, stage, record);
+          if (texels.empty()) {
+            BOOST_LOG(error) << "sbs-bench: text mask qualification cannot export " << name;
+          }
+          return !texels.empty();
+        };
         // Preserve the literal t3 input of group preparation.
         // This is the native source crop, with no projection, filtering or CPU mask recreation.
-        const auto relative_mask = evidence_directory / "selected.u32";
         const auto mask_height = models::text_mask_source_crop_height(frame_width, frame_height);
-        ComPtr<ID3D11Resource> mask_resource;
-        ComPtr<ID3D11Texture2D> mask_texture;
-        est.text_matte->GetResource(&mask_resource);
-        D3D11_TEXTURE2D_DESC mask_desc {};
-        if (FAILED(mask_resource.As(&mask_texture))) {
-          return 6;
-        }
-        mask_texture->GetDesc(&mask_desc);
-        if (mask_desc.Width != frame_width || mask_desc.Height != mask_height || !publish_file_atomically(fs::path(o.out) / relative_mask, [&](const fs::path &temporary) {
-              return dump_text_band_texture(dev.Get(), ctx.Get(), est.text_matte.Get(), DXGI_FORMAT_R32_UINT, sizeof(std::uint32_t), temporary, qualified_mask_stage);
-            })) {
-          BOOST_LOG(error) << "sbs-bench: text mask qualification literal native mask export failed";
-          return 6;
-        }
-        const auto mask_digest = sha256_file_hex(fs::path(o.out) / relative_mask);
-        if (mask_digest.empty()) {
+        const std::array<UINT, 4u> mask_rect {0u, frame_height - mask_height, frame_width, frame_height};
+        std::vector<std::uint32_t> marks, words_read;
+        nlohmann::json selected_mask, alpha8;
+        if (!export_texture(marks, selected_mask, est.text_matte.Get(), DXGI_FORMAT_R32_UINT,
+                            "selected.u32", "r32_uint_little_endian_0_1_or_2", mask_rect, qualified_mask_stage)) {
           return 6;
         }
         // Observe existing producer buffers only after this exact selected completed draw.
@@ -3139,181 +2436,128 @@ namespace sbs_bench {
           BOOST_LOG(error) << "sbs-bench: producer diagnostics lost their exact completed selected role";
           return 6;
         }
-        {
-          const auto dump_buffer = [&](ID3D11Buffer *buffer, UINT bytes, const fs::path &file) {
-            return buffer && publish_file_atomically(fs::path(o.out) / file, [&](const fs::path &temporary) {
-              return dump_text_mask_working_buffer(dev.Get(), ctx.Get(), buffer, bytes, temporary, evidence_buffer_stage);
-            });
-          };
-          // The step record: whether the mask network ran for this observation.
-          const auto step_path = evidence_directory / "step.u32";
-          std::array<std::uint32_t, models::host_sbs_text_protection::step_bytes / 4u> step {};
-          if (!dump_buffer(stages->work.Get(), sizeof(step), step_path) ||
-              !read_exact_file(fs::path(o.out) / step_path, step.data(), sizeof(step))) {
-            BOOST_LOG(error) << "sbs-bench: the text protection's step record is unavailable";
+        if (!export_texture(words_read, alpha8, stages->alpha8.Get(), DXGI_FORMAT_R32_UINT,
+                            "alpha8.u32", "r32_uint_little_endian_alpha8", mask_rect, qualified_mask_stage)) {
+          return 6;
+        }
+        // The step record: whether the mask network ran for this observation.
+        const auto step_path = evidence_directory / "step.u32";
+        std::array<std::uint32_t, models::host_sbs_text_protection::step_bytes / 4u> step {};
+        const std::string_view step_record {reinterpret_cast<const char *>(step.data()), sizeof(step)};
+        if (!readback::read_words(dev.Get(), ctx.Get(), stages->work.Get(), evidence_buffer_stage, step) ||
+            !publish_bytes_atomically(fs::path(o.out) / step_path, step_record)) {
+          BOOST_LOG(error) << "sbs-bench: the text protection's step record is unavailable";
+          return 6;
+        }
+        // The identity the draw read says the matte and the scene of this observation can be used,
+        // and the step record says the mask network ran for it.
+        namespace identity_layout = models::host_sbs_text_protection::layout;
+        if (evidence.identity[identity_layout::TEXT_IDENTITY_CURRENT_WORD] != 1u ||
+            evidence.identity[models::depth_coordinate_v2::text_identity_matte_valid_word] != 1u ||
+            evidence.identity[identity_layout::TEXT_IDENTITY_SCENE_READY_WORD] != 1u ||
+            step[0u] != models::host_sbs_text_protection::step_current) {
+          BOOST_LOG(error) << "sbs-bench: the draw did not bind a current text mask";
+          return 6;
+        }
+
+        // What the letters were drawn from, by the names of Dump 3D.
+        const std::array<UINT, 4u> source_rect {0u, 0u, frame_width, frame_height};
+        std::vector<std::uint32_t> letter_map;
+        std::vector<std::uint8_t> letter_ink, letter_behind;
+        nlohmann::json letters;
+        if (!export_texture(letter_map, letters["map"], evidence.letters[0], DXGI_FORMAT_R32_UINT, "letter_map.u32",
+                            "r32_uint_little_endian_text_number_plus_one_left_eye_above_right",
+                            {0u, 0u, (frame_width + 1u) / 2u, (frame_height + 1u) / 2u * 2u}, letter_stages[0]) ||
+            !export_texture(letter_ink, letters["ink"], evidence.letters[1], DXGI_FORMAT_R8_UNORM, "letter_ink.u8",
+                            "r8_unorm_opacity", source_rect, letter_stages[1]) ||
+            !export_texture(letter_behind, letters["behind"], evidence.letters[2], DXGI_FORMAT_R8G8B8A8_UNORM, "letter_behind.bin",
+                            "r8g8b8a8_unorm_colour_times_alpha", source_rect, letter_stages[2])) {
+          return 6;
+        }
+        const auto letter_shifts = readback::contents<float>(
+          dev.Get(), ctx.Get(), readback::source_of<ID3D11Buffer>(evidence.letters[3]).Get(), letter_shift_stage);
+        const auto &grid = evidence.grid;
+        const std::array<UINT, 4u> grid_rect {0u, 0u, grid.columns, grid.rows};
+        const auto labels = readback::texels<std::uint32_t>(dev.Get(), ctx.Get(), grid.groups, DXGI_FORMAT_R32_UINT, group_stage);
+
+        // Judge the picture with letters against the ordinary one, which is the scene alone.
+        const auto scene = readback::texels<std::uint8_t>(dev.Get(), ctx.Get(), sbs_tex.Get(), DXGI_FORMAT_B8G8R8A8_UNORM, qualified_sbs_stage);
+        const auto drawn = readback::texels<std::uint8_t>(dev.Get(), ctx.Get(), qualified_sbs_tex.Get(), DXGI_FORMAT_B8G8R8A8_UNORM, qualified_sbs_stage);
+        const auto places = readback::texels<float>(dev.Get(), ctx.Get(), warp_mapping_tex.Get(), DXGI_FORMAT_R32G32_FLOAT, warp_mapping_stage);
+        subtitle_qualification::findings_t findings;
+        if (labels.empty() || letter_shifts.empty() ||
+            !subtitle_qualification::check_picture({
+                .width = frame_width,
+                .height = frame_height,
+                .packed_width = sbs_w,
+                .packed_height = sbs_h,
+                .content_scale_x = resolved_output_geometry->content_scale_x,
+                .content_scale_y = resolved_output_geometry->content_scale_y,
+                .source = img.bgra,
+                .scene = scene,
+                .drawn = drawn,
+                .places = places,
+                .marks = marks,
+                .map = letter_map,
+                .ink = letter_ink,
+                .behind = letter_behind,
+                .shifts = letter_shifts,
+                .text_found = std::ranges::any_of(labels, [](const std::uint32_t label) { return label != 0u; }),
+              }, findings, qualification_error)) {
+          BOOST_LOG(error) << "sbs-bench: the letters of frame " << output_id << " are wrong: "
+                           << (qualification_error.empty() ? "their evidence cannot be read" : qualification_error);
+          return 6;
+        }
+        const auto shifts_path = evidence_directory / "letter_shifts.f32";
+        const auto shifts_record = bytes_of(letter_shifts).substr(0u, findings.texts * 4u * sizeof(float));
+        if (!publish_bytes_atomically(fs::path(o.out) / shifts_path, shifts_record)) {
+          return 6;
+        }
+        letters["shifts"] = {{"file", shifts_path.generic_string()}, {"sha256", sha256_hex(shifts_record)},
+                             {"count", findings.texts}, {"byte_count", shifts_record.size()},
+                             {"format", "float32_little_endian_left_xy_right_xy_source_pixels"}};
+
+        const auto &publication = est.publication;
+        if (o.text_groups) {
+          const auto content = est.field_content;
+          nlohmann::json group_labels, coverage;
+          if (!export_texture(words_read, group_labels, grid.groups, DXGI_FORMAT_R32_UINT, "groups.u32",
+                              "r32_uint_little_endian_block_id", grid_rect, group_stage) ||
+              !export_texture(words_read, coverage, grid.coverage, DXGI_FORMAT_R32_UINT, "coverage.u32",
+                              "r32_uint_little_endian_depth_bits_4x4", grid_rect, group_stage)) {
             return 6;
           }
-          // The identity the draw read says the matte of this observation was made, and the
-          // step record says the mask network ran for it.
-          const bool current = evidence.identity[2u] == 1u &&
-                               evidence.identity[models::depth_coordinate_v2::text_identity_matte_valid_word] == 1u &&
-                               step[0u] == models::host_sbs_text_protection::step_current;
-          // Protected: a pixel of the mask is held at the plane. Empty: the mask is this
-          // observation's and marks nothing, or its depth cannot be used.
-          const bool active = current && evidence.identity[26u] == 1u;
-          if (!current) {
-            BOOST_LOG(error) << "sbs-bench: the draw did not bind a current text mask";
-            return 6;
-          }
-          const std::array<UINT, 4u> rect {0u, frame_height - mask_height, frame_width, frame_height};
-          nlohmann::json alpha8;
-          if (!export_native_band_texture(dev.Get(), ctx.Get(), stages->alpha8.Get(), DXGI_FORMAT_R32_UINT,
-                "r32_uint_little_endian_alpha8", fs::path(o.out), evidence_directory / "alpha8.u32", rect, evidence_field_stage, alpha8)) {
-            BOOST_LOG(error) << "sbs-bench: text mask alpha export failed";
-            return 6;
-          }
-          const auto binding = [&](const fs::path &file, UINT bytes) {
-            return nlohmann::json {{"file", file.generic_string()}, {"sha256", sha256_file_hex(fs::path(o.out) / file)},
-              {"word_count", bytes / 4u}, {"byte_count", bytes}, {"format", "uint32-little-endian"}};
-          };
-          const auto &publication = est.publication;
-          if (o.text_groups) {
-            const auto content = est.field_content;
-            const auto grid = evidence.grid;
-            nlohmann::json labels, coverage;
-            if (!grid.groups || !export_native_band_texture(dev.Get(), ctx.Get(), grid.groups, DXGI_FORMAT_R32_UINT,
-                  "r32_uint_little_endian_block_id", fs::path(o.out), evidence_directory / "groups.u32",
-                  {0u, 0u, grid.columns, grid.rows}, group_stage, labels) ||
-                !export_native_band_texture(dev.Get(), ctx.Get(), grid.coverage, DXGI_FORMAT_R32_UINT,
-                  "r32_uint_little_endian_depth_bits_4x4", fs::path(o.out), evidence_directory / "coverage.u32",
-                  {0u, 0u, grid.columns, grid.rows}, group_stage, coverage)) {
-              BOOST_LOG(error) << "sbs-bench: text group export failed";
-              return 6;
-            }
-            grouped_frames.push_back({
-              {"completed_frame_id", est.completed_frame_id}, {"observation_timestamp_us", publication.observation_timestamp_us},
-              {"source_snapshot_sha256", exact_source_sha256}, {"selected_mask_sha256", mask_digest},
-              {"field_size", {est.field_width, est.field_height}},
-              {"field_content", {content.left, content.top, content.right, content.bottom}},
-              {"labels", std::move(labels)}, {"coverage", std::move(coverage)}
-            });
-            // Export the immutable Base sampled by the group pass.
-            if (o.text_group_planes && !export_native_band_texture(dev.Get(), ctx.Get(), est.final_parallax(),
-                  DXGI_FORMAT_R32_FLOAT, "r32_float_little_endian_base_q", fs::path(o.out),
-                  evidence_directory / "base.f32",
-                  {0u, 0u, static_cast<UINT>(est.field_width), static_cast<UINT>(est.field_height)},
-                  final_parallax_field_stage, grouped_frames.back()["base"])) {
-              BOOST_LOG(error) << "sbs-bench: text group Base export failed";
-              return 6;
-            }
-            if (o.text_group_planes) {
-              const auto stats = evidence_directory / "planes.u32";
-              const UINT bytes = 16u * (grid.columns * grid.rows + 1u);
-              if (!dump_text_mask_working_buffer(dev.Get(), ctx.Get(), text_groups.stats(), bytes,
-                                                fs::path(o.out) / stats, group_stats_stage) ||
-                  !export_native_band_texture(dev.Get(), ctx.Get(), evidence.eyes, DXGI_FORMAT_R32_FLOAT,
-                    "r32_float_little_endian_stacked_eyes", fs::path(o.out), evidence_directory / "eyes.f32",
-                    {0u, 0u, subtitle_render.source_width, 2u * subtitle_render.source_height},
-                    group_eyes_stage, grouped_frames.back()["eyes"])) {
-                BOOST_LOG(error) << "sbs-bench: grouped GPU draw export failed";
-                return 6;
-              }
-              // Time only the live compute and ordinary scene draw, after the evidence
-              // copies. Batch the queries so there is no CPU wait between samples.
-              if (time_warp) {
-                std::array<ComPtr<ID3D11Query>, 8> stamps;
-                D3D11_QUERY_DESC desc {D3D11_QUERY_TIMESTAMP, 0};
-                for (auto &stamp : stamps) {
-                  if (FAILED(dev->CreateQuery(&desc, &stamp))) return 7;
-                }
-                ctx->Begin(warp_disjoint.Get());
-                ctx->End(stamps.front().Get());
-                for (std::size_t i = 1; i < stamps.size(); ++i) {
-                  auto sample = qualified_draw;
-                  if (!production_pass.prepare_group_field(ctx.Get(), sample, subtitle_render, production_subtitles).groups ||
-                      !platf::dxgi::record_host_sbs_v2_draw(ctx.Get(), sample)) {
-                    ctx->End(warp_disjoint.Get());
-                    return 7;
-                  }
-                  ctx->End(stamps[i].Get());
-                }
-                ctx->End(warp_disjoint.Get());
-                ctx->Flush();
-                D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock {};
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-                HRESULT hr;
-                while ((hr = ctx->GetData(warp_disjoint.Get(), &clock, sizeof(clock), D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE) {
-                  if (std::chrono::steady_clock::now() >= deadline) return 7;
-                  std::this_thread::sleep_for(std::chrono::microseconds(100));
-                }
-                if (hr != S_OK || clock.Disjoint || !clock.Frequency) return 7;
-                std::array<double, 7> ms {};
-                UINT64 previous = 0;
-                for (std::size_t i = 0; i < stamps.size(); ++i) {
-                  UINT64 tick;
-                  if (ctx->GetData(stamps[i].Get(), &tick, sizeof(tick), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK || tick < previous) return 7;
-                  if (i) ms[i - 1] = double(tick - previous) * 1000.0 / double(clock.Frequency);
-                  previous = tick;
-                }
-                std::sort(ms.begin(), ms.end());
-                grouped_frames.back()["gpu_ms"]["grouped_total"] = ms[ms.size() / 2];
-              }
-              grouped_frames.back()["planes"] = {{"file", stats.generic_string()}, {"sha256", sha256_file_hex(fs::path(o.out) / stats)}};
-            }
-          }
-          qualified_text_mask_frames.push_back({
-            {"observation_ordinal", global_sequence}, {"source_file", current_frame.filename().string()},
-            {"source_file_id", output_id}, {"source_snapshot_sha256", exact_source_sha256}, {"source_size", {frame_width, frame_height}},
+          grouped_frames.push_back({
             {"completed_frame_id", est.completed_frame_id}, {"observation_timestamp_us", publication.observation_timestamp_us},
-            {"transaction_token", publication.transaction_token}, {"analysis_generation", publication.analysis_generation},
-            {"bindings_observed", evidence.bindings_observed},
-            {"text_identity", evidence.identity},
-            {"branch", active ? "active" : "empty"}, {"step", step},
-            {"step_buffer", binding(step_path, sizeof(step))},
-            {"selected_mask", {{"file", relative_mask.generic_string()}, {"sha256", mask_digest},
-                {"size", {frame_width, mask_height}}, {"source_rect", rect},
-                {"byte_count", static_cast<std::uint64_t>(frame_width) * mask_height * 4u}, {"format", "r32_uint_little_endian_0_1_or_2"}}},
-            {"alpha8", alpha8}, {"output_file", relative_output.generic_string()}, {"output_sha256", output_digest},
-            {"output_size", {sbs_w, sbs_h}},
-            {"renderer", "ordinary-v2"}, {"group_shader_sha256", text_groups.closure()}
+            {"source_snapshot_sha256", exact_source_sha256}, {"selected_mask_sha256", selected_mask["sha256"]},
+            {"field_size", {est.field_width, est.field_height}},
+            {"field_content", {content.left, content.top, content.right, content.bottom}},
+            {"labels", std::move(group_labels)}, {"coverage", std::move(coverage)}
           });
         }
-      }
-
-      if (o.artifacts == artifact_mode_e::evaluation) {
-        // Offline-only mask pass, deliberately outside the production warp timestamp/CPU sample.
-        // Red marks finite-boundary extrapolation of the actual selected Base/UI source U.
-        auto diagnostic_draw = ordinary_command;
-        diagnostic_draw.render_targets[0] = warp_mask_rtv.Get();
-        diagnostic_draw.pixel_shader = mask_ps.Get();
-        if (!platf::dxgi::record_host_sbs_v2_draw(ctx.Get(), diagnostic_draw)) return 6;
-
-        // Offline-only exact inverse-warp mapping. This deliberately repeats the production
-        // source selector after timing has ended: metric labels receive the shader's actual sampled
-        // source coordinate instead of estimating correspondence again from the rendered colors.
-        diagnostic_draw.render_targets[0] = warp_mapping_rtv.Get();
-        diagnostic_draw.pixel_shader = mapping_ps.Get();
-        if (!platf::dxgi::record_host_sbs_v2_draw(ctx.Get(), diagnostic_draw)) return 6;
-
-        char mapping_name[64];
-        snprintf(mapping_name, sizeof(mapping_name), "warp_map_%s.f32", output_id.c_str());
-        if (!dump_float_texture(dev.Get(), ctx.Get(), warp_mapping_tex.Get(),
-                                fs::path(o.out) / mapping_name, warp_mapping_stage)) {
-          BOOST_LOG(error) << "sbs-bench: failed writing " << mapping_name;
-          return 6;
-        }
-
-        char mask_name[64];
-        snprintf(mask_name, sizeof(mask_name), "warp_mask_%s.png", output_id.c_str());
-        if (!dump_bgra8_texture(dev.Get(), ctx.Get(), warp_mask_tex.Get(),
-                           fs::path(o.out) / mask_name, warp_mask_stage)) {
-          return 6;
-        }
+        qualified_text_mask_frames.push_back({
+          {"observation_ordinal", global_sequence}, {"source_file", current_frame.filename().string()},
+          {"source_file_id", output_id}, {"source_snapshot_sha256", exact_source_sha256}, {"source_size", {frame_width, frame_height}},
+          {"completed_frame_id", est.completed_frame_id}, {"observation_timestamp_us", publication.observation_timestamp_us},
+          {"transaction_token", publication.transaction_token}, {"analysis_generation", publication.analysis_generation},
+          {"text_identity", evidence.identity},
+          {"branch", findings.texts ? "active" : "empty"}, {"step", step},
+          {"step_buffer", {{"file", step_path.generic_string()}, {"sha256", sha256_hex(step_record)},
+            {"word_count", step.size()}, {"byte_count", sizeof(step)}, {"format", "uint32-little-endian"}}},
+          {"selected_mask", std::move(selected_mask)}, {"alpha8", std::move(alpha8)},
+          {"letters", std::move(letters)},
+          {"picture_check", {{"texts", findings.texts}, {"scene_pixels", findings.scene_pixels},
+            {"letter_pixels", findings.letter_pixels}, {"behind_pixels", findings.behind_pixels},
+            {"letter_error_codes", findings.letter_error}, {"behind_error_codes", findings.behind_error}}},
+          {"output_file", relative_output.generic_string()}, {"output_sha256", output_digest},
+          {"output_size", {sbs_w, sbs_h}},
+          {"renderer", "ordinary-v2"}, {"group_shader_sha256", text_groups.closure()}
+        });
       }
 
       // Convert Video hands the packed frame to the worker, HDR as linear scRGB FP16. Evaluation
       // writes SDR PNG.
-      ctx->CopyResource(sbs_stage.Get(), final_sbs_tex);
+      ctx->CopyResource(sbs_stage.Get(), sbs_tex.Get());
       D3D11_MAPPED_SUBRESOURCE m = {};
       bool output_completed = false;
       std::optional<post_render_frame_t> asynchronous_output;
@@ -3374,117 +2618,50 @@ namespace sbs_bench {
           output_completed = true;
         }
         if (o.artifacts == artifact_mode_e::evaluation) {
-          if (direct_parallax_mode) {
-            // Displacement and semantic depth intentionally remain distinct. The limiter may lower
-            // a foreground texel's final parallax without changing the canonical semantic order,
-            // so scoring the conditioned displacement as "depth" would let safety conditioning
-            // redefine the evidence used to judge itself.
-            // Republish the exact bytes uploaded to both SRVs: canonical order is the evaluator's
-            // unbounded depth authority, while encoded final parallax remains a separate geometry
-            // artifact. Their hashes are authenticated by the manifest written below.
-            const fs::path depth_path =
-              fs::path(o.out) / ("depth_" + output_id + ".f32");
-            const fs::path parallax_path =
-              fs::path(o.out) / ("parallax_" + output_id + ".f32");
-            if (!publish_float_field(depth_path, direct_order_values) ||
-                !publish_float_field(parallax_path, direct_parallax_values)) {
-              BOOST_LOG(error)
-                << "sbs-bench: cannot publish authenticated direct geometry artifacts for frame "
-                << output_id;
-              return 7;
-            }
-          } else {
-            // The estimator's normalized depth is a private normalized field with no geometry
-            // authority; scoring it against GT depth would be meaningless. The scored depth
-            // artifact is the authenticated raw model output, normalized per frame into the
-            // same 16-bit grayscale container dump_depth historically wrote.
-            char dname[64];
-            snprintf(dname, sizeof(dname), "depth_%s.png", output_id.c_str());
-            if (!est.raw_model_depth) {
-              BOOST_LOG(error) << "sbs-bench: v2 evaluation frame " << output_id
-                               << " published no authenticated raw model depth";
-              return 6;
-            }
-            if (!dump_raw_model_depth_png(dev.Get(), ctx.Get(), est.raw_model_depth.Get(),
-                                          est.raw_width, est.raw_height,
-                                          fs::path(o.out) / dname, raw_depth_stage)) {
-              BOOST_LOG(error) << "sbs-bench: failed writing " << dname;
-              return 6;
-            }
-            // Structure-consistency evidence: the V2 candidate parallax the renderer is actually
-            // shaped by, in the same per-frame min/max 16-bit container as the raw depth PNG.
-            char sname[64];
-            snprintf(sname, sizeof(sname), "structure_%s.png", output_id.c_str());
-            if (!est.v2_candidate_parallax) {
-              BOOST_LOG(error) << "sbs-bench: v2 evaluation frame " << output_id
-                               << " published no candidate-parallax structure field";
-              return 6;
-            }
-            const fs::path candidate_path = o.capture_candidate ?
-              fs::path(o.out) / ("candidate_" + output_id + ".f32") : fs::path {};
-            if (!dump_structure_field_png(dev.Get(), ctx.Get(),
-                                          est.v2_candidate_parallax.Get(),
-                                          fs::path(o.out) / sname, structure_field_stage, candidate_path)) {
-              BOOST_LOG(error) << "sbs-bench: failed writing " << sname;
-              return 6;
-            }
-
-            if (o.capture_candidate) {
-              const auto digest = sha256_file_hex(candidate_path);
-              if (digest.empty() || candidate_hashes.contains(output_id)) {
-                BOOST_LOG(error) << "sbs-bench: failed authenticating " << candidate_path;
-                return 6;
-              }
-              candidate_hashes[output_id] = digest;
-            }
-            if (device_conditional_replay_evidence) {
-              // Private adaptive replay evidence records the complete atomic depth, text mask and plane field
-              // sampled directly by the renderer.
-              const auto dump_replay_field = [&] (
-                ID3D11ShaderResourceView *field,
-                const char *role,
-                const fs::path &path,
-                ComPtr<ID3D11Texture2D> &stage
-              ) {
-                ComPtr<ID3D11Resource> resource;
-                ComPtr<ID3D11Texture2D> texture;
-                if (!field ||
-                    (field->GetResource(&resource), FAILED(resource.As(&texture)))) {
-                  BOOST_LOG(error) << "sbs-bench: adaptive replay frame " << output_id
-                                   << " published no " << role << " field";
-                  return false;
-                }
-                if (!dump_float_texture(
-                      dev.Get(), ctx.Get(), texture.Get(), path, stage
-                    )) {
-                  BOOST_LOG(error) << "sbs-bench: failed writing " << path;
-                  return false;
-                }
-                return true;
-              };
-              const auto final_parallax_path =
-                fs::path(o.out) / ("final_parallax_" + output_id + ".f32");
-              if (!dump_replay_field(
-                    est.final_parallax(),
-                    "final parallax",
-                    final_parallax_path,
-                    final_parallax_field_stage
-                  )) {
-                return 6;
-              }
-            }
-
+          const auto depth_name = "depth_" + output_id + ".png";
+          if (!dump_raw_model_depth_png(dev.Get(), ctx.Get(), est.raw_model_depth.Get(),
+                                        est.raw_width, est.raw_height,
+                                        fs::path(o.out) / depth_name, raw_depth_stage)) {
+            BOOST_LOG(error) << "sbs-bench: failed writing " << depth_name;
+            return 6;
           }
-          // The fixed live calibration keeps the edge-selective EMA enabled, so the moving-edge
-          // snap mask remains a per-frame evaluation artifact.
-          static_assert(config::host_sbs_v2_live_calibration::edge_change > 0.0);
-          {
-            char mname[64];
-            snprintf(mname, sizeof(mname), "ema_mask_%s.png", output_id.c_str());
-            if (!dump_uint_mask(dev.Get(), ctx.Get(), est.ema_motion_mask.Get(),
-                           fs::path(o.out) / mname, ema_mask_stage)) {
+          const auto field = models::host_sbs_eye_field::companions(est.final_parallax());
+          const std::array drawn_views {est.final_parallax(), field.eyes.Get(), field.rows.Get()};
+          for (std::size_t index = 0; index < drawn_fields.size(); ++index) {
+            auto &drawn_field = drawn_fields[index];
+            const auto texture = readback::source_of<ID3D11Texture2D>(drawn_views[index]);
+            D3D11_TEXTURE2D_DESC desc {};
+            if (texture) {
+              texture->GetDesc(&desc);
+            }
+            const std::array<UINT, 2> size {desc.Width, desc.Height};
+            const auto name = drawn_field.name + ("_" + output_id) + ".f32";
+            if ((drawn_field.size[0] && drawn_field.size != size) ||
+                !dump_float_texture(dev.Get(), ctx.Get(), texture.Get(), DXGI_FORMAT_R32_FLOAT,
+                                    fs::path(o.out) / name, drawn_field.stage)) {
+              BOOST_LOG(error) << "sbs-bench: failed writing " << name;
               return 6;
             }
+            drawn_field.size = size;
+          }
+          // The record of the picture the fields were made from. A picture without a valid depth is
+          // drawn flat, which is nothing to score. An inferred picture owns its depth, a kept
+          // depth names the earlier picture it was made from.
+          namespace depth_contract = models::depth_coordinate_v2;
+          depth_state_words_t depth_state {};
+          if (!readback::read_words(dev.Get(), ctx.Get(), readback::source_of<ID3D11Buffer>(est.v2_state.Get()).Get(),
+                                    depth_state_stage, depth_state) ||
+              !depth_contract::state_words_are_valid(depth_state) || !depth_contract::state_is_authorised(depth_state) ||
+              std::bit_cast<float>(depth_state[depth_contract::state_in_front]) != sbs_cfg.depth.front ||
+              std::bit_cast<float>(depth_state[depth_contract::state_behind]) != sbs_cfg.depth.behind ||
+              depth_contract::state_clock(depth_state) > observation_timestamp_us ||
+              (!o.device_conditional_replay && depth_contract::state_clock(depth_state) != observation_timestamp_us)) {
+            BOOST_LOG(error) << "sbs-bench: frame " << output_id << " has no valid depth of its own";
+            return 6;
+          }
+          if (!publish_json_atomically(fs::path(o.out) / ("v2_state_" + output_id + ".json"), depth_state_json(depth_state))) {
+            BOOST_LOG(error) << "sbs-bench: cannot write the depth state of frame " << output_id;
+            return 6;
           }
           char rname[64];
           snprintf(rname, sizeof(rname), "raw_%s.f32", output_id.c_str());
@@ -3500,15 +2677,18 @@ namespace sbs_bench {
             BOOST_LOG(error) << "sbs-bench: failed writing " << rname;
             return 6;
           }
-          if (!raw_shape_written && est.raw_width > 0 && est.raw_height > 0) {
-            std::ofstream shape(fs::path(o.out) / "raw_shape.json");
-            if (shape) {
-              shape << "{\n  \"schema\": 1,\n  \"width\": " << est.raw_width
-                    << ",\n  \"height\": " << est.raw_height
-                    << ",\n  \"dtype\": \"float32-le\",\n"
-                       "  \"layout\": \"row-major\",\n"
-                       "  \"stage\": \"raw model output before transform/normalization/EMA/curvature\"\n}\n";
-              raw_shape_written = true;
+          if (!raw_shape_written) {
+            raw_shape_written = publish_json_atomically(fs::path(o.out) / "raw_shape.json", {
+              {"schema", 1u},
+              {"width", est.raw_width},
+              {"height", est.raw_height},
+              {"dtype", "float32-le"},
+              {"layout", "row-major"},
+              {"stage", "raw model output before the depth field"},
+            });
+            if (!raw_shape_written) {
+              BOOST_LOG(error) << "sbs-bench: cannot write raw_shape.json";
+              return 6;
             }
           }
         }
@@ -3632,7 +2812,7 @@ namespace sbs_bench {
 
       using namespace models::host_sbs_gpu_trace;
       const nlohmann::ordered_json replay_trace_contract {
-        {"schema", 4},
+        {"schema", 5},
         {"role", "shared production estimator joint analysis refresh; offline ordered full-frame admission"},
         {"raw_trace", raw_trace_path.filename().string()},
         {"ring", {
@@ -3667,8 +2847,8 @@ namespace sbs_bench {
           {"abstention", trace_summary.subtitle_abstention},
         }},
         {"per_frame_artifact_scope", {
-          {"current_output", "sbs_*.png and authenticated final_parallax_*.f32"},
-          {"branch_dependent", "depth/raw/structure/ema artifacts are branch-dependent/frozen: current on infer and retained from the last infer on reuse"},
+          {"current_output", "sbs_*.png with the fields it was drawn from: base_parallax_*.f32, eye_shifts_*.f32, shown_rows_*.f32 and v2_state_*.json"},
+          {"branch_dependent", "depth_*.png and raw_*.f32 are current on infer and retained from the last infer on reuse; the clock in v2_state_*.json is the observation time of the frame they belong to"},
           {"do_not_interpret_as", "current-frame DAV2 inference evidence without the authenticated trace disposition"},
         }},
         {"gpu_trace_source", {
@@ -3678,13 +2858,7 @@ namespace sbs_bench {
           {"closure_sha256", est.gpu_trace_provenance->source_closure_sha256},
         }},
       };
-      std::ofstream replay_trace_meta(
-        fs::path(o.out) / "device_conditional_replay.json",
-        std::ios::binary | std::ios::trunc
-      );
-      replay_trace_meta << replay_trace_contract.dump(2) << '\n';
-      replay_trace_meta.flush();
-      if (!replay_trace_meta.good()) {
+      if (!publish_json_atomically(fs::path(o.out) / "device_conditional_replay.json", replay_trace_contract)) {
         BOOST_LOG(error)
           << "sbs-bench: cannot write device-conditional replay metadata";
         return 8;
@@ -3709,29 +2883,26 @@ namespace sbs_bench {
         BOOST_LOG(error) << "sbs-bench: cannot publish incomplete text mask qualification";
         return 8;
       }
-      {
-        if (o.text_groups && (grouped_frames.size() != completed_frame_count ||
-            !publish_json_atomically(fs::path(o.out) / "text_groups.json", {
-              {"schema", 2u}, {"shader_source_closure_sha256", text_groups.closure()},
-              {"minimum_depth_cells", models::host_sbs_text_groups::minimum_depth_cells},
-              {"has_base", o.text_group_planes},
-              {"executable_sha256", executable_digest}, {"frames", grouped_frames}
-            }))) {
-          BOOST_LOG(error) << "sbs-bench: could not publish text group evidence";
-          return 8;
-        }
-        if (!publish_json_atomically(fs::path(o.out) / "text_mask_qualification.json", {
-              {"schema", 11u}, {"status", "COMPLETE"},
-              {"role", "file-fed-actual-completed-text-mask"},
-              {"source_transfer", "encoded-srgb"}, {"frame_count", completed_frame_count}, {"executable_sha256", executable_digest},
-              {"observation_timeline", {"text-mask/observation.timeline", observation_timeline_sha256}},
-              {"model", {{"network_onnx", models::text_mask_model_artifact_onnx_sha256},
-                         {"cutoff_alpha8", models::host_sbs_text_mask::cutoff_alpha8}}},
-              {"frames", qualified_text_mask_frames}
-            })) {
-          BOOST_LOG(error) << "sbs-bench: cannot publish complete text mask evidence";
-          return 8;
-        }
+      if (o.text_groups && (grouped_frames.size() != completed_frame_count ||
+          !publish_json_atomically(fs::path(o.out) / "text_groups.json", {
+            {"schema", 3u}, {"shader_source_closure_sha256", text_groups.closure()},
+            {"minimum_depth_cells", models::host_sbs_text_groups::minimum_depth_cells},
+            {"executable_sha256", executable_digest}, {"frames", grouped_frames}
+          }))) {
+        BOOST_LOG(error) << "sbs-bench: could not publish text group evidence";
+        return 8;
+      }
+      if (!publish_json_atomically(fs::path(o.out) / "text_mask_qualification.json", {
+            {"schema", 12u}, {"status", "COMPLETE"},
+            {"role", "file-fed-actual-completed-text-mask"},
+            {"source_transfer", "encoded-srgb"}, {"frame_count", completed_frame_count}, {"executable_sha256", executable_digest},
+            {"observation_timeline", {"text-mask/observation.timeline", observation_timeline_sha256}},
+            {"model", {{"network_onnx", models::text_mask_model_artifact_onnx_sha256},
+                       {"cutoff_alpha8", models::host_sbs_text_mask::cutoff_alpha8}}},
+            {"frames", qualified_text_mask_frames}
+          })) {
+        BOOST_LOG(error) << "sbs-bench: cannot publish complete text mask evidence";
+        return 8;
       }
     }
     if (convex2x_runtime_provenance) {
@@ -3820,66 +2991,6 @@ namespace sbs_bench {
         return 8;
       }
     }
-    std::string direct_parallax_manifest_sha256;
-    std::string depth_coordinate_v2_state_trace_sha256;
-    if (depth_coordinate_v2_gpu_mode) {
-      const fs::path state_trace_path =
-        fs::path(o.out) / "depth_coordinate_v2_state_trace.json";
-      std::string gpu_replay_error;
-      if (!depth_coordinate_v2_gpu->write_state_trace(
-            state_trace_path,
-            gpu_replay_error
-          ) ||
-          (depth_coordinate_v2_state_trace_sha256 =
-             sha256_file_hex(state_trace_path)).empty()) {
-        BOOST_LOG(error) << "sbs-bench: cannot publish native v2 GPU state trace"
-                         << (gpu_replay_error.empty() ? "" : ": " + gpu_replay_error);
-        return 7;
-      }
-    }
-    if (direct_parallax_mode &&
-        applied_direct_parallax_frames != completed_frame_count) {
-      BOOST_LOG(error) << "sbs-bench: applied " << applied_direct_parallax_frames
-                       << " of " << completed_frame_count
-                       << " expected direct-parallax fields";
-      return 7;
-    }
-    if (direct_parallax_mode) {
-      nlohmann::ordered_json manifest = {
-        {"schema", direct_geometry_manifest_schema},
-        {"dtype", "float32-le"},
-        {"layout", "row-major"},
-        {"stored_range", {0.0, 1.0}},
-        {"zero_encoding", 0.5},
-        {"decode_source_u_one_eye", std::string {
-                                            models::depth_coordinate_v2::
-                                              direct_parallax_decode_expression
-        }},
-        {"displacement_semantics", "signed-source-u-positive-nearward-not-order"},
-        {"maximum_horizontal_source_u_slope", direct_parallax_max_horizontal_slope},
-        {"renderer_inverse", "contractive-fixed-point-11-iterations-v1"},
-        {"renderer_uses_order", false},
-        {"order_dtype", "float32-le"},
-        {"order_range", "finite-unbounded"},
-        {"order_high_is_near", true},
-        {"order_role", "diagnostic-semantic-depth-only-v1"},
-        {"depth_artifact_semantics", "canonical-pre-limiter-order-float32-v1"},
-        {"parallax_artifact_semantics", "encoded-conditioned-final-parallax-float32-v1"},
-        {"fields", direct_parallax_fields},
-      };
-      const std::string serialized = manifest.dump(2) + "\n";
-      direct_parallax_manifest_sha256 = sha256_hex(serialized);
-      std::ofstream manifest_stream(
-        fs::path(o.out) / "direct_parallax_manifest.json",
-        std::ios::binary | std::ios::trunc
-      );
-      manifest_stream.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
-      manifest_stream.flush();
-      if (!manifest_stream.good()) {
-        BOOST_LOG(error) << "sbs-bench: cannot write direct_parallax_manifest.json";
-        return 7;
-      }
-    }
     if (o.artifacts == artifact_mode_e::evaluation && !warp_mapping_shape_written) {
       BOOST_LOG(error) << "sbs-bench: no warp mapping shape contract was written";
       return 8;
@@ -3892,294 +3003,165 @@ namespace sbs_bench {
     // Existing evaluation readbacks have completed the last rendered frame. Make one final
     // nonblocking receipt poll; missing records remain visible rather than adding a GPU wait.
     observe_publications();
-    if (estimator) {
-      const nlohmann::ordered_json receipt_evidence {
-        {"schema", 1u},
-        {"observation_timeline_provided", !observation_timestamps.empty()},
-        {"submitted", publication_transport.submitted},
-        {"skipped", publication_transport.skipped},
-        {"decoded", publication_transport.decoded},
-        {"decode_failed", publication_transport.decode_failed},
-        {"decoded_infer", publication_receipt_infer},
-        {"decoded_reuse", publication_receipt_reuse},
-        {"geometry_valid", publication_receipt_geometry_valid},
-        {"depth_owner_valid", publication_receipt_owner_valid},
-        {"matching_current_publication", publication_receipt_current},
-        {"stale_publication", publication_receipt_stale},
-        {"failure_polls", publication_receipt_failures},
-      };
-      std::ofstream evidence_stream(fs::path(o.out) / "publication_receipts.json");
-      evidence_stream << receipt_evidence.dump(2) << '\n';
-      if (!evidence_stream.good()) {
-        BOOST_LOG(error) << "sbs-bench: cannot write publication_receipts.json";
-        return 8;
-      }
-      BOOST_LOG(info) << "sbs-bench: publication receipts infer/reuse/current/stale/failure="
-                      << publication_receipt_infer << '/' << publication_receipt_reuse << '/'
-                      << publication_receipt_current << '/' << publication_receipt_stale << '/'
-                      << publication_receipt_failures;
+    if (!publish_json_atomically(fs::path(o.out) / "publication_receipts.json", {
+          {"schema", 2u},
+          {"submitted", publication_transport.submitted},
+          {"skipped", publication_transport.skipped},
+          {"decoded", publication_transport.decoded},
+          {"decode_failed", publication_transport.decode_failed},
+          {"decoded_infer", publication_receipt_infer},
+          {"decoded_reuse", publication_receipt_reuse},
+          {"geometry_valid", publication_receipt_geometry_valid},
+          {"depth_owner_valid", publication_receipt_owner_valid},
+          {"matching_current_publication", publication_receipt_current},
+          {"stale_publication", publication_receipt_stale},
+          {"failure_polls", publication_receipt_failures},
+        })) {
+      BOOST_LOG(error) << "sbs-bench: cannot write publication_receipts.json";
+      return 8;
     }
+    BOOST_LOG(info) << "sbs-bench: publication receipts infer/reuse/current/stale/failure="
+                    << publication_receipt_infer << '/' << publication_receipt_reuse << '/'
+                    << publication_receipt_current << '/' << publication_receipt_stale << '/'
+                    << publication_receipt_failures;
     sbs_perf::dump_json((fs::path(o.out) / "sbs_perf.json").string());
     if (o.artifacts == artifact_mode_e::evaluation) {
-      if (!direct_parallax_mode &&
-          (!est.raw_model_provenance || est.raw_width <= 0 || est.raw_height <= 0)) {
+      if (!est.raw_model_provenance || est.raw_width <= 0 || est.raw_height <= 0) {
         BOOST_LOG(error)
           << "sbs-bench: ordinary evaluation completed without exact raw-model provenance";
         return 8;
       }
-      // Machine-readable execution contract. Evaluation must not scrape human log prose. The
-      // independent evaluation-harness schema 22 attests the formal V2-only configuration
-      // surface. Private adaptive replay uses schemas 30 (treatment) and 31 (force oracle) so its
-      // additional exact-field evidence cannot silently expand run_eval's schema-22 contract;
-      // it is unrelated to Dump 3D and the independently versioned DVC2 contract (the direct-replay schema stays
-      // pinned by its own validator).
-      std::ofstream contract(fs::path(o.out) / "contract.json");
-      if (contract) {
-        contract << "{\n"
-                 << "  \"schema\": "
-                 << (direct_parallax_mode ?
-                       direct_geometry_contract_schema :
-                        (o.device_conditional_replay ?
-                           30u : (o.device_conditional_replay_control ? 31u : 22u)))
-                 << ",\n"
-                 << "  \"model\": " << json_string(model.name) << ",\n"
-                 << "  \"depth_step\": "
-                 << json_string(
-                      o.device_conditional_replay ?
-                        "gpu-device-conditional" :
-                        (o.device_conditional_replay_control ?
-                           "force-current-adaptive-replay" : "current-once")
-                    )
-                 << ",\n"
-                 << "  \"depth_reuse_interval\": "
-                 << (o.device_conditional_replay ? "null" : "1") << ",\n"
-                 << "  \"pop_strength\": " << sbs_cfg.pop_strength << ",\n"
-                 << "  \"volume\": " << (sbs_cfg.volume ? "true" : "false") << ",\n"
-                 << "  \"joint_plane_mode\": " << estimator_joint_plane_mode << ",\n";
-        if (!observation_timestamps.empty()) {
-          contract
-            << "  \"observation_timeline\": {\"schema\": "
-            << models::host_sbs_observation_timeline::schema
-            << ", \"timestamp_unit\": \"monotonic-source-us-plus-one\", \"count\": "
-            << observation_timestamps.size()
-            << ", \"sha256\": " << json_string(observation_timeline_sha256) << "},\n";
-        }
-        if (o.device_conditional_replay) {
-          contract
-            << "  \"device_conditional_replay\": {"
-               "\"enabled\": true, "
-               "\"scope\": \"shared estimator joint analysis refresh; offline full-frame admission\", "
-               "\"bootstrap\": \"force-infer\", "
-               "\"followup\": \"known-publication-actual-depth-owner\", "
-               "\"raw_trace\": \"device_conditional_gpu_trace_ring.u32\", "
-               "\"metadata\": \"device_conditional_replay.json\", "
-               "\"force_submissions\": "
-            << device_conditional_force_submissions
-            << ", \"gpu_undecided_submissions\": "
-            << device_conditional_gpu_submissions << "},\n";
-        } else if (o.device_conditional_replay_control) {
-          contract
-            << "  \"device_conditional_replay_control\": {"
-               "\"enabled\": true, "
-               "\"scope\": \"force-infer oracle for private adaptive replay\"},\n";
-        }
-        if (!direct_parallax_mode) {
-          const auto &provenance = *est.raw_model_provenance;
-          contract
-            << "  \"raw_model_provenance\": {"
-               "\"schema\": 1, \"model\": "
-            << json_string(provenance.depth_model)
-            << ", \"depth_model_url\": " << json_string(provenance.depth_model_url)
-            << ", \"onnx_sha256\": " << json_string(provenance.onnx_sha256)
-            << ", \"preprocess_profile\": "
-            << json_string(provenance.preprocess_profile)
-            << ", \"preprocess_source_closure_sha256\": "
-            << json_string(provenance.preprocess_source_closure_sha256)
-            << ", \"raw_width\": " << est.raw_width
-            << ", \"raw_height\": " << est.raw_height << "},\n";
-          if (device_conditional_replay_evidence) {
-            if (est.composite_depth_runtime_provenance) {
-              const auto &runtime = *est.composite_depth_runtime_provenance;
-              contract
-                << "  \"composite_runtime_provenance\": {"
-                   "\"schema\": 2, "
-                   "\"runtime\": \"dav2_zipdepth_convex2x_composite\", "
-                   "\"model\": "
-                << json_string(runtime.model)
-                << ", \"onnx_sha256\": " << json_string(runtime.onnx_sha256)
-                << ", \"embedded_dav2_onnx_sha256\": "
-                << json_string(runtime.embedded_dav2_onnx_sha256)
-                << ", \"zipdepth_checkpoint_sha256\": "
-                << json_string(runtime.zipdepth_checkpoint_sha256)
-                << ", \"guidance_preprocess_source_closure_sha256\": "
-                << json_string(runtime.guidance_preprocess_source_closure_sha256)
-                << ", \"engine_recipe\": " << json_string(runtime.engine_recipe)
-                << ", \"engine_artifact\": " << json_string(runtime.engine_artifact)
-                << ", \"active_engine_manifest\": "
-                << json_string(runtime.active_engine_manifest) << "},\n";
-            } else {
-              contract << "  \"composite_runtime_provenance\": null,\n";
-            }
-          }
-          if (convex2x_runtime_provenance) {
-            contract
-              << "  \"prod_zipdepth_convex2x_diagnostics\": {"
-                 "\"schema\": 2, \"sidecar\": "
-              << json_string(convex2x_diagnostics_filename)
-              << ", \"sidecar_sha256\": "
-              << json_string(convex2x_diagnostics_sha256)
-              << ", \"frame_count\": " << convex2x_diagnostic_frame_count
-              << ", \"input_file_pattern\": "
-                 "\"model_input_<frame-id>.f32\", "
-                 "\"output_file_pattern\": "
-                 "\"raw_<frame-id>.f32\", "
-                 "\"authority\": \"single-high-input-output-boundary\"},\n";
-          }
-          if (device_conditional_replay_evidence) {
-            contract
-              << "  \"adaptive_conditional\": {"
-                 "\"request_policy_schema\": "
-              << models::gpu_adaptive_transaction_policy_schema
-              << ", \"near_identical_detector_source_closure_sha256\": "
-              << json_string(
-                   models::host_sbs_shader_cache::
-                     near_identical_detector_source_closure_sha256)
-              << "},\n";
-            contract
-              << "  \"final_parallax_field\": {"
-                 "\"file_pattern\": \"final_parallax_<frame-id>.f32\", "
-                 "\"dtype\": \"float32-le\", \"layout\": \"row-major\", "
-                 "\"authority\": "
-              << json_string(std::string(
-                   models::depth_coordinate_v2::final_parallax_authority))
-              << ", \"contract_schema\": "
-              << models::depth_coordinate_v2::final_parallax_contract_schema
-              << ", \"publication_policy\": "
-              << json_string(std::string(
-                   models::depth_coordinate_v2::final_parallax_publication_policy))
-              << ", \"reuse_policy\": "
-              << json_string(std::string(
-                   models::depth_coordinate_v2::final_parallax_reuse_policy))
-              << ", \"invalid_policy\": "
-              << json_string(std::string(
-                   models::depth_coordinate_v2::final_parallax_invalid_policy))
-              << ", \"current_rgb_policy\": "
-              << json_string(std::string(
-                   models::depth_coordinate_v2::final_parallax_current_rgb_policy))
-              << "},\n";
-          }
-        }
-        if (direct_parallax_mode) {
-          contract << "  \"warp_input\": "
-                   << json_string(direct_geometry_warp_input)
-                   << ",\n"
-                   << "  \"direct_parallax_frames\": "
-                   << applied_direct_parallax_frames << ",\n"
-                   << "  \"direct_parallax_manifest\": {\"file\": "
-                   << "\"direct_parallax_manifest.json\", \"schema\": "
-                   << direct_geometry_manifest_schema
-                   << ", \"sha256\": "
-                   << json_string(direct_parallax_manifest_sha256) << "},\n"
-                   << "  \"direct_parallax\": {\"enabled\": true, "
-                      "\"file_pattern\": \"parallax_<frame-id>.f32\", "
-                      "\"dtype\": \"float32-le\", \"stored_range\": [0, 1], "
-                      "\"zero_encoding\": 0.5, "
-                      "\"decode_source_u_one_eye\": \"(encoded * 2 - 1) * 0.04\", "
-                   << "\"displacement_semantics\": "
-                      "\"signed-source-u-positive-nearward-not-order\", "
-                      "\"maximum_horizontal_source_u_slope\": "
-                   << direct_parallax_max_horizontal_slope << ", "
-                      "\"renderer_inverse\": "
-                      "\"contractive-fixed-point-11-iterations-v1\", "
-                      "\"renderer_uses_order\": false, ";
-          contract <<
-                      "\"order_file_pattern\": \"order_<frame-id>.f32\", "
-                      "\"order_dtype\": \"float32-le\", "
-                      "\"order_range\": \"finite-unbounded\", "
-                       "\"order_high_is_near\": true, "
-                       "\"order_role\": "
-                   << json_string("diagnostic-semantic-depth-only-v1")
-                   << ", "
-                       "\"depth_artifact_file_pattern\": \"depth_<frame-id>.f32\", "
-                       "\"depth_artifact_semantics\": "
-                       "\"canonical-pre-limiter-order-float32-v1\", "
-                      "\"parallax_artifact_file_pattern\": \"parallax_<frame-id>.f32\", "
-                      "\"parallax_artifact_semantics\": "
-                      "\"encoded-conditioned-final-parallax-float32-v1\", "
-                   <<
-                       "\"timing_scope\": "
-                   << json_string(
-                        depth_coordinate_v2_gpu_mode ?
-                          "native-depth-coordinate-v2-gpu-replay; tensorrt-not-executed" :
-                          "quality-only; production-v2-estimator-executes-for-cut-state-and-shape-evidence"
-                      )
-                   << "},\n";
-        }
-        if (depth_coordinate_v2_gpu_mode) {
-          contract
-            << "  \"depth_coordinate_v2_gpu\": {"
-               "\"enabled\": true, "
-               "\"execution\": "
-            << json_string(sbs_bench::depth_coordinate_v2_gpu_execution)
-            << ", "
-               "\"tensorrt_executed\": false, "
-               "\"input_manifest_sha256\": "
-            << json_string(depth_coordinate_v2_gpu->manifest_sha256())
-            << ", \"state_trace\": {\"file\": "
-               "\"depth_coordinate_v2_state_trace.json\", \"schema\": "
-            << sbs_bench::depth_coordinate_v2_state_trace_schema << ", \"sha256\": "
-             << json_string(depth_coordinate_v2_state_trace_sha256)
-             << "}, \"render_authority\": \"gpu-canonical-and-final-fields\", "
-                "\"numpy_role\": \"comparison-only\", "
-                "\"calibration_contract_canonical_sha256\": "
-             << json_string(models::depth_coordinate_v2::contract_canonical_sha256)
-             << ", "
-                "\"pop_strength_authority\": \"contract.pop_strength-only\", "
-                "\"adaptive_pop_applied\": false},\n";
-        }
-        if (!direct_parallax_mode) {
-          contract
-            << "  \"parallax_v2_live\": {\"enabled\": true, "
-               "\"renderer\": \"depth-coordinate-v2-live-signed-parallax\", "
-               "\"producer_source_closure_sha256\": "
-            << json_string(std::string(
-                 models::depth_coordinate_v2::shader_source_closure_sha256))
-            << ", \"renderer_source_closure_sha256\": "
-            << json_string(std::string(
-                 models::host_sbs_shader_cache::
-                   parallax_v2_live_renderer_source_closure_sha256))
-            << ", \"contract_schema\": "
-            << models::depth_coordinate_v2::contract_schema
-            << ", \"legacy_levers_applied\": false, "
-               "\"structure_source\": \"v2_candidate_parallax\", "
-               "\"structure_file_pattern\": \"structure_<frame-id>.png\", "
-               "\"structure_normalization\": \"per-frame-finite-minmax-16bit\"},\n";
-        }
-        if (o.capture_candidate) {
-          if (candidate_hashes.size() != completed_frame_count) return 6;
-          const nlohmann::json capture {
-            {"schema", 1}, {"source", "v2_candidate_parallax"}, {"units", "source-u"},
-            {"dtype", "float32-le"}, {"size", {est.field_width, est.field_height}},
-            {"sha256", candidate_hashes}
+      // Machine-readable execution contract. Evaluation must not scrape human log prose.
+      namespace depth_contract = models::depth_coordinate_v2;
+      nlohmann::ordered_json contract {
+        {"schema", o.device_conditional_replay ? adaptive_replay_contract_schema :
+                   o.device_conditional_replay_control ? adaptive_control_contract_schema : evaluation_contract_schema},
+        {"model", model.name},
+        {"depth_step", o.device_conditional_replay ? "gpu-device-conditional" :
+                       o.device_conditional_replay_control ? "force-current-adaptive-replay" : "current-once"},
+        // With reuse the card decides anew at every picture.
+        {"depth_reuse_interval", o.device_conditional_replay ? nlohmann::ordered_json {} : nlohmann::ordered_json(effective_depth_every)},
+        {"depth_setting", {
+          {"in_front", est.depth_setting.front},
+          {"behind", est.depth_setting.behind},
+          {"window_multiplier", est.window_multiplier},
+        }},
+        {"observation_timeline", {
+          {"schema", models::host_sbs_observation_timeline::schema},
+          {"timestamp_unit", "monotonic-source-us-plus-one"},
+          {"count", observation_timestamps.size()},
+          {"sha256", observation_timeline_sha256},
+        }},
+      };
+      if (o.device_conditional_replay) {
+        contract["device_conditional_replay"] = {
+          {"enabled", true},
+          {"scope", "shared estimator joint analysis refresh; offline full-frame admission"},
+          {"bootstrap", "force-infer"},
+          {"followup", "known-publication-actual-depth-owner"},
+          {"raw_trace", "device_conditional_gpu_trace_ring.u32"},
+          {"metadata", "device_conditional_replay.json"},
+          {"force_submissions", device_conditional_force_submissions},
+          {"gpu_undecided_submissions", device_conditional_gpu_submissions},
+        };
+      } else if (o.device_conditional_replay_control) {
+        contract["device_conditional_replay_control"] = {
+          {"enabled", true},
+          {"scope", "force-infer oracle for private adaptive replay"},
+        };
+      }
+      const auto &provenance = *est.raw_model_provenance;
+      contract["raw_model_provenance"] = {
+        {"schema", 1u},
+        {"model", provenance.depth_model},
+        {"depth_model_url", provenance.depth_model_url},
+        {"onnx_sha256", provenance.onnx_sha256},
+        {"preprocess_profile", provenance.preprocess_profile},
+        {"preprocess_source_closure_sha256", provenance.preprocess_source_closure_sha256},
+        {"raw_width", est.raw_width},
+        {"raw_height", est.raw_height},
+      };
+      if (convex2x_runtime_provenance) {
+        contract["prod_zipdepth_convex2x_diagnostics"] = {
+          {"schema", 2u},
+          {"sidecar", convex2x_diagnostics_filename},
+          {"sidecar_sha256", convex2x_diagnostics_sha256},
+          {"frame_count", convex2x_diagnostic_frame_count},
+          {"input_file_pattern", "model_input_<frame-id>.f32"},
+          {"output_file_pattern", "raw_<frame-id>.f32"},
+          {"authority", "single-high-input-output-boundary"},
+        };
+      }
+      if (device_conditional_replay_evidence) {
+        auto &composite = contract["composite_runtime_provenance"];
+        if (est.composite_depth_runtime_provenance) {
+          const auto &runtime = *est.composite_depth_runtime_provenance;
+          composite = {
+            {"schema", 2u},
+            {"runtime", "dav2_zipdepth_convex2x_composite"},
+            {"model", runtime.model},
+            {"onnx_sha256", runtime.onnx_sha256},
+            {"embedded_dav2_onnx_sha256", runtime.embedded_dav2_onnx_sha256},
+            {"zipdepth_checkpoint_sha256", runtime.zipdepth_checkpoint_sha256},
+            {"guidance_preprocess_source_closure_sha256", runtime.guidance_preprocess_source_closure_sha256},
+            {"engine_recipe", runtime.engine_recipe},
+            {"engine_artifact", runtime.engine_artifact},
+            {"active_engine_manifest", runtime.active_engine_manifest},
           };
-          contract << "  \"candidate_capture\": " << capture.dump() << ",\n";
         }
-        contract << "  \"parallax_v2_render\": "
-                 << (external_direct_parallax_mode ? "false" : "true")
-                 << ",\n"
-                 << "  \"cuda_graph\": " << (inference_wrapper_required ? "true" : "false") << ",\n"
-                 << "  \"cuda_graph_captured\": " << (cuda_graph_captured ? "true" : "false") << ",\n"
-                 << "  \"warp_mask\": {\"red\": \"finite_boundary_extrapolation\"},\n"
-                 << "  \"warp_mapping\": {\n"
-                 << "    \"file_pattern\": \"warp_map_<frame-id>.f32\",\n"
-                 << "    \"shape_contract\": \"warp_map_shape.json\",\n"
-                 << "    \"dtype\": \"float32-le\",\n"
-                 << "    \"layout\": \"row-major\",\n"
-                 << "    \"channels\": [\"raw_reproject_source_u_normalized\"],\n"
-                 << "    \"live_sample_transform\": \"clamp(raw_reproject_source_u_normalized, 0, 1)\",\n"
-                 << "    \"validity_companion\": \"warp_mask_<frame-id>.png:red=finite_boundary_extrapolation; content validity derives from warp_map_shape.json\"\n"
-                 << "  }\n"
-                 << "}\n";
+        contract["adaptive_conditional"] = {
+          {"request_policy_schema", models::gpu_adaptive_transaction_policy_schema},
+          {"near_identical_detector_source_closure_sha256",
+           models::host_sbs_shader_cache::near_identical_detector_source_closure_sha256},
+        };
+      }
+      const auto &content = est.field_content;
+      auto &depth_fields = contract["depth_fields"] = {
+        {"contract_schema", depth_contract::final_parallax_contract_schema},
+        {"authority", depth_contract::final_parallax_authority},
+        {"publication_policy", depth_contract::final_parallax_publication_policy},
+        {"reuse_policy", depth_contract::final_parallax_reuse_policy},
+        {"invalid_policy", depth_contract::final_parallax_invalid_policy},
+        {"current_rgb_policy", depth_contract::final_parallax_current_rgb_policy},
+        {"dtype", "float32-le"},
+        {"layout", "row-major"},
+        {"content", {content.left, content.top, content.right, content.bottom}},
+      };
+      for (const auto &field : drawn_fields) {
+        depth_fields[field.name] = {
+          {"file_pattern", std::string {field.name} + "_<frame-id>.f32"},
+          {"size", field.size},
+          {"meaning", field.meaning},
+        };
+      }
+      depth_fields["v2_state"] = {
+        {"file_pattern", "v2_state_<frame-id>.json"},
+        {"state_dump_schema", depth_contract::v2_state_dump_schema},
+      };
+      contract["parallax_v2_live"] = {
+        {"producer_source_closure_sha256", depth_contract::shader_source_closure_sha256},
+        {"renderer_source_closure_sha256", models::host_sbs_shader_cache::parallax_v2_live_renderer_source_closure_sha256},
+        {"contract_schema", depth_contract::contract_schema},
+      };
+      contract["cuda_graph_captured"] = cuda_graph_captured;
+      contract["warp_mask"] = {
+        {"file_pattern", "warp_mask_<frame-id>.png"},
+        {"red", "finite_boundary_extrapolation"},
+        {"green", "letters"},
+      };
+      contract["warp_mapping"] = {
+        {"file_pattern", "warp_map_<frame-id>.f32"},
+        {"shape_contract", "warp_map_shape.json"},
+        {"format", "R32G32_FLOAT"},
+        {"dtype", "float32-le"},
+        {"layout", "row-major"},
+        {"channels", 2u},
+        {"channel_names", nlohmann::ordered_json::array({"source_x", "source_y"})},
+        {"live_sample", "clamp(source, 0, 1)"},
+      };
+      if (!publish_json_atomically(fs::path(o.out) / "contract.json", contract)) {
+        BOOST_LOG(error) << "sbs-bench: cannot write contract.json";
+        return 8;
       }
     } else {
       if (adaptive_state_frame_count != completed_frame_count) {
@@ -4217,11 +3199,12 @@ namespace sbs_bench {
         .model = model.name,
         .frame_transport = offline_sbs::raw_frame_transport::name,
         .model_url = model.url,
-        .pop_strength = sbs_cfg.pop_strength,
+        .depth_front = sbs_cfg.depth.front,
+        .depth_behind = sbs_cfg.depth.behind,
         .depth_width = est.field_width,
         .depth_height = est.field_height,
         .depth_reuse_interval = effective_depth_every,
-        .cuda_graph = inference_wrapper_required,
+        .cuda_graph = true,
         .cuda_graph_captured = cuda_graph_captured,
         .input_color_space = pipeline_color_space,
         .input_frame_format = input_frame_format,
@@ -4275,16 +3258,12 @@ namespace sbs_bench {
         .row_order = output_row_order,
         .ffmpeg_pixel_format = hdr_source ? "gbrpf32le" : "bgra",
       };
-      std::optional<offline_sbs::wire::observation_timeline_contract_t>
-        observation_timeline;
-      if (!observation_timestamps.empty()) {
-        observation_timeline = offline_sbs::wire::observation_timeline_contract_t {
-          .schema = models::host_sbs_observation_timeline::schema,
-          .timestamp_unit = "monotonic-source-us-plus-one",
-          .count = observation_timestamps.size(),
-          .sha256 = observation_timeline_sha256,
-        };
-      }
+      offline_sbs::wire::observation_timeline_contract_t observation_timeline {
+        .schema = models::host_sbs_observation_timeline::schema,
+        .timestamp_unit = "monotonic-source-us-plus-one",
+        .count = observation_timestamps.size(),
+        .sha256 = observation_timeline_sha256,
+      };
       try {
         offline_sbs::wire::whole_clip_contract_t whole_clip_contract {
           .observation_timeline = std::move(observation_timeline),

@@ -13,11 +13,6 @@ RWTexture2D<uint> OutputTensorExclusion : register(u1);
 #include "include/depth_constants.hlsl"
 #include "include/depth_color.hlsl"
 #include "include/depth_source_region.hlsl"
-#include "include/depth_analysis_domain.hlsl"
-
-// Entry-local alternative to the authored arbitrary-mask output at the same slot.
-// A compact entry never reads or writes OutputTensorExclusion.
-RWStructuredBuffer<TensorAnalysisDomain> OutputTensorAnalysisDomain : register(u1);
 
 // Integrate the source texel cells covered by one target texel. The capture texture exposes only
 // mip 0, so one bilinear SampleLevel tap aliases whenever the source is appreciably larger than
@@ -138,6 +133,8 @@ float3 SampleModelFootprint(
 }
 
 // Compute shader to area-resize RGB interleaved image to NCHW Float32 with ImageNet normalization.
+// Returns whether the cell shows the picture. A compact entry uses only that answer and never
+// reads or writes OutputTensorExclusion.
 bool WriteModelInput(uint3 DTid, bool use_tile, int2 tile_origin, uint2 tile_extent, bool compact_domain) {
     if (DTid.x >= target_w || DTid.y >= target_h)
         return false;
@@ -149,15 +146,6 @@ bool WriteModelInput(uint3 DTid, bool use_tile, int2 tile_origin, uint2 tile_ext
     uint2 texture_size = uint2(texture_w, texture_h);
     bool source_region_valid = DepthSourceRegionValid(texture_size);
     bool content_valid = DepthAnalysisContentValid();
-    if (compact_domain && all(DTid == 0u)) {
-        uint records, record_stride;
-        OutputTensorAnalysisDomain.GetDimensions(records, record_stride);
-        if (records == 1u && record_stride == 32u) {
-            OutputTensorAnalysisDomain[0u] = MakeTensorAnalysisDomain(
-                uint2(target_w, target_h), DepthAnalysisContentCells(),
-                source_region_valid && content_valid);
-        }
-    }
     if (!source_region_valid) {
         uint invalid_stride = target_w * target_h;
         OutputBuffer[base_idx] = 0.0f;

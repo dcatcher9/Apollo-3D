@@ -578,13 +578,6 @@
     "end_session_confirm": "Die aktuelle Sitzung auf diesem PC beenden? Das verbundene Gerät wird getrennt."
   },
   "local_monitor_session": {
-    "strength_default": "Standard",
-    "closer": "Näher",
-    "farther": "Weiter",
-    "less_depth": "Weniger Tiefe",
-    "more_depth": "Mehr Tiefe",
-    "screen": "Bildschirm",
-    "viewer": "Du",
     "help": "So funktioniert es",
     "connect": "Brille verbinden und unter „Lokale Anzeige“ als AR-Brille auswählen.",
     "other_displays": "Andere Anzeigen",
@@ -612,13 +605,6 @@
     "source_label": "3D-Quelle",
     "source_game_desc": "Zeigt das eigene Stereo des Spiels über ReShade mit dem Sunshine 3D-Add-on. Ohne kompatibles Spiel bleibt das Bild flach.",
     "source_host_desc": "Konvertiert alles auf dem Desktop mit der KI-Pipeline von Sunshine.",
-    "strength_label": "3D-Stärke",
-    "strength_desc": "Wirkt sofort, auch während 3D läuft. Jede lokale Anzeige behält ihre eigene Stärke.",
-    "strength_game_desc": "Skaliert die im Sunshine 3D-Add-on-Panel des Spiels eingestellte Stärke: 1.75 lässt sie unverändert. Wirkt sofort, auch während 3D läuft.",
-    "strength_failed": "Die 3D-Stärke konnte nicht geändert werden: {error}",
-    "placement_label": "Näher / weiter weg",
-    "placement_desc": "Verschiebt das ganze Bild zu Ihnen hin (positiv) oder von Ihnen weg (negativ). Wirkt sofort, auch während 3D läuft. Jede lokale Anzeige behält ihre eigene Platzierung.",
-    "placement_failed": "Die 3D-Platzierung konnte nicht geändert werden: {error}",
     "starting": "Wird gestartet…",
     "start_3d": "3D starten",
     "returning": "Wechselt zurück…",
@@ -895,6 +881,11 @@
     "third_party_notice": "Drittanbieter-Mitteilung",
     "support": "Support",
     "project": "Projekt"
+  },
+  "stereo_depth": {
+    "default": "Standard",
+    "screen": "Bildschirm",
+    "viewer": "Du"
   },
   "theme": {
     "light": "Hell",

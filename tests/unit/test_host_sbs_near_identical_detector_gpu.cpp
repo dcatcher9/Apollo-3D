@@ -27,7 +27,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, PublishesAuthenticatedQuietProposalOnl
     decision[word(models::near_identical_gpu_decision_word_e::request_magic)],
     models::near_identical_request_magic
   );
-  for (std::size_t index = word(models::near_identical_gpu_decision_word_e::infer_reduce_x);
+  for (std::size_t index = word(models::near_identical_gpu_decision_word_e::infer_one_x);
        index < models::near_identical_gpu_decision_word_count;
        index += 4u) {
     EXPECT_EQ(decision[index], 0u) << "indirect X word " << index;
@@ -55,44 +55,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, NonfiniteInputInfers) {
   );
 }
 
-TEST(HostSbsNearIdenticalDetectorGpuTest, ReductionGroupCountMustMatchTensorShape) {
-  near_identical_gpu_fixture_t fixture;
-  std::string error;
-  const auto initialized = initialize_fixture(fixture, error);
-  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
-    GTEST_SKIP() << error;
-  }
-  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
-  const auto input = uniform_model_input();
-  decision_words_t decision {};
-  ASSERT_TRUE(fixture.run_detector(
-    input,
-    input,
-    health_state(),
-    decision,
-    error,
-    reduction_group_count + 1u
-  )) << error;
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::decision)],
-    static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::infer)
-  );
-
-  ASSERT_TRUE(fixture.run_detector(input, input, health_state(), decision, error)) << error;
-  ASSERT_TRUE(fixture.finalize_depth_receipt(
-    models::near_identical_gpu_branch_e::infer,
-    true,
-    decision,
-    error,
-    request_token,
-    reduction_group_count + 1u
-  )) << error;
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_reduce_x)], 0u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 7u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_y)], 6u);
-}
-
 TEST(HostSbsNearIdenticalDetectorGpuTest, ProposalWritesNoArgumentRecordAndNeedsAnAuthenticatedRequest) {
   near_identical_gpu_fixture_t fixture;
   std::string error;
@@ -112,7 +74,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ProposalWritesNoArgumentRecordAndNeeds
     health_state(),
     decision,
     error,
-    reduction_group_count,
     true
   )) << error;
   ASSERT_EQ(
@@ -124,7 +85,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ProposalWritesNoArgumentRecordAndNeeds
   for (const auto retired_work : {8u, 16u}) {
     ASSERT_TRUE(fixture.run_detector(
       previous, previous, health_state(), decision, error,
-      reduction_group_count, retired_work
+      retired_work
     )) << error;
     EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::decision_magic)], 0u);
     expect_reserved_words_zero(decision);
@@ -136,7 +97,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ProposalWritesNoArgumentRecordAndNeeds
     health_state(),
     decision,
     error,
-    reduction_group_count,
     1u << 2u
   )) << error;
   EXPECT_EQ(
@@ -153,29 +113,23 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ProposalWritesNoArgumentRecordAndNeeds
     health_state(),
     decision,
     error,
-    reduction_group_count,
     true
   )) << error;
   ASSERT_EQ(
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
     static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::infer)
   );
-  // A proposal prepares no band cut, whichever branch it names. The host dispatches that itself,
-  // for a forced root and for one the GPU decides alike.
+  // A proposal writes no dispatch record, whichever branch it names.
   EXPECT_EQ(
     decision[word(models::near_identical_gpu_decision_word_e::decision_magic)],
     models::near_identical_proposal_magic
   );
   expect_reserved_words_zero(decision);
 
-  ASSERT_TRUE(fixture.run_detector(
-    changed,
-    previous,
-    health_state(),
-    decision,
-    error,
-    reduction_group_count + 1u,
-    true
+  ASSERT_TRUE(fixture.resolve_seeded_tiles(
+    quiet_tile_records(), decision, error, tile_group_width, tile_group_height,
+    tile_group_count, current_frame_id, current_observation_timestamp_us,
+    models::near_identical_work_optional_text_mask, 1u
   )) << error;
   expect_reserved_words_zero(decision);
   EXPECT_EQ(
@@ -235,7 +189,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
     health_state(),
     decision,
     error,
-    reduction_group_count,
     models::near_identical_work_optional_text_mask,
     current_frame_id - 4u,
     owner_observation_timestamp_us,
@@ -258,7 +211,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
     health_state(),
     decision,
     error,
-    reduction_group_count,
     0u,
     current_frame_id - 5u,
     owner_observation_timestamp_us,
@@ -276,7 +228,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
     health_state(),
     decision,
     error,
-    reduction_group_count,
     0u,
     baseline_frame_id,
     owner_observation_timestamp_us,
@@ -289,7 +240,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
 
   // Exercise high-word frame and timestamp distances; no narrowing delta may expire the owner.
   ASSERT_TRUE(fixture.run_detector(
-    input, input, health_state(), decision, error, reduction_group_count, 0u,
+    input, input, health_state(), decision, error, 0u,
     1u, owner_observation_timestamp_us,
     owner_observation_timestamp_us + (std::uint64_t {1} << 32u) + 17u
   )) << error;
@@ -299,7 +250,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
   // An owner at/after the current frame is never a valid comparison baseline.
   for (const auto invalid_owner : {std::uint64_t {0u}, current_frame_id, current_frame_id + 1u}) {
     ASSERT_TRUE(fixture.run_detector(
-      input, input, health_state(), decision, error, reduction_group_count, 0u,
+      input, input, health_state(), decision, error, 0u,
       invalid_owner, owner_observation_timestamp_us, current_observation_timestamp_us
     )) << error;
     EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::decision)],
@@ -313,7 +264,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
     health_state(),
     decision,
     error,
-    reduction_group_count,
     0u,
     baseline_frame_id,
     0u,
@@ -329,7 +279,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
     health_state(),
     decision,
     error,
-    reduction_group_count,
     0u,
     baseline_frame_id,
     owner_observation_timestamp_us,
@@ -339,161 +288,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, InferOwnerHasNoAgeOrCountExpiryButReje
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
     static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::infer)
   );
-}
-
-TEST(HostSbsNearIdenticalDetectorGpuTest, VolumePreservesRampsBordersAndHistoryAndAccentsBroadCurves) {
-  near_identical_gpu_fixture_t fixture;
-  std::string error;
-  const auto initialized = initialize_fixture(fixture, error);
-  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
-    GTEST_SKIP() << error;
-  }
-  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
-  // Authored in depth units. Put a ramp, crest, trough and hard step on separate rows.
-  std::vector<float> raw(field_texels, 0.5f);
-  constexpr UINT cx = 48u;
-  for (UINT y = 0; y < field_height; ++y) {
-    for (UINT x = 0; x < field_width; ++x) {
-      const float dx = static_cast<float>(x) - cx;
-      float &v = raw[y * field_width + x];
-      if (y < 20u) v += dx / 512.f;
-      else if (y < 40u) v -= std::min(0.25f, dx * dx / 1024.f);
-      else if (y < 60u) v += std::min(0.25f, dx * dx / 1024.f);
-      else if (x >= cx) v += 1.f;
-    }
-  }
-  const std::vector<std::uint32_t> unused_mask(field_texels);
-  const auto run = [&](std::uint32_t mode, fused_map_result_t &out, const float *alpha = nullptr,
-                       float weight = 1.f, std::uint32_t control = 0u) {
-    return fixture.run_fused_map(
-      raw, uniform_model_input(), unused_mask, health_state(), valid_minmax_ema,
-      authenticated_mapping_state(), baseline_frame_id, owner_observation_timestamp_us,
-      out, error, content, tile_group_width, tile_group_height, false, 0u, 0u, false, &mode, alpha, false, weight, control
-    );
-  };
-  fused_map_result_t linear, enhanced, invalid, missing, background, uncertain;
-  // Volume is independent of Focus. Even a bound legacy matte must have
-  // no effect on the result for the same depth field.
-  const float person = 1.f, empty = 0.f, partial = 0.9f;
-  ASSERT_TRUE(run(0u, linear, &person)) << error;
-  ASSERT_TRUE(run(1u, enhanced, &person)) << error;
-  fused_map_result_t left, half, right, corrupt;
-  namespace v2 = models::depth_coordinate_v2;
-  ASSERT_TRUE(run(1u, left, &person, v2::volume_weight_for_pop(1.5f))) << error;
-  ASSERT_TRUE(run(1u, half, &person, v2::volume_weight_for_pop(1.75f))) << error;
-  ASSERT_TRUE(run(1u, right, &person, v2::volume_weight_for_pop(3.5f))) << error;
-  ASSERT_TRUE(run(1u, corrupt, &person, 2.01f)) << error;
-  EXPECT_EQ(left.output, linear.output);
-  const auto crest = 30u * field_width + cx;
-  EXPECT_GT(right.output[crest], enhanced.output[crest]);
-  ASSERT_TRUE(run(1u, missing)) << error;
-  ASSERT_TRUE(run(1u, background, &empty)) << error;
-  ASSERT_TRUE(run(1u, uncertain, &partial)) << error;
-  EXPECT_EQ(enhanced.output, uncertain.output);
-  EXPECT_EQ(enhanced.output, missing.output);
-  EXPECT_EQ(enhanced.output, background.output);
-  ASSERT_TRUE(run(2u, invalid)) << error;
-  EXPECT_EQ(linear.owner, enhanced.owner);
-  EXPECT_EQ(linear.previous_model_input, enhanced.previous_model_input);
-  EXPECT_GT(enhanced.output[30 * field_width + cx], linear.output[30 * field_width + cx]);
-  EXPECT_LT(enhanced.output[50 * field_width + cx], linear.output[50 * field_width + cx]);
-  for (UINT i = 0; i < field_texels; ++i) {
-    const auto x = i % field_width;
-    const auto y = i / field_width;
-    ASSERT_EQ(invalid.output[i], 0.f);
-    ASSERT_EQ(corrupt.output[i], 0.f);
-    ASSERT_NEAR(half.output[i], 0.5f * (linear.output[i] + enhanced.output[i]), 1e-8f);
-    ASSERT_LE(std::abs(linear.output[i] - right.output[i]), 0.001001f);
-    ASSERT_LE(std::abs(linear.output[i] - enhanced.output[i]), 0.001001f);
-    if (y == 10u || y == 70u || x <= 8u || x >= 60u || y >= content.bottom) {
-      ASSERT_EQ(linear.output[i], enhanced.output[i]) << x << "," << y;
-    }
-  }
-  // The independent map is a scratch reference for relief. Display clipping
-  // here used to manufacture a correction on a perfectly flat surface.
-  for (const float depth : {3.12f, -3.12f}) {
-    std::fill(raw.begin(), raw.end(), depth);
-    ASSERT_TRUE(run(1u, enhanced, nullptr, 2.f, 351u)) << error;
-    const float reference = depth * v2::requested_gain_for_config(3.5f);
-    ASSERT_GT(std::abs(reference), v2::direct_container_limit);
-    EXPECT_NEAR(enhanced.output[40 * field_width + cx], reference, 1e-7f);
-  }
-}
-
-TEST(HostSbsNearIdenticalDetectorGpuTest, VolumeFiltersAcrossGroupSeamsAndMatchesOffsetCompactDispatch) {
-  near_identical_gpu_fixture_t fixture;
-  std::string error;
-  const auto initialized = initialize_fixture(fixture, error);
-  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
-    GTEST_SKIP() << error;
-  }
-  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
-
-  // Offset the 97 x 81 content from both the dispatch origin and the sampling grid.
-  constexpr models::depth_tensor_content_rect_t rect {5u, 3u, 102u, 84u};
-  std::vector<float> raw(field_texels, -100.f);
-  for (UINT y = rect.top; y < rect.bottom; ++y) {
-    for (UINT x = rect.left; x < rect.right; ++x) {
-      const float dx = static_cast<float>(x) - 33.f;
-      raw[y * field_width + x] = 0.5f - dx * dx / 2048.f;
-    }
-  }
-  const float person = 1.f;
-  const auto run = [&](std::uint32_t mode, bool compact, fused_map_result_t &out) {
-    return fixture.run_fused_map(
-      raw, uniform_model_input(), std::vector<std::uint32_t>(field_texels), health_state(),
-      valid_minmax_ema, authenticated_mapping_state(), baseline_frame_id, owner_observation_timestamp_us,
-      out, error, rect, tile_group_width, tile_group_height, false, 0u, 0u, compact, &mode, &person, compact
-    );
-  };
-  fused_map_result_t linear, enhanced, compact;
-  ASSERT_TRUE(run(0u, false, linear)) << error;
-  ASSERT_TRUE(run(1u, false, enhanced)) << error;
-  ASSERT_TRUE(run(1u, true, compact)) << error;
-  for (UINT y = rect.top; y < rect.bottom; ++y) {
-    for (UINT x = rect.left; x < rect.right; ++x) {
-      const auto i = y * field_width + x;
-      ASSERT_NEAR(compact.output[i], enhanced.output[i], 1e-8f) << x << "," << y;
-    }
-  }
-
-  // The 4-cell border radius now gives a single 3/6-cell chord pair.
-  // Opposite samples two cells either side of x differ by 8*dx/2048.
-  namespace v2 = models::depth_coordinate_v2;
-  const float gain = v2::requested_gain_for_config(v2::reference_pop_strength);
-  for (UINT y = 30u; y <= 34u; ++y) {
-    for (UINT x = 30u; x <= 34u; ++x) {
-      const auto i = y * field_width + x;
-      const float t = 0.5f * 8.f * std::abs(static_cast<float>(x) - 33.f) / (2048.f * 0.126f);
-      const float headroom = 1.f - t * t * (3.f - 2.f * t);
-      const float expected = gain * (2.47f * 18.f * headroom - 0.65f * 0.5f) / 2048.f;
-      ASSERT_NEAR(enhanced.output[i] - linear.output[i], expected, 1e-8f) << x << "," << y;
-    }
-  }
-
-  // Keep the same crest but tilt the surface in the other direction.
-  // The new slope guard must suppress the boost even on a fully opaque matte.
-  for (UINT y = rect.top; y < rect.bottom; ++y) {
-    for (UINT x = rect.left; x < rect.right; ++x) {
-      raw[y * field_width + x] += (static_cast<float>(y) - 32.f) / 15.f;
-    }
-  }
-  ASSERT_TRUE(run(0u, false, linear)) << error;
-  ASSERT_TRUE(run(1u, false, enhanced)) << error;
-  constexpr UINT tilted_crest = 32u * field_width + 33u;
-  EXPECT_LE(enhanced.output[tilted_crest], linear.output[tilted_crest] + 1e-8f);
-  EXPECT_NEAR(enhanced.output[tilted_crest], linear.output[tilted_crest], gain / 2048.f);
-
-  // Both chord lengths see the same flat shoulders at a narrow peak or valley.
-  // Subtracting the inner bend without checking its sign would flatten these.
-  for (UINT y = 0; y < field_height; ++y) {
-    for (UINT x = 0; x < field_width; ++x) {
-      raw[y * field_width + x] = x == 21u ? 0.55f : x == 45u ? 0.45f : 0.5f;
-    }
-  }
-  ASSERT_TRUE(run(0u, false, linear)) << error;
-  ASSERT_TRUE(run(1u, false, enhanced)) << error;
-  EXPECT_EQ(linear.output, enhanced.output);
 }
 
 TEST(HostSbsNearIdenticalDetectorGpuTest, LongReuseChainComparesAgainstUnchangedRealInferenceOwner) {
@@ -513,12 +307,9 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, LongReuseChainComparesAgainstUnchanged
     true, source, field_width, field_height, source_region, content,
     uniform_model_input(), owner_input, error, false
   )) << error;
-  const std::vector<float> raw(field_texels, 0.5f);
-  fused_map_result_t owner;
-  ASSERT_TRUE(fixture.run_fused_map(
-    raw, owner_input.tensor, owner_input.exclusion,
-    health_state(), valid_minmax_ema, authenticated_mapping_state(),
-    baseline_frame_id, owner_observation_timestamp_us, owner, error
+  history_result_t owner;
+  ASSERT_TRUE(fixture.run_history(
+    owner_input.tensor, host_sbs_test::depth_state(), owner, error
   )) << error;
   decision_words_t decision {};
   near_identical_gpu_fixture_t::preprocess_result_t candidate;
@@ -529,7 +320,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, LongReuseChainComparesAgainstUnchanged
              true, source, field_width, field_height, source_region, content,
              previous, candidate, error
            ) && fixture.resolve_seeded_tiles(
-             candidate.tiles, decision, error, reduction_group_count,
+             candidate.tiles, decision, error,
              tile_group_width, tile_group_height, tile_group_count,
              baseline_frame_id + step, owner_observation_timestamp_us + step * 60'000u,
              models::near_identical_work_optional_text_mask
@@ -571,7 +362,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, LongReuseChainComparesAgainstUnchanged
   EXPECT_EQ(held_owner, owner.owner) << "A proposal cannot advance analysis history";
 }
 
-TEST(HostSbsNearIdenticalDetectorGpuTest, FusedMapAdvancesCompleteTupleAndOwnerForValidDepth) {
+TEST(HostSbsNearIdenticalDetectorGpuTest, ANewDepthKeepsItsPictureAndNamesItAsTheOwner) {
   near_identical_gpu_fixture_t fixture;
   std::string error;
   const auto initialized = initialize_fixture(fixture, error);
@@ -580,59 +371,80 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, FusedMapAdvancesCompleteTupleAndOwnerF
   }
   ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
 
-  const auto inputs = patterned_fused_map_inputs();
-  {
-    fused_map_result_t result;
-    ASSERT_TRUE(fixture.run_fused_map(
-      inputs.raw,
-      inputs.model_input,
-      inputs.exclusion,
-      health_state(),
-      valid_minmax_ema,
-      authenticated_mapping_state(),
-      baseline_frame_id,
-      owner_observation_timestamp_us,
-      result,
-      error,
-      content,
-      tile_group_width,
-      tile_group_height,
-      false,
-      0u,
-      models::near_identical_work_optional_text_mask
-    )) << error;
-    EXPECT_EQ(result.previous_model_input, inputs.model_input);
-    ASSERT_EQ(result.owner.size(), models::near_identical_history_owner_word_count);
-    EXPECT_EQ(result.owner[0], models::near_identical_history_owner_contract_tag);
-    EXPECT_EQ(result.owner[1], models::near_identical_history_owner_contract_schema);
-    EXPECT_EQ(result.owner[2], static_cast<std::uint32_t>(baseline_frame_id));
-    EXPECT_EQ(result.owner[3], static_cast<std::uint32_t>(baseline_frame_id >> 32u));
-    EXPECT_EQ(result.owner[4], static_cast<std::uint32_t>(domain_tag));
-    EXPECT_EQ(result.owner[5], static_cast<std::uint32_t>(domain_tag >> 32u));
-    EXPECT_EQ(result.owner[6], field_width);
-    EXPECT_EQ(result.owner[7], field_height);
-    EXPECT_EQ(result.owner[8], static_cast<std::uint32_t>(owner_observation_timestamp_us));
-    EXPECT_EQ(
-      result.owner[9], static_cast<std::uint32_t>(owner_observation_timestamp_us >> 32u)
-    );
-    // The last texel lives in the final partial dispatch group and proves that completion, not
-    // thread (0,0)'s tag store, is the observable tuple/owner publication boundary.
-    EXPECT_EQ(result.previous_model_input.back(), inputs.model_input.back());
+  const auto picture = patterned_model_input();
+  const auto state = host_sbs_test::depth_state();
+  history_result_t result;
+  ASSERT_TRUE(fixture.run_history(picture, state, result, error, {
+    .expected_work = models::near_identical_work_optional_text_mask,
+  })) << error;
+  // The last texel lies in a partial dispatch group, and part of the grid is padding.
+  EXPECT_EQ(result.previous_model_input, picture);
+  const decltype(result.owner) owner {
+    models::near_identical_history_owner_contract_tag,
+    models::near_identical_history_owner_contract_schema,
+    static_cast<std::uint32_t>(baseline_frame_id),
+    static_cast<std::uint32_t>(baseline_frame_id >> 32u),
+    static_cast<std::uint32_t>(domain_tag),
+    static_cast<std::uint32_t>(domain_tag >> 32u),
+    field_width,
+    field_height,
+    static_cast<std::uint32_t>(owner_observation_timestamp_us),
+    static_cast<std::uint32_t>(owner_observation_timestamp_us >> 32u),
+  };
+  EXPECT_EQ(result.owner, owner);
+  using health = sbs_adaptive_state::word_e;
+  EXPECT_FLOAT_EQ(result.health[sbs_adaptive_state::index(health::depth_ready)], 1.0f);
+  EXPECT_FLOAT_EQ(result.health[sbs_adaptive_state::index(health::valid_depth_fraction)], 1.0f);
+  // The scale is the root of four times the range: 6 stands for a range of 9.
+  EXPECT_FLOAT_EQ(result.health[sbs_adaptive_state::index(health::effective_raw_range_width)], 9.0f);
+  EXPECT_FLOAT_EQ(result.health[sbs_adaptive_state::index(health::range_collapsed)], 0.0f);
 
-    fused_map_result_t suppressed;
-    ASSERT_TRUE(fixture.run_fused_map(
-      inputs.raw, inputs.model_input, inputs.exclusion,
-      health_state(), valid_minmax_ema, authenticated_mapping_state(), baseline_frame_id,
-      owner_observation_timestamp_us, suppressed, error, content, tile_group_width,
-      tile_group_height, false, 0u, 0u, true
-    )) << error;
-    EXPECT_EQ(suppressed.output, result.output);
-    EXPECT_EQ(suppressed.owner, result.owner);
-    EXPECT_EQ(suppressed.previous_model_input, std::vector<float>(inputs.model_input.size(), -73.25f));
+  // A picture that no later one is compared with writes everything but its copy.
+  history_result_t skipped;
+  ASSERT_TRUE(fixture.run_history(picture, state, skipped, error, {.skip_input = true})) << error;
+  EXPECT_EQ(skipped.previous_model_input, std::vector<float>(picture.size(), held_float));
+  EXPECT_EQ(skipped.owner, owner);
+  EXPECT_EQ(skipped.health, result.health);
+}
+
+TEST(HostSbsNearIdenticalDetectorGpuTest, AKeptPictureWritesNoHistory) {
+  near_identical_gpu_fixture_t fixture;
+  std::string error;
+  const auto initialized = initialize_fixture(fixture, error);
+  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
+    GTEST_SKIP() << error;
+  }
+  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
+
+  const auto still = uniform_model_input();
+  const auto picture = patterned_model_input();
+  decision_words_t decision {};
+  const auto run = [&](const models::near_identical_gpu_branch_e branch, const bool valid_receipt,
+                       history_result_t &result) {
+    return fixture.run_detector(still, still, health_state(), decision, error) &&
+           fixture.finalize_depth_receipt(branch, valid_receipt, decision, error) &&
+           fixture.run_history(
+             picture, host_sbs_test::depth_state(), result, error, {.from_decision = true}
+           );
+  };
+  history_result_t inferred;
+  ASSERT_TRUE(run(models::near_identical_gpu_branch_e::infer, true, inferred)) << error;
+  EXPECT_EQ(inferred.previous_model_input, picture);
+  EXPECT_EQ(inferred.owner[0], models::near_identical_history_owner_contract_tag);
+
+  decltype(inferred.owner) held_owner {};
+  held_owner.fill(held_uint);
+  for (const bool valid_receipt : {true, false}) {
+    SCOPED_TRACE(valid_receipt);
+    history_result_t kept;
+    ASSERT_TRUE(run(models::near_identical_gpu_branch_e::reuse, valid_receipt, kept)) << error;
+    EXPECT_EQ(kept.previous_model_input, std::vector<float>(picture.size(), held_float));
+    EXPECT_EQ(kept.owner, held_owner);
+    EXPECT_EQ(std::memcmp(kept.health.data(), sbs_adaptive_state::initial_values.data(), sizeof(kept.health)), 0);
   }
 }
 
-TEST(HostSbsNearIdenticalDetectorGpuTest, FusedMapHoldsTupleAndClearsOwnerForInvalidDepth) {
+TEST(HostSbsNearIdenticalDetectorGpuTest, OnlyAnAuthorisedDepthLeavesAnOwner) {
   near_identical_gpu_fixture_t fixture;
   std::string error;
   const auto initialized = initialize_fixture(fixture, error);
@@ -640,206 +452,60 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, FusedMapHoldsTupleAndClearsOwnerForInv
     GTEST_SKIP() << error;
   }
   ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
-  const auto inputs = patterned_fused_map_inputs();
-  constexpr float held_float = -73.25f;
 
-  const auto expect_held = [&](const std::array<float, 4> &minmax) {
-    SCOPED_TRACE(::testing::Message() << "validity " << minmax[3]);
-    fused_map_result_t result;
-    ASSERT_TRUE(fixture.run_fused_map(
-      inputs.raw, inputs.model_input, inputs.exclusion,
-      health_state(), minmax, authenticated_mapping_state(), baseline_frame_id,
-      owner_observation_timestamp_us, result, error
-    )) << error;
-    EXPECT_TRUE(std::all_of(
-      result.previous_model_input.begin(), result.previous_model_input.end(),
-      [held_float](const float value) { return value == held_float; }
-    ));
+  namespace v2 = models::depth_coordinate_v2;
+  const auto picture = patterned_model_input();
+  for (const auto word_index : {v2::state_tag, v2::state_authorised}) {
+    SCOPED_TRACE(word_index);
+    auto state = host_sbs_test::depth_state();
+    state[word_index] = 0u;
+    history_result_t result;
+    ASSERT_TRUE(fixture.run_history(picture, state, result, error)) << error;
+    EXPECT_EQ(result.previous_model_input, std::vector<float>(picture.size(), held_float));
     EXPECT_EQ(result.owner[0], 0u);
     EXPECT_EQ(result.owner[1], models::near_identical_history_owner_contract_schema);
     EXPECT_EQ(result.owner[2], static_cast<std::uint32_t>(baseline_frame_id));
+    using health = sbs_adaptive_state::word_e;
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(
+                result.health[sbs_adaptive_state::index(health::empty_raw_count)]), 1u);
+    EXPECT_FLOAT_EQ(result.health[sbs_adaptive_state::index(health::depth_ready)], 0.0f);
+  }
+
+  // A valid depth whose request is not in order keeps its picture but names no owner.
+  auto wrong_health = health_state();
+  wrong_health[sbs_adaptive_state::index(sbs_adaptive_state::word_e::contract_tag_bits)] =
+    std::bit_cast<float>(sbs_adaptive_state::contract_tag ^ 1u);
+  const std::array malformed {
+    history_request_t {.frame_id = 0u},
+    history_request_t {.observation_timestamp_us = 0u},
+    history_request_t {.tensor_content = {0u, 0u, 0u, 0u}},
+    history_request_t {.health = wrong_health},
+    history_request_t {.stream_frame_delta = 1u},
+    history_request_t {.expected_work = 1u << 2u},
   };
-  expect_held(invalid_minmax_ema);
-}
-
-TEST(HostSbsNearIdenticalDetectorGpuTest, FusedMapHistoryPrecedesCandidateValidationAndPaddingClamp) {
-  near_identical_gpu_fixture_t fixture;
-  std::string error;
-  const auto initialized = initialize_fixture(fixture, error);
-  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
-    GTEST_SKIP() << error;
-  }
-  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
-  auto inputs = patterned_fused_map_inputs();
-  inputs.raw[0] = std::numeric_limits<float>::quiet_NaN();
-  auto invalid_mapping = authenticated_mapping_state();
-  invalid_mapping[models::depth_coordinate_v2::renderer_authorization_bits] = 0u;
-  auto invalid_tag_state = health_state();
-  invalid_tag_state[sbs_adaptive_state::index(
-    sbs_adaptive_state::word_e::contract_tag_bits
-  )] = std::bit_cast<float>(sbs_adaptive_state::contract_tag ^ 1u);
-
-  fused_map_result_t invalid_result;
-  ASSERT_TRUE(fixture.run_fused_map(
-    inputs.raw, inputs.model_input, inputs.exclusion,
-    invalid_tag_state, valid_minmax_ema, invalid_mapping, baseline_frame_id,
-    owner_observation_timestamp_us, invalid_result, error
-  )) << error;
-  EXPECT_EQ(invalid_result.previous_model_input, inputs.model_input);
-  EXPECT_EQ(invalid_result.owner[0], 0u);
-  EXPECT_TRUE(std::all_of(
-    invalid_result.output.begin(), invalid_result.output.end(),
-    [](const float value) { return value == 0.0f; }
-  ));
-
-  constexpr models::depth_tensor_content_rect_t padded_content {8u, 4u, 97u, 81u};
-  for (UINT y = 0u; y < field_height; ++y) {
-    for (UINT x = 0u; x < field_width; ++x) {
-      const bool outside = x < padded_content.left || x >= padded_content.right ||
-                           y < padded_content.top || y >= padded_content.bottom;
-      inputs.exclusion[static_cast<std::size_t>(y) * field_width + x] = outside ? 1u : 0u;
-    }
-  }
-  inputs.raw[0] = -0.25f;
-  const std::size_t clamped_index =
-    static_cast<std::size_t>(padded_content.top) * field_width + padded_content.left;
-  inputs.raw[clamped_index] = 0.375f;
-  fused_map_result_t padded_result;
-  ASSERT_TRUE(fixture.run_fused_map(
-    inputs.raw, inputs.model_input, inputs.exclusion,
-    health_state(), valid_minmax_ema, authenticated_mapping_state(), baseline_frame_id,
-    owner_observation_timestamp_us, padded_result, error, padded_content
-  )) << error;
-  EXPECT_FLOAT_EQ(padded_result.output[0], padded_result.output[clamped_index]);
-  EXPECT_FLOAT_EQ(padded_result.previous_model_input[0], inputs.model_input[0]);
-  EXPECT_NE(padded_result.previous_model_input[0], inputs.model_input[clamped_index]);
-}
-
-TEST(HostSbsNearIdenticalDetectorGpuTest, CoordinateAndZeroGroupDispatchDoNotMutateHistoryOwner) {
-  near_identical_gpu_fixture_t fixture;
-  std::string error;
-  const auto initialized = initialize_fixture(fixture, error);
-  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
-    GTEST_SKIP() << error;
-  }
-  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
-  const auto inputs = patterned_fused_map_inputs();
-  constexpr float held_float = -73.25f;
-  constexpr std::uint32_t held_uint = 0xa5a5c3c3u;
-
-  const auto expect_untouched = [held_float, held_uint](const fused_map_result_t &result) {
-    EXPECT_TRUE(std::all_of(
-      result.previous_model_input.begin(), result.previous_model_input.end(),
-      [held_float](const float value) { return value == held_float; }
-    ));
-    EXPECT_TRUE(std::all_of(
-      result.owner.begin(), result.owner.end(),
-      [held_uint](const std::uint32_t value) { return value == held_uint; }
-    ));
-  };
-
-  fused_map_result_t coordinate;
-  ASSERT_TRUE(fixture.run_fused_map(
-    inputs.raw, inputs.model_input, inputs.exclusion,
-    health_state(), valid_minmax_ema, authenticated_mapping_state(), baseline_frame_id,
-    owner_observation_timestamp_us, coordinate, error, content, tile_group_width,
-    tile_group_height, true
-  )) << error;
-  expect_untouched(coordinate);
-
-  fused_map_result_t zero_group;
-  ASSERT_TRUE(fixture.run_fused_map(
-    inputs.raw, inputs.model_input, inputs.exclusion,
-    health_state(), valid_minmax_ema, authenticated_mapping_state(), baseline_frame_id,
-    owner_observation_timestamp_us, zero_group, error, content, 0u, 0u, false
-  )) << error;
-  expect_untouched(zero_group);
-  EXPECT_TRUE(std::all_of(
-    zero_group.output.begin(), zero_group.output.end(),
-    [held_float](const float value) { return value == held_float; }
-  ));
-}
-
-TEST(HostSbsNearIdenticalDetectorGpuTest, HistoryOwnerUsesExactValidHistoryPredicate) {
-  near_identical_gpu_fixture_t fixture;
-  std::string error;
-  const auto initialized = initialize_fixture(fixture, error);
-  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
-    GTEST_SKIP() << error;
-  }
-  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
-
-  const auto quiet = quiet_tile_records();
-  decision_words_t decision {};
-  const auto expect_owner = [&fixture, &quiet, &decision, &error](
-    const std::array<float, 4> &minmax_ema,
-    const models::near_identical_gpu_branch_e expected_branch
-  ) {
-    SCOPED_TRACE(::testing::Message()
-                 << "minmax_validity=" << minmax_ema[3]);
-    ASSERT_TRUE(fixture.publish_history_owner(
-      baseline_frame_id,
-      error,
-      owner_observation_timestamp_us,
-      minmax_ema
+  for (std::size_t index = 0u; index < malformed.size(); ++index) {
+    SCOPED_TRACE(index);
+    history_result_t result;
+    ASSERT_TRUE(fixture.run_history(
+      picture, host_sbs_test::depth_state(), result, error, malformed[index]
     )) << error;
-    ASSERT_TRUE(fixture.resolve_seeded_tiles(quiet, decision, error)) << error;
-    EXPECT_EQ(
-      decision[word(models::near_identical_gpu_decision_word_e::decision)],
-      static_cast<std::uint32_t>(expected_branch)
-    );
-  };
-
-  expect_owner(valid_minmax_ema, models::near_identical_gpu_branch_e::reuse);
-  expect_owner(invalid_minmax_ema, models::near_identical_gpu_branch_e::infer);
-}
-
-TEST(HostSbsNearIdenticalDetectorGpuTest, InvalidSuccessorClearsPreviouslyValidOwner) {
-  near_identical_gpu_fixture_t fixture;
-  std::string error;
-  const auto initialized = initialize_fixture(fixture, error);
-  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
-    GTEST_SKIP() << error;
+    EXPECT_EQ(result.previous_model_input, picture);
+    EXPECT_EQ(result.owner[0], 0u);
   }
-  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
 
-  // A is a valid copied owner. B has invalid depth, holds the tuple and must invalidate that
-  // owner instead of leaving A authenticated under the newer tuple metadata.
-  ASSERT_TRUE(fixture.publish_history_owner(
-    baseline_frame_id - 1u,
-    error,
-    owner_observation_timestamp_us,
-    valid_minmax_ema
-  )) << error;
-  ASSERT_TRUE(fixture.publish_history_owner(
-    baseline_frame_id,
-    error,
-    owner_observation_timestamp_us + 1u,
-    invalid_minmax_ema
-  )) << error;
-
-  // C has pixels identical to A, but B invalidated the owner proof. Skip C owner publication to
-  // model the detector consuming exactly the A/B history state left by those two publications.
-  const auto input_a = uniform_model_input();
+  // The detector takes the word of that record: after an unauthorised depth the same still
+  // picture is inferred.
+  auto unauthorised = host_sbs_test::depth_state();
+  unauthorised[v2::state_authorised] = 0u;
   decision_words_t decision {};
-  ASSERT_TRUE(fixture.run_detector(
-    input_a,
-    input_a,
-    health_state(),
-    decision,
-    error,
-    reduction_group_count,
-    0u,
-    baseline_frame_id,
-    owner_observation_timestamp_us,
-    current_observation_timestamp_us,
-    valid_minmax_ema,
-    false
-  )) << error;
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::decision)],
-    static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::infer)
-  );
+  ASSERT_TRUE(fixture.publish_history_owner(error)) << error;
+  ASSERT_TRUE(fixture.resolve_seeded_tiles(quiet_tile_records(), decision, error)) << error;
+  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::decision)],
+            static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::reuse));
+  ASSERT_TRUE(fixture.publish_history_owner(error, unauthorised)) << error;
+  ASSERT_TRUE(fixture.resolve_seeded_tiles(quiet_tile_records(), decision, error)) << error;
+  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::decision)],
+            static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::infer));
 }
 
 TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitleObservationRunsOnEveryAuthenticatedBranch) {
@@ -855,7 +521,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitleObservationRunsOnEveryAuthenti
     models::near_identical_work_optional_text_mask, decision, error
   )) << error;
 
-  // The three proof records, and the reserved words every finalizer run publishes as zero.
+  // The three proof records. The reserved words stay zero through every finalizer run.
   const auto expect_gates = [&decision](
     const std::uint32_t optional_one_x,
     const std::uint32_t record_x,
@@ -878,8 +544,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitleObservationRunsOnEveryAuthenti
     );
   };
 
-  // An inferred root: the finalizer overwrites whatever the reserved words held.
-  ASSERT_TRUE(fixture.poison_reserved_words(error)) << error;
+  // An inferred root.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
     true,
@@ -892,7 +557,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitleObservationRunsOnEveryAuthenti
 
   // A reused root whose mask network child ran: the text of the frame is observed against the
   // depth that is kept.
-  ASSERT_TRUE(fixture.poison_reserved_words(error)) << error;
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::reuse,
     true,
@@ -915,8 +579,8 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitleObservationRunsOnEveryAuthenti
   expect_gates(0u, 1u, 1u);
   const auto valid_reuse = decision;
 
-  // A malformed reuse receipt of the same request observes nothing. It holds the previous depth
-  // through the same depth records as the valid reuse: the two differ in the proof records only.
+  // A malformed reuse receipt of the same request observes nothing. Its depth
+  // records are those of the valid reuse: neither runs a pass of a new depth.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::reuse,
     false,
@@ -927,8 +591,8 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitleObservationRunsOnEveryAuthenti
   )) << error;
   expect_gates(0u, 0u, 0u);
   for (std::size_t index =
-         word(models::near_identical_gpu_decision_word_e::infer_reduce_x);
-       index <= word(models::near_identical_gpu_decision_word_e::reuse_grid16_padding);
+         word(models::near_identical_gpu_decision_word_e::infer_one_x);
+       index <= word(models::near_identical_gpu_decision_word_e::infer_grid16_padding);
        ++index) {
     EXPECT_EQ(decision[index], valid_reuse[index]) << "depth arg word " << index;
   }
@@ -963,8 +627,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SubtitleObservationRunsOnEveryAuthenti
   )) << error;
   expect_gates(0u, 0u, 0u);
 
-  // A forced root has them zeroed as well.
-  ASSERT_TRUE(fixture.poison_reserved_words(error)) << error;
+  // A forced root whose mask network child is not proved observes the frame without it.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
     false,
@@ -1081,6 +744,11 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
   ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
 
   decision_words_t decision {};
+  const auto expect_kept = [&](const std::uint32_t kept) {
+    decision_words_t dispatch {};
+    ASSERT_TRUE(fixture.read_kept_dispatch(dispatch, error)) << error;
+    EXPECT_EQ(dispatch[word(models::near_identical_gpu_decision_word_e::infer_one_x)], kept);
+  };
   // The finalizer says three things about the text observation, each as one argument record:
   // the observation runs, the mask network's steps run, or the observation abstains from them.
   const auto expect_observation = [&](
@@ -1112,7 +780,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
   )) << error;
   expect_observation(1u, 0u, 1u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 1u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 0u);
+  expect_kept(0u);
   const auto host_depth_args = decision;
 
   // A CPU-known force with malformed receipt proof still publishes its abstention but must not
@@ -1130,8 +798,8 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
   )) << error;
   expect_observation(1u, 0u, 1u);
   for (std::size_t index =
-         word(models::near_identical_gpu_decision_word_e::infer_reduce_x);
-       index <= word(models::near_identical_gpu_decision_word_e::reuse_grid16_padding);
+         word(models::near_identical_gpu_decision_word_e::infer_one_x);
+       index <= word(models::near_identical_gpu_decision_word_e::infer_grid16_padding);
        ++index) {
     EXPECT_EQ(decision[index], host_depth_args[index]) << "depth arg word " << index;
   }
@@ -1147,7 +815,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
   )) << error;
   expect_observation(1u, 1u, 0u);
 
-  // A kept depth does not hold back the text. An authenticated reuse copies the previous depth
+  // A kept depth does not hold back the text. An authenticated reuse keeps the previous depth
   // and still runs the observation: with the mask network's steps when its child ran, as an
   // abstention when the request asked for none.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
@@ -1160,10 +828,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
   )) << error;
   expect_observation(1u, 1u, 0u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)],
-    subtitle_tile_group_width
-  );
+  expect_kept(1u);
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::reuse,
     true,
@@ -1177,12 +842,9 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
   )) << error;
   expect_observation(1u, 0u, 1u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)],
-    subtitle_tile_group_width
-  );
+  expect_kept(1u);
 
-  // A stale token rejects both domains: no observation, no abstention, and the depth is held.
+  // A stale token rejects both domains: no observation, no abstention, and no pass of the depth.
   ASSERT_TRUE(fixture.finalize_subtitle_receipt(
     models::near_identical_gpu_branch_e::infer,
     true,
@@ -1196,33 +858,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest,
   )) << error;
   expect_observation(0u, 0u, 0u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)],
-    subtitle_tile_group_width
-  );
-
-  // Malformed depth authority cannot advance either half of the joint cached result.
-  // The retained-field copy and frozen subtitle tuple remain coherent.
-  ASSERT_TRUE(fixture.finalize_subtitle_receipt(
-    models::near_identical_gpu_branch_e::infer,
-    true,
-    false,
-    false,
-    decision,
-    error,
-    request_token,
-    request_token,
-    models::near_identical_work_subtitle_observation,
-    true,
-    models::near_identical_work_subtitle_observation,
-    reduction_group_count + 1u
-  )) << error;
-  expect_observation(0u, 0u, 0u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
-  EXPECT_EQ(
-    decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)],
-    subtitle_tile_group_width
-  );
+  expect_kept(0u);
 }
 
 TEST(HostSbsNearIdenticalDetectorGpuTest, OnlyIssuedPostprocessRequestsAuthorizeAJointRefresh) {
@@ -1254,14 +890,12 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, OnlyIssuedPostprocessRequestsAuthorize
       models::near_identical_work_subtitle_observation,
       true,
       models::near_identical_work_subtitle_observation,
-      subtitle_reduction_group_count,
       true,
       mode,
       models::near_identical_receipt_magic
     )) << error;
     for (const auto field : {
            models::near_identical_gpu_decision_word_e::infer_one_x,
-           models::near_identical_gpu_decision_word_e::infer_reduce_x,
            models::near_identical_gpu_decision_word_e::infer_grid16_x,
            models::near_identical_gpu_decision_word_e::infer_grid16_y,
            models::near_identical_gpu_decision_word_e::observation_one_x,
@@ -1292,7 +926,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, JointRefreshRejectsBadTextMaskShapeBut
     ASSERT_TRUE(fixture.finalize_subtitle_receipt(
       models::near_identical_gpu_branch_e::infer, true, false, false,
       decision, error, request_token, request_token, work, true, work,
-      subtitle_reduction_group_count, false
+      false
     )) << error;
     EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], work == 0u ? 1u : 0u);
     EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::observation_one_x)], 0u);
@@ -1508,7 +1142,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, MalformedTileShapeFailsClosed) {
       quiet,
       decision,
       error,
-      reduction_group_count,
       groups_x,
       groups_y,
       group_count
@@ -1608,15 +1241,13 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, UnsupportedEdgeTileCannotMaskSupported
 TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {
   near_identical_gpu_fixture_t fixture;
   std::string error;
-  const auto expect_pad_dispatch = [&](bool enabled) {
-    decision_words_t pad {};
-    ASSERT_TRUE(fixture.read_pad_dispatch(pad, error)) << error;
+  const auto expect_kept = [&](const std::uint32_t kept) {
+    decision_words_t dispatch {};
+    ASSERT_TRUE(fixture.read_kept_dispatch(dispatch, error)) << error;
     using arg = models::near_identical_gpu_decision_word_e;
-    EXPECT_EQ(pad[word(arg::infer_one_x)], enabled ? 1u : 0u);
-    EXPECT_EQ(pad[word(arg::infer_grid16_x)], enabled ? 7u : 0u);
-    EXPECT_EQ(pad[word(arg::infer_grid16_y)], enabled ? 6u : 1u);
-    EXPECT_EQ(pad[word(arg::infer_columns_x)], enabled ? 14u : 0u);
-    EXPECT_EQ(pad[word(arg::infer_rows_x)], enabled ? 12u : 0u);
+    EXPECT_EQ(dispatch[word(arg::infer_one_x)], kept);
+    EXPECT_EQ(dispatch[word(arg::infer_one_y)], 1u);
+    EXPECT_EQ(dispatch[word(arg::infer_one_z)], 1u);
   };
   const auto initialized = initialize_fixture(fixture, error);
   if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
@@ -1629,22 +1260,17 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {
   ASSERT_TRUE(fixture.finalize_depth_receipt(
     models::near_identical_gpu_branch_e::infer, true, decision, error
   )) << error;
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_reduce_x)], 42u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 1u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_grid16_x)], 7u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_grid16_y)], 6u);
-  // Each limiter group owns eight adjacent columns (112) or rows (96).
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_columns_x)], 14u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_rows_x)], 12u);
-  expect_pad_dispatch(false);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 0u);
+  expect_kept(0u);
 
   ASSERT_TRUE(fixture.finalize_depth_receipt(
     models::near_identical_gpu_branch_e::reuse, true, decision, error
   )) << error;
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 7u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_y)], 6u);
+  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_grid16_x)], 0u);
+  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_grid16_y)], 1u);
   // This request asked for no text work, so a valid reuse and a malformed root agree in every
   // record: the observation records of a reuse are written only for a request that asks.
   const auto expect_no_observation = [&decision]() {
@@ -1654,21 +1280,21 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {
   };
   expect_no_observation();
   const auto valid_reuse = decision;
-  expect_pad_dispatch(true);
+  expect_kept(1u);
 
   ASSERT_TRUE(fixture.run_detector(input, input, health_state(), decision, error)) << error;
   ASSERT_TRUE(fixture.finalize_depth_receipt(
     models::near_identical_gpu_branch_e::infer, false, decision, error
   )) << error;
   // The prior valid dispatch must be overwritten even when the receipt is malformed.
-  expect_pad_dispatch(false);
+  expect_kept(0u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 7u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_y)], 6u);
+  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_grid16_x)], 0u);
+  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_grid16_y)], 1u);
   expect_no_observation();
   for (std::size_t index =
-         word(models::near_identical_gpu_decision_word_e::infer_reduce_x);
-       index <= word(models::near_identical_gpu_decision_word_e::reuse_grid16_padding);
+         word(models::near_identical_gpu_decision_word_e::infer_one_x);
+       index <= word(models::near_identical_gpu_decision_word_e::infer_grid16_padding);
        ++index) {
     EXPECT_EQ(decision[index], valid_reuse[index]) << "depth arg word " << index;
   }
@@ -1681,10 +1307,10 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {
     error,
     request_token + 1u
   )) << error;
-  expect_pad_dispatch(false);
+  expect_kept(0u);
   EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_one_x)], 0u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_x)], 7u);
-  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::reuse_grid16_y)], 6u);
+  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_grid16_x)], 0u);
+  EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::infer_grid16_y)], 1u);
 }
 
 TEST(HostSbsNearIdenticalDetectorGpuTest, FusedModeSwitchesCompareForceCompareWithoutStaleEvidence) {
@@ -1779,10 +1405,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, TiledPreprocessMatchesDirectAtExactTwo
   constexpr UINT source_height = 220u;
   constexpr std::array<std::uint32_t, 4> source_region {17u, 11u, 161u, 177u};
   constexpr models::depth_tensor_content_rect_t tensor_content {20u, 6u, 92u, 89u};
-  constexpr std::array<std::uint32_t, 8> expected_domain {
-    1u, field_width, field_height, 0u,
-    tensor_content.left, tensor_content.top, tensor_content.right, tensor_content.bottom,
-  };
   std::vector<std::array<float, 4>> source(source_width * source_height);
   for (UINT y = 0u; y < source_height; ++y) {
     for (UINT x = 0u; x < source_width; ++x) {
@@ -1812,8 +1434,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, TiledPreprocessMatchesDirectAtExactTwo
     ASSERT_EQ(direct.tensor.size(), tiled.tensor.size());
     EXPECT_EQ(std::memcmp(direct.tensor.data(), tiled.tensor.data(), direct.tensor.size() * sizeof(float)), 0)
       << "exact 2:1 letterboxed NCHW differs at the tiled producer";
-    EXPECT_EQ(direct.domain, expected_domain);
-    EXPECT_EQ(tiled.domain, expected_domain);
     EXPECT_EQ(tiled.tiles, direct.tiles);
     if (evidence_enabled) {
       EXPECT_TRUE(std::ranges::any_of(direct.tiles, [](const auto &tile) { return tile[0] != 0u; }));
@@ -1895,9 +1515,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, FusedPreprocessMatchesCanonicalAndSpec
     },
   };
 
-  ASSERT_TRUE(fixture.publish_history_owner(
-    baseline_frame_id, error, owner_observation_timestamp_us
-  )) << error;
+  ASSERT_TRUE(fixture.publish_history_owner(error)) << error;
   for (const auto &test_case : cases) {
     SCOPED_TRACE(test_case.label);
     for (const bool tiled : {false, true}) {
@@ -1947,19 +1565,8 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, FusedPreprocessMatchesCanonicalAndSpec
       )) << error;
       ASSERT_EQ(reference.tensor.size(), compact.tensor.size());
       EXPECT_EQ(std::memcmp(reference.tensor.data(), compact.tensor.data(), reference.tensor.size() * sizeof(float)), 0)
-        << "compact-domain NCHW words changed";
-      EXPECT_EQ(reference.exclusion, compact.exclusion) << "expanded compact domain changed canonical exclusion";
+        << "compact NCHW words changed";
       EXPECT_EQ(reference.tiles, compact.tiles) << "same-dispatch compact evidence changed";
-      const auto &region = test_case.source_region;
-      constexpr models::depth_tensor_shape_t shape {field_width, field_height};
-      const bool domain_valid = region[0u] < region[2u] && region[1u] < region[3u] &&
-        region[2u] <= source_width && region[3u] <= source_height && test_case.tensor_content.valid(shape);
-      const std::array<std::uint32_t, 8u> expected_domain {
-        domain_valid ? 1u : 0u, field_width, field_height, 0u,
-        domain_valid ? test_case.tensor_content.left : 0u, domain_valid ? test_case.tensor_content.top : 0u,
-        domain_valid ? test_case.tensor_content.right : 0u, domain_valid ? test_case.tensor_content.bottom : 0u,
-      };
-      EXPECT_EQ(compact.domain, expected_domain) << "producer must overwrite every descriptor word, including invalid domains";
 
       decision_words_t reference_proposal {};
       decision_words_t fused_proposal {};
@@ -1996,7 +1603,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, FusedPreprocessMatchesCanonicalAndSpec
         reference.tiles,
         reference_malformed,
         error,
-        reduction_group_count,
         tile_group_width,
         tile_group_height,
         tile_group_count - 1u
@@ -2005,7 +1611,6 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, FusedPreprocessMatchesCanonicalAndSpec
         fused.tiles,
         fused_malformed,
         error,
-        reduction_group_count,
         tile_group_width,
         tile_group_height,
         tile_group_count - 1u
@@ -2050,7 +1655,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, FusedPreprocessMatchesCanonicalAndSpec
   );
 }
 
-TEST(HostSbsNearIdenticalDetectorGpuTest, CompactPreprocessDomainPreservesForceReservedFaultAndZeroDispatch) {
+TEST(HostSbsNearIdenticalDetectorGpuTest, CompactPreprocessMatchesUnderForceAndReservedFault) {
   near_identical_gpu_fixture_t fixture;
   std::string error;
   const auto initialized = initialize_fixture(fixture, error);
@@ -2063,8 +1668,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, CompactPreprocessDomainPreservesForceR
   const auto previous = uniform_model_input(.25f);
   const std::array<std::uint32_t, 4u> region {16u, 8u, 16u + field_width, 8u + field_height};
   const models::depth_tensor_content_rect_t padded {7u, 5u, 104u, 86u};
-  // This padded source spans many groups. Poison the output descriptor before every
-  // dispatch; comparison must use each producer lane's result, not another group's store.
+  // This padded source spans many groups; the comparison must use each lane's own admission.
   for (const bool tiled : {false, true}) {
     for (const bool evidence : {false, true}) {
       for (const bool reserved_fault : {false, true}) {
@@ -2074,34 +1678,16 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, CompactPreprocessDomainPreservesForceR
         near_identical_gpu_fixture_t::preprocess_result_t legacy, compact;
         ASSERT_TRUE(fixture.run_preprocess_and_tile_evidence(
           true, source, source_width, source_height, region, padded, previous,
-          legacy, error, evidence, tiled, false, false, reserved_fault
+          legacy, error, evidence, tiled, false, reserved_fault
         )) << error;
         ASSERT_TRUE(fixture.run_preprocess_and_tile_evidence(
           true, source, source_width, source_height, region, padded, previous,
-          compact, error, evidence, tiled, true, false, reserved_fault
+          compact, error, evidence, tiled, true, reserved_fault
         )) << error;
         ASSERT_EQ(legacy.tensor.size(), compact.tensor.size());
         EXPECT_EQ(std::memcmp(legacy.tensor.data(), compact.tensor.data(), legacy.tensor.size() * sizeof(float)), 0);
-        EXPECT_EQ(legacy.exclusion, compact.exclusion);
         EXPECT_EQ(legacy.tiles, compact.tiles);
-        const std::array<std::uint32_t, 8u> expected_domain {
-          reserved_fault ? 0u : 1u, field_width, field_height, 0u,
-          reserved_fault ? 0u : padded.left, reserved_fault ? 0u : padded.top,
-          reserved_fault ? 0u : padded.right, reserved_fault ? 0u : padded.bottom,
-        };
-        EXPECT_EQ(compact.domain, expected_domain);
       }
     }
-    near_identical_gpu_fixture_t::preprocess_result_t held;
-    ASSERT_TRUE(fixture.run_preprocess_and_tile_evidence(
-      true, source, source_width, source_height, region, padded, previous,
-      held, error, true, tiled, true, true
-    )) << error;
-    std::array<std::uint32_t, 8u> poison;
-    poison.fill(0xa5a5a5a5u);
-    EXPECT_EQ(held.domain, poison) << "Zero groups cannot manufacture a fresh domain publication";
-    EXPECT_TRUE(std::ranges::all_of(held.tensor, [](float value) { return std::bit_cast<std::uint32_t>(value) == 0u; }));
-    for (const auto &tile : held.tiles)
-      EXPECT_EQ(tile, (tile_evidence_t {0xa5a5a5a5u, 0x5a5a5a5au, 0xdeadbeefu, 0xffffffffu}));
   }
 }

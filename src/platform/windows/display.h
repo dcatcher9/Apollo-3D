@@ -38,6 +38,7 @@
 #include "sbs_cursor.h"
 #include "src/generated/sbs_adaptive_state_contract.h"
 #include "src/host_sbs/adaptive_submission.h"
+#include "src/stereo_depth.h"
 #include "src/utility.h"
 #include "src/video.h"
 
@@ -176,7 +177,8 @@ namespace platf::dxgi {
     inline constexpr auto host_sbs_same_frame_poll_downstream_reserve =
       std::chrono::milliseconds {3};
     enum class host_sbs_poll_lane_e { normal, interactive, fast_edit };
-    struct host_sbs_pad_poll_t {
+    /** How long a conversion may wait for its own depth while the depth setting is being moved. */
+    struct host_sbs_setting_poll_t {
       using clock = std::chrono::steady_clock;
       clock::time_point edit_until {};
       clock::time_point backoff_until {};
@@ -386,11 +388,11 @@ namespace platf::dxgi {
       bool authority_reprocess_pending = false;
       bool producer_terminal = false;
       bool interactive_move_size = false;
-      bool strength_changed = false;
+      bool setting_changed = false;
       bool text_changed = false;  ///< A text game's helper has reported since the last submission.
 
       [[nodiscard]] constexpr bool retention_allowed() const noexcept {
-        return pipeline_active && !snapshot_debug_inputs && !strength_changed &&
+        return pipeline_active && !snapshot_debug_inputs && !setting_changed &&
                !authority_reprocess_pending && !producer_terminal;
       }
 
@@ -407,10 +409,10 @@ namespace platf::dxgi {
         return retention_allowed() && parallax_v2_renderer && !interactive_move_size;
       }
 
-      // Both Host and Game pads require a new warp. Only the raw-depth
-      // comparison can ignore a pad change, never a retry or Focus change.
-      [[nodiscard]] constexpr bool pad_edit(bool retry, bool focus_changed) const noexcept {
-        return pipeline_active && strength_changed && !retry && !focus_changed;
+      // A changed depth setting needs its own geometry, so it always submits. Only the comparison
+      // of the pictures' depth can ignore the change, never a retry or a Focus change.
+      [[nodiscard]] constexpr bool setting_edit(bool retry, bool focus_changed) const noexcept {
+        return pipeline_active && setting_changed && !retry && !focus_changed;
       }
 
       [[nodiscard]] constexpr bool detector_allowed(
@@ -418,25 +420,25 @@ namespace platf::dxgi {
         bool editing
       ) const noexcept {
         auto detector = *this;
-        if (editing) detector.strength_changed = false;
+        if (editing) detector.setting_changed = false;
         detector.text_changed = false;  // Text does not decide about depth.
         return detector.ddup_reuse_allowed(content_timestamp);
       }
     };
 
-    // A text game uses Host depth but remains under the Game slider's control.
-    [[nodiscard]] inline config::stereo_position_t requested_depth_strength(const config::video_t::sbs_t &settings, bool text_game) noexcept {
-      const auto &owner = text_game ? settings.live_game_strength : settings.live_pop_strength;
-      return owner ? owner->load(std::memory_order_relaxed) :
-                     config::stereo_position_t {static_cast<float>(settings.pop_strength), settings.zero_adjustment, settings.volume_percent};
+    /** The depth the next picture is asked for: the running setting of its mode, or the fixed one.
+     * A text game uses Host depth but follows the Game 3D setting. */
+    [[nodiscard]] inline stereo_depth::setting_t requested_depth(const config::video_t::sbs_t &settings, const bool game) noexcept {
+      const auto &live = game ? settings.live_game_depth : settings.live_depth;
+      return live ? live->load() : settings.depth;
     }
 
-    [[nodiscard]] inline bool packed_pad_pending(
+    /** A game's own picture was drawn, and the game was told another setting than the present one. */
+    [[nodiscard]] inline bool packed_setting_pending(
       const config::video_t::sbs_t &settings,
-      const std::optional<config::stereo_position_t> &applied
+      const std::optional<stereo_depth::setting_t> &applied
     ) noexcept {
-      return applied && settings.live_game_strength &&
-             settings.live_game_strength->load(std::memory_order_relaxed) != *applied;
+      return applied && requested_depth(settings, true) != *applied;
     }
 
     /** Consume or redeliver work already completed for this immutable captured image.

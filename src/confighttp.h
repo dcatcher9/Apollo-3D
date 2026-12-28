@@ -46,7 +46,12 @@ namespace confighttp {
     std::string_view path
   );
 
-  void erase_retired_config_options(nlohmann::json &config);
+  /** Whether an option is not the settings form's to change: the depth of a screen has its own
+   *  route, and what means nothing to this version may belong to another one that shares the file.
+   *  A save of the form keeps the file's own lines for these. */
+  [[nodiscard]] bool keeps_saved_line(std::string_view option);
+  /** Take these options out of what a form sends. It may have been open since before a change. */
+  void erase_kept_options(nlohmann::json &config);
 
   // Consume the current app array, retaining unknown entries and first-match UUID ordering.
   nlohmann::json reorder_app_list(nlohmann::json apps, const nlohmann::json &order_uuids);

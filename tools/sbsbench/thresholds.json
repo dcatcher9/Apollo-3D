@@ -1,7 +1,7 @@
 {
   "_doc": "Compact SBS metric policy shared by run_eval.py and the report. A baseline movement is a regression only when it exceeds max(abs_floor, baseline*rel_tol). Hard bounds are non-tradeable. scope separates perceptual candidates from renderer conformance, GT-only validation, and temporal-only evaluation. Model-label export remains fail closed: only label_status=qualified is learnable; all current candidates are experimental.",
   "_scope_note": "perceptual risk metrics may become DA-V2 augmentation labels after controlled-corruption and headset validation. Stereo volume is a style descriptor, not an unbounded reward: select the strongest scale only after independent safety/coherence/artifact constraints pass. conformance metrics catch renderer/transport contract bugs and are never perceptual labels. gt-only metrics require authenticated reference depth/disparity or an authored subtitle region. temporal-only metrics evaluate sequences and are not single-frame policy labels.",
-  "_comfort_note": "Disparity percentages are normalized image disparity, not retinal angle. The existing +/-3% tails and over-limit burden are retained as experimental safety heuristics until calibrated for a fixed display FOV and headset/user study.",
+  "_comfort_note": "Disparity percentages are normalized image disparity, not retinal angle. How far a scene reaches out of the screen is the viewer's setting; exact_beyond_setting_pct holds every picture to it. The two tails and the area beyond 3% describe that depth and decide nothing until they are calibrated for a fixed display FOV and by a headset study.",
   "metrics": {
     "exact_visible_pop_spread_pct": {
       "scope": "style",
@@ -22,32 +22,39 @@
       "hard_min": 80.0,
       "trigger_min": 80.0
     },
-    "exact_positive_disparity_pct": {
-      "scope": "perceptual",
+    "exact_beyond_setting_pct": {
+      "scope": "conformance",
       "role": "hard",
-      "label": "hard",
-      "label_status": "experimental",
       "axis": "comfort",
       "requires": "exact_binocular_support_count",
       "better": "lower",
       "rel_tol": 0.0,
       "abs_floor": 0.1,
-      "hard_max": 3.0,
-      "trigger": 3.0
+      "hard_max": 1.0,
+      "trigger": 1.0,
+      "note": "In percent of the picture's width. The depth formula lets single places come nearer than the setting by 9 % of its two ends together, and lie farther by 11 %: 0.9 at the largest setting."
+    },
+    "exact_positive_disparity_pct": {
+      "scope": "perceptual",
+      "role": "diagnostic",
+      "label": "risk",
+      "label_status": "experimental",
+      "axis": "comfort",
+      "requires": "exact_binocular_support_count",
+      "better": "lower",
+      "rel_tol": 0.0,
+      "abs_floor": 0.1
     },
     "exact_negative_disparity_pct": {
       "scope": "perceptual",
-      "role": "hard",
-      "label": "hard",
+      "role": "diagnostic",
+      "label": "risk",
       "label_status": "experimental",
       "axis": "comfort",
       "requires": "exact_binocular_support_count",
       "better": "lower",
       "rel_tol": 0.0,
-      "abs_floor": 0.1,
-      "hard_max": 4.25,
-      "trigger": 4.25,
-      "note": "Re-anchored 2026-08-04 for the Depth Coordinate V2 renderer: V2's latched zero plane uses the far tail more than the legacy anchor (c747 worst frame 3.26% vs legacy aggregate 1.20% at ~2x stereo volume). Relaxed from 3.5 to 4.25 on 2026-11-21 by owner decision for the model whose black bars no longer pull the picture back: vkitti_drive_clone measures 3.94% with it. 4.25 still catches runaway far-plane regressions."
+      "abs_floor": 0.1
     },
     "exact_over_3pct_area_pct": {
       "scope": "perceptual",
@@ -60,16 +67,14 @@
       "rel_tol": 0.2,
       "abs_floor": 0.05
     },
-    "exact_symmetry_residual_p95_pct": {
-      "scope": "conformance",
-      "role": "hard",
-      "axis": "stereo-geometry",
+    "exact_common_shift_p95_pct": {
+      "scope": "perceptual",
+      "role": "diagnostic",
+      "axis": "warp",
       "requires": "exact_binocular_support_count",
       "better": "lower",
-      "rel_tol": 0.0,
-      "abs_floor": 0.02,
-      "hard_max": 0.1,
-      "trigger": 0.1
+      "rel_tol": 0.2,
+      "abs_floor": 0.05
     },
     "exact_polarity_ok": {
       "scope": "conformance",
@@ -288,7 +293,7 @@
       "better": "higher",
       "rel_tol": 0.0,
       "abs_floor": 0.5,
-      "note": "Legacy conservative minimum over the loose authored rectangle. Retained for report compatibility; current policy uses tight glyph visibility and reports local output-area compression separately."
+      "note": "The smaller of sample visibility and output-area coverage over the loose authored rectangle. Tight glyph visibility decides."
     },
     "subtitle_region_output_area_coverage_pct": {
       "scope": "gt-only",
@@ -298,7 +303,7 @@
       "better": "higher",
       "rel_tol": 0.05,
       "abs_floor": 1.0,
-      "note": "Rendered output-area coverage over the legacy loose subtitle region; local glyph conditioning may legitimately compress empty inter-character space."
+      "note": "Rendered output-area coverage over the loose subtitle region. Where the scene's depth changes, the empty space between characters may be drawn narrower."
     },
     "subtitle_glyph_sample_visibility_pct": {
       "scope": "gt-only",
@@ -330,7 +335,7 @@
       "better": "higher",
       "rel_tol": 0.0,
       "abs_floor": 0.5,
-      "note": "Diagnostic of the scored Base output. run_eval renders no subtitle route, so this measures how burned-in glyphs follow scene depth without subtitle protection and raises no warning. The live route is exercised by the harness's text mask qualification."
+      "note": "The scored pictures show the scene without letters laid over it, so this says how text that is part of the picture follows the scene's depth. The harness's text mask qualification draws and checks the letters."
     },
     "subtitle_constant_plane_rms_error_pct": {
       "scope": "gt-only",
@@ -340,7 +345,7 @@
       "better": "lower",
       "rel_tol": 0.0,
       "abs_floor": 0.005,
-      "note": "Legacy whole-mask fitted-plane residual retained as a diagnostic."
+      "note": "Residual about one plane that is fitted to all text of a frame."
     },
     "subtitle_plane_abs_disparity_pct": {
       "scope": "gt-only",
@@ -350,7 +355,7 @@
       "better": "lower",
       "rel_tol": 0.0,
       "abs_floor": 0.01,
-      "note": "Absolute output-area-weighted fitted subtitle-plane disparity in reference-aspect image-disparity percent. Retained as a diagnostic."
+      "note": "Absolute output-area-weighted fitted subtitle-plane disparity in reference-aspect image-disparity percent."
     },
     "subtitle_disparity_variance_pct2": {
       "scope": "gt-only",
@@ -360,7 +365,7 @@
       "better": "lower",
       "rel_tol": 0.2,
       "abs_floor": 0.001,
-      "note": "Output-area-weighted variance in squared reference-aspect disparity percent. The tight glyph/outline mask is used when authenticated; legacy clips fall back to the loose region."
+      "note": "Output-area-weighted variance in squared reference-aspect disparity percent. The tight glyph/outline mask is used when authenticated, else the loose region."
     },
     "subtitle_sharpness_preservation_pct": {
       "scope": "gt-only",
@@ -370,7 +375,7 @@
       "better": "higher",
       "rel_tol": 0.05,
       "abs_floor": 2.0,
-      "note": "Worse-eye post/pre horizontal-gradient energy ratio. Tight glyph/outline support is mandatory when required_gt_subtitle_tight_mask or the sanitizer oracle authenticates it; legacy clips otherwise use the loose region."
+      "note": "Worse-eye post/pre horizontal-gradient energy ratio. Tight glyph/outline support is mandatory when required_gt_subtitle_tight_mask or the sanitizer oracle authenticates it; other clips use the loose region."
     },
     "exact_disparity_plateau_far_pct": {
       "scope": "perceptual",

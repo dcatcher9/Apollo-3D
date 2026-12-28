@@ -129,8 +129,7 @@ Measured against the stock composite (evidence and method in
   (static jitter lower on seven clips, nothing regressed); extended suite `tradeoff` (depth-edge F1
   `58.8` to `76.8`, `54.1` to `64.6` and `47.5` to `54.9` on three clips, error on
   `tartanair_house_motion` `10.6%` to `8.8%`, error on `sintel_ambush` `13.1%` to `15.3%`); no
-  conformance failures. `vkitti_drive_clone` measures `3.94%` in `exact_negative_disparity_pct`,
-  for which the bound was relaxed from `3.5` to `4.25`;
+  conformance failures;
 - native tests with `APOLLO_RUN_TENSORRT_TESTS=1`: all pass, including
   `TensorRtConditionalWrapperGpuTest.AllAuthenticatedShapesBuildAndExecute` for the 24 profiles;
 - the released file has the same initializer payloads and operations as the research export that

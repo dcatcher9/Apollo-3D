@@ -42,8 +42,6 @@ OPTIONAL_GROUP_KEYS = {"root"}
 EXPECTED_GROUP_NAMES = (
     "preprocess",
     "parallax_v2_producer",
-    "parallax_v2_replay_resolve",
-    "parallax_v2_coordinate_diagnostic",
     "near_identical_detector",
     "gpu_trace",
     "parallax_v2_live_renderer",

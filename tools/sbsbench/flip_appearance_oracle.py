@@ -2,8 +2,8 @@
 """Optional exact-map-registered NVIDIA FLIP appearance oracle for Apollo SBS output.
 
 FLIP is useful here only after removing intended stereo geometry.  Each rendered eye is paired
-with a clean eye regenerated from the mono source through that eye's exact production source-U
-map.  Actual and clean eyes are then inverted onto one common source raster.  Only source samples
+with a clean eye regenerated from the mono source through that eye's exact production map.
+Actual and clean eyes are then inverted onto one common source raster.  Only source samples
 that are uniquely visible in *both* eyes may vote, so disparity, bars, clamps, folds, and holes do
 not masquerade as appearance defects.
 
@@ -30,8 +30,10 @@ from PIL import Image
 
 try:
     from . import sbs_interocular_phase_chroma as _exact
+    from .sbsbench_io import load_warp_mapping
 except ImportError:  # Direct execution from tools/sbsbench.
     import sbs_interocular_phase_chroma as _exact
+    from sbsbench_io import load_warp_mapping
 
 
 SCHEMA = 1
@@ -216,7 +218,7 @@ def measure_flip_appearance(
         ) -> dict[str, Any] | tuple[dict[str, Any], dict[str, np.ndarray]]:
     """Measure exact-map-registered LDR appearance faults with official NVIDIA FLIP.
 
-    ``shape`` and both source-U maps must describe the exact production warp.  The common source
+    ``shape`` and both maps must describe the exact production warp.  The common source
     raster uses the source image's native geometry; no analysis resize changes FLIP's PPD.
     """
     if not 0.0 < area_threshold < 1.0:
@@ -237,13 +239,13 @@ def measure_flip_appearance(
         raise ValueError(f"eye geometry differs: {left.shape} != {right.shape}")
     map_left = np.asarray(map_left, dtype=np.float32)
     map_right = np.asarray(map_right, dtype=np.float32)
-    if map_left.shape != left.shape[:2] or map_right.shape != right.shape[:2]:
-        raise ValueError("each exact source-U map must match its rendered eye")
+    if map_left.shape != (*left.shape[:2], 2) or map_right.shape != (*right.shape[:2], 2):
+        raise ValueError("each exact map must match its rendered eye")
     if not np.isfinite(map_left).all() or not np.isfinite(map_right).all():
-        raise ValueError("exact source-U maps contain non-finite values")
+        raise ValueError("exact maps contain non-finite values")
 
-    expected_left = _exact._sample_source_eye(source, map_left, shape)
-    expected_right = _exact._sample_source_eye(source, map_right, shape)
+    expected_left = _exact._sample_source(source, map_left)
+    expected_right = _exact._sample_source(source, map_right)
     height, width = source.shape[:2]
     actual_left, reference_left, unique_left = _register_eye(
         left, expected_left, map_left, shape, width, height)
@@ -375,12 +377,9 @@ def _main() -> int:
     shape = _load_json(args.warp_shape)
     if not isinstance(shape, dict):
         raise ValueError("warp-shape must contain a JSON object")
-    packed = np.fromfile(args.warp_map, dtype=np.float32)
-    expected_count = sbs.shape[0] * sbs.shape[1]
-    if packed.size != expected_count:
-        raise ValueError(
-            f"warp map contains {packed.size} floats, expected {expected_count}")
-    packed = packed.reshape(sbs.shape[:2])
+    packed = load_warp_mapping(args.warp_map, shape)
+    if packed.shape[:2] != sbs.shape[:2]:
+        raise ValueError(f"warp map {packed.shape} does not match SBS {sbs.shape}")
     result = measure_flip_appearance(
         source, left, right, packed[:, :eye_width], packed[:, eye_width:], shape,
         ppd=args.ppd,

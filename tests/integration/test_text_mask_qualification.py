@@ -36,7 +36,7 @@ class QualificationTests(unittest.TestCase):
                     alpha8=plane("alpha8.u32", "r32_uint_little_endian_alpha8", (37, 38, 255)))
 
     def verify(self):
-        manifest = dict(schema=9, status="COMPLETE", frame_count=len(self.frames),
+        manifest = dict(schema=12, status="COMPLETE", frame_count=len(self.frames),
                         frames=self.frames, model=dict(cutoff_alpha8=38))
         (self.root / "text_mask_qualification.json").write_text(json.dumps(manifest))
         return check(self.root)

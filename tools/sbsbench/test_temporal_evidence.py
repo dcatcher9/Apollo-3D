@@ -15,6 +15,7 @@ from PIL import Image
 import eval_support
 import run_eval
 import sbsbench
+from sbs_mapping_shape import with_straight_rows
 
 
 class PairedOutputTests(unittest.TestCase):
@@ -76,8 +77,7 @@ class TemporalEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.h, self.w = 48, 96
         self.shape = {
-            "schema": 1, "dtype": "float32-le", "layout": "row-major",
-            "channels": ["raw_reproject_source_u_normalized"],
+            "schema": sbsbench.WARP_MAP_SHAPE_SCHEMA, **sbsbench.WARP_MAP_FORMAT,
             "width": self.w * 2, "height": self.h, "eye_width": self.w, "eye_height": self.h,
             "source_width": self.w, "source_height": self.h,
             "content_scale_x": 1.0, "content_scale_y": 1.0,
@@ -95,7 +95,7 @@ class TemporalEvidenceTests(unittest.TestCase):
         columns = np.arange(self.w)
         indices = np.clip(np.concatenate((columns + shift, columns - shift)), 0, self.w - 1)
         mapping = np.broadcast_to((indices + 0.5) / self.w, (self.h, 2 * self.w))
-        return source[:, indices], mapping.astype("<f4")
+        return source[:, indices], with_straight_rows(mapping)
 
     def test_exact_sequence_rejects_false_noise_and_detects_real_warp_jump(self):
         source = self.source.copy()
@@ -118,6 +118,20 @@ class TemporalEvidenceTests(unittest.TestCase):
             self.assertLess(rows[1]["static_jitter"], 1e-3)
             self.assertGreater(rows[2]["static_jitter"], 50)
             self.assertEqual(agg["static_measured_transition_count"], 2)
+
+    def test_source_change_is_looked_up_in_the_row_that_is_shown(self):
+        # Rows with opposite noise: one row off, and the noise would count twice.
+        before = np.full((self.h, self.w), 0.5, np.float32)
+        noise = np.where(np.arange(self.h) % 2, 2.0, -2.0)[:, None] / 255.0
+        now = before + noise.astype(np.float32)
+        shown = np.clip(np.arange(self.h) + 1, 0, self.h - 1)
+        mapping = self.eyes(before, 0)[1]
+        mapping[..., 1] = ((shown + 0.5) / self.h)[:, None]
+        jitter, support = sbsbench.static_region_jitter(
+            now[shown], now[shown], before[shown], before[shown], now, before,
+            mapping_shape=self.shape, mapping=mapping, prev_mapping=mapping)
+        self.assertEqual(support, 1.0)
+        self.assertLess(jitter, 1e-3)
 
     def test_prepared_borders_cannot_supply_support_or_dilute_residuals(self):
         dark = np.zeros_like(self.source, dtype=np.float32)

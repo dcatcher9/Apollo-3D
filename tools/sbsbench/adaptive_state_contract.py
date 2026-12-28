@@ -15,7 +15,7 @@ from typing import Any
 CONTRACT_PATH = (
     Path(__file__).resolve().parent
     / "contracts"
-    / "sbs-adaptive-state-v8.json"
+    / "sbs-adaptive-state-v9.json"
 )
 
 try:

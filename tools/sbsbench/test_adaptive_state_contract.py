@@ -19,7 +19,7 @@ class AdaptiveStateContractTests(unittest.TestCase):
         # count. Intentional layout/key changes must therefore bump the schema and add a new
         # reviewed golden digest instead of silently redefining the current schema.
         expected_digest_by_schema = {
-            8: "a1f3113ea102d43e968112f930ccf66697b09f9067097256c092f7e8c429f605",
+            9: "9ba75432237bfbe4c90efbb6cb89de4091abed05a442dfcd8295488b17943fd8",
         }
         canonical = json.dumps(
             contract.CONTRACT, sort_keys=True, separators=(",", ":")
@@ -62,8 +62,8 @@ class AdaptiveStateContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_manifest_is_exact(self):
-        self.assertEqual(contract.TRACE_SCHEMA, 8)
-        self.assertEqual(contract.CONTRACT_TAG, 0xA1F3113E)
+        self.assertEqual(contract.TRACE_SCHEMA, 9)
+        self.assertEqual(contract.CONTRACT_TAG, 0x9BA75432)
         self.assertEqual(
             contract.TRACE_SOURCE,
             "video_depth_estimator.DepthHealthState",
@@ -86,7 +86,7 @@ class AdaptiveStateContractTests(unittest.TestCase):
         )
         self.assertEqual(
             contract.CONFIG_KEYS,
-            frozenset({"model", "pop_strength", "depth_reuse_interval"}),
+            frozenset({"model", "depth_front", "depth_behind", "depth_reuse_interval"}),
         )
         self.assertEqual(
             contract.FRAME_KEYS,

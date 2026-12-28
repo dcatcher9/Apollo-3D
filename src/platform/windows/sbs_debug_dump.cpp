@@ -13,6 +13,8 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -25,6 +27,7 @@
 // local includes
 #include "src/generated/sbs_adaptive_state_contract.h"
 #include "src/depth_coordinate_v2.h"
+#include "src/host_sbs/eye_field.h"
 #include "src/host_sbs/gpu_trace.h"
 #include "src/host_sbs/shader_cache.h"
 #include "src/logging.h"
@@ -50,23 +53,22 @@ namespace platf::sbs_debug {
     using detail::actual_draw_storage_index;
     using detail::actual_draw_texture_count;
     using detail::calibrated_dav2_shape_for_dump;
+    using detail::captured_state_words;
     using detail::collect_buffer;
     using detail::collect_float_buffer;
     using detail::collect_status_e;
     using detail::collect_texture;
     using detail::collection_budget;
-    using detail::decode_normalization_state;
-    using detail::depth_dumpability;
     using detail::depth_input_region_error;
+    using detail::depth_state_error;
     using detail::dump_publish_result;
     using detail::gpu_trace_shader_identity_matches_contract;
     using detail::parallax_v2_shader_identity_matches_contract;
     using detail::publish_captured_dump;
-    using detail::v2_state_is_dumpable;
     using detail::stage_buffer;
     using detail::stage_band_texture;
     using detail::stage_exact_constants;
-    using detail::stage_exact_scalar_buffer;
+    using detail::stage_structured_buffer;
     using detail::stage_texture;
 
   }  // namespace
@@ -80,22 +82,17 @@ namespace platf::sbs_debug {
 
     enum class collection_stage_e : std::uint8_t {
       v2_state,
-      v2_frame_stats,
       text_identity,
       text_band,
       gpu_trace_ring,
       validate_gpu_trace,
       validate_evidence,
-      scene_normalization,
-      scene_adaptive,
-      scene_decode,
+      depth_health,
       model_input,
       raw_depth,
-      v2_coordinate,
-      v2_candidate,
-      v2_vertical,
-      v2_vertical_conditioned,
-      v2_final,
+      base,
+      eyes,
+      rows,
       source,
       depth_input_source,
       sbs,
@@ -118,31 +115,26 @@ namespace platf::sbs_debug {
       staged_buffer model_input;
       staged_buffer raw_depth;
       staged_texture sbs;
-      staged_texture v2_coordinate;
-      staged_texture v2_candidate;
-      staged_texture v2_vertical;
-      staged_texture v2_vertical_conditioned;
-      staged_texture v2_final;
+      staged_texture base;
+      staged_texture eyes;
+      staged_texture rows;
       staged_buffer text_identity;
       staged_texture text_band;
       staged_buffer gpu_trace_ring;
       staged_buffer v2_state;
-      staged_buffer v2_frame_stats;
       staged_texture warp_map;
       staged_texture warp_mask;
-      staged_buffer depth_frame_state;
       staged_buffer adaptive_state;
       std::array<staged_texture, actual_draw_texture_count> actual_draw_textures;
       std::array<staged_buffer, actual_draw_buffer_count> actual_draw_buffers;
       std::size_t actual_draw_collection_index = 0u;
 
-      std::vector<std::uint8_t> normalization_state_bytes;
       collection_stage_e collection_stage = collection_stage_e::v2_state;
 
       bool text_active = false;
       bool gpu_trace_requested = false;
       bool depth_input_source_available = false;
-      bool depth_health_state_requested = false;
+      bool depth_health_requested = false;
       bool gpu_ready = false;
       std::uint64_t retry_token = 0;
       std::chrono::steady_clock::time_point submitted_at {};
@@ -318,9 +310,9 @@ namespace platf::sbs_debug {
         matched_frame_id == 0) {
       return false;
     }
-    // Do not read v2_state here. The subsequent staging batch captures that buffer and the
-    // packed SBS in one command-stream transaction, then validates the camera from those exact
-    // bytes once the terminal event query reports completion.
+    // The state is not read here. The staging batch copies it with the packed picture in one
+    // command stream, and it is checked from those exact bytes once the terminal event query
+    // reports completion.
     prepared_frame_id_ = matched_frame_id;
     return true;
   }
@@ -523,26 +515,7 @@ namespace platf::sbs_debug {
         switch (pending.collection_stage) {
           case stage_e::v2_state:
             if (!collect_required(
-                  collect_float_buffer(
-                    ctx,
-                    pending.v2_state,
-                    models::depth_coordinate_v2::state_float_count,
-                    job.v2_state,
-                    budget
-                  ),
-                  stage_e::v2_frame_stats
-                )) return;
-            break;
-
-          case stage_e::v2_frame_stats:
-            if (!collect_required(
-                  collect_float_buffer(
-                    ctx,
-                    pending.v2_frame_stats,
-                    models::depth_coordinate_v2::frame_stats_float_count,
-                    job.v2_frame_stats,
-                    budget
-                  ),
+                  collect_buffer(ctx, pending.v2_state, job.v2_state, budget),
                   stage_e::text_identity
                 )) return;
             break;
@@ -605,88 +578,38 @@ namespace platf::sbs_debug {
             pending.collection_stage = stage_e::validate_evidence;
             break;
 
-          case stage_e::validate_evidence:
-            if (!v2_state_is_dumpable(
-                  job.v2_state,
-                  job.completed.parallax_v2_raw_coordinate_scale
-                )) {
+          case stage_e::validate_evidence: {
+            const auto state = captured_state_words(job.v2_state);
+            if (const auto error = depth_state_error(state, job.completed); !error.empty()) {
               finish_poll();
-              fail_capture(
-                "selected completion is not a current valid V2 camera/output pair"
-              );
+              fail_capture(error.c_str());
               return;
             }
             // The current text identity can refer to a retained depth owner.
             if (pending.text_active && !detail::text_identity_matches_completion(
-                  job.text_identity, job.v2_state, job.completed)) {
+                  job.text_identity, state, job.completed)) {
               finish_poll();
               fail_capture("the text mask's identity does not match the completed observation", false);
               return;
             }
-            pending.collection_stage = stage_e::scene_normalization;
+            pending.collection_stage = stage_e::depth_health;
             break;
+          }
 
-          case stage_e::scene_normalization:
-            if (!pending.depth_health_state_requested) {
-              pending.collection_stage = stage_e::model_input;
-              break;
-            }
-            {
+          case stage_e::depth_health:
+            // Evidence for comparison only: without it the package is still complete.
+            if (pending.depth_health_requested) {
               const auto status = collect_buffer(
-                ctx,
-                pending.depth_frame_state,
-                pending.normalization_state_bytes,
-                budget
+                ctx, pending.adaptive_state, job.adaptive_state, budget
               );
-              if (status == collect_status_e::ready) {
-                pending.collection_stage = stage_e::scene_adaptive;
-              } else if (status == collect_status_e::failed) {
-                pending.depth_health_state_requested = false;
-                pending.depth_frame_state.resource.Reset();
-                pending.adaptive_state.resource.Reset();
-                pending.normalization_state_bytes.clear();
-                job.adaptive_state.clear();
-                pending.collection_stage = stage_e::model_input;
-              } else {
+              if (status == collect_status_e::partial || status == collect_status_e::not_ready) {
                 finish_poll();
                 return;
               }
-            }
-            break;
-
-          case stage_e::scene_adaptive:
-            {
-              const auto status = collect_buffer(
-                ctx,
-                pending.adaptive_state,
-                job.adaptive_state,
-                budget
-              );
-              if (status == collect_status_e::ready) {
-                pending.collection_stage = stage_e::scene_decode;
-              } else if (status == collect_status_e::failed) {
-                pending.depth_health_state_requested = false;
-                pending.adaptive_state.resource.Reset();
-                pending.normalization_state_bytes.clear();
+              if (status == collect_status_e::failed) {
+                pending.adaptive_state = {};
                 job.adaptive_state.clear();
-                pending.collection_stage = stage_e::model_input;
-              } else {
-                finish_poll();
-                return;
               }
-            }
-            break;
-
-          case stage_e::scene_decode:
-            // The retained depth-health state is optional comparison evidence. Malformed bytes do
-            // not reject the exact-frame core package.
-            job.depth_health_state_available =
-              decode_normalization_state(
-                pending.normalization_state_bytes, job.normalization
-              ) == depth_dumpability::valid;
-            pending.normalization_state_bytes.clear();
-            if (!job.depth_health_state_available) {
-              job.adaptive_state.clear();
             }
             pending.collection_stage = stage_e::model_input;
             break;
@@ -715,52 +638,27 @@ namespace platf::sbs_debug {
                     job.raw_depth,
                     budget
                   ),
-                  stage_e::v2_coordinate
+                  stage_e::base
                 )) return;
             break;
 
-          case stage_e::v2_coordinate:
+          case stage_e::base:
             if (!collect_required(
-                  collect_texture(
-                    ctx, pending.v2_coordinate, job.v2_coordinate, budget
-                  ),
-                  stage_e::v2_candidate
+                  collect_texture(ctx, pending.base, job.base, budget),
+                  stage_e::eyes
                 )) return;
             break;
 
-          case stage_e::v2_candidate:
+          case stage_e::eyes:
             if (!collect_required(
-                  collect_texture(
-                    ctx, pending.v2_candidate, job.v2_candidate, budget
-                  ),
-                  stage_e::v2_vertical
+                  collect_texture(ctx, pending.eyes, job.eyes, budget),
+                  stage_e::rows
                 )) return;
             break;
 
-          case stage_e::v2_vertical:
+          case stage_e::rows:
             if (!collect_required(
-                  collect_texture(
-                    ctx, pending.v2_vertical, job.v2_vertical, budget
-                  ),
-                  stage_e::v2_vertical_conditioned
-                )) return;
-            break;
-
-          case stage_e::v2_vertical_conditioned:
-            if (!collect_required(
-                  collect_texture(
-                    ctx,
-                    pending.v2_vertical_conditioned,
-                    job.v2_vertical_conditioned,
-                    budget
-                  ),
-                  stage_e::v2_final
-                )) return;
-            break;
-
-          case stage_e::v2_final:
-            if (!collect_required(
-                  collect_texture(ctx, pending.v2_final, job.v2_final, budget),
+                  collect_texture(ctx, pending.rows, job.rows, budget),
                   stage_e::source
                 )) return;
             break;
@@ -958,7 +856,7 @@ namespace platf::sbs_debug {
       if (
         !device || !ctx || !completed.source || !completed.depth_input_source ||
         !completed.model_input ||
-        !completed.raw_depth || !completed.warp_depth || !completed.sbs ||
+        !completed.raw_depth || !completed.drawn_base || !completed.sbs ||
         completed.model_width <= 0 || completed.model_height <= 0 ||
         completed.raw_width <= 0 || completed.raw_height <= 0 ||
         completed.field_width <= 0 || completed.field_height <= 0 ||
@@ -974,8 +872,16 @@ namespace platf::sbs_debug {
         completed.raw_height != completed.model_height ||
         prepared_frame_id_ != completed.matched_frame_id ||
         completed.matched_observation_timestamp_us == 0u ||
-        completed.warp_depth != completed.v2_final_parallax
+        completed.drawn_base != completed.base_parallax
       ) {
+        retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
+        return false;
+      }
+      const auto input_region_error = depth_input_region_error(completed);
+      if (!input_region_error.empty()) {
+        BOOST_LOG(warning) << "SBS debug dump: authenticated input-region metadata is "sv
+                              "incomplete or inconsistent; dump rejected: "sv
+                           << input_region_error << '.';
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
       }
@@ -992,29 +898,14 @@ namespace platf::sbs_debug {
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
       }
-      if (completed.field_width != completed.raw_width ||
-          completed.field_height != completed.raw_height ||
-          completed.field_content != completed.depth_input_region.tensor_content) {
-        retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
-        return false;
-      }
-      const auto input_region_error = depth_input_region_error(completed);
-      if (!input_region_error.empty()) {
-        BOOST_LOG(warning) << "SBS debug dump: authenticated input-region metadata is "sv
-                              "incomplete or inconsistent; dump rejected: "sv
-                           << input_region_error << '.';
-        retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
-        return false;
-      }
+      // The fields the draw looks the picture up with travel with the scene's field.
+      const auto field = models::host_sbs_eye_field::companions(completed.base_parallax);
       if (!completed.parallax_v2_render_selected ||
           !completed.parallax_v2_producer_active ||
-          !completed.v2_candidate_parallax ||
-          !completed.v2_vertical_majorant || !completed.v2_vertical_conditioned ||
-          !completed.v2_final_parallax || !completed.v2_state ||
-          !completed.v2_frame_stats) {
+          !completed.v2_state || !field) {
         BOOST_LOG(warning)
           << "SBS debug dump: production V2 renderer is not selected or has an incomplete "sv
-             "authenticated resource set; dump rejected (legacy live rendering is unsupported)."sv;
+             "authenticated resource set; dump rejected."sv;
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
       }
@@ -1024,13 +915,6 @@ namespace platf::sbs_debug {
       if (!detail::subtitle_capture_resources_are_authenticated(completed)) {
         BOOST_LOG(warning)
           << "SBS debug dump: incomplete text protection resources or mismatched mask profile; dump rejected."sv;
-        retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
-        return false;
-      }
-      if (!completed.v2_coordinate) {
-        BOOST_LOG(warning)
-          << "SBS debug dump: the explicit Dump 3D canonical-coordinate snapshot is "sv
-             "unavailable; live V2 rendering remains authenticated and unaffected."sv;
         retry_not_before_ = std::chrono::steady_clock::now() + retry_backoff;
         return false;
       }
@@ -1136,49 +1020,17 @@ namespace platf::sbs_debug {
           pending->raw_depth
         ) &&
         stage_texture(device, ctx, completed.sbs, pending->sbs) &&
-        stage_texture(
-          device, ctx, completed.v2_coordinate, pending->v2_coordinate
-        ) &&
-        stage_texture(
-          device,
-          ctx,
-          completed.v2_candidate_parallax,
-          pending->v2_candidate
-        ) &&
-        stage_texture(
-          device,
-          ctx,
-          completed.v2_vertical_majorant,
-          pending->v2_vertical
-        ) &&
-        stage_texture(
-          device,
-          ctx,
-          completed.v2_vertical_conditioned,
-          pending->v2_vertical_conditioned
-        ) &&
-        stage_texture(
-          device, ctx, completed.v2_final_parallax, pending->v2_final
-        ) &&
-        stage_buffer(
-          device,
-          ctx,
-          completed.v2_state,
-          models::depth_coordinate_v2::state_float_count * sizeof(float),
-          pending->v2_state
-        ) &&
-        stage_buffer(
-          device,
-          ctx,
-          completed.v2_frame_stats,
-          models::depth_coordinate_v2::frame_stats_float_count * sizeof(float),
-          pending->v2_frame_stats
+        stage_texture(device, ctx, completed.base_parallax, pending->base) &&
+        stage_texture(device, ctx, field.eyes.Get(), pending->eyes) &&
+        stage_texture(device, ctx, field.rows.Get(), pending->rows) &&
+        stage_structured_buffer(
+          device, ctx, completed.v2_state, sizeof(state_words_t), 1u, pending->v2_state
         );
       if (staged && text_active) {
         staged =
-          stage_exact_scalar_buffer(
-            device, ctx, completed.text_identity, text_identity_word_count,
-            pending->text_identity
+          stage_structured_buffer(
+            device, ctx, completed.text_identity, sizeof(std::uint32_t),
+            static_cast<UINT>(text_identity_word_count), pending->text_identity
           ) &&
           stage_band_texture(
             device, ctx, completed.text_band, completed, pending->text_band
@@ -1217,50 +1069,59 @@ namespace platf::sbs_debug {
         return false;
       }
 
-      if (completed.adaptive_state && completed.depth_frame_state) {
-        pending->depth_health_state_requested =
-          stage_buffer(
-            device,
-            ctx,
-            completed.depth_frame_state,
-            4u * sizeof(float),
-            pending->depth_frame_state
-          ) &&
-          stage_buffer(
-            device,
-            ctx,
-            completed.adaptive_state,
-            sbs_adaptive_state::word_count * sizeof(std::uint32_t),
-            pending->adaptive_state
-          );
-        if (!pending->depth_health_state_requested) {
-          pending->depth_frame_state = {};
+      if (completed.adaptive_state) {
+        pending->depth_health_requested = stage_buffer(
+          device,
+          ctx,
+          completed.adaptive_state,
+          sbs_adaptive_state::word_count * sizeof(std::uint32_t),
+          pending->adaptive_state
+        );
+        if (!pending->depth_health_requested) {
           pending->adaptive_state = {};
         }
       }
 
       if (completed.actual_draw.requested) {
         const auto &e = completed.actual_draw;
+        const auto unavailable = [&](const bool bound, const char *failure) {
+          return !e.captured ? e.unavailable_reason :
+                 !bound      ? std::string {"not bound by the observed draw"} :
+                               std::string {failure};
+        };
         const std::array<ID3D11ShaderResourceView *, actual_draw_texture_count> textures {
-          e.matte.Get(), e.eyes.Get(), e.game_original.Get(), e.game_ink.Get(), e.game_background_kind.Get(),
+          e.matte.Get(), e.letters[0].Get(), e.letters[1].Get(), e.letters[2].Get(),
+          e.game_original.Get(), e.game_ink.Get(), e.game_background_kind.Get(),
           e.focus_routes.Get(), e.focus_stats.Get()
         };
         for (std::size_t i = 0u; i < textures.size(); ++i) {
-          const auto artifact = i;
-          job.actual_draw_available[artifact] = e.captured && textures[i] &&
+          job.actual_draw_available[i] = e.captured && textures[i] &&
             stage_texture(device, ctx, textures[i], pending->actual_draw_textures[i]);
-          if (!job.actual_draw_available[artifact]) job.actual_draw_unavailable[artifact] = !e.captured ? e.unavailable_reason :
-            !textures[i] ? "not bound by observed draw" : "optional texture staging failed";
+          if (!job.actual_draw_available[i]) {
+            job.actual_draw_unavailable[i] =
+              unavailable(textures[i] != nullptr, "optional texture staging failed");
+          }
         }
-        const std::array<ID3D11Buffer *, 2u> constants {e.geometry_constants.Get(), e.subtitle_constants.Get()};
-        const std::array<UINT, 2u> constant_bytes {48u, 32u};
-        for (std::size_t i = 0u; i < constants.size(); ++i) {
+        const auto stage_bound_buffer = [&](const std::size_t i, const bool bound, const auto &stage) {
           const auto artifact = actual_draw_texture_count + i;
-          job.actual_draw_available[artifact] = e.captured && constants[i] &&
-            stage_exact_constants(device, ctx, constants[i], constant_bytes[i], pending->actual_draw_buffers[i]);
-          if (!job.actual_draw_available[artifact]) job.actual_draw_unavailable[artifact] = !e.captured ? e.unavailable_reason :
-            !constants[i] ? "not bound/issued for observed draw" : "optional constant-buffer layout/staging failed";
-        }
+          job.actual_draw_available[artifact] =
+            e.captured && bound && stage(pending->actual_draw_buffers[i]);
+          if (!job.actual_draw_available[artifact]) {
+            job.actual_draw_unavailable[artifact] =
+              unavailable(bound, "optional buffer layout or staging failed");
+          }
+        };
+        stage_bound_buffer(0u, e.letters[3] != nullptr, [&](auto &staging) {
+          return stage_structured_buffer(
+            device, ctx, e.letters[3].Get(), 4u * sizeof(float), std::nullopt, staging
+          );
+        });
+        stage_bound_buffer(1u, e.geometry_constants != nullptr, [&](auto &staging) {
+          return stage_exact_constants(device, ctx, e.geometry_constants.Get(), 48u, staging);
+        });
+        stage_bound_buffer(2u, e.subtitle_constants != nullptr, [&](auto &staging) {
+          return stage_exact_constants(device, ctx, e.subtitle_constants.Get(), 32u, staging);
+        });
       }
 
       // No later frame can race these bytes: every CopyResource precedes this event, and all
@@ -1275,22 +1136,16 @@ namespace platf::sbs_debug {
       job.completed.depth_input_source = nullptr;
       job.completed.model_input = nullptr;
       job.completed.raw_depth = nullptr;
-      job.completed.warp_depth = nullptr;
       job.completed.adaptive_state = nullptr;
-      job.completed.depth_frame_state = nullptr;
+      job.completed.base_parallax = nullptr;
+      job.completed.drawn_base = nullptr;
+      job.completed.v2_state = nullptr;
       job.completed.warp_map = nullptr;
       job.completed.warp_mask = nullptr;
       job.completed.sbs = nullptr;
-      job.completed.v2_coordinate = nullptr;
-      job.completed.v2_candidate_parallax = nullptr;
-      job.completed.v2_vertical_majorant = nullptr;
-      job.completed.v2_vertical_conditioned = nullptr;
-      job.completed.v2_final_parallax = nullptr;
       job.completed.text_identity = nullptr;
       job.completed.text_band = nullptr;
       job.completed.gpu_trace_ring = nullptr;
-      job.completed.v2_state = nullptr;
-      job.completed.v2_frame_stats = nullptr;
 
       const auto submitted_frame_id = job.completed.matched_frame_id;
       pending_gpu_capture_ = std::move(pending);

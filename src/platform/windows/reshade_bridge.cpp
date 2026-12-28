@@ -35,6 +35,20 @@ namespace platf::reshade_bridge {
       return static_cast<std::uint64_t>(InterlockedCompareExchange64(reinterpret_cast<volatile LONG64 *>(&value), 0, 0));
     }
 
+    // What the add-on is asked for at a depth setting. It takes a strength from 1.5 to 3.5. Any
+    // other value asks for nothing, and the game would show its own strength, which is more than
+    // the smallest one. Settings under 3.75 percent therefore stay at the smallest.
+    constexpr float strength_per_percent = 2.0f / 5.0f;
+    constexpr int volume_percent = 100;
+
+    std::uint32_t strength_milli(const stereo_depth::setting_t setting) {
+      return wire::strength_as_milli(std::clamp(
+        setting.total() * strength_per_percent,
+        wire::consumer_strength_minimum_milli * 0.001f,
+        wire::consumer_strength_maximum_milli * 0.001f
+      ));
+    }
+
     bool claim(wire::slot_t &slot, std::uint64_t generation, wire::slot_state from, wire::slot_state to) {
       const auto expected = wire::slot_control(generation, from);
       return static_cast<std::uint64_t>(InterlockedCompareExchange64(reinterpret_cast<volatile LONG64 *>(&slot.control), static_cast<LONG64>(wire::slot_control(generation, to)), static_cast<LONG64>(expected))) == expected;
@@ -199,8 +213,8 @@ namespace platf::reshade_bridge {
       return source_status_t {metadata.producer_pid, metadata.producer_creation_time, metadata.generation};
     }
 
-    void set_strength(float strength, int volume_percent) {
-      strength_milli_ = wire::strength_as_milli(strength);
+    void set_depth(const stereo_depth::setting_t setting) {
+      strength_milli_ = strength_milli(setting);
       volume_word_ = wire::encode_volume(volume_percent);
       // A live request, read by the producer for the nonce strength_nonce names. That is this
       // receiver's from its declaration on; one that has been replaced leaves the other's alone.
@@ -1005,7 +1019,7 @@ namespace platf::reshade_bridge {
     std::uint64_t window_ = 0, process_creation_ = 0, nonce_ = 0;
     // Advertised with each new nonce; see set_stream_pq().
     std::uint32_t capabilities_ = wire::consumer_accepts_pq;
-    // Written with each new nonce and whenever it changes; see set_strength(). Zero asks for nothing.
+    // Written with each new nonce and whenever it changes; see set_depth(). Zero asks for nothing.
     std::uint32_t strength_milli_ = 0;
     std::uint32_t volume_word_ = 0;
     handle_t process_, mapping_;
@@ -1083,8 +1097,8 @@ namespace platf::reshade_bridge {
     return impl_->status(source_rect, output_width, output_height);
   }
 
-  void receiver_t::set_strength(float strength, int volume_percent) {
-    impl_->set_strength(strength, volume_percent);
+  void receiver_t::set_depth(const stereo_depth::setting_t setting) {
+    impl_->set_depth(setting);
   }
 
   void receiver_t::set_stream_pq(bool stream_pq) {

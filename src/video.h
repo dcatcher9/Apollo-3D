@@ -212,15 +212,14 @@ namespace video {
 
   namespace sbs_telemetry_valid_field {
     constexpr std::uint32_t config = 1u << 0;
-    constexpr std::uint32_t effective_pop = 1u << 1;
     constexpr std::uint32_t edge = 1u << 2;
     constexpr std::uint32_t anchor = 1u << 4;
     constexpr std::uint32_t subject = 1u << 5;
     constexpr std::uint32_t valid_fraction = 1u << 6;
     constexpr std::uint32_t range = 1u << 7;
     constexpr std::uint32_t faults = 1u << 10;
-    /** Wire bits 3, 8 and 9 that protocol 13 clients parse and the host never sets. */
-    constexpr std::uint32_t reserved = (1u << 3) | (1u << 8) | (1u << 9);
+    /** Wire bits 1, 3, 8 and 9 that protocol 13 clients parse and the host never sets. */
+    constexpr std::uint32_t reserved = (1u << 1) | (1u << 3) | (1u << 8) | (1u << 9);
   }  // namespace sbs_telemetry_valid_field
 
   namespace sbs_telemetry_runtime_flag {
@@ -247,9 +246,6 @@ namespace video {
     std::uint16_t depth_width = 0;
     std::uint16_t depth_height = 0;
     std::uint8_t zero_plane_mode = 0;
-    float pop_floor = 0.0f;
-    float pop_ceiling = 0.0f;
-    float effective_pop = 0.0f;
     float edge_fraction = -1.0f;
     float zero_anchor_shift_px = 0.0f;
     float subject_depth = 0.0f;
@@ -261,14 +257,11 @@ namespace video {
     std::shared_ptr<models::host_sbs_telemetry::collector> performance;
   };
 
-  /** Apply the configured fields shared by unavailable, ready, and failed telemetry snapshots. V2
-   * has fixed pop and no legacy zero-plane/adaptive-pop authority; telemetry receives a stable
-   * neutral plane placeholder because VALID_CONFIG requires a nonzero configuration mode.
+  /** Fill the configuration part, the same in unavailable, ready and failed snapshots. The wire
+   * format has a zero plane, which this renderer has not. Clients accept a configuration only with
+   * a plane from 1 to 3, so it is always the neutral one.
    */
-  void apply_sbs_telemetry_config(
-    sbs_telemetry_snapshot_t &snapshot,
-    const config::video_t::sbs_t &settings
-  ) noexcept;
+  void apply_sbs_telemetry_config(sbs_telemetry_snapshot_t &snapshot) noexcept;
 
   /** Allocate a nonzero renderer generation. Called for every encode-device rebuild/reset. */
   std::uint32_t next_sbs_telemetry_generation() noexcept;

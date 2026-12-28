@@ -261,7 +261,6 @@ export default {
           nameKey: "config.tab_advanced",
           options: {
             "fec_percentage": 20,
-            "sbs_3d_volume": "disabled",
             "sbs_3d_max_encode_width": 8192,
           },
         },

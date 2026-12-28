@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Iterable
+from typing import Any
 
 import sbsbench
-import direct_geometry_contract as direct_geometry
 from run_eval_schema import TRAINING_LABEL_ROLES, TRAINING_LABEL_STATUS
 
 
@@ -325,20 +324,3 @@ def _require_matching_result(observed: Any, expected: Any, path: str) -> None:
     mismatch = _first_result_mismatch(observed, expected, path)
     if mismatch:
         raise ValueError(mismatch)
-
-
-_DIRECT_GEOMETRY_DESCRIPTOR_V6 = direct_geometry.GEOMETRY_DESCRIPTOR
-_DIRECT_GEOMETRY_MANIFEST_V6 = direct_geometry.MANIFEST_HEADER
-
-
-def validate_direct_parallax_manifest(
-        artifact_dir: str,
-        contract: dict[str, Any],
-        source_ids: Iterable[int],
-        depth_files: dict[int, str] | None = None) -> dict[str, Any]:
-    """Authenticate schema-25 displacement plus diagnostic canonical-depth artifacts."""
-
-    validated = direct_geometry.validate_artifacts(artifact_dir, contract, source_ids)
-    if depth_files is not None and depth_files != validated["depth_files"]:
-        raise ValueError("direct-parallax canonical-depth artifact set is incomplete or ambiguous")
-    return validated["manifest"]

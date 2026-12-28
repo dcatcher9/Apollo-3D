@@ -14,7 +14,6 @@
 
 // local includes
 #include "process.h"
-#include "stereo_volume.h"
 #include "stream.h"
 #include "video.h"
 
@@ -27,30 +26,25 @@ namespace stream {
            (requested_sbs_mode == ::video::SBS_AI || ::video::is_game_mode(requested_sbs_mode));
   }
 
-  std::optional<host_sbs_strength_request_t> decode_host_sbs_strength_payload(const std::string_view payload) noexcept {
-    if (payload.size() != HOST_SBS_STRENGTH_PAYLOAD_SIZE) {
-      return std::nullopt;
-    }
+  host_sbs_depth_decode_e decode_host_sbs_depth_payload(const std::string_view payload, host_sbs_depth_request_t &request) noexcept {
     const auto *bytes = reinterpret_cast<const std::uint8_t *>(payload.data());
-    const int adjustment = bytes[2] < 128 ? bytes[2] : int(bytes[2]) - 256;
-    const bool independent = bytes[0] == HOST_SBS_VOLUME_VERSION;
-    if ((!independent && bytes[0] != HOST_SBS_STRENGTH_VERSION && bytes[0] != HOST_SBS_PAD_VERSION) ||
-        (bytes[0] == HOST_SBS_STRENGTH_VERSION && adjustment != 0) ||
-        adjustment < -20 || adjustment > 80 ||
-        bytes[1] > static_cast<std::uint8_t>(strength_source_e::game) ||
-        (independent ? bytes[3] > stereo_volume::wire_max : bytes[3] != 0)) {
-      return std::nullopt;
+    if (!payload.empty() && bytes[0] > 0 && bytes[0] < HOST_SBS_DEPTH_VERSION) {
+      return host_sbs_depth_decode_e::ignored;
     }
-    std::uint32_t bits = 0;
-    for (unsigned i = 0; i < 4; ++i) {
-      bits |= static_cast<std::uint32_t>(bytes[4 + i]) << (i * 8);
+    if (payload.size() != HOST_SBS_DEPTH_PAYLOAD_SIZE || bytes[0] != HOST_SBS_DEPTH_VERSION ||
+        bytes[1] > static_cast<std::uint8_t>(stereo_depth::mode_e::game)) {
+      return host_sbs_depth_decode_e::invalid;
     }
-    const float strength = std::bit_cast<float>(bits);
-    // The comparison is false for a value that is not a number.
-    if (!config::host_sbs_pop_strength::valid(strength)) {
-      return std::nullopt;
+    const auto percent = [bytes](const std::size_t offset) {
+      return (bytes[offset] | bytes[offset + 1] << 8) / 10.0;
+    };
+    const double front = percent(2);
+    const double behind = percent(4);
+    if (!stereo_depth::valid(front, behind)) {
+      return host_sbs_depth_decode_e::invalid;
     }
-    return host_sbs_strength_request_t {static_cast<strength_source_e>(bytes[1]), strength, adjustment / 100.f, independent ? int(bytes[3]) * stereo_volume::wire_step : -1};
+    request = {static_cast<stereo_depth::mode_e>(bytes[1]), {static_cast<float>(front), static_cast<float>(behind)}};
+    return host_sbs_depth_decode_e::ok;
   }
 
   stream_gamma_request_decode_e decode_stream_gamma_request_payload(
@@ -344,10 +338,7 @@ namespace stream {
 
     const auto &snapshot = state.snapshot;
     const auto performance = snapshot.performance ? snapshot.performance->snapshot() : models::host_sbs_telemetry::sample {};
-    const std::array<float, 8> float_fields {
-      snapshot.pop_floor,
-      snapshot.pop_ceiling,
-      snapshot.effective_pop,
+    const std::array float_fields {
       snapshot.edge_fraction,
       snapshot.zero_anchor_shift_px,
       snapshot.subject_depth,
@@ -390,9 +381,8 @@ namespace stream {
     write_u16(22, snapshot.depth_height);
     encoded[24] = snapshot.zero_plane_mode;
     // encoded[25..27] remain reserved zero.
-    write_f32(28, snapshot.pop_floor);
-    write_f32(32, snapshot.pop_ceiling);
-    write_f32(36, snapshot.effective_pop);
+    // encoded[28..39] stay zero with valid bit 1 clear; protocol 13 clients parse three floats
+    // there, the strengths of a renderer this host does not have.
     write_f32(40, snapshot.edge_fraction);
     // encoded[44..47] stays zero with valid bit 3 clear; protocol 13 clients parse a float there.
     write_f32(48, snapshot.zero_anchor_shift_px);

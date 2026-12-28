@@ -1583,9 +1583,6 @@ TEST(SbsTelemetryWireTests, PreRendererFallbackDoesNotFabricateConfigOrGeneratio
   EXPECT_EQ(snapshot.depth_width, 0u);
   EXPECT_EQ(snapshot.depth_height, 0u);
   EXPECT_EQ(snapshot.zero_plane_mode, 0u);
-  EXPECT_FLOAT_EQ(snapshot.pop_floor, 0.0f);
-  EXPECT_FLOAT_EQ(snapshot.pop_ceiling, 0.0f);
-  EXPECT_FLOAT_EQ(snapshot.effective_pop, 0.0f);
 }
 
 TEST(SbsTelemetryWireTests, EncodesEveryStateFieldAtItsFrozenLittleEndianOffset) {
@@ -1599,9 +1596,6 @@ TEST(SbsTelemetryWireTests, EncodesEveryStateFieldAtItsFrozenLittleEndianOffset)
   state.snapshot.depth_width = 770;
   state.snapshot.depth_height = 434;
   state.snapshot.zero_plane_mode = 3;
-  state.snapshot.pop_floor = 1.2f;
-  state.snapshot.pop_ceiling = 2.0f;
-  state.snapshot.effective_pop = 1.5f;
   state.snapshot.edge_fraction = 0.125f;
   state.snapshot.zero_anchor_shift_px = -2.5f;
   state.snapshot.subject_depth = 0.5f;
@@ -1611,7 +1605,7 @@ TEST(SbsTelemetryWireTests, EncodesEveryStateFieldAtItsFrozenLittleEndianOffset)
   state.snapshot.collapsed_raw_count = 0x41424344;
   state.snapshot.sampled_frame_id = 0xDEADBEEF;
 
-  // Offsets 44..47 and 64..75 are reserved wire fields and stay zero.
+  // Offsets 28..39, 44..47 and 64..75 are reserved wire fields and stay zero.
   const std::array<std::uint8_t, stream::SBS_TELEMETRY_STATE_PAYLOAD_SIZE> expected {
     0x02,
     0x02,
@@ -1641,18 +1635,18 @@ TEST(SbsTelemetryWireTests, EncodesEveryStateFieldAtItsFrozenLittleEndianOffset)
     0x00,
     0x00,
     0x00,
-    0x9A,
-    0x99,
-    0x99,
-    0x3F,
     0x00,
     0x00,
     0x00,
-    0x40,
     0x00,
     0x00,
-    0xC0,
-    0x3F,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
     0x00,
     0x00,
     0x00,

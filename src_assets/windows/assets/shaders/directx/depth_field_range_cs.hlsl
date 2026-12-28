@@ -1,0 +1,238 @@
+// The network's depth without its tremble, and the range it is shown in.
+//
+//   change_main   how much the depth has changed, mean over tiles of 8 x 8 cells
+//   moved_main    how the picture has changed, mean per colour over tiles of 4 x 4 cells
+//   calm_main     where a neighbourhood hardly changes the depth follows slowly (0.4 s), where it
+//                 changes much it follows at once, and so does a single place whose picture has
+//                 changed too: a moving outline leaves nothing behind. At a cut it is simply taken
+//   tails_main    counts every third cell of the calmed depth; black points say nothing about a scene
+//   state_main    far end, scale and page from the farthest and nearest twentieth, over one second
+#include "include/depth_field.hlsl"
+
+StructuredBuffer<float> RawDepth : register(t0);            // the network's answer, nearer = larger, field positions
+StructuredBuffer<float> ModelInput : register(t1);
+StructuredBuffer<DepthFieldState> State : register(t2);
+Texture2D<float> KeptIn : register(t3);
+Texture2D<float> Change : register(t4);
+Texture2D<float4> Moved : register(t5);
+SamplerState Linear : register(s0);
+
+RWTexture2D<float> Output : register(u0);                   // change_main: the tiles; calm_main: the kept depth
+RWStructuredBuffer<uint> Tails : register(u1);              // counts, sums inside the boxes, looked at, numbers
+RWStructuredBuffer<DepthFieldState> StateOut : register(u2);
+RWTexture2D<float4> MovedOut : register(u3);
+RWStructuredBuffer<float3> PictureBefore : register(u4);    // the tiles of the picture that the kept depth belongs to
+
+static const float DEPTH_LIMIT = 50.0f;                     // the largest answer ever seen is 15
+static const uint BOXES = 2048u;
+static const float BOXES_PER_UNIT = 40.0f;
+static const float BOX_STEPS = 1024.0f;
+static const float LEAST_SCALE = 2.5f;
+static const float FULL_CHANGE = 0.16f;                     // of the scale: from here on the depth follows at once
+static const float PICTURE_CHANGE = 3.0f;                   // of 255: more is a change, twice as much a full one
+static const float3 INPUT_MEAN = float3(123.675f, 116.28f, 103.53f);
+static const float3 INPUT_SPREAD = float3(58.395f, 57.12f, 57.375f);
+
+uint FieldIndex(uint2 cell) {
+    return (field_origin.y + cell.y) * field_cells.x + field_origin.x + cell.x;
+}
+
+// A point that is no number keeps the value it had.
+float Clean(float raw, float kept) {
+    return DepthFieldNumber(raw) ? clamp(raw, 0.0f, DEPTH_LIMIT) : kept;
+}
+
+[numthreads(8, 8, 1)]
+void change_main(uint3 id : SV_DispatchThreadID) {
+    uint2 begin = 8u * id.xy;
+    if (any(begin >= cells)) return;
+    uint2 end = min(begin + 8u, cells);
+    float sum = 0.0f;
+    [loop] for (uint y = begin.y; y < end.y; ++y) {
+        [loop] for (uint x = begin.x; x < end.x; ++x) {
+            float kept = KeptIn[uint2(x, y)];
+            sum += abs(Clean(RawDepth[FieldIndex(uint2(x, y))], kept) - kept);
+        }
+    }
+    uint2 part = end - begin;
+    Output[id.xy] = sum / (float)(part.x * part.y);
+}
+
+// Signed means, so that film grain cancels out while an outline that moves on does not.
+[numthreads(8, 8, 1)]
+void moved_main(uint3 id : SV_DispatchThreadID) {
+    uint2 begin = 4u * id.xy;
+    if (any(begin >= cells)) return;
+    uint2 end = min(begin + 4u, cells);
+    uint plane = field_cells.x * field_cells.y;
+    float3 mean = 0.0f;
+    [loop] for (uint y = begin.y; y < end.y; ++y) {
+        [loop] for (uint x = begin.x; x < end.x; ++x) {
+            uint index = FieldIndex(uint2(x, y));
+            mean += float3(ModelInput[index], ModelInput[index + plane], ModelInput[index + 2u * plane]);
+        }
+    }
+    uint2 part = end - begin;
+    mean = mean / (float)(part.x * part.y) * INPUT_SPREAD;
+    uint tile = id.y * ((cells.x + 3u) / 4u) + id.x;
+    MovedOut[id.xy] = float4(mean - PictureBefore[tile], 0.0f);
+    PictureBefore[tile] = mean;
+}
+
+groupshared float around[9];
+
+[numthreads(8, 8, 1)]
+void calm_main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    int2 tiles = (int2)((cells + 7u) / 8u);
+    if (index < 9u) {
+        // Mean over 3 x 3 tiles, for this tile and the eight around it.
+        int2 tile = clamp((int2)group.xy + int2(index % 3u, index / 3u) - 1, 0, tiles - 1);
+        float sum = 0.0f, count = 0.0f;
+        [unroll] for (int j = -1; j <= 1; ++j) {
+            [unroll] for (int i = -1; i <= 1; ++i) {
+                int2 other = tile + int2(i, j);
+                if (all(other >= 0) && all(other < tiles)) {
+                    sum += Change[other];
+                    count += 1.0f;
+                }
+            }
+        }
+        around[index] = sum / count;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (any(id.xy >= cells)) return;
+    float kept = Output[id.xy];
+    float raw = Clean(RawDepth[FieldIndex(id.xy)], kept);
+    if (State[0].fresh == 0u) {
+        float2 place = ((float2)local.xy + 0.5f) / 8.0f + 0.5f;
+        uint2 low = (uint2)place;
+        float2 part = place - (float2)low;
+        uint corner = low.y * 3u + low.x;
+        float change = lerp(lerp(around[corner], around[corner + 1u], part.x),
+                            lerp(around[corner + 3u], around[corner + 4u], part.x), part.y);
+        float full = FULL_CHANGE * State[0].scale;
+        float2 picture_place = ((float2)id.xy + 0.5f) / (4.0f * (float2)((cells + 3u) / 4u));
+        float picture = dot(abs(Moved.SampleLevel(Linear, picture_place, 0.0f).rgb), 1.0f / 3.0f);
+        float here = saturate(picture / PICTURE_CHANGE - 1.0f) * saturate(abs(raw - kept) / full);
+        float slow = 1.0f - exp(-State[0].elapsed / 0.4f);
+        raw = kept + (raw - kept) * (slow + (1.0f - slow) * max(saturate(change / full), here));
+    }
+    Output[id.xy] = raw;
+}
+
+groupshared uint group_looked_at;
+groupshared uint group_numbers;
+
+[numthreads(8, 8, 1)]
+void tails_main(uint3 id : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
+    if (thread == 0u) {
+        group_looked_at = 0u;
+        group_numbers = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint2 cell = 3u * id.xy;
+    if (all(cell < cells)) {
+        uint index = FieldIndex(cell);
+        uint plane = field_cells.x * field_cells.y;
+        InterlockedAdd(group_looked_at, 1u);
+        if (DepthFieldNumber(RawDepth[index])) InterlockedAdd(group_numbers, 1u);
+        float3 colour = float3(ModelInput[index], ModelInput[index + plane], ModelInput[index + 2u * plane]);
+        colour = colour * INPUT_SPREAD + INPUT_MEAN;
+        if (any(colour > 5.0f)) {
+            float place = KeptIn[cell] * BOXES_PER_UNIT;
+            uint box = min((uint)place, BOXES - 1u);
+            InterlockedAdd(Tails[box], 1u);
+            InterlockedAdd(Tails[BOXES + box], (uint)(frac(place) * BOX_STEPS));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (thread == 0u && group_looked_at != 0u) {
+        InterlockedAdd(Tails[2u * BOXES], group_looked_at);
+        InterlockedAdd(Tails[2u * BOXES + 1u], group_numbers);
+    }
+}
+
+#define OWN_BOXES 8u
+groupshared uint own_count[256];
+groupshared uint count_before[256];
+groupshared float2 own_tails[256];
+groupshared uint total;
+
+[numthreads(256, 1, 1)]
+void state_main(uint thread : SV_GroupIndex) {
+    uint counts[OWN_BOXES];
+    float means[OWN_BOXES];
+    uint own = 0u;
+    [unroll] for (uint a = 0u; a < OWN_BOXES; ++a) {
+        uint box = thread * OWN_BOXES + a;
+        counts[a] = Tails[box];
+        means[a] = ((float)box + ((float)Tails[BOXES + box] / (float)max(counts[a], 1u) + 0.5f) / BOX_STEPS) / BOXES_PER_UNIT;
+        own += counts[a];
+        Tails[box] = 0u;
+        Tails[BOXES + box] = 0u;
+    }
+    own_count[thread] = own;
+    GroupMemoryBarrierWithGroupSync();
+    if (thread == 0u) {
+        uint before = 0u;
+        [loop] for (uint i = 0u; i < 256u; ++i) {
+            count_before[i] = before;
+            before += own_count[i];
+        }
+        total = before;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint most = max(total / 20u, 1u);
+    uint below = count_before[thread];
+    float2 tails = 0.0f;
+    [unroll] for (uint b = 0u; b < OWN_BOXES; ++b) {
+        uint above = total - below - counts[b];
+        tails += means[b] * float2(min(counts[b], most - min(below, most)), min(counts[b], most - min(above, most)));
+        below += counts[b];
+    }
+    own_tails[thread] = tails;
+    GroupMemoryBarrierWithGroupSync();
+    if (thread != 0u) return;
+
+    uint looked_at = Tails[2u * BOXES];
+    uint numbers = Tails[2u * BOXES + 1u];
+    Tails[2u * BOXES] = 0u;
+    Tails[2u * BOXES + 1u] = 0u;
+    DepthFieldState state = StateOut[0];
+    bool begun = state.tag == V2_CONTRACT_TAG && state.pictures != 0u;
+    float finite_share = (float)numbers / (float)max(looked_at, 1u);
+    bool valid = looked_at != 0u && finite_share >= 0.5f;
+    if (total != 0u) {
+        float2 sum = 0.0f;
+        [loop] for (uint j = 0u; j < 256u; ++j) sum += own_tails[j];
+        float far_tail = sum.x / (float)most;
+        float near_tail = sum.y / (float)most;
+
+        // A scene keeps its scale, only the range between its ends counts by its root: nearer
+        // things may come nearer. A page of text or a flat drawing goes back to the screen.
+        float far_end = max(far_tail, 0.0f);
+        float scale = max(sqrt(4.0f * max(near_tail - far_end, 0.0f)), LEAST_SCALE);
+        float page = max(saturate((1.5f - far_tail) / 0.5f), saturate((near_tail - far_tail - 1.5f) / 1.5f));
+        // The first picture that shows anything after black ones is a beginning as well.
+        bool first = state.fresh != 0u || !begun || state.near_tail == 0.0f;
+        float share = first ? 1.0f : 1.0f - exp(-state.elapsed);
+        state.far_end = lerp(state.far_end, far_end, share);
+        state.scale = lerp(state.scale, scale, share);
+        state.page = lerp(state.page, page, share);
+        state.far_tail = far_tail;
+        state.near_tail = near_tail;
+    } else if (!begun) {
+        state.far_end = 0.0f;
+        state.scale = LEAST_SCALE;
+        state.page = 0.0f;
+        state.far_tail = 0.0f;
+        state.near_tail = 0.0f;
+    }
+    state.finite_share = finite_share;
+    state.tag = V2_CONTRACT_TAG;
+    state.authorised = valid ? V2_CONTRACT_TAG : 0u;
+    state.pictures = min(begun ? state.pictures : 0u, 0xfffffffdu) + 1u;
+    state.clock_low = clock.x;
+    state.clock_high = clock.y;
+    StateOut[0] = state;
+}

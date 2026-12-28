@@ -16,7 +16,7 @@ normalized image coordinates, reports the worst eye, and deliberately excludes:
 The last exclusion is important: a depth/disparity step at a source-supported horizontal material
 boundary is legitimate geometry, not a renderer tear.  ``source`` is the original source image.
 Callers that already reproduced production preprocessing may instead pass ``unwarped_source``: an
-aspect-fitted, *unwarped* eye-sized image.  Do not pass an image sampled through ``source_u_map``;
+aspect-fitted, *unwarped* eye-sized image.  Do not pass an image sampled through ``source_map``;
 that would let the suspect mapping manufacture its own supporting edge.
 
 Only NumPy is required.  The implementation is deterministic and intentionally independent of
@@ -84,17 +84,17 @@ def _dilate_rect(mask, radius_y, radius_x):
     return out
 
 
-def _validate_geometry(source_u_map, shape):
-    mapping = np.asarray(source_u_map, dtype=np.float32)
-    if mapping.ndim != 2:
-        raise ValueError(f"source_u_map must be scalar HxW or Hx(2W), got {mapping.shape}")
+def _validate_geometry(source_map, shape):
+    mapping = np.asarray(source_map, dtype=np.float32)
+    if mapping.ndim != 3 or mapping.shape[2] != 2:
+        raise ValueError(f"source_map must be HxWx2 or Hx(2W)x2, got {mapping.shape}")
 
     eye_width, height, source_width, source_height, scale_x, scale_y = mapping_dimensions(shape)
     if mapping.shape[0] != height or mapping.shape[1] not in (eye_width, 2 * eye_width):
         raise ValueError(
-            f"source_u_map {mapping.shape} disagrees with eye geometry {(height, eye_width)}")
+            f"source_map {mapping.shape} disagrees with eye geometry {(height, eye_width)}")
     if not np.isfinite(mapping).all():
-        raise ValueError("source_u_map contains non-finite coordinates")
+        raise ValueError("source_map contains non-finite coordinates")
     if shape.get("height", height) != height:
         raise ValueError("packed mapping height disagrees with eye_height")
     if shape.get("width", 2 * eye_width) != 2 * eye_width:
@@ -150,19 +150,16 @@ def _source_boundary_strength(evidence, content):
     return vertical_change / dynamic_range
 
 
-def _mapped_source_boundary(strength, mapping, scale_x, edge_fraction, dilation_ref_px):
-    """Move native vertical-edge evidence horizontally through the suspect exact map.
+def _mapped_source_boundary(strength, mapping, scale_x, scale_y, edge_fraction, dilation_ref_px):
+    """Move native vertical-edge evidence through the suspect exact map.
 
     Sampling a precomputed vertical-gradient raster, rather than differentiating the mapped
     source image, is essential. The latter would convert an unsupported row shift across a
     vertical texture edge into evidence that falsely justifies that same shift.
     """
-    height, width = mapping.shape
-    lo_x = 0.5 * (1.0 - scale_x)
-    sample_u = lo_x + np.clip(mapping, 0.0, 1.0) * scale_x
-    sample_v = np.broadcast_to(
-        ((np.arange(height, dtype=np.float32) + 0.5) / height)[:, None],
-        mapping.shape)
+    live = np.clip(mapping, 0.0, 1.0)
+    sample_u = 0.5 * (1.0 - scale_x) + live[..., 0] * scale_x
+    sample_v = 0.5 * (1.0 - scale_y) + live[..., 1] * scale_y
     boundary = _sample_uv(strength, sample_u, sample_v) >= edge_fraction
     radius_y = max(1, int(round(dilation_ref_px * strength.shape[0] /
                                 _REFERENCE_EYE_HEIGHT)))
@@ -187,8 +184,12 @@ def _horizontal_runs(mask, shear, threshold, width):
 
 
 def _measure_eye(mapping, source_boundary_strength, source_u, content, *, source_width,
-                 scale_x, threshold, source_edge_fraction, source_edge_dilation_ref_px,
+                 scale_x, scale_y, threshold, source_edge_fraction, source_edge_dilation_ref_px,
                  topology_min_step_ratio, min_support_count, return_maps, compact):
+    source_boundary = _mapped_source_boundary(
+        source_boundary_strength, mapping, scale_x, scale_y, source_edge_fraction,
+        source_edge_dilation_ref_px)
+    mapping = mapping[..., 0]
     height, width = mapping.shape
     finite = np.isfinite(mapping)
     live_u = np.clip(mapping, 0.0, 1.0)
@@ -202,10 +203,6 @@ def _measure_eye(mapping, source_boundary_strength, source_u, content, *, source
     healthy_topology[:, :-1] &= healthy_step
     healthy_topology[:, 1:] &= healthy_step
     del source_x, source_step, healthy_step
-
-    source_boundary = _mapped_source_boundary(
-        source_boundary_strength, mapping, scale_x, source_edge_fraction,
-        source_edge_dilation_ref_px)
 
     pixel_support = content & finite & unclamped & healthy_topology
     pair_support = np.zeros_like(pixel_support)
@@ -266,16 +263,16 @@ def _measure_eye(mapping, source_boundary_strength, source_u, content, *, source
     return metrics, maps
 
 
-def measure_cross_row_shear(source_u_map, mapping_shape, *, source=None,
+def measure_cross_row_shear(source_map, mapping_shape, *, source=None,
                             unwarped_source=None, shear_threshold_ref_px=0.5,
                             source_edge_fraction=0.02, source_edge_dilation_ref_px=1.0,
                             topology_min_step_ratio=0.35, min_support_count=64,
                             return_maps=False, compact=False):
     """Measure unsupported row-wise horizontal shear from an exact inverse-warp map.
 
-    ``source_u_map`` may be one HxW eye or the harness' packed Hx(2W) map.  Packed input returns
-    worst-eye severity/bad-area/run length and minimum per-eye support.  Spatial maps preserve the
-    input packing when ``return_maps`` is true.
+    ``source_map`` gives x and y of the source for one HxW eye or for both eyes side by side, as the
+    harness writes them.  Two eyes return worst-eye severity/bad-area/run length and minimum
+    per-eye support.  Spatial maps preserve the input packing when ``return_maps`` is true.
 
     ``shear_threshold_ref_px`` is pixels of horizontal displacement change per adjacent row at an
     854x480 eye.  The implementation converts it through normalized image coordinates, so a
@@ -307,7 +304,7 @@ def measure_cross_row_shear(source_u_map, mapping_shape, *, source=None,
         raise ValueError("compact cross-row shear scoring cannot return diagnostic maps")
 
     (mapping, height, eye_width, source_width, _, scale_x,
-     scale_y) = _validate_geometry(source_u_map, mapping_shape)
+     scale_y) = _validate_geometry(source_map, mapping_shape)
     source_u, source_v, content = _content_geometry(
         height, eye_width, scale_x, scale_y)
     evidence = _unwarped_evidence(
@@ -321,7 +318,7 @@ def measure_cross_row_shear(source_u_map, mapping_shape, *, source=None,
         eye_map = mapping[:, eye_index * eye_width:(eye_index + 1) * eye_width]
         metrics, maps = _measure_eye(
             eye_map, source_boundary_strength, source_u, content, source_width=source_width,
-            scale_x=scale_x, threshold=shear_threshold_ref_px,
+            scale_x=scale_x, scale_y=scale_y, threshold=shear_threshold_ref_px,
             source_edge_fraction=source_edge_fraction,
             source_edge_dilation_ref_px=source_edge_dilation_ref_px,
             topology_min_step_ratio=topology_min_step_ratio,

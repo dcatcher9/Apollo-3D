@@ -1,6 +1,7 @@
 #include "src/platform/windows/ar_glasses_discovery_test.h"
 #include "src/platform/windows/misc.h"
 #include "src/config.h"
+#include "src/confighttp.h"
 
 #include <algorithm>
 #include <array>
@@ -311,66 +312,39 @@ namespace {
   };
 }  // namespace
 
-TEST_F(ArTargetDiscoveryTest, LocalDepthPadPersistsBothAxesPerSurfaceAndRejectsInvalidPairs) {
+TEST_F(ArTargetDiscoveryTest, AGeneralSaveKeepsTheDepthAndTheLinesOfAnotherVersion) {
+  rows_ = {monitor(L"BBB0001", 1)};
   start();
-  ASSERT_EQ(config::sunshine.config_file, platf::to_utf8(config_path_.native()));
-  using surface_t = config::video_t::local_surface_e;
-  const auto previous_surface = config::video.local_surface;
-  const auto ar = ar_glasses::local_strength_source(false);
-  const auto monitor = ar_glasses::local_strength_source(true);
-  const auto previous_ar = ar->load();
-  const auto previous_monitor = monitor->load();
+  ASSERT_TRUE(find().query_succeeded);
+  {
+    std::ofstream output(config_path_, std::ios::binary | std::ios::app);
+    output << "local_ar_pop_strength = 2.25\r\nsbs_3d_volume = enabled # on\r\nlocal_monitor_screen_width = 2.4\r\n";
+    ASSERT_TRUE(output.good());
+  }
+  // The form was opened before the depth changed, and it sends an option of another version too.
+  const std::string form = "keep = changed\nlocal_ar_host_depth_front = 5.0\nlocal_ar_pop_strength = 1.50\n";
+  ASSERT_TRUE(ar_glasses::persist_config_value("local_ar_host_depth_front", "3.5"));
+  ASSERT_TRUE(ar_glasses::persist_config_value("local_ar_host_depth_behind", "1.0"));
 
-  config::video.local_surface = surface_t::ar_glasses;
-  const auto previous_volume = config::video.sbs.volume;
-  config::video.sbs.volume = true;
-  EXPECT_TRUE(ar_glasses::set_local_position(2.25, -0.13, 0));
-  EXPECT_EQ(ar_glasses::local_controls().volume, 0);
-  EXPECT_FALSE(ar_glasses::set_local_position(3.25, 0.13, 351));
-  EXPECT_FALSE(ar_glasses::set_local_position(3.25, 0.13, -1));
-  EXPECT_EQ(ar_glasses::local_position(), std::make_pair(2.25, -0.13));
-  const auto saved = read_config();
-  EXPECT_FALSE(ar_glasses::set_local_position(2.75, 1.00));
-  EXPECT_FALSE(ar_glasses::set_local_position(4.00, 0.10));
-  EXPECT_EQ(read_config(), saved);
-  EXPECT_EQ(ar_glasses::local_position(), std::make_pair(2.25, -0.13));
+  ASSERT_TRUE(ar_glasses::write_config_with_devices(form, confighttp::keeps_saved_line));
+  const auto options = config::parse_config(read_config());
+  EXPECT_EQ(options.at("keep"), "changed");
+  EXPECT_EQ(options.at("local_ar_host_depth_front"), "3.5");
+  EXPECT_EQ(options.at("local_ar_host_depth_behind"), "1.0");
+  EXPECT_EQ(options.at("local_monitor_screen_width"), "2.4");
+  EXPECT_EQ(persisted_devices().size(), 1u);
+  EXPECT_TRUE(read_config().starts_with("local_ar_pop_strength = 2.25\nsbs_3d_volume = enabled # on\nlocal_monitor_screen_width = 2.4\n")) << read_config();
 
-  config::video.local_surface = surface_t::shutter_monitor;
-  EXPECT_TRUE(ar_glasses::set_local_position(3.50, 0.80, 350));
-  EXPECT_TRUE(ar_glasses::set_local_strength(2.50));
-  EXPECT_EQ(ar_glasses::local_position(), std::make_pair(2.50, 0.80));
-  config::video.local_surface = surface_t::off;
-  EXPECT_FALSE(ar_glasses::set_local_position(2.00, 0.00));
-  EXPECT_TRUE(ar_glasses::write_config_with_devices("keep = unchanged\nlocal_ar_pop_strength = 1.50\nlocal_monitor_zero_adjustment = 0.00\n"));
-  auto options = config::parse_config(read_config());
-  EXPECT_EQ(options["local_ar_pop_strength"], "2.25");
-  EXPECT_EQ(options["local_ar_zero_adjustment"], "-0.13");
-  EXPECT_EQ(options["local_ar_volume_percent"], "0");
-  EXPECT_EQ(options["local_monitor_volume_percent"], "350");
-  // Simulate restarting with Volume disabled and saving unrelated Web settings.
-  const int saved_ar = config::video.local_ar_volume_percent;
-  const int saved_monitor = config::video.local_monitor_volume_percent;
-  config::video.sbs.volume = false;
-  config::video.local_ar_volume_percent = 250;
-  config::video.local_monitor_volume_percent = 0;
-  ar->store({2.25f, -.13f, -1});
-  monitor->store({2.50f, .80f, -1});
-  EXPECT_TRUE(ar_glasses::write_config_with_devices("keep = unchanged\n"));
-  options = config::parse_config(read_config());
-  EXPECT_EQ(options["local_ar_volume_percent"], "250");
-  EXPECT_EQ(options["local_monitor_volume_percent"], "0");
-  EXPECT_EQ(ar->load().volume_percent, -1);
-  EXPECT_EQ(monitor->load().volume_percent, -1);
-  config::video.local_ar_volume_percent = saved_ar;
-  config::video.local_monitor_volume_percent = saved_monitor;
-  config::video.sbs.volume = previous_volume;
-  EXPECT_EQ(options["local_monitor_pop_strength"], "2.50");
-  EXPECT_EQ(options["local_monitor_zero_adjustment"], "0.80");
-  EXPECT_EQ(options["keep"], "unchanged");
-
-  config::video.local_surface = previous_surface;
-  ar->store(previous_ar);
-  monitor->store(previous_monitor);
+  // Where the program cannot see what it would drop, it writes nothing, and it does not pass the
+  // file off as an empty one. Without a file there is nothing to keep.
+  ASSERT_TRUE(fs::remove(config_path_));
+  ASSERT_TRUE(fs::create_directory(config_path_));
+  EXPECT_FALSE(ar_glasses::read_config());
+  EXPECT_FALSE(ar_glasses::write_config_with_devices(form, confighttp::keeps_saved_line));
+  ASSERT_TRUE(fs::remove(config_path_));
+  EXPECT_EQ(ar_glasses::read_config(), "");
+  EXPECT_TRUE(ar_glasses::write_config_with_devices("keep = changed\n", confighttp::keeps_saved_line));
+  EXPECT_TRUE(read_config().starts_with("keep = changed\nar_glass_devices = "));
 }
 
 TEST_F(ArTargetDiscoveryTest, OrdinaryMonitorsPersistRealDecisionsAndNotifyOnlyOnce) {

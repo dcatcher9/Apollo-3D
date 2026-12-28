@@ -69,7 +69,7 @@ namespace stream {
     constexpr std::uint16_t game_source_status = 0x300B;
     constexpr std::uint16_t set_stream_gamma = 0x300C;
     constexpr std::uint16_t stream_gamma_ack = 0x300D;
-    constexpr std::uint16_t set_host_sbs_strength = 0x300E;
+    constexpr std::uint16_t host_sbs_depth = 0x300E;
     constexpr std::uint16_t set_focus = 0x300F;
     constexpr std::uint16_t focus_status = 0x3010;
   }  // namespace control_packet
@@ -758,6 +758,37 @@ namespace stream {
     }
   }
 
+  void session::receive_host_sbs_depth(session_t &session, const std::string_view payload) {
+    host_sbs_depth_request_t request {};
+    const auto decoded = decode_host_sbs_depth_payload(payload, request);
+    if (decoded == host_sbs_depth_decode_e::ignored) {
+      BOOST_LOG(debug) << "Ignoring a 3D depth request of an earlier version"sv;
+      return;
+    }
+    if (decoded != host_sbs_depth_decode_e::ok) {
+      BOOST_LOG(warning) << "Dropping malformed or out-of-range 3D depth request"sv;
+      return;
+    }
+    const auto &[mode, depth] = request;
+    const bool game = mode == stereo_depth::mode_e::game;
+    const auto &sbs = session.config.monitor.sbs_config;
+    auto &live = game ? *sbs.live_game_depth : *sbs.live_depth;
+    if (live.load() == depth) {
+      return;
+    }
+    live.store(depth);
+    BOOST_LOG(debug) << (game ? "Game 3D"sv : "Host 3D"sv) << " depth of the client: "sv << depth.front
+                     << " % in front of the screen, "sv << depth.behind << " % behind it"sv;
+    // A desktop that stands still delivers no picture that would show the change.
+    session.video->wake_encoder();
+  }
+
+#ifdef SUNSHINE_TESTS
+  video::config_t &session::monitor_config_for_test(session_t &session) {
+    return session.config.monitor;
+  }
+#endif
+
   void controlBroadcastThread(control_server_t *server) {
     server->map(control_packet::periodic_ping, [](session_t *, const std::string_view &) {
     });
@@ -777,23 +808,8 @@ namespace stream {
       }
     });
 
-    server->map(control_packet::set_host_sbs_strength, [](session_t *session, const std::string_view &payload) {
-      const auto request = decode_host_sbs_strength_payload(payload);
-      const bool game = request && request->source == strength_source_e::game;
-      const auto &sbs = session->config.monitor.sbs_config;
-      const auto &live = game ? sbs.live_game_strength : sbs.live_pop_strength;
-      if (!request || !live) {
-        BOOST_LOG(warning) << "Dropping malformed or out-of-range 3D strength request"sv;
-        return;
-      }
-      // A running Host 3D conversion takes it with its next depth root, and the game's add-on
-      // with its next frame.
-      if (request->volume_percent >= 0 && !config::video.sbs.volume) return;
-      const config::stereo_position_t position {request->strength, request->zero_adjustment, request->volume_percent};
-      if (live->exchange(position, std::memory_order_relaxed) != position) {
-        BOOST_LOG(info) << "type [IDX_SET_HOST_SBS_STRENGTH]: client set the "sv << (game ? "Game 3D"sv : "Host 3D"sv) << " strength to "sv << request->strength << ", zero adjustment "sv << request->zero_adjustment << ", volume_percent=" << request->volume_percent;
-        session->video->wake_encoder();
-      }
+    server->map(control_packet::host_sbs_depth, [](session_t *session, const std::string_view &payload) {
+      session::receive_host_sbs_depth(*session, payload);
     });
 
     server->map(control_packet::set_stream_gamma, [](session_t *session, const std::string_view &payload) {

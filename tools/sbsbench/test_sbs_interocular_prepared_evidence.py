@@ -14,6 +14,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import sbs_interocular_phase_chroma as phase  # noqa: E402
 import sbs_interocular_photometric_rivalry as photometric  # noqa: E402
+from sbs_mapping_shape import with_straight_rows  # noqa: E402
 
 
 def _scene(width=96, height=48):
@@ -32,7 +33,7 @@ def _maps(width, height):
     vertical = np.sin(np.linspace(0.0, np.pi, height, dtype=np.float32))[:, None]
     shift = (0.008 + 0.006 * vertical).astype(np.float32)
     base = np.broadcast_to(u[None, :], (height, width)).copy()
-    return base + shift, base - shift
+    return with_straight_rows(base + shift), with_straight_rows(base - shift)
 
 
 def _assert_maps_equal(test, direct, prepared):
@@ -64,7 +65,7 @@ class PreparedInterocularEvidenceTests(unittest.TestCase):
         linear_source = self.source * 2.5
         self.source = linear_source
         self.eyes = tuple(
-            display_transform(phase._sample_source_eye(linear_source, mapping, self.shape))
+            display_transform(phase._sample_source(linear_source, mapping))
             for mapping in self.maps)
         right = self.eyes[1].copy()
         right[14:31, 37:59] *= np.asarray((1.18, 0.87, 1.05), dtype=np.float32)

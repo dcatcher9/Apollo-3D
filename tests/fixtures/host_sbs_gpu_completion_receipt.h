@@ -1,7 +1,7 @@
 #pragma once
 
 #include <src/host_sbs/gpu_completion_receipt.h>
-#include <tests/fixtures/host_sbs_adaptive_camera_state.h>
+#include <tests/fixtures/host_sbs_depth_state.h>
 
 namespace host_sbs_gpu_completion_receipt_fixture {
   namespace receipt = models::host_sbs_gpu_completion_receipt;
@@ -27,7 +27,8 @@ namespace host_sbs_gpu_completion_receipt_fixture {
       .height = 434u,
       // Source extent, field extent, two reserved zero words, content.
       .subtitle_domain = {1920u, 1080u, 770u, 434u, 1u, 1u, 769u, 433u},
-      .raw_coordinate_scale = 4.0f,
+      .depth_setting = {4.5f, 1.0f},
+      .window_multiplier = 1.25f,
       .expected_work = graph::work_flags_value(work),
       .submission_class = submission,
       .flags = suppressed ? trace::subtitle_suppressed : submission == receipt::submission_class_e::gpu_undecided ?
@@ -61,18 +62,10 @@ namespace host_sbs_gpu_completion_receipt_fixture {
     };
     const auto grid_x = (expected.width + 15u) / 16u;
     const auto grid_y = (expected.height + 15u) / 16u;
-    const auto limiter_columns = expected.width / v2::limiter_group_lines +
-                                 (expected.width % v2::limiter_group_lines != 0u);
-    const auto limiter_rows = expected.height / v2::limiter_group_lines +
-                              (expected.height % v2::limiter_group_lines != 0u);
     const bool infer = branch == graph::branch_e::infer;
     if (expected.submission_class == receipt::submission_class_e::gpu_undecided) {
-      dispatch(16u, infer ? static_cast<std::uint32_t>(std::min<std::uint64_t>(64u, (static_cast<std::uint64_t>(expected.width) * expected.height + 255u) / 256u)) : 0u);
       dispatch(20u, infer ? 1u : 0u);
       dispatch(24u, infer ? grid_x : 0u, infer ? grid_y : 1u);
-      dispatch(32u, infer ? limiter_columns : 0u);
-      dispatch(36u, infer ? limiter_rows : 0u);
-      dispatch(40u, infer ? 0u : grid_x, infer ? 1u : grid_y);
     }
     const auto authentication = trace::authenticate_receipt(
       [&]() {
@@ -85,7 +78,7 @@ namespace host_sbs_gpu_completion_receipt_fixture {
     const auto subtitle = trace::classify_subtitle_disposition(expected.expected_work, expected.host_subtitle_outcome, authentication, expected.flags);
     const bool observation = subtitle == receipt::subtitle_disposition_e::optional_text_mask || subtitle == receipt::subtitle_disposition_e::abstention;
     const bool optional = subtitle == receipt::subtitle_disposition_e::optional_text_mask;
-    // Words 44..51 are reserved and stay zero.
+    // Words 16..19 and 28..51 are reserved and stay zero.
     dispatch(52u, optional ? 1u : 0u);
     dispatch(56u, subtitle == receipt::subtitle_disposition_e::abstention ? 1u : 0u);
     dispatch(60u, observation ? 1u : 0u);
@@ -116,23 +109,11 @@ namespace host_sbs_gpu_completion_receipt_fixture {
       put_u64(words, id + 24, observation ? expected.observation_timestamp_us : expected.observation_timestamp_us - 1000u);
       words[id + 26] = 1u;
     }
-    auto state = v2::state_initial_words;
-    state[v2::inverse_scale] = std::bit_cast<std::uint32_t>(1.0f / expected.raw_coordinate_scale);
-    state[v2::calibration_revision] = 1u;
-    state[v2::frame_valid] = std::bit_cast<std::uint32_t>(1.0f);
-    state[v2::renderer_authorization_bits] = v2::contract_tag;
-    host_sbs_test::seal_adaptive_camera(state);
-    // A receipt retains the actual geometry owner's source clock. Renderer-only fixtures use
-    // clock 1, which cannot stand in for the current infer or an older retained observation here.
+    // The state keeps the clock of the picture whose depth it describes.
     const auto geometry_timestamp = std::max(std::uint64_t {1u},
       infer ? expected.observation_timestamp_us : expected.observation_timestamp_us - 1000u);
-    state[v2::gain_last_observation_low] = static_cast<std::uint32_t>(geometry_timestamp);
-    state[v2::gain_last_observation_high] = static_cast<std::uint32_t>(geometry_timestamp >> 32u);
-    state[v2::camera_center_integrity_bits] = v2::camera_center_integrity_for_state_words(state);
+    const auto state = host_sbs_test::depth_state(expected.depth_setting, geometry_timestamp, expected.window_multiplier);
     std::copy(state.begin(), state.end(), words.begin() + receipt::parallax_state_begin);
-    words[receipt::depth_frame_state_begin + 1u] = std::bit_cast<std::uint32_t>(1.0f);
-    words[receipt::depth_frame_state_begin + 2u] = std::bit_cast<std::uint32_t>(1.0f);
-    words[receipt::depth_frame_state_begin + 3u] = std::bit_cast<std::uint32_t>(1.0f);
     std::copy(sbs_adaptive_state::initial_words.begin(), sbs_adaptive_state::initial_words.end(),
       words.begin() + receipt::depth_health_state_begin);
     std::copy(models::host_sbs_gpu_outcomes::initial_words.begin(), models::host_sbs_gpu_outcomes::initial_words.end(),

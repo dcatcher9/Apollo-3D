@@ -1,17 +1,16 @@
 """Focused qualification tests for exact-map cross-row shear detection."""
 
-import json
 import os
 import sys
 import unittest
 
 import numpy as np
-from PIL import Image
 
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import sbs_warp_shear_metrics  # noqa: E402
+from sbs_mapping_shape import with_straight_rows  # noqa: E402
 
 
 def mapping_shape(width, height, *, source_width=None, source_height=None,
@@ -71,6 +70,8 @@ def add_row_step(mapping, shape, shift_ref_px, row_fraction=0.5):
 
 
 def measure(mapping, shape, source, **kwargs):
+    if mapping.ndim == 2:
+        mapping = with_straight_rows(mapping, shape["content_scale_y"])
     return sbs_warp_shear_metrics.measure_cross_row_shear(
         mapping, shape, source=source, **kwargs)
 
@@ -104,6 +105,22 @@ class WarpShearMetricTests(unittest.TestCase):
         self.assertGreater(unsupported["warp_cross_row_shear_severity_pct"], 50.0)
         self.assertEqual(supported["warp_cross_row_shear_severity_pct"], 0.0)
         self.assertEqual(supported["warp_cross_row_shear_bad_area_pct"], 0.0)
+
+    def test_source_boundary_supports_a_step_where_the_row_is_shown(self):
+        width, height, lower = 854, 480, 24
+        shape = mapping_shape(width, height)
+        source = vertical_feature_source(width, height)
+        source[height // 2:] += 0.15
+        # The picture lies higher than in the source, so its boundary is shown that much higher.
+        mapping = with_straight_rows(
+            add_row_step(identity_map(shape), shape, 2.0, 0.5 - lower / height))
+        mapping[..., 1] += lower / height
+        supported = measure(mapping, shape, source)
+        self.assertGreater(supported["warp_cross_row_shear_support_count"], 0)
+        self.assertEqual(supported["warp_cross_row_shear_severity_pct"], 0.0)
+        mapping[..., 1] -= lower / height
+        self.assertGreater(
+            measure(mapping, shape, source)["warp_cross_row_shear_severity_pct"], 50.0)
 
     def test_480p_and_1080p_are_resolution_invariant(self):
         values = []
@@ -212,42 +229,6 @@ class WarpShearMetricTests(unittest.TestCase):
         })
         with self.assertRaisesRegex(ValueError, "compact.*diagnostic maps"):
             measure(mapping, shape, source, compact=True, return_maps=True)
-
-    def test_optional_real_c647_tear_exceeds_c525(self):
-        repo_root = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
-        run_root = os.environ.get(
-            "SBSBENCH_REAL_ARTIFACT_ROOT",
-            os.path.join(repo_root, "cmake-build-relwithdebinfo", "sbs_eval",
-                         "metric27-oracle-repeat"))
-        required = []
-        for clip in ("c525", "c647"):
-            required.extend((
-                os.path.join(run_root, clip, "warp_map_shape.json"),
-                os.path.join(run_root, clip, "warp_map_00013.f32"),
-                os.path.join(repo_root, "tools", "sbsbench", "clips", clip,
-                             "frame_00013.jpg"),
-            ))
-        if not all(os.path.exists(path) for path in required):
-            self.skipTest("set SBSBENCH_REAL_ARTIFACT_ROOT to a run containing c525/c647")
-
-        results = {}
-        for clip in ("c525", "c647"):
-            clip_root = os.path.join(run_root, clip)
-            with open(os.path.join(clip_root, "warp_map_shape.json"),
-                      encoding="utf-8") as stream:
-                shape = json.load(stream)
-            mapping = np.fromfile(
-                os.path.join(clip_root, "warp_map_00013.f32"), dtype="<f4").reshape(
-                    shape["height"], shape["width"])
-            source = np.asarray(Image.open(
-                os.path.join(repo_root, "tools", "sbsbench", "clips", clip,
-                             "frame_00013.jpg")).convert("RGB"))
-            results[clip] = measure(mapping, shape, source)
-
-        self.assertGreater(results["c647"]["warp_cross_row_shear_severity_pct"],
-                           results["c525"]["warp_cross_row_shear_severity_pct"] * 3.0)
-        self.assertGreater(results["c647"]["warp_cross_row_shear_largest_run_pct"],
-                           results["c525"]["warp_cross_row_shear_largest_run_pct"] * 3.0)
 
 
 if __name__ == "__main__":

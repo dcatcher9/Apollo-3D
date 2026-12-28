@@ -1,4 +1,4 @@
-"""Subtitle identity, mask and conditioning rules of a depth-coordinate-v2 dump."""
+"""Text identity, mask and protection rules of a depth-coordinate-v2 dump."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ except ImportError:  # Direct script/module loading from tools/sbsbench.
 
 try:
     from .dump_contract_schema import (
-        SUBTITLE_IDENTITY_RECIPE, SUBTITLE_IDENTITY_SCHEMA, SUBTITLE_IDENTITY_TAG, SUBTITLE_IDENTITY_WORD_COUNT,
+        PICTURE_FORMATS, SUBTITLE_IDENTITY_RECIPE, SUBTITLE_IDENTITY_SCHEMA, SUBTITLE_IDENTITY_TAG,
+        SUBTITLE_IDENTITY_WORD_COUNT,
         _BACKGROUND_KINDS, _CONTRACT_TAG, _GAME_LAYER_ARTIFACTS, _GAME_LAYER_PROTECTIONS,
         _SUBTITLE_ARTIFACT_DIMENSIONS, _SUBTITLE_ARTIFACT_FILES, _SUBTITLE_ARTIFACT_STAGES,
         _SUBTITLE_BAND_MAX_EXTENT, _SUBTITLE_IDENTITY_MASK_COPY_WORD, _SUBTITLE_MASK_SHADER_SPECS,
@@ -23,11 +24,12 @@ try:
         _TEXT_MASK_CONTRACT_SCHEMA, _TEXT_MASK_CONVERSION_CALIBRATION_PROFILE, _TEXT_MASK_CONVERSION_RECIPE,
         _TEXT_MASK_CONVERSION_TOOL, _TEXT_MASK_CONVERSION_VERSION, _TEXT_MASK_ENGINE_RECIPE,
         _TEXT_MASK_MODEL_NAME, _TEXT_MASK_PICTURE_SHAPES, _TEXT_MASK_SHAPE_HOLD, _TEXT_MASK_SOURCE_ONNX_SHA256,
-        _TEXT_MASK_SOURCE_URL, _is_sha256_hex, _uint32_words, _uint64, _uint64_words,
+        _TEXT_MASK_SOURCE_URL, _is_sha256_hex, _uint32_words, _uint64, _uint64_words, require_artifact,
     )
 except ImportError:  # Direct script/module loading from tools/sbsbench.
     from dump_contract_schema import (  # type: ignore
-        SUBTITLE_IDENTITY_RECIPE, SUBTITLE_IDENTITY_SCHEMA, SUBTITLE_IDENTITY_TAG, SUBTITLE_IDENTITY_WORD_COUNT,
+        PICTURE_FORMATS, SUBTITLE_IDENTITY_RECIPE, SUBTITLE_IDENTITY_SCHEMA, SUBTITLE_IDENTITY_TAG,
+        SUBTITLE_IDENTITY_WORD_COUNT,
         _BACKGROUND_KINDS, _CONTRACT_TAG, _GAME_LAYER_ARTIFACTS, _GAME_LAYER_PROTECTIONS,
         _SUBTITLE_ARTIFACT_DIMENSIONS, _SUBTITLE_ARTIFACT_FILES, _SUBTITLE_ARTIFACT_STAGES,
         _SUBTITLE_BAND_MAX_EXTENT, _SUBTITLE_IDENTITY_MASK_COPY_WORD, _SUBTITLE_MASK_SHADER_SPECS,
@@ -36,7 +38,7 @@ except ImportError:  # Direct script/module loading from tools/sbsbench.
         _TEXT_MASK_CONTRACT_SCHEMA, _TEXT_MASK_CONVERSION_CALIBRATION_PROFILE, _TEXT_MASK_CONVERSION_RECIPE,
         _TEXT_MASK_CONVERSION_TOOL, _TEXT_MASK_CONVERSION_VERSION, _TEXT_MASK_ENGINE_RECIPE,
         _TEXT_MASK_MODEL_NAME, _TEXT_MASK_PICTURE_SHAPES, _TEXT_MASK_SHAPE_HOLD, _TEXT_MASK_SOURCE_ONNX_SHA256,
-        _TEXT_MASK_SOURCE_URL, _is_sha256_hex, _uint32_words, _uint64, _uint64_words,
+        _TEXT_MASK_SOURCE_URL, _is_sha256_hex, _uint32_words, _uint64, _uint64_words, require_artifact,
     )
 
 
@@ -93,8 +95,8 @@ def validate_subtitle_identity_words(
 
     Word 2 is one when the observation's mask is current (the mask network ran for it, or the
     host was given its mask); it can be one while nothing is protected. Word 23 repeats it.
-    Words 20..21 identify the depth owner, 24..25 identify the current observation.
-    Word 26 indicates usable geometry. Word 27 reports ink for a given mask.
+    ``observation_timestamp_us`` is the time of the depth, words 20..21. Words 24..25 are the time
+    of the observation itself. Word 26 is one with a usable depth, word 27 with text in a given mask.
     """
     words = _uint32_words(payload, SUBTITLE_IDENTITY_WORD_COUNT, "SCT6 identity")
     frame = _uint64(evidence_frame_id, "SCT6 frame")
@@ -128,31 +130,6 @@ def validate_subtitle_identity_words(
     }
 
 
-def _required_hashed_artifact(
-        artifacts: Dict[str, Any], name: str, label: str, *,
-        byte_count: int | None = None,
-        require_byte_count: bool = False) -> Dict[str, Any]:
-    descriptor = artifacts.get(name)
-    keys = {"available", "required", "stage", "description", "sha256"}
-    if byte_count is not None or require_byte_count:
-        keys.add("byte_count")
-    if (not isinstance(descriptor, dict) or set(descriptor) != keys or
-            descriptor.get("available") is not True or
-            descriptor.get("required") is not True or
-            not isinstance(descriptor.get("stage"), str) or not descriptor["stage"] or
-            not isinstance(descriptor.get("description"), str) or
-            not descriptor["description"] or
-            not _is_sha256_hex(descriptor.get("sha256"))):
-        raise ValueError(f"dump_manifest.json has an invalid {label} artifact descriptor")
-    if require_byte_count and (type(descriptor.get("byte_count")) is not int or
-                               descriptor["byte_count"] <= 0):
-        raise ValueError(f"dump_manifest.json has an invalid {label} byte_count")
-    if byte_count is not None and (type(descriptor.get("byte_count")) is not int or
-                                   descriptor["byte_count"] != byte_count):
-        raise ValueError(f"dump_manifest.json has an invalid {label} byte_count")
-    return descriptor
-
-
 def _subtitle_artifact_layouts(
         source_width: int, source_height: int,
         given_rows: tuple[int, int] | None = None
@@ -172,8 +149,8 @@ def _subtitle_artifact_layouts(
 
     return {
         "identity": (words(SUBTITLE_IDENTITY_WORD_COUNT), SUBTITLE_IDENTITY_WORD_COUNT * 4),
-        "band": ({"width": band_width, "height": band_height,
-                  "format": "DXGI_FORMAT_R16G16B16A16_FLOAT", "format_value": 10},
+        "band": ({"width": band_width, "height": band_height, "format": "DXGI_FORMAT_R16G16B16A16_FLOAT",
+                  "format_value": 10},
                  band_width * band_height * 8),
     }
 
@@ -317,7 +294,7 @@ def _validate_subtitle_mask_rows(
     return _subtitle_mask_rows(source_width, source_height, (value["top"], value["count"]))
 
 
-def _manifest_given_text_rows(manifest: Dict[str, Any]) -> tuple[int, int] | None:
+def manifest_given_text_rows(manifest: Dict[str, Any]) -> tuple[int, int] | None:
     """The rows of a given mask in an already validated manifest, or None."""
     subtitle = manifest.get("subtitle_conditioning")
     rows = subtitle.get("mask_rows") if isinstance(subtitle, dict) else None
@@ -327,16 +304,15 @@ def _manifest_given_text_rows(manifest: Dict[str, Any]) -> tuple[int, int] | Non
 
 
 def _validate_layer_inputs(subtitle: Dict[str, Any], artifacts: Dict[str, Any], native: Dict[str, Any]) -> None:
-    """The GPU classifies each recovery. The helper merely offers an input."""
+    """The files of a game's text layers, and how the scene behind the text was filled in."""
     counts = subtitle["background_pixels"]
     area = native["width"] * native["height"]
-    if (type(subtitle["native_input"]) is not bool or
-            subtitle["background_kind_codes"] != _BACKGROUND_KINDS):
-        raise ValueError("invalid game layer source metadata")
+    if subtitle["background_kind_codes"] != _BACKGROUND_KINDS:
+        raise ValueError("invalid game layer background kinds")
     if counts is not None and (
-            not isinstance(counts, dict) or set(counts) != {"estimated", "native", "unresolved"} or
+            not isinstance(counts, dict) or set(counts) != {"estimated", "unresolved"} or
             any(type(n) is not int or n < 0 for n in counts.values()) or
-            sum(counts.values()) > area or (counts["native"] and not subtitle["native_input"])):
+            sum(counts.values()) > area):
         raise ValueError("invalid game layer background counts")
     for key in ("original", "premultiplied_ink", "background_kind"):
         name = _GAME_LAYER_ARTIFACTS[key]
@@ -348,115 +324,63 @@ def _validate_layer_inputs(subtitle: Dict[str, Any], artifacts: Dict[str, Any], 
             continue
         is_kind = key == "background_kind"
         texture = dict(native, format="DXGI_FORMAT_R8_UINT", format_value=62) if is_kind else native
-        size = area if is_kind else artifacts["render_source.bin"]["byte_count"]
+        size = area if is_kind else area * PICTURE_FORMATS[native["format"]][1]
         if (record.get("texture") != texture or record.get("byte_count") != size or
                 not _is_sha256_hex(record.get("sha256")) or (is_kind and counts is None)):
             raise ValueError(f"invalid game layer layout for {name}")
 
 
-def _validate_subtitle_conditioning_manifest(
-        document: Dict[str, Any], artifacts: Dict[str, Any]) -> Dict[str, Any]:
-    """Check the manifest's description of what protects text in the frame."""
-    if "overlay_conditioning" in document:
-        raise ValueError("retired overlay-conditioning authority is not supported")
-    descriptor = _required_hashed_artifact(
-        artifacts, "subtitle_conditioning.json", "subtitle protection metadata")
-    if descriptor["stage"] != "subtitle protection descriptor":
-        raise ValueError("dump_manifest.json misattributes subtitle_conditioning.json")
-    subtitle = document.get("subtitle_conditioning")
-    expected_keys = {"mode", "protection", "mask_rows", "mask", "artifacts"}
-    layers = isinstance(subtitle, dict) and isinstance(subtitle.get("mode"), str) and subtitle["mode"] in _GAME_LAYER_PROTECTIONS
-    if layers:
-        expected_keys.update(("native_input", "background_kind_codes", "background_pixels"))
-    if not isinstance(subtitle, dict) or set(subtitle) != expected_keys:
-        raise ValueError("dump_manifest.json has an invalid subtitle-protection contract")
-    own_files = [name for role, name in _SUBTITLE_ARTIFACT_FILES.items() if role != "scene_field"]
-
-    mode = subtitle.get("mode")
+def validate_subtitle_conditioning_manifest(document: Dict[str, Any], artifacts: Dict[str, Any]) -> None:
+    """Check the manifest's description of what protects text in the frame, and the text files' entries."""
+    subtitle = document["subtitle_conditioning"]
+    mode = subtitle.get("mode") if isinstance(subtitle, dict) else None
+    if mode not in (_SUBTITLE_MODE_NONE, _SUBTITLE_MODE_TEXT_MASK, *_GAME_LAYER_PROTECTIONS):
+        raise ValueError("unsupported subtitle-protection authority")
     if mode == _SUBTITLE_MODE_NONE:
-        if subtitle != {
-                "mode": _SUBTITLE_MODE_NONE,
-                "protection": None,
-                "mask_rows": None,
-                "mask": None,
-                "artifacts": {}}:
+        if subtitle != {"mode": mode, "protection": None, "mask_rows": None, "mask": None, "artifacts": {}}:
             raise ValueError("inactive subtitle protection is not canonical")
-        if any(name in artifacts for name in (*own_files, *_SUBTITLE_SIDECAR_STAGES)):
+        if any(name in artifacts for name in (
+                _SUBTITLE_ARTIFACT_FILES["identity"], _SUBTITLE_ARTIFACT_FILES["band"], *_SUBTITLE_SIDECAR_STAGES)):
             raise ValueError("inactive subtitle protection exposes text-protection artifacts")
-        return {
-            "mode": _SUBTITLE_MODE_NONE,
-            "live": False,
-            "artifact_files": {},
-            "subtitle_evidence_complete": False,
-        }
-    if mode == _SUBTITLE_MODE_TEXT_MASK or layers:
-        if subtitle.get("protection") != (_GAME_LAYER_PROTECTIONS[mode] if layers else _SUBTITLE_PROTECTION):
-            raise ValueError("active text protection does not say what it protects")
-        dimensions = document.get("dimensions", {})
-        source_shape = dimensions.get("analysis_source", {})
-        given_rows = _validate_subtitle_mask_rows(
-            subtitle.get("mask_rows"), source_shape.get("width"), source_shape.get("height"))
-        # The mask's maker: the mask network and its passes, or the passes of a given mask.
-        if given_rows is not None and subtitle.get("mask") != _subtitle_given_mask_contract():
-            raise ValueError("active text protection has unknown given-mask provenance")
-        if given_rows is None:
-            picture = _subtitle_mask_picture_shape(subtitle["mask"])
-            if picture is None or subtitle["mask"] != _subtitle_mask_contract(picture):
-                raise ValueError("active text protection has unknown mask-network provenance")
-            if not _subtitle_mask_shape_fits(picture, source_shape["width"], source_shape["height"]):
-                raise ValueError("mask-network shape does not fit analysis_source")
-        roles = dict(_SUBTITLE_ARTIFACT_FILES)
+        return
+    layers = mode in _GAME_LAYER_PROTECTIONS
+    expected_keys = {"mode", "protection", "mask_rows", "mask", "artifacts"}
+    if layers:
+        expected_keys |= {"background_kind_codes", "background_pixels"}
+    if set(subtitle) != expected_keys:
+        raise ValueError("dump_manifest.json has an invalid subtitle-protection contract")
+    if subtitle["protection"] != (_GAME_LAYER_PROTECTIONS[mode] if layers else _SUBTITLE_PROTECTION):
+        raise ValueError("active text protection does not say what it protects")
+    dimensions = document["dimensions"]
+    source_shape = dimensions["analysis_source"]
+    given_rows = _validate_subtitle_mask_rows(
+        subtitle["mask_rows"], source_shape["width"], source_shape["height"])
+    # The mask's maker: the mask network and its passes, or the passes of a given mask.
+    if given_rows is not None and subtitle["mask"] != _subtitle_given_mask_contract():
+        raise ValueError("active text protection has unknown given-mask provenance")
+    if given_rows is None:
         if layers:
-            if given_rows is None:
-                raise ValueError("game layers require a given mask")
-            roles.update(_GAME_LAYER_ARTIFACTS)
-        if subtitle.get("artifacts") != roles:
-            raise ValueError("active text protection has unknown artifact roles")
-        layouts = _subtitle_artifact_layouts(
-            source_shape.get("width"), source_shape.get("height"), given_rows)
-        for role, (layout, byte_count) in layouts.items():
-            name = _SUBTITLE_ARTIFACT_FILES[role]
-            descriptor = _required_hashed_artifact(
-                artifacts, name, f"text protection {name}", byte_count=byte_count)
-            if descriptor["stage"] != _SUBTITLE_ARTIFACT_STAGES[role]:
-                raise ValueError(f"dump_manifest.json misattributes text-protection artifact {name}")
-            if layout is not None and dimensions.get(_SUBTITLE_ARTIFACT_DIMENSIONS[role]) != layout:
-                raise ValueError(f"dump_manifest.json text-protection dimensions disagree for {role}")
-        for name, stage in _SUBTITLE_SIDECAR_STAGES.items():
-            descriptor = _required_hashed_artifact(
-                artifacts, name, stage, require_byte_count=True)
-            if descriptor.get("stage") != stage:
-                raise ValueError("dump_manifest.json misattributes text-protection metadata")
-        if dimensions.get("render_source") != dimensions.get("source"):
-            raise ValueError("native rendered source dimensions disagree with source")
-        if layers:
-            _validate_layer_inputs(subtitle, artifacts, dimensions["render_source"])
-        return {
-            "mode": mode,
-            "live": True,
-            "mask_given": given_rows is not None,
-            "mask_rows": dict(subtitle["mask_rows"]),
-            "artifact_files": roles,
-            "subtitle_evidence_complete": True,
-        }
-    raise ValueError("unsupported subtitle-protection authority")
-
-
-def _read_hashed_artifact(
-        dump_dir: Any, artifacts: Dict[str, Any], name: str) -> bytes:
-    import hashlib
-    import os
-
-    path = os.path.join(os.fspath(dump_dir), name)
-    try:
-        with open(path, "rb") as handle:
-            payload = handle.read()
-    except OSError as error:
-        raise ValueError(f"{name} is missing") from error
-    descriptor = artifacts.get(name)
-    if (not isinstance(descriptor, dict) or
-            hashlib.sha256(payload).hexdigest() != descriptor.get("sha256")):
-        raise ValueError(f"{name} content hash mismatch")
-    if "byte_count" in descriptor and len(payload) != descriptor["byte_count"]:
-        raise ValueError(f"{name} exact byte_count mismatch")
-    return payload
+            raise ValueError("game layers require a given mask")
+        picture = _subtitle_mask_picture_shape(subtitle["mask"])
+        if picture is None or subtitle["mask"] != _subtitle_mask_contract(picture):
+            raise ValueError("active text protection has unknown mask-network provenance")
+        if not _subtitle_mask_shape_fits(picture, source_shape["width"], source_shape["height"]):
+            raise ValueError("mask-network shape does not fit analysis_source")
+    if subtitle["artifacts"] != (
+            _SUBTITLE_ARTIFACT_FILES | _GAME_LAYER_ARTIFACTS if layers else _SUBTITLE_ARTIFACT_FILES):
+        raise ValueError("active text protection has unknown artifact roles")
+    layouts = _subtitle_artifact_layouts(source_shape["width"], source_shape["height"], given_rows)
+    for role, (layout, byte_count) in layouts.items():
+        name = _SUBTITLE_ARTIFACT_FILES[role]
+        require_artifact(artifacts, name, _SUBTITLE_ARTIFACT_STAGES[role], byte_count=byte_count)
+        if dimensions.get(_SUBTITLE_ARTIFACT_DIMENSIONS[role]) != layout:
+            raise ValueError(f"dump_manifest.json text-protection dimensions disagree for {role}")
+    native = dimensions["source"]
+    if dimensions.get("render_source") != native:
+        raise ValueError("native rendered source dimensions disagree with source")
+    for name, stage in _SUBTITLE_SIDECAR_STAGES.items():
+        require_artifact(
+            artifacts, name, stage,
+            byte_count=native["width"] * native["height"] * PICTURE_FORMATS[native["format"]][1])
+    if layers:
+        _validate_layer_inputs(subtitle, artifacts, native)

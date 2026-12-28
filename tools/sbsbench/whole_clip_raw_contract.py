@@ -1,10 +1,10 @@
 """Authenticated raw-depth artifacts produced by a current whole-clip evaluator run.
 
-The temporal replay must not infer provenance from whatever ``raw_*.f32`` files happen to be
-present beside a results file.  Schema-39 ``run_eval.py`` records this manifest after the
-independent schema-22 production evaluation harness finishes (not Dump 3D schema 40 or DVC2
-contract), rechecks it after scoring, and stores it in
-``results.json``.  Consumers validate the same shared contract before reading a tensor.
+A reader must not infer provenance from whatever ``raw_*.f32`` files happen to be present
+beside a results file.  ``run_eval.py`` records this manifest after the ``--sbs-bench`` run
+finishes, rechecks it after scoring, and stores it in ``results.json``.  Consumers validate the
+same shared contract before reading a tensor.  The results, the run's ``contract.json``, a Dump 3D
+package and the depth contract each have a schema number of their own.
 """
 
 from __future__ import annotations
@@ -26,12 +26,12 @@ except ImportError:  # Direct execution from tools/sbsbench.
 
 
 EVALUATOR_SCHEMA = convex2x_diagnostics.EVALUATOR_SCHEMA
-HARNESS_CONTRACT_SCHEMA = 22
+HARNESS_CONTRACT_SCHEMA = convex2x_diagnostics.HARNESS_CONTRACT_SCHEMA
 MANIFEST_SCHEMA = 1
 RESULTS_META_KEY = "whole_clip_raw_artifacts"
-BINDING = f"schema-{EVALUATOR_SCHEMA}-results-to-schema-22-harness-raw-f32-v1"
+BINDING = f"schema-{EVALUATOR_SCHEMA}-results-to-schema-{HARNESS_CONTRACT_SCHEMA}-harness-raw-f32-v1"
 RAW_SHAPE_SCHEMA = 1
-RAW_STAGE = "raw model output before transform/normalization/EMA/curvature"
+RAW_STAGE = "raw model output before the depth field"
 LEGACY_CAPTURE_GRID = "legacy-dav2"
 SINGLE_HIGH_CAPTURE_GRID = "single-high-convex2x"
 

@@ -1,4 +1,21 @@
-"""Shared source and per-eye dimensions, independent of the mono or stereo raster layout."""
+"""What the measures share about a warp map: its dimensions, and maps that are made up.
+
+A map gives for each output pixel the place of the source that is shown there, x and y, both 0 to 1
+over the source.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def with_straight_rows(source_x, scale_y=1.0):
+    """A whole map with these columns that moves nothing up or down."""
+    source_x = np.asarray(source_x, dtype=np.float32)
+    height = source_x.shape[0]
+    rows = ((np.arange(height) + 0.5) / height - 0.5) / scale_y + 0.5
+    return np.stack((source_x, np.broadcast_to(
+        rows[:, None].astype(np.float32), source_x.shape)), axis=2)
 
 
 def mapping_dimensions(shape):

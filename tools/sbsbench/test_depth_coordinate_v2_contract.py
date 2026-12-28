@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 import copy
-import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -20,356 +20,129 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import depth_coordinate_v2_contract as python_contract  # noqa: E402
 import generate_depth_coordinate_v2_contract as generator  # noqa: E402
-from depth_mapping_v2 import DIRECT_PARALLAX_SOURCE_U_LIMIT, MappingV2Config  # noqa: E402
 
 
 def _float32(value: float) -> float:
     return struct.unpack("<f", struct.pack("<f", float(value)))[0]
 
 
-def _next_float32_up(value: float) -> float:
-    rounded = _float32(value)
-    bits = struct.unpack("<I", struct.pack("<f", rounded))[0]
-    if bits >= 0x7F800000:
-        raise ValueError("test value has no finite float32 successor")
-    return struct.unpack("<f", struct.pack("<I", bits + 1))[0]
-
-
 class DepthCoordinateV2ContractTests(unittest.TestCase):
-    def test_schema_pins_complete_manifest_semantics(self):
-        expected_digest_by_schema = {
-            1: "ae4210fe9ec8c058f3ad25924a1729a63e594b2b49f456e8f7483281074ee6f9",
-            2: "d3a8d6235f992223394412bf01d21b7d5caf81ef9d00296a84bafb9511fccb28",
-            3: "1e228924b4b9bb440abc8458d44e3d12935557fc4052df5dacc2059275bf08f5",
-            4: "20e0db74ca44a5f92d2033a974abd7e7e3b69d7e706496e1a44e20fd15e09dcc",
-            5: "98176528d8223c390301b857e953617841054670b8612b161d10a34fb5054509",
-            6: "0accb3048852a6ec27e205462a76cc80e3d632472ec070246bf4f32178dd22d0",
-            7: "62dddac0f66c6f6da812607da3b356891ec053095438ff95d124d1944cafd798",
-            8: "cbbc94e4b39976042800ca6afa7555061568a1bbf5579487a30af17c91591073",
-            9: "2f0b6213eca611f6c1de2ca7fd1cfa6297dfae5ffe7eee50d8e5a40a105a4494",
-            10: "61d305a57c5b3a08e0b8550a9f2573339017c018c5d4b889fce978aae03a1699",
-            11: "349774fcff9be7d1959bd95388c469451c17dbaa835df1b863061e39546e2117",
-            12: "75486b54117c99baefa38ee6ff821941739da2abecd6fe4335cd571ed3d651da",
-            13: "0bcb9598d3e1795d789ae807cddfcd85fa0c42a51f071874b28a48cd6ceb9161",
-            14: "fdfda53e49ede50fc3408c7ecdafe7076a37b8468f5d828dc4a0d47e0656f458",
-            15: "09f4eae02ddfd437dbf29116c6f7f4f5c754af40a7a9124edee3c071adfc8ed6",
-            16: "ee61c7c2d02e4251cc485331b875477c165ea62c83177ae593e8bcbe1be5ca5a",
-            17: "53c9e4cbb84e9d7f44d268454c92c33b01ffa8f62b93c6ce73fdfd7ca74485b1",
-            18: "cad7fe8348bea0d5bafbbcfcc3a4b186f85e9ec0b9072c85f6471cdc171c8917",
-            19: "ae7a329e9b9c8b03535bce41daf61248702d06ce61aede0d7a4940c5a40b6209",
-            20: "a5cd4d6e2529b82f76f2b2673b3fab979720f7b6a7dca09702967f55ab440b06",
-            21: "f2d736f76207df5bf4ac624e04c0c4f977278551463013edb85a70def5172b6d",
-            22: "800a82953af68f903ddf386cc0e1f49cf6fb3a1f44e56339bc9ca2122e393849",
-            23: "6a27019e526298fc708b400dbb9bfc66238c7f40978d0dcc254aaf27b7b8fa13",
-            24: "af622986d64d49c3a084730c20838189fd579c1af54d7bb61f2c681647c155bb",
-            25: "328d8f71424d6005ac0bd5025b4857efe95aa36fa683ab3c554a33b5309dcd05",
-            26: "abb75ebabf6928c39771621da43b88f739fa3cf2ea83b18c02cdb20745aaa4b8",
-            27: "6ecebd79f92c7bce3fbaf80c5c9e52fe2193e65baf1574f5b99fbf3a6f0a681e",
-            28: "3946f21026d74d888463ca1c154a137fd0743a23f25a1bd94c3aa1d4d2348196",
-            29: "95625e562bad0e079a2171cded69eabc1f172bf8531936e42945e1729e5fefa6",
-            30: "2cd2eb2cb33c6d1d4f848c09ee8fb1086dbbe1d8fd6402c63fc091033d137414",
-            31: "ee65f33be2c6be14efb97326320f2319d2f7fe4c1020e2968cfbc5b564300762",
-            32: "05f89957e3475aa541363e6d0c3bdf0bf4e07258a14ac18fe67e954d91174d21",
-            33: "8df1cfe9f1a7171e6bd17a8105dcd4cd3f7159c99af1a3f3154bde676859a59a",
-            34: "1924d9f30129b2d0e24feb7bd5b7ca3e030a09fb44cee9b4bda291b7efeb4bf6",
-            35: "d2086c46537f9f9b356fddad55a2eb9af205eda7c1406d416b5d50db777e342e",
-            36: "2662745d69bac7b27881712427aa5eaebae78ce754b534147684995fb50e4ba2",
-            37: "0e36d9d34ffac20c7f20686926b3450676123ea10d757d4c5f04d04c8225db67",
-            38: "ba4940356916270d435961d28ff0b4a52442cd45f718a0dc48491927d3f8a58e",
-            39: "b6c7b68e27009b35317f14d3aca1aba7f461d68e00dc2d5352195a815d75b81a",
-            40: "5c7116be0004e33e24f150430d85e06b9eb66782b4fc3b059501e04093835d9e",
-            41: "2f8a3bba1477cdcba58b1b28de8c0353b8f0aca13528b7eefb8f2e101078c51a",
-            42: "b2932026a49f6dbd6ca2036f87aa095a2286850d283b52bd98328973f923e2a6",
-            43: "026eea4c5e3280af0f7945d6f84fce7d54e74d009c6d89dafb6d725bf003aba1",
-            44: "7ab9db96b7af454e10cfd004f878c0847d66913059005578e212474ef2a0a5fb",
-            45: "8515cf7bc352c2e9e56e6a5fd9dad9802e1e7cd02f705fd8a957617c7ba94e9a",
-            46: "8ab387f9bcda29e90455ce9e5b8677cef3cd7744fe03ee03202a4699fa7e4ead",
-            47: "d1e6046cd87e992ebf12ff6fc0f3ddd435bd6603fd6967465c6e51a8d0c4cc8b",
-            48: "c5fde9d4bac887bc5b13850ce137110466af1dfe732db02510f29ef34780da06",
-            49: "d0aa744d7be1f2700c9b693b73feaebf53a20eda3e64c70ae9ccb10b550f9ec7",
-            50: "b7d05b870bf37aecf811c7735dddefc11a80bb742b339c6b36a2a5018fc6b7e2",
-            51: "50ab2ec86d2833d8dc935ccc8becbbd15e99e23eadde00e99b5a575ba6606f8a",
-            52: "115114c1bcbbfba925e58c0edb0b90b5989deade6f722b9e43366960b8f5cf35",
-            53: "c08635c04fbecfb1dd33a644eb032b1cacb786c4e09449ea035494c816e929ca",
-            54: "41691e18247a937dfeae066f415bfea89b40c9d532009a0cfb7e1546d247317c",
-            55: "8a1d7ab4961e4436b45e17a460335a9075d69cbf869d82df2903e7b3b4cd565a",
-            58: "869b4c2851eced87b52da7693c3261c6dfea69941a3d87d165bccd76644cf2f9",
-            59: "2498bc73e7fe3ed6839f0d61104e7d6463279ed1cd042ab962c4f2fd71ce5db1",
-            60: "642ec049ac1b411f3cde339ad28c5b282b6ee6d505362286e0a9d8fa27118b5a",
-            61: "9a5620cebbc162916350bb0c8a2105da07d856a73e656c779cf0add01128968e",
-            62: "897b302d3c5ca366d1b51092323c453353d998a093dbba5263d203cf70771e45",
-            63: "a9234df43dbc89d2307db467ed399742eb748c7a5ddffb6a54c12d441e8bab66",
-            64: "4279bdf18dd690fcffdeab198f82e50ef7a301c54538370d4feee6aa5fc9041e",
-            65: "fcd6a265c7fc6398c6895b371305d99c8bc6b2bdfc5f00b781c7c6ab363bbeae",
-            66: "01b227ab3259db1803be0ebe4ac8c1586feeb95d26f41de840220a3464921d57",
-            67: "76bafbd1061c233a4530eb0caa7dd0d9ea9127b6aa4907efa74947357993891a",
-            68: "a36d647332e19aa25be72ac012b913568287847e3a96ddf2745e1a80b793ff56",
-            69: "f26cdf29cad90ac3df015bd16d71bb6e20ad557ec4708751490af05ae8a05e82",
-            70: "caf07a7202266a858f5c7d68a6b550ebbb80f5640ca3ad6630a2c2ade3e7745b",
-            71: "96195e08c3da309b51503ae09c5ff07e7e5355ec0a7cc008a1e38c9209d67164",
-            72: "ff94c30e0295fa0d46ea1db7028a920cec640f192d8afb0fdeeb2722281e52f6",
-            73: "4cf03fa21295c65580e3af0b33775fa891dc434df8ec7a7e9881a50084607a75",
-            74: "6feb4b8dd74cd4a67df8a8f0f6892aac6be93e9e068ce2177f43391563390c3a",
-            75: "7f72195a723c9597db2be23e651b92a028040c0e4e6007accd315eb41c6690c4",
-            76: "a6769249b05f9123ed725c202b21b56891cc72a822067a859d04e2346ac20150",
-            77: "9ee049234edda521fb7536c195d055c36099d1d1f006efb4a7118a5584282763",
-            78: "6560a9bd08f3750ad6daf961302651032d0027bb2e7d6dadd1611d3c28723872",
-            79: "6de312319f1526311cb515c55e27033ff491c8d64484faf2324a63692fe8f46a",
-            80: "f97b4c4190d6a99f3de24883746ff2c8839c1e3043b35ebf9edd5b84c8b3b265",
-            81: "bcf5134cb0ea4ec63dd7badcefa959f547dd65d2224b8573d12c79192dcc5dde",
-            82: "be6bf43b818de79679948ad39610180304c3b522d8d274d1cea2075dcbb99bff",
-            83: "aebe234c9830e7c01f0fcdc2253742c85919c8a220f00bf647a3148405335a52",
-            84: "9243ec42f578f4b0c85cfc47b63120d47835be3ec2c15487acb878706a75f909",
-            85: "7c4d5902f1ff91c262e624f124a727cd23174fc7de40622e24efd20b4ee27eda",
-            86: "3373d1c19e3e845d47fb0c97c4b8b4a818a7115fb829e57cb3b9c5789bcb56b3",
-            87: "beb7f6fe43df21d1aaae136dbdb1f7d348bef5f43644e233a600d63efa6a94ed",
-            88: "6136bf360c7050017130a18f60ba4484afc16867455c0fb819c54196af790231",
-            89: "b50cf93a35adbf6730c96f5960204eb29bfd168bf4604538450a788c21cfa385",
-            90: "0b8314b869a170b361de6421486105f18adec9cedf54e54efde893b58e4100a2",
-            91: "3f3f80581e09df0b15e0c294b999fb0962a524dcc96dfef565e1f3ff81f24774",
-            92: "949f771362cd490e9b60d071050fea31d30fca628bcdd25ab45f5c09eab7dd15",
-            93: "7f6c3326ed8c8adda0f861603b6229eafcd60d454bd3b52e502ceeddfd217baa",
-            94: "341cf66f03ce0b6c285bda57c24878ce8b2e22b0302eda577bd5016843b353f0",
-            95: "d8562916f7d01de53807e69538c7366a6fb7b086382dd9352f4f523b75507cb7",
-            96: "7c61b2c34d55e4d2f9bc53749c9d477e114d998502cbc319609cab0d75545883",
-            97: "5a731570b911f12bebec0606bace069054be527478cdfd30776c39efe027d22e",
-            98: "2c6e10cae2c3d7c3f6305f795b58509d6acb0f26f1e6df56aaf7b3b075f6c06f",
-            99: "f1a67964452a3928579c3529b8ff2b7f828c0531627b26ae3167177c8b92c2a6",
-            100: "8e7105021a6651f5366713001914f861dc709d55c35d6520dfaa49ccbe80b88f",
-            101: "75838fdd15f52d547bd6d6445ccde5d70953be9fb36d58008ccf990acb8fdb5c",
-            102: "9553e57922902d0168f3a19af0bf24628d139e6c39b7111eb7943ccf69022317",
-            103: "e9c8ac260c099fb4f907aa266633ba3658dd4f93fae5fbec6de3d1299bc80762",
-            104: "d4b5930503b3da95ad30ca68c6ca1add397e9b6f2e123ac832690bb7e28db5d4",
-            105: "8d6b9e7dd2ea2e37af44942e2b3da663f1adc0033c865a463be3a835c4d4f7c2",
-            106: "0f316a073b58d66387c3deb695635b0388c18bebcd9ba16c62b0fc2180da9784",
-            107: "b145d0ceafa418284538e6d867e2332a5d18c4f08c741d8ec272eb75fb4c7b09",
-            108: "888c2ab168f7698e6ad3b9cd10981a15620200146d6a37d5e9675aac6e00e789",
-            110: "f74787df46558a26d98218331c1d28ff79c8892636738548e72bd1da96ca9d8e",
-            111: "f7192b26f4ea319e8156a5d6e954885c134f4e4ce78a90570509ae10309db294",
-            112: "7e723e7a036a49634e04e785c406bb9260cfa4af3598422ec55cdbe6f5f656c5",
-            113: "7dd439ebe1cf597c4e3c58af5a3370bcd716dc29711d794f01cdc36c349809d7",
-            114: "d7e7c7e1d8a297ddc350b16af48ba227801db45948479e55f12284850f578fdf",
-            115: "4527ef5a2ef2f8b15b0eb74dbec4057ca27f9d64770aeb26b709c91604c3c1f2",
-            116: "db7daae9571274281f811bee2e0ce87cef61c48f72156351f658ce88c71a4d3b",
-            117: "6708b66744278c2d2434bf953131d6da5197152e8974b3906b5f166b42018869",
-            118: "1ab1fbe43c8804d4478a63eef9aace392e39e3db8c1e6e17e7748f3173875c22",
-            119: "f8c3c3f40f56749fb0f48f3b988d0f8feeda70bed48d721fbf5a58dc45d5cb9a",
-            120: "901a91154c91e63e4e1f5c7733be951bb6e3919b58860684bc5dc70936097894",
-            121: "2bd6a1898c974851ccb6767aa025de88f75fef5fea55239869a507fe8b69f62d",
-            122: "802c668fd27c0a34db951c32ad69b0d096d31f35e8fa50e36ae66dc30e550eec",
-            123: "ff544c05913356fde6ed5c15057758b5e751f3bf249c5b88c7a0436c5975ebe1",
-            # Build133 removes an unused subtitle-only UAV write. The full source
-            # identity changes; the independently pinned semantic GPU tag below does not.
-            124: "e8fdaa554e81f349cd3dc883835d493284d8422e1757fe81cc6ef76df66ed0f2",
-            # Build141 tightens current text mask group centering to two percent.
-            125: "9f880740eeef58299845a23542cd8dbff63bb2066d4f7f3b4c393207a34f350d",
-            # Native foreground-client pictures share Chromium's crop-local subtitle reference.
-            126: "9229139554b939eab1f9d33660122770106cdca38af601256d967fa5107dca0c",
-            # Authenticated identity-only history publication for force-infer feature owners.
-            # Reviewed producer-body refresh for the integer-pixel clearance search; the
-            # separately asserted public tag, layout and timing semantics remain unchanged.
-            127: "dc007fd6ab26b4a5acd0809d7a2e9e9a65b56b4efd94f287bbb7297a5f7d3e85",
-            # Ordinary rendering now has only authenticated Base; the analytic selector is retired.
-            128: "6eb37c930253ff3f5d114cb3ab5e41af392772c212ccf8e4eaa4130bb095022a",
-            # Independent repeated-colour current fill, preserving the original outline path.
-            129: "084289418305d5e20c32abe893fc1a8f92446762f4fac8e91ccd54ec81c12494",
-            # Unique repeated fill, independent of old support, with cropped-cover publication.
-            130: "cf4df4bfd198df89a10619049289dee64399c563d82971b8a0d460ff14586979",
-            # text mask resolve word 19 becomes the line-center policy: an owner-enabled foreground
-            # application accepts off-center horizontal lines; video keeps both center rules.
-            131: "e96fe7e252a2525e055fd8779a19951a655400bf2c8c124764e1abf2edc47f76",
-            # Word 6 of the V2 state and UIP4 word 20 are reserved zero; the depth-health state
-            # is the 8-word schema-8 contract.
-            132: "0d140f857343932b01d3d33f8c66768cc4c807ed377811282c7bf1c7d72c903e",
-            # Under the owner-enabled application-text policy one learned line admits short
-            # pieces, so later dialogue lines are admitted from their first typed glyph.
-            133: "e631beffe7a464126eb883e9a7f169a70227a30b2688990827834f9ced96e052",
-            # Application text searches a whole dialogue line: covers bridge the gaps between
-            # detected pieces, and across a bridged gap only the text fill colour is evidence.
-            134: "f175f90f992f9656efc5dac470d08bd4d405720fe976cff733b304e1deedcf69",
-            # The model-input history retains only its consumed NCHW planes. The subtitle
-            # contour producer learns each palette once per current observation. Direct and
-            # source-color-tiled preprocessing are authenticated equivalent producer programs.
-            # The contour passes share one authenticated current observation and its cover geometry.
-            # Dense glyph growth only runs in tiles with native support in their dependency halo.
-            # CPU-completed suppressed observations skip the comparison tensor copy.
-            # Live frame publication resolves the quantiles, normalization and camera in one entry.
-            # The depth producer and replay share a compact analysis domain instead of a mask.
-            # Full-grid and letterboxed preprocessing share one area-resize loop.
-            # Shared source reads require the complete clipped pixel footprint.
-            # Compact live limiters preserve exact Base on horizontally padded observations.
-            # The compact Map writes only the admitted candidate columns on the same live route.
-            # The horizontal limiter writes each texel once using exact Q30 checkpoints.
-            # The live subtitle line has no contour prepass: its band copy publishes the identity.
-            135: "9d72f70c86e601ed0cba87fe5a88c255784534ed1c79b37d7b3c28408ff4ae33",
-            # The subtitle section describes the text mask: every pixel the mask network marks
-            # is protected and held at one plane. Lines, rectangles, ribbons, the centre rule
-            # and the box records left the contract with their producer passes.
-            136: "301047f2c1664cc396e037e998427f0d05cc76675224f3386bcf9adaf55281c5",
-            # Text does not decide about depth: the mask network runs with every authenticated
-            # proposal that asks for it, a kept depth is an observation of the text too, and a
-            # mask the host is given takes the same chain for the rows its text is in.
-            137: "a1a6af8ae57ef0b5cccbadeb7ef953b4aa5c31a49de1bb50760b3df9812c653f",
-            # The mask reads at least the bottom 8/27 of a picture narrower than 16:9, stretched to
-            # its 6:1 input, with the model trained on such bands (claude-a19 step 12000).
-            138: "9696375cb8597008c597c72876b17493ff9f27767961c972446a279248704705",
-            # The mask network reads the whole picture, stretched to its 960x544 input, and the
-            # protection is the greater of its text and corner-logo masks (claude-lu27 step 2000, logo area opened by 7 cells); the
-            # logo's small network reads the logo decoder's own six features, and planes 17 and 18 carry
-            # the overlay units' box and core logits, read by no pass yet (nineteen planes). A new
-            # subtitle line (under 7/10 of its pixels protected the frame before) takes its plane at once.
-            139: "0aecf3060b02b1fe226b6d92a650e4315431943397fb5265f52bbdd9632620b7",
-            # The mask network is the simple model (one output of ground, text and line; base2s27), written in
-            # the same nineteen planes: the text answer in the text planes and the line answer in the logo's, each
-            # small network giving the answer between the cells as the scorers enlarge it (tools/text_mask/export_simple.py).
-            140: "55b817621be3f1531f62adf8984d32970ed2951f249047457350617a82a35b34",
-            # The network gives its own two planes, the text answer and the line answer, and the native pass
-            # enlarges each to the band: no bounds, no small networks and no weights file.
-            141: "9477fc8e1440323f24e01ec1b5576f844ae7e3086a11d548740bcd1345c251e0",
-            # The mask network reads a picture at the trained shape nearest its own (seven shapes, one
-            # engine profile over them); the preprocess constants carry the chosen shape.
-            142: "4bf28d9586c6bbeeac8ad5884802fb7306ca10c42524311e837794755a75b4c7",
-            # The mask engine holds one profile of exactly each shape, and a context binds its frame's.
-            # Band capture reuses the area samples. Only the producer source identity changes.
-            143: "94ce8e7def034145e0b888cb2f28378a462e67a71934c5c34beabb124bdec12e",
-            # Append the native square field to both authenticated shape tables.
-            144: "66382f7c907d2ed1b6bfebb6f666efe6c8988ae432835108e7966f518323db5b",
-            # Aster45 replaces the Simple text mask while retaining Q1920.
-            147: "19ea0b2aebc53dd82c7bac46469cfb3a0682c4daf811bd8c273e20d8e47fdc67",
-            # Bound the foreground correction by observed span and lower the divisor floor to 2.0.
-            148: "61fcf0f3654b17f8f55aa5228fde1a70bcfa99d5f96170fcba6075894e639b26",
-            # Apply the current zero target immediately and smooth only the inverse scale.
-            149: "0ec08534648c68fb134bf74ed662269d117277f9f8b90d65cd4993358bf916ee",
-            # Link the Host divisor floor to horizontal strength.
-            150: "808c7cd0796201f7f8fcfa9a80641f278a224cb68bc0e3e38a182643521b98a3",
-            # Keep a pending floor through invalid observations in camera word 26.
-            151: "893a9f35a3428a4bbff2329d93066f377d97913445ee3839d24d72b6039a5328",
-            # Vertical placement to +0.80. The pinned producer also supports optional
-            # Tune 14 relief with a 3x pre-limit gain at 350% and bilateral chord support.
-            152: "75f65b8c05682fda5f933b867afd93131286e1f03d1e7acf89c8463f0586cc96",
-        }
+    def test_every_view_carries_the_identity_of_the_manifest(self):
         contract = generator.load_contract()
-        self.assertEqual(
-            expected_digest_by_schema.get(contract["schema"]),
-            generator.contract_digest(contract),
-            "v2 contract or shader identity changed without a reviewed identity pin",
-        )
-        self.assertEqual(generator.contract_tag(contract), 0x3744F729)
-        self.assertEqual(
-            generator.contract_tag_semantic_digest(contract),
-            "3744f72968fc80dce61ebcc023337133a964be868e854bc801dd8919c9d4295a",
-        )
+        digest = generator.contract_digest(contract)
+        tag = generator.contract_tag(contract)
+        self.assertEqual(python_contract.CONTRACT_SCHEMA, contract["schema"])
+        self.assertEqual(python_contract.CONTRACT_CANONICAL_SHA256, digest)
+        cpp = generator.CPP_TARGET.read_text(encoding="utf-8")
+        hlsl = generator.HLSL_TARGET.read_text(encoding="utf-8")
+        self.assertIn(f"contract_schema = {contract['schema']}u;", cpp)
+        self.assertIn(f"contract_tag = 0x{tag:08X}u;", cpp)
+        self.assertIn(f'contract_canonical_sha256 = "{digest}";', cpp)
+        self.assertIn(
+            f'contract_tag_semantic_sha256 = "{generator.contract_tag_semantic_digest(contract)}";', cpp)
+        self.assertIn(f"#define V2_CONTRACT_SCHEMA {contract['schema']}u\n", hlsl)
+        self.assertIn(f"#define V2_CONTRACT_TAG 0x{tag:08X}u\n", hlsl)
         self.assertEqual(
             contract["shader_implementation"]["source_closure_sha256"],
-            "924a2026fdae912cd6733f629bf790145e6c7a029758e3e2913b87ecc02b9bd2",
-        )
-        self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(contract)))
-        self.assertEqual(
-            python_contract.CONTRACT_CANONICAL_SHA256,
-            expected_digest_by_schema[contract["schema"]],
-        )
-        self.assertIn(
-            f'contract_canonical_sha256 = "{python_contract.CONTRACT_CANONICAL_SHA256}"',
-            generator.render_cpp(contract),
-        )
+            generator.shader_manifest_generator.closure_group(
+                generator.SHADER_MANIFEST, "parallax_v2_producer")["source_closure_sha256"])
 
-    def test_ordinary_base_contract_cannot_reintroduce_the_analytic_selector(self):
+    def test_tag_is_never_the_value_of_a_cleared_record(self):
         contract = generator.load_contract()
-        self.assertEqual(contract["selected_map"]["schema"], 2)
-        self.assertNotIn("selector", contract["selected_map"])
-        self.assertEqual(contract["selected_map"]["invalid_depth_policy"],
-                         "independent-flat-identity-renderer")
-        for change in ({"schema": 1}, {"selector": "legacy-ui-footprint-selector"},
-                       {"sample_policy": "sample-at-selected-ui-or-base-coordinate"}):
-            with self.subTest(change=change), tempfile.TemporaryDirectory() as temporary:
-                altered = copy.deepcopy(contract)
-                altered["selected_map"].update(change)
-                path = Path(temporary) / "contract.json"
-                path.write_text(json.dumps(altered), encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "ordinary authenticated Base inverse"):
-                    generator.load_contract(path, verify_shader_source_closure=False)
+        digest = bytes(8) + bytes.fromhex("0000002a") + bytes(20)
+        with mock.patch.object(generator.hashlib, "sha256", return_value=mock.Mock(digest=lambda: digest)):
+            self.assertEqual(generator.contract_tag(contract), 0x2A)
 
-    def test_manifest_pins_every_cross_language_layout(self):
+    def test_lookup_and_publication_texts_reject_drift(self):
+        original = generator.load_contract()
+        for section, change in (
+                ("selected_map", {"schema": 2}),
+                ("selected_map", {"selector": "a-second-lookup"}),
+                ("selected_map", {"sample_policy": "nearest-pixel"}),
+                ("final_parallax", {"schema": 4}),
+                ("final_parallax", {"invalid_policy": "keep-the-last-field"}),
+                ("final_parallax", {"diagnostic": True})):
+            with self.subTest(section=section, change=change):
+                changed = copy.deepcopy(original)
+                changed[section].update(change)
+                self._assert_refused(changed, section)
+
+    def test_state_record_is_the_same_words_in_json_cpp_and_hlsl(self):
         contract = generator.load_contract()
-        self.assertEqual(contract["vector_width"], 4)
-        self.assertEqual(
-            [field["name"] for field in contract["constant_buffer"]["fields"]],
-            [
-                "raw_coordinate_scale", "collapse_abs_epsilon", "coordinate_reserved0", "coordinate_reserved1",
-                "requested_gain", "max_horizontal_slope", "direct_container_limit",
-                "convergence_curve_default",
-                "joint_plane_mode", "joint_plane_reserved0", "joint_plane_reserved1",
-                "joint_plane_reserved2",
-                "joint_observation_timestamp_low", "joint_observation_timestamp_high",
-                "joint_observation_reserved0", "joint_observation_reserved1",
-            ],
-        )
-        self.assertEqual(
-            [field["name"] for field in contract["frame_stats"]["fields"]],
-            [
-                "mean", "population_std", "minimum", "maximum", "valid_count",
-                "texel_count", "valid", "reserved",
-                "percentile_low", "percentile_high", "percentile_valid", "percentile_bin_width",
-            ],
-        )
         fields = contract["v2_state"]["fields"]
+        words = [(field["name"], field["type"]) for field in fields]
+        hlsl = generator.render_hlsl(contract)
+        body = re.search(r"struct DepthFieldState \{\n(.*?)\};", hlsl, re.DOTALL).group(1)
         self.assertEqual(
-            [field["name"] for field in fields],
-            [
-                "center", "inverse_scale", "convergence_curve", "container_scale",
-                "calibration_revision", "frame_valid", "control_reserved_0", "contract_tag_bits",
-                "camera_center_integrity_bits", "renderer_authorization_bits",
-                "joint_plane_mode_bits", "mapping_state_reserved_2",
-                "gain_last_observation_low", "gain_last_observation_high",
-                "gain_clock_armed", "gain_seed_count", "gain_target_zero",
-                "gain_target_inverse_scale", "gain_target_nearest", "gain_display_limit",
-                "gain_seed_first_low", "gain_seed_first_high",
-                "gain_seed_last_low", "gain_seed_last_high",
-                "gain_seed_mean_nearest", "gain_seed_mean_zero", "gain_pending_floor_ratio_bits", "gain_reserved1",
-            ],
-        )
-        uint_fields = [field for field in fields if field["gpu_encoding"] == "uint_bits"]
+            [(name, {"uint": "uint32", "float": "float32"}[kind])
+             for kind, name in re.findall(r"^    (\w+) (\w+);$", body, re.MULTILINE)],
+            words)
+        self.assertIn(f"#define V2_STATE_WORD_COUNT {len(words)}u\n", hlsl)
+        self.assertIn(f"#define V2_STATE_BYTE_COUNT {4 * len(words)}u\n", hlsl)
+        cpp = generator.render_cpp(contract)
+        body = re.search(r"enum class state_word_e : std::size_t \{\n(.*?)  \};", cpp, re.DOTALL).group(1)
         self.assertEqual(
-            [(field["name"], field["initial"]) for field in uint_fields],
-            [
-                ("calibration_revision", 0),
-                ("control_reserved_0", 0),
-                ("contract_tag_bits", generator.CONTRACT_TAG_SENTINEL),
-                ("camera_center_integrity_bits", generator.load_contract()["v2_state"]["fields"][8]["initial"]),
-                ("renderer_authorization_bits", 0),
-                ("joint_plane_mode_bits", 3),
-                ("mapping_state_reserved_2", 0),
-                ("gain_last_observation_low", 0), ("gain_last_observation_high", 0),
-                ("gain_clock_armed", 0), ("gain_seed_count", 0),
-                ("gain_seed_first_low", 0), ("gain_seed_first_high", 0),
-                ("gain_seed_last_low", 0), ("gain_seed_last_high", 0),
-                ("gain_pending_floor_ratio_bits", 0), ("gain_reserved1", 0),
-            ],
-        )
-        self.assertEqual(fields[2]["initial"], 0.0)
-        self.assertEqual(fields[3]["initial"], 1.0)
+            re.findall(r"^    (\w+) = (\d+)u,$", body, re.MULTILINE),
+            [(name, str(index)) for index, (name, _) in enumerate(words)] + [("count", str(len(words)))])
+        # A cleared buffer is a record nobody has written: every word starts at zero, the tag too.
+        self.assertEqual({field["initial"] for field in fields}, {0})
+        self.assertEqual(words[:2], [("tag", "uint32"), ("authorised", "uint32")])
 
-    def test_python_defaults_are_loaded_from_the_manifest(self):
-        defaults = python_contract.CALIBRATED_DEFAULTS
-        manifest_defaults = generator.load_contract()["calibrated_defaults"]
-        for name in python_contract.CALIBRATED_DEFAULT_NAMES:
-            self.assertEqual(getattr(defaults, name), manifest_defaults[name])
-        mapping = MappingV2Config()
-        self.assertEqual(
-            mapping.raw_coordinate_scale,
-            python_contract.MODEL_CALIBRATIONS[0].raw_coordinate_scale)
-        self.assertEqual(mapping.collapse_abs_epsilon, defaults.collapse_abs_epsilon)
-        self.assertEqual(mapping.pop_strength, defaults.reference_pop_strength)
-        self.assertEqual(mapping.gain_per_pop, defaults.gain_per_pop)
-        self.assertEqual(
-            mapping.vertical_majorant_share, defaults.vertical_majorant_share)
-        self.assertEqual(mapping.max_horizontal_slope, defaults.max_horizontal_slope)
-        self.assertEqual(mapping.max_vertical_shear, defaults.max_vertical_shear)
-        self.assertEqual(mapping.direct_container_limit, defaults.direct_container_limit)
-        self.assertEqual(defaults.convergence_curve_default, 0.0)
-        self.assertEqual(defaults.adaptive_policy_id, 3)
-        self.assertEqual(defaults.reference_pop_strength, 1.0)
-        self.assertEqual(DIRECT_PARALLAX_SOURCE_U_LIMIT, defaults.direct_container_limit)
+    def test_state_record_rejects_another_order_type_or_start_value(self):
+        def swap_entries(fields):
+            fields[0], fields[1] = fields[1], fields[0]
+
+        def swap_names(fields):
+            fields[0]["name"], fields[1]["name"] = fields[1]["name"], fields[0]["name"]
+
+        for name, mutate, message in (
+                ("entries", swap_entries, "ordered by contiguous index"),
+                ("duplicate index", lambda fields: fields[1].update(index=0), "ordered by contiguous index"),
+                ("names", swap_names, "physical field order"),
+                ("missing word", lambda fields: fields.pop(), "physical field order"),
+                ("unknown key", lambda fields: fields[0].update(unit="none"), "must contain exactly"),
+                ("type", lambda fields: fields[0].update(type="int32"), "unsupported field type"),
+                ("encoding", lambda fields: fields[0].update(gpu_encoding="float"), "uint_bits encoding"),
+                ("uint start", lambda fields: fields[0].update(initial=-1), "uint32 initial value"),
+                ("float start", lambda fields: fields[8].update(initial=float("nan")), "finite initial value")):
+            with self.subTest(name=name):
+                changed = copy.deepcopy(generator.load_contract())
+                mutate(changed["v2_state"]["fields"])
+                self._assert_refused(changed, message)
+
+    def test_limits_are_the_same_numbers_everywhere(self):
+        contract = generator.load_contract()
+        cpp = generator.render_cpp(contract)
+        hlsl = generator.render_hlsl(contract)
+        for name, value in contract["field_limits"].items():
+            with self.subTest(limit=name):
+                in_cpp = re.search(rf"inline constexpr float {name} = ([0-9.]+)f;", cpp).group(1)
+                in_hlsl = re.search(rf"#define V2_{name.upper()} ([0-9.]+)f\n", hlsl).group(1)
+                self.assertEqual((float(in_cpp), float(in_hlsl)), (value, value))
+                self.assertEqual(getattr(python_contract.FIELD_LIMITS, name), _float32(value))
+        setting = (REPO / "src" / "stereo_depth.h").read_text(encoding="utf-8")
+        for name in ("total_maximum", "behind_maximum"):
+            with self.subTest(setting=name):
+                offered = re.search(rf"inline constexpr double {name} = ([0-9.]+);", setting).group(1)
+                self.assertEqual(float(offered), contract["field_limits"][f"setting_{name}"])
+
+    def test_limits_that_could_fold_the_picture_are_refused(self):
+        original = generator.load_contract()
+        for change in (
+                {"seen_slope": 1.0}, {"covered_slope": 1.01}, {"covered_slope": 0.4},
+                {"shift_limit": 0.5}, {"shift_limit": 0.0}, {"vertical_shift_cells": -2.0},
+                {"seen_slope": float("nan")}, {"covered_slope": True}, {"shift_limit": "0.1"},
+                {"setting_behind_maximum": 8.1}, {"window_multiplier_maximum": 0.9},
+                {"another_limit": 1.0}):
+            with self.subTest(change=change):
+                changed = copy.deepcopy(original)
+                changed["field_limits"].update(change)
+                self._assert_refused(changed, "field_limits")
+        for name in original["field_limits"]:
+            with self.subTest(missing=name):
+                changed = copy.deepcopy(original)
+                del changed["field_limits"][name]
+                self._assert_refused(changed, "field_limits")
 
     def test_model_calibration_binds_identity_preprocess_and_exact_shape(self):
         calibration = python_contract.MODEL_CALIBRATIONS[0]
@@ -377,7 +150,6 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertEqual(
             calibration.onnx_sha256,
             "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04")
-        self.assertEqual(calibration.raw_coordinate_scale, 2.0)
         self.assertEqual(
             calibration.preprocess.profile,
             "apollo-dav2-centered-integer-contain-edge-pad-area-hdr-srgb-imagenet-v2")
@@ -394,9 +166,6 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertEqual(calibration.preprocess.source_target, "cs_5_0")
         self.assertEqual(calibration.preprocess.source_compile_flags, 0x00008800)
         self.assertEqual(calibration.preprocess.source_macro_count, 0)
-        self.assertEqual(
-            calibration.preprocess.source_closure_sha256,
-            "e3c2d621aa2d66c6a663680d4b348b69647c0598b0ce77083eecda6f4340bfe3")
         self.assertEqual(
             calibration.preprocess.source_closure_sha256,
             generator.shader_source_closure_sha256())
@@ -422,6 +191,9 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 (434, 434),
             ),
         )
+        cpp = generator.render_cpp(generator.load_contract())
+        for width, height in calibration.calibrated_input_shapes:
+            self.assertIn(f'{{"{calibration.calibration_id}", {width}u, {height}u}}', cpp)
         self.assertIs(
             python_contract.find_model_calibration(
                 calibration.depth_model, calibration.depth_model_url,
@@ -430,300 +202,96 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         self.assertIsNone(python_contract.find_model_calibration(
             calibration.depth_model, calibration.depth_model_url, "0" * 64))
 
-    def test_text_mask_contract_binds_model_profile_tensor_and_record_abis(self):
-        text_mask = python_contract.TEXT_MASK
-        self.assertEqual(text_mask.schema, 47)
-        self.assertEqual(
-            text_mask.geometry_authority, "per-group-p05-p95-on-final-parallax")
-        self.assertEqual(text_mask.logical_model, "text_mask_small_modelopt_fp16")
-        self.assertEqual(text_mask.asset_path, "models/text_mask_small_mixed_fp16_fp32io.onnx")
-        self.assertEqual(
-            text_mask.artifact_onnx_sha256,
-            "ff576e5958a4391a4c3d1333117d6b0888d85d0571647aed9a77fb16982c8afd")
-        self.assertEqual(
-            text_mask.source_onnx_sha256,
-            "cd8a29c86a3d997b66cf9e87eee06bf8f4ac4562380a79d18392a92e6f77d4e4")
-        self.assertEqual(text_mask.source_url, "local-training://p1/simple/Aster45/161334d291f8ddb92d9658ea3e350c02e40b87824969b872f7621337780c488f")
-        self.assertEqual((text_mask.conversion_tool, text_mask.conversion_version),
-                         ("nvidia-modelopt", "0.45.0"))
-        self.assertEqual(
-            text_mask.conversion_recipe,
-            "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1")
-        self.assertEqual(
-            text_mask.conversion_calibration_profile,
-            "apollo-text-mask-whole-960x544-v1")
-        self.assertEqual(
-            text_mask.engine_recipe,
-            "trt-strong-modelopt045-fp16-iofp32-tf32-point-profile-per-shape-level5-v5")
-        self.assertEqual(
-            text_mask.preprocess_profile,
-            "apollo-text-mask-whole-picture-nearest-shape-area-mean-rgb-unit-v4")
-        self.assertEqual(text_mask.source_crop, "whole-picture-nearest-shape")
-        self.assertEqual(text_mask.input_name, "band")
-        self.assertEqual((text_mask.input_dtype, text_mask.input_layout), ("float32", "NCHW"))
-        self.assertEqual(text_mask.input_shape, (1, 3, 544, 960))
-        self.assertEqual(text_mask.input_channels, ("R", "G", "B"))
-        # The band is fed as plain zero-to-one colour, which the preprocess profile names: the
-        # contract carries no mean and no scale for it.
-        self.assertEqual(text_mask.output_name, "maps")
-        self.assertEqual((text_mask.output_dtype, text_mask.output_layout), ("float32", "NCHW"))
-        self.assertEqual(text_mask.output_shape, (1, 2, 544, 960))
-        # The network reads the whole picture, every row of it, whatever its shape.
-        self.assertIs(text_mask.source_crop_whole_picture, True)
-        # The mask's pixels are the protection: the contract carries no line, rectangle,
-        # ribbon, centre rule or row interval and no record of boxes.
-        retired = ("line_", "ribbon_", "ordinary_cover_", "box_", "raw_box_", "final_box_",
-                   "record_", "classifier", "detector_", "text_join_", "imagenet_", "text_mask_safe_row_",
-                   "plane_roi_", "plane_adaptive_retired_", "plane_retreat_")
-        self.assertFalse([name for name in python_contract.TextMaskContract.__dataclass_fields__
-                          if name.startswith(retired)])
-        contract = generator.load_contract(verify_shader_source_closure=False)
+    def test_text_mask_views_hold_the_manifest_values(self):
+        contract = generator.load_contract()
+        manifest = contract["text_mask"]
+        view = python_contract.TEXT_MASK
         cpp = generator.render_cpp(contract)
         hlsl = generator.render_hlsl(contract)
-        for token in (
-                'contract_schema = 152u',
-                'text_mask_contract_schema = 47u',
-                'text_mask_model_name = "text_mask_small_modelopt_fp16"',
-                'text_mask_asset_path = "models/text_mask_small_mixed_fp16_fp32io.onnx"',
-                'text_mask_artifact_onnx_sha256 = "ff576e5958a4391a4c3d1333117d6b0888d85d0571647aed9a77fb16982c8afd"',
-                'text_mask_source_onnx_sha256 = "cd8a29c86a3d997b66cf9e87eee06bf8f4ac4562380a79d18392a92e6f77d4e4"',
-                'text_mask_preprocess_profile = "apollo-text-mask-whole-picture-nearest-shape-area-mean-rgb-unit-v4"',
-                'text_mask_input_height = 544u',
-                'text_mask_output_height = 544u',
-                'text_mask_input_name = "band"',
-                'text_mask_output_name = "maps"',
-                'text_mask_output_c = 2u',
-                'final_parallax_contract_schema = 4u',
-                'final_parallax_authority = "authenticated-subtitle-conditioned-r32f-diagnostic-only"',
-                'final_parallax_publication_policy = "atomic-joined-publication-retains-independent-final-diagnostic"',
-                'final_parallax_reuse_policy = '
-                '"reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame"',
-                'text_identity_recipe = 28u',
-                'text_identity_schema = 6u',
-                'text_identity_matte_valid_word = 23u',
-                'text_mask_conversion_tool = "nvidia-modelopt"',
-                'text_mask_conversion_version = "0.45.0"',
-                'text_mask_conversion_recipe = "nvidia-modelopt-autocast-fp16-keep-io-fp32-v1"',
-                'text_mask_output_width = 960u',
-                'text_identity_reserved_offset = 28u',
-                'text_identity_reserved_word_count = 4u',
-                'constexpr std::uint32_t text_mask_field_cell_scale(',
-                'limiter_serial_max_lines = 32u',
-                'limiter_group_lines = 8u',
-                'limiter_line_chunks = 8u',
-                'limiter_q_fraction_bits = 30u',
-                'limiter_q_scale = 1073741824u',
-                'limiter_container_q_limit = 42949672',
-                'limiter_horizontal_step_q_numerator = 536870912u',
-                'limiter_vertical_step_q_numerator = 2147483648u',
-                'text_mask_crop_whole_picture = true;',
-                'constexpr bool text_mask_field_is_calibrated('):
-            self.assertIn(token, cpp)
-        for token in (
-                '#define V2_CONTRACT_SCHEMA 152u',
-                '#define V2_TEXT_IDENTITY_RECIPE 28u',
-                '#define V2_TEXT_IDENTITY_SCHEMA 6u',
-                '#define V2_TEXT_IDENTITY_MATTE_VALID_WORD 23u',
-                '#define V2_TEXT_BAND_RGB_DISTANCE 0.08f',
-                '#define V2_TEXT_MASK_INPUT_WIDTH 960u',
-                '#define V2_TEXT_MASK_OUTPUT_WIDTH 960u',
-                '#define V2_TEXT_IDENTITY_RESERVED_OFFSET 28u',
-                '#define V2_MODEL_CALIBRATED_SHAPE_COUNT 25u',
-                '#define V2_LIMITER_SERIAL_MAX_LINES 32u',
-                '#define V2_LIMITER_GROUP_LINES 8u',
-                '#define V2_LIMITER_LINE_CHUNKS 8u',
-                '#define V2_LIMITER_Q_FRACTION_BITS 30u',
-                '#define V2_LIMITER_Q_SCALE 1073741824.0f',
-                '#define V2_LIMITER_CONTAINER_Q_LIMIT 42949672',
-                '#define V2_LIMITER_HORIZONTAL_STEP_Q_NUMERATOR 536870912u',
-                '#define V2_LIMITER_VERTICAL_STEP_Q_NUMERATOR 2147483648u',
-                '#define V2_MODEL_CALIBRATED_SHAPE_WIDTH_5 434u',
-                '#define V2_MODEL_CALIBRATED_SHAPE_HEIGHT_5 1036u',
-                '#define V2_MODEL_CALIBRATED_SHAPE_WIDTH_6 574u',
-                '#define V2_MODEL_CALIBRATED_SHAPE_HEIGHT_6 434u',
-                '#define V2_MODEL_CALIBRATED_SHAPE_WIDTH_23 434u',
-                '#define V2_MODEL_CALIBRATED_SHAPE_HEIGHT_23 980u',
-                '#define V2_MODEL_CALIBRATED_SHAPE_WIDTH_24 434u',
-                '#define V2_MODEL_CALIBRATED_SHAPE_HEIGHT_24 434u',
-                '#define V2_SUBTITLE_LIVE_FIELD_WIDTH_24 868u',
-                '#define V2_SUBTITLE_LIVE_FIELD_HEIGHT_24 868u',
-                '#define V2_TEXT_MASK_CROP_WHOLE_PICTURE 1u',
-                '#define V2_TEXT_MASK_INPUT_HEIGHT 544u',
-                '#define V2_TEXT_MASK_OUTPUT_HEIGHT 544u',
-                'bool V2TextMaskComputeCrop(',
-                '    crop_height = source_height;',
-                'uint V2TextMaskFieldCellScale(',
-                'bool V2TextMaskFieldIsCalibrated('):
-            self.assertIn(token, hlsl)
-        for retired_name in ("text_mask_join_gap_cells", "text_mask_record_", "text_mask_line_",
-                             "text_mask_ribbon_", "text_mask_classifier_", "text_mask_ordinary_cover_",
-                             "subtitle_plane_cover_capacity", "subtitle_plane_warmup_observations",
-                             "text_identity_gaussian_", "text_identity_distance_",
-                             # The row interval of the old detector, and what only it used.
-                             "text_mask_safe_row_", "text_mask_dynamic_roi", "text_mask_project_row_ceil",
-                             "text_mask_roi_t", "text_mask_projected_row_t", "subtitle_plane_roi_offset",
-                             # Numbers nothing read.
-                             "text_mask_imagenet_", "text_identity_policy_json",
-                             "text_band_rgb_distance",
-                             "subtitle_plane_adaptive_retired_", "subtitle_plane_retreat_time_constant_ms"):
-            self.assertNotIn(retired_name, cpp)
-        for retired_name in ("V2_TEXT_MASK_JOIN_GAP_CELLS", "V2_TEXT_MASK_RECORD_", "V2_TEXT_MASK_LINE_", "V2_TEXT_MASK_RIBBON_",
-                             "V2_TEXT_MASK_CLASSIFIER_", "V2_TEXT_MASK_ORDINARY_COVER_", "V2_SUBTITLE_PLANE_COVER_CAPACITY",
-                             "V2_SUBTITLE_PLANE_WARMUP_OBSERVATIONS", "V2_TEXT_IDENTITY_GAUSSIAN_",
-                             "V2_TEXT_IDENTITY_DISTANCE_",
-                             "V2_TEXT_MASK_SAFE_ROW_", "V2TextMaskProjectContentRowCeil", "V2_SUBTITLE_PLANE_ROI_OFFSET",
-                             "V2_TEXT_MASK_IMAGENET_",
-                             "V2_SUBTITLE_PLANE_ADAPTIVE_RETIRED_", "V2_SUBTITLE_PLANE_RETREAT_TIME_CONSTANT_MS",
-                             # Macros no shader read; their C++ constants remain.
-                             "V2_TEXT_MASK_CONTRACT_SCHEMA", "V2_TEXT_MASK_OUTPUT_N", "V2_TEXT_MASK_OUTPUT_C ",
-                             "V2_SUBTITLE_LIVE_FIELD_SHAPE_COUNT", "V2_TEXT_IDENTITY_RESERVED_WORD_COUNT",
-                             "V2_SUBTITLE_PLANE_HISTORY_RESET_MASK_WORD", "V2_SUBTITLE_PLANE_WARMUP_WORD",
-                             "V2_SUBTITLE_PLANE_RESERVED_", "V2_TEXT_MASK_SHADER_CONTRACT_GENERATED"):
-            self.assertNotIn(retired_name, hlsl)
-
-    def test_direct_current_plane_has_no_historical_cover_authority(self):
-        contract = generator.load_contract(verify_shader_source_closure=False)
-        text_mask = contract["text_mask"]
-        self.assertNotIn("plane_state", text_mask)
-        self.assertNotIn("condition_params", text_mask)
-        for key in ("history_owner_generation_word", "history_current_count_word",
-                    "history_current_kind_mask_word", "history_group_policy"):
-            self.assertNotIn(key, text_mask["identity_policy"])
-
-    def test_subtitle_field_cell_scale_covers_all_calibrated_fields(self):
-        cases = (
-            ((770, 434), 1),
-            ((1022, 434), 1),
-            ((1036, 434), 1),
-            ((434, 770), 1),
-            ((434, 1022), 1),
-            ((434, 1036), 1),
-            ((1540, 868), 2),
-            ((2044, 868), 2),
-            ((2072, 868), 2),
-            ((868, 1540), 2),
-            ((868, 2044), 2),
-            ((868, 2072), 2),
-            ((434, 434), 1),
-            ((868, 868), 2),
-        )
-        for field, expected_scale in cases:
-            with self.subTest(field=field):
-                self.assertEqual(python_contract.text_mask_field_cell_scale(*field), expected_scale)
-                self.assertTrue(python_contract.text_mask_field_is_calibrated(*field))
+        self.assertEqual(view.schema, manifest["schema"])
+        self.assertIn(f"text_mask_contract_schema = {manifest['schema']}u;", cpp)
+        self.assertEqual(view.geometry_authority, manifest["geometry_authority"])
+        self.assertIn(f"subtitle_geometry_authority = {json.dumps(manifest['geometry_authority'])};", cpp)
+        for name in (
+                "asset_path", "artifact_onnx_sha256", "source_url", "source_onnx_sha256",
+                "conversion_tool", "conversion_version", "conversion_recipe",
+                "conversion_calibration_profile", "engine_recipe", "preprocess_profile", "source_crop"):
+            with self.subTest(name=name):
+                self.assertEqual(getattr(view, name), manifest[name])
+                self.assertIn(f"text_mask_{name} = {json.dumps(manifest[name])};", cpp)
+        self.assertEqual(view.logical_model, manifest["logical_model"])
+        self.assertIn(f"text_mask_model_name = {json.dumps(manifest['logical_model'])};", cpp)
+        for side in ("input", "output"):
+            with self.subTest(tensor=side):
+                tensor = manifest[f"{side}_tensor"]
+                for name in ("name", "dtype", "layout"):
+                    self.assertEqual(getattr(view, f"{side}_{name}"), tensor[name])
+                    self.assertIn(f'text_mask_{side}_{name} = "{tensor[name]}";', cpp)
+                self.assertEqual(getattr(view, f"{side}_shape"), tuple(tensor["shape"]))
+                for axis, size in zip(("n", "c", "height", "width"), tensor["shape"]):
+                    self.assertIn(f"text_mask_{side}_{axis} = {size}u;", cpp)
+                for axis, size in zip(("HEIGHT", "WIDTH"), tensor["shape"][2:]):
+                    self.assertIn(f"#define V2_TEXT_MASK_{side.upper()}_{axis} {size}u\n", hlsl)
+        self.assertEqual(view.input_channels, ("R", "G", "B"))
         self.assertEqual(
-            python_contract.text_mask_field_cell_scale(768, 432), 0)
-        self.assertFalse(python_contract.text_mask_field_is_calibrated(768, 432))
-        # The mask covers the whole band: no row interval of the field is part of the contract.
-        self.assertFalse(hasattr(python_contract, "text_mask_dynamic_roi"))
-        self.assertFalse(hasattr(python_contract, "text_mask_project_row_ceil"))
+            view.picture_shapes,
+            tuple((shape["width"], shape["height"]) for shape in manifest["picture_shapes"]))
+        # The network reads the whole picture, every row of it, whatever its shape.
+        self.assertIs(view.source_crop_whole_picture, True)
+        self.assertIn("text_mask_crop_whole_picture = true;", cpp)
+        self.assertIn("#define V2_TEXT_MASK_CROP_WHOLE_PICTURE 1u\n", hlsl)
+        self.assertIn("    crop_height = source_height;\n", hlsl)
+        policy = manifest["identity_policy"]
+        self.assertEqual(view.identity_policy, policy)
+        for name in ("schema", "recipe", "word_count", "matte_valid_word", "reserved_offset"):
+            with self.subTest(identity=name):
+                self.assertIn(f"text_identity_{name} = {policy[name]}u;", cpp)
+                self.assertIn(f"#define V2_TEXT_IDENTITY_{name.upper()} {policy[name]}u\n", hlsl)
+        self.assertIn(f"text_identity_tag = {policy['tag']}u;", cpp)
+        self.assertIn(f"#define V2_TEXT_IDENTITY_TAG 0x{policy['tag']:08X}u\n", hlsl)
 
-    def test_identity_policy_holds_only_the_identity_record(self):
-        original = generator.load_contract(verify_shader_source_closure=False)
-        policy = original["text_mask"]["identity_policy"]
-        self.assertEqual(policy, {
-            "schema": 6, "recipe": 28, "band_max_extent": 5120,
-            "tag": 0x36544353, "word_count": 32,
-            "matte_valid_word": 23, "band_rgb_distance": 0.08,
-            "reserved_offset": 28, "reserved_word_count": 4,
-        })
-        cpp = generator.render_cpp(original)
-        hlsl = generator.render_hlsl(original)
-        for retired in ("gaussian", "local_contrast", "distance_completion", "spatial_edge"):
-            self.assertNotIn("text_identity_" + retired, cpp)
-            self.assertNotIn("V2_TEXT_IDENTITY_" + retired.upper(), hlsl)
-        mutations = [
-            ("gaussian_center_offset_source_pixels", 2), ("gaussian_sigma_short_side_divisor", 120.0),
-            ("distance_completion_source_pixels", 3), ("presentation_margin_field_cells", 2),
-            ("local_contrast_distance", 0.16), ("history_confirmation_observations", 4),
-            ("recipe", 27), ("word_count", 64), ("schema", 5.0),
-            # The second schema word the section once carried is not accepted back.
-            ("history_schema", 5),
-        ]
-        for key, value in mutations:
-            with self.subTest(key=key, value=value):
-                changed = copy.deepcopy(original)
-                changed["text_mask"]["identity_policy"][key] = value
-                with self.assertRaises(ValueError):
-                    generator.validate_contract(changed, verify_shader_source_closure=False)
-                with tempfile.TemporaryDirectory() as temporary:
-                    path = Path(temporary) / "contract.json"
-                    path.write_text(json.dumps(changed), encoding="utf-8")
-                    with self.assertRaises(ValueError):
-                        python_contract.load_contract(path)
+    def test_text_mask_field_cell_scale_covers_all_calibrated_fields(self):
+        coarse = {shape for calibration in python_contract.MODEL_CALIBRATIONS
+                  for shape in calibration.calibrated_input_shapes}
+        self.assertIn((770, 434), coarse)
+        # The convex 2x engine draws the same shapes at twice the size.
+        for width, height in coarse:
+            for field, scale in (((width, height), 1), ((2 * width, 2 * height), 2)):
+                with self.subTest(field=field):
+                    self.assertEqual(python_contract.text_mask_field_cell_scale(*field), scale)
+                    self.assertTrue(python_contract.text_mask_field_is_calibrated(*field))
+        self.assertEqual(python_contract.text_mask_field_cell_scale(768, 432), 0)
+        self.assertFalse(python_contract.text_mask_field_is_calibrated(768, 432))
 
     def test_text_mask_contract_rejects_model_tensor_profile_and_abi_drift(self):
-        original = generator.load_contract(verify_shader_source_closure=False)
-        mutations = {
-            "geometry-authority": lambda value: value["text_mask"].update(
-                {"geometry_authority": "unsealed-flat-field-is-current-evidence"}),
-            "artifact-hash": lambda value: value["text_mask"].update(
-                {"artifact_onnx_sha256": "0" * 64}),
-            "source-hash": lambda value: value["text_mask"].update(
-                {"source_onnx_sha256": "0" * 64}),
-            "conversion-recipe": lambda value: value["text_mask"].update(
-                {"conversion_recipe": "unreviewed-fp16"}),
-            "profile": lambda value: value["text_mask"].update(
-                {"preprocess_profile": "generic-rgb"}),
-            "channels": lambda value: value["text_mask"]["input_tensor"].update(
-                {"channels": ["B", "G", "R"]}),
-            "old-input-scaling": lambda value: value["text_mask"]["input_tensor"].update(
-                {"imagenet_mean": [0.0, 0.0, 0.0], "imagenet_std": [1.0, 1.0, 1.0]}),
-            "output-width": lambda value: value["text_mask"]["output_tensor"].update(
-                {"shape": [1, 2, 544, 120]}),
-            "output-planes": lambda value: value["text_mask"]["output_tensor"].update(
-                {"shape": [1, 1, 544, 960]}),
-            "old-safe-rows": lambda value: value["text_mask"]["field_policy"].update(
-                {"text_mask_safe_row_top": 24, "text_mask_safe_row_bottom": 155}),
-            "old-crop-aspect": lambda value: value["text_mask"]["field_policy"].update(
-                {"source_crop_aspect_width": 6, "source_crop_aspect_height": 1}),
-            "crop-not-whole": lambda value: value["text_mask"]["field_policy"].update(
-                {"source_crop_whole_picture": False}),
-            "crop-whole-as-int": lambda value: value["text_mask"]["field_policy"].update(
-                {"source_crop_whole_picture": 1}),
-            "old-input-height": lambda value: value["text_mask"]["input_tensor"].update(
-                {"shape": [1, 3, 160, 960]}),
-            "old-line-search": lambda value: value["text_mask"]["field_policy"].update(
-                {"line_search_bottom_height_numerator": 1}),
-            "old-line-center": lambda value: value["text_mask"]["field_policy"].update(
-                {"line_center_tolerance_denominator": 50}),
-            "old-line-group": lambda value: value["text_mask"]["field_policy"].update(
-                {"line_group_min_vertical_iou_denominator": 2}),
-            "old-cover-guard": lambda value: value["text_mask"]["field_policy"].update(
-                {"ordinary_cover_horizontal_guard_cells": 4}),
-            "old-text-join": lambda value: value["text_mask"]["field_policy"].update(
-                {"text_join_gap_cells": 4}),
-            "old-ribbon": lambda value: value["text_mask"]["field_policy"].update(
-                {"ribbon_join_gap_cells": 12}),
-            "old-detector-threshold": lambda value: value["text_mask"]["field_policy"].update(
-                {"detector_active_probability_threshold": 0.2}),
-            "old-plane_state": lambda value: value["text_mask"]["field_policy"].update(
-                {"plane_state_max_width_numerator": 8}),
-            "old-classifier": lambda value: value["text_mask"].update(
-                {"classifier": {"policy": "centered-lines"}}),
-            "old-box-record": lambda value: value["text_mask"].update(
-                {"text_mask_record": {"schema": 4, "tag": 0x3852434F, "word_count": 256}}),
-            "old-plane_state-state": lambda value: value["text_mask"].update(
-                {"plane_state": {"schema": 14, "word_count": 96}}),
-            "history-owner-identity": lambda value: value["text_mask"]["identity_policy"].update(
-                {"history_owner_generation_word": 24}),
-            "history-reserved": lambda value: value["text_mask"]["identity_policy"].update(
-                {"reserved_offset": 25}),
-            "identity-float-schema": lambda value: value["text_mask"]["identity_policy"].update(
-                {"schema": 5.0}),
-        }
-        for name, mutate in mutations.items():
-            with self.subTest(name=name):
+        original = generator.load_contract()
+        for path, change in (
+                ((), {"geometry_authority": "the-letters-move-the-scene"}),
+                ((), {"artifact_onnx_sha256": "0" * 64}),
+                ((), {"source_onnx_sha256": "0" * 64}),
+                ((), {"conversion_recipe": "unreviewed-fp16"}),
+                ((), {"preprocess_profile": "generic-rgb"}),
+                ((), {"another_section": {}}),
+                (("input_tensor",), {"channels": ["B", "G", "R"]}),
+                (("input_tensor",), {"shape": [1, 3, 160, 960]}),
+                (("input_tensor",), {"imagenet_mean": [0.0, 0.0, 0.0]}),
+                (("output_tensor",), {"shape": [1, 2, 544, 120]}),
+                (("output_tensor",), {"shape": [1, 1, 544, 960]}),
+                (("field_policy",), {"source_crop_whole_picture": False}),
+                (("field_policy",), {"source_crop_whole_picture": 1}),
+                (("field_policy",), {"another_rule": 1}),
+                (("identity_policy",), {"recipe": 27}),
+                (("identity_policy",), {"word_count": 64}),
+                (("identity_policy",), {"reserved_offset": 25}),
+                (("identity_policy",), {"schema": 6.0}),
+                (("identity_policy",), {"another_word": 24})):
+            with self.subTest(path=path, change=change):
                 changed = copy.deepcopy(original)
-                mutate(changed)
-                with self.assertRaisesRegex(ValueError, "text_mask"):
-                    generator.validate_contract(
-                        changed, verify_shader_source_closure=False)
-                with tempfile.TemporaryDirectory() as temporary:
-                    path = Path(temporary) / "contract.json"
-                    path.write_text(json.dumps(changed), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, "text_mask"):
-                        python_contract.load_contract(path)
+                section = changed["text_mask"]
+                for name in path:
+                    section = section[name]
+                section.update(change)
+                self._assert_refused(changed, "text_mask")
 
     def test_generated_native_and_hlsl_contracts_are_current(self):
         result = subprocess.run(
@@ -740,7 +308,6 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
         target = generator.HLSL_TARGET
         self.assertEqual(set(generator.SHADER_ROOT.rglob(target.name)), {target})
         self.assertEqual(target.read_text(encoding="utf-8"), generator.render_hlsl(contract), str(target))
-        self.assertFalse(list(generator.SHADER_ROOT.rglob("depth_coordinate_v2_text_mask_assert.generated.hlsl")))
 
     def test_generated_hlsl_check_rejects_drift(self):
         contract = generator.load_contract()
@@ -753,34 +320,6 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 self.assertFalse(generator._write_or_check(target, hlsl, True))
                 self.assertTrue(generator._write_or_check(target, hlsl, False))
                 self.assertTrue(generator._write_or_check(target, hlsl, True))
-
-    def test_host_sbs_identity_paragraph_matches_generated_contract(self):
-        contract = generator.load_contract()
-        renderer_pins = generator.validate_renderer_source_closure_pins()
-        documentation = (REPO / "docs" / "host-sbs.md").read_text(encoding="utf-8")
-        closure_manifest = generator.SHADER_MANIFEST
-        self.assertIn(
-            f"schema {contract['schema']}/tag `0x{generator.contract_tag(contract):08X}`",
-            documentation,
-        )
-        self.assertIn(
-            f"`{generator.contract_digest(contract)}`. It binds the",
-            documentation,
-        )
-        self.assertIn(
-            generator.shader_manifest_generator.render_doc_block(closure_manifest),
-            documentation,
-        )
-        self.assertEqual(
-            contract["shader_implementation"]["source_closure_sha256"],
-            generator.shader_manifest_generator.closure_group(
-                closure_manifest, "parallax_v2_producer"
-            )["source_closure_sha256"],
-        )
-        self.assertIn(
-            f"`{renderer_pins['parallax_v2_live_renderer_source_closure_sha256']}`",
-            documentation,
-        )
 
     def test_renderer_closure_pins_cover_generated_contract_include(self):
         closure_manifest = generator.SHADER_MANIFEST
@@ -812,56 +351,22 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 generator.validate_renderer_source_closure_pins(
                     shader_root=shader_root)
 
-    def test_same_count_semantic_reorders_are_rejected_before_generation(self):
-        original = generator.load_contract()
-        for position, expected_error in enumerate((
-                "constant_buffer physical field order",
-                "frame_stats physical field order",
-                "v2_state physical field order")):
-            with self.subTest(layout=position):
-                reordered = copy.deepcopy(original)
-                target = (
-                    reordered["constant_buffer"]["fields"],
-                    reordered["frame_stats"]["fields"],
-                    reordered["v2_state"]["fields"],
-                )[position]
-                left, right = dict(target[0]), dict(target[1])
-                target[0] = {**right, "index": 0}
-                target[1] = {**left, "index": 1}
-                with self.assertRaisesRegex(ValueError, expected_error):
-                    generator.validate_contract(reordered)
-
-    def test_calibrated_value_change_changes_tag_and_generated_defaults(self):
+    def test_limit_change_changes_tag_and_both_languages(self):
         original = generator.load_contract()
         changed = copy.deepcopy(original)
-        changed["calibrated_defaults"]["adaptive_time_constant_seconds"] = 0.16
+        changed["field_limits"]["vertical_shift_cells"] = 1.5
         generator.validate_contract(changed)
-        self.assertTrue(generator.tag_is_finite_normal(generator.contract_tag(changed)))
         self.assertNotEqual(generator.contract_tag(original), generator.contract_tag(changed))
         self.assertNotEqual(generator.render_cpp(original), generator.render_cpp(changed))
         self.assertNotEqual(generator.render_hlsl(original), generator.render_hlsl(changed))
         self._assert_stale_check_fails(changed)
 
-    def test_limiter_accepts_each_reviewed_vertical_shear_bound(self):
-        original = generator.load_contract()
-        for vertical_bound in (0.25, 0.5, 1.0, 2.0):
-            with self.subTest(vertical_bound=vertical_bound):
-                changed = copy.deepcopy(original)
-                changed["calibrated_defaults"]["max_vertical_shear"] = vertical_bound
-                with tempfile.TemporaryDirectory() as temporary:
-                    path = Path(temporary) / "contract.json"
-                    path.write_text(json.dumps(changed), encoding="utf-8")
-                    generator.validate_contract(changed)
-                    self.assertEqual(python_contract.load_contract(path), changed)
-
-    def test_vertical_share_rejects_values_that_round_to_float32_endpoints(self):
-        original = generator.load_contract()
-        for value in (1.0e-50, 1.0 - 1.0e-12):
-            with self.subTest(value=value):
-                changed = copy.deepcopy(original)
-                changed["calibrated_defaults"]["vertical_majorant_share"] = value
-                with self.assertRaisesRegex(ValueError, "positive in float32"):
-                    generator.validate_contract(changed)
+    def test_preprocess_closure_does_not_read_the_generated_contract(self):
+        # That closure is part of the tag, and the tag is written into this file: if the closure
+        # read it, one refresh could not pin everything.
+        _, sources = generator.shader_manifest_generator.shader_source_closure(
+            generator.PREPROCESS_SHADER_ROOT, generator.PREPROCESS_SHADER_SPECS)
+        self.assertNotIn(generator.HLSL_TARGET.resolve(), sources)
 
     def test_shader_digest_is_independent_and_generation_converges(self):
         original = generator.load_contract()
@@ -896,82 +401,6 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 generator.PARALLAX_V2_SHADER_SPECS,
             ),
         )
-
-    def test_tag_derivation_rehashes_non_normal_float_bit_patterns(self):
-        candidate = None
-        first_prefix = None
-        for offset in range(1, 4097):
-            mutated = copy.deepcopy(generator.load_contract())
-            mutated["calibrated_defaults"]["reference_pop_strength"] = 1.0 + offset * 1.0e-6
-            prefix = int.from_bytes(
-                hashlib.sha256(generator.canonical_bytes(mutated)).digest()[:4], "big")
-            if not generator.tag_is_finite_normal(prefix):
-                candidate, first_prefix = mutated, prefix
-                break
-        self.assertIsNotNone(candidate, "test search failed to find a non-normal SHA prefix")
-        resolved = generator.contract_tag(candidate)
-        self.assertTrue(generator.tag_is_finite_normal(resolved))
-        self.assertNotEqual(resolved, first_prefix)
-
-    def test_physically_reordered_or_same_index_fields_fail_closed(self):
-        locations = (
-            ("constant_buffer", "constant_buffer fields"),
-            ("frame_stats", "frame_stats fields"),
-            ("v2_state", "manifest fields"),
-        )
-        for location, message in locations:
-            for mutation in ("swap", "duplicate"):
-                with self.subTest(location=location, mutation=mutation):
-                    contract = copy.deepcopy(generator.load_contract())
-                    target = contract[location]["fields"]
-                    if mutation == "swap":
-                        target[0], target[1] = target[1], target[0]
-                    else:
-                        target[1]["index"] = 0
-                    with self.assertRaisesRegex(ValueError, message + ".*ordered"):
-                        generator.validate_contract(contract)
-
-    def test_generated_outputs_share_tag_and_cover_all_three_gpu_layouts(self):
-        contract = generator.load_contract()
-        tag = generator.contract_tag(contract)
-        cpp = generator.CPP_TARGET.read_text(encoding="utf-8")
-        hlsl = generator.HLSL_TARGET.read_text(encoding="utf-8")
-        self.assertIn(f"contract_tag = 0x{tag:08X}u", cpp)
-        self.assertIn(f"V2_CONTRACT_TAG 0x{tag:08X}u", hlsl)
-        self.assertIn("struct alignas(16) constants_t", cpp)
-        self.assertIn("cbuffer DepthCoordinateV2Constants : register(b1)", hlsl)
-        self.assertIn("V2_FRAME_STATS_POPULATION_STD(value)", hlsl)
-        self.assertIn("V2_STATE_CONTRACT_TAG_BITS(value)", hlsl)
-        self.assertIn("V2_CONSTANT_WORD_COUNT 16u", hlsl)
-        self.assertIn("V2_FRAME_STATS_WORD_COUNT 12u", hlsl)
-        self.assertIn("V2_STATE_WORD_COUNT 28u", hlsl)
-        self.assertIn("#define V2_MAX_VERTICAL_SHEAR 2.0f", hlsl)
-        self.assertIn(
-            "static const float v2_max_vertical_shear = V2_MAX_VERTICAL_SHEAR;", hlsl)
-        self.assertNotIn("V2_STAGE_CONVERGENCE_CURVE", hlsl)
-        self.assertIn(
-            f"V2_DIRECT_CONTAINER_LIMIT {contract['calibrated_defaults']['direct_container_limit']}f",
-            hlsl,
-        )
-        self.assertIn("capture_provenance_schema = 3u", cpp)
-        self.assertIn("contract_tag_semantic_sha256", cpp)
-        self.assertIn("shader_source_closure_sha256", cpp)
-        self.assertIn("source_closure_sha256", cpp)
-        self.assertIn("model_calibration_supports_shape", cpp)
-        for width, height in python_contract.MODEL_CALIBRATIONS[0].calibrated_input_shapes:
-            self.assertIn(
-                '{"dav2-small-fp16-mobile-tablet-ui-shapes-v5", '
-                f'{width}u, {height}u}}',
-                cpp,
-            )
-
-    def test_gpu_counter_updates_preserve_the_reserved_sentinel(self):
-        source = (REPO / "src_assets" / "windows" / "assets" / "shaders" / "directx" /
-                  "include" / "depth_coordinate_v2_state_resolve_common.hlsl").read_text(encoding="utf-8")
-        self.assertIn("return min(value, 0xfffffffdu) + 1u;", source)
-        # Legacy camera acquisition and completed Game-gain seeding both use the same
-        # saturating increment, so neither can manufacture the reserved revision sentinel.
-        self.assertEqual(source.count("IncrementExactCounter(asuint("), 1)
 
     def test_preprocess_source_identity_covers_transitive_includes_and_specs(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1015,6 +444,15 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 "#define VALUE 3\n", encoding="utf-8")
             self.assertNotEqual(
                 nested_digest, generator.shader_source_closure_sha256(root, specs))
+
+    def _assert_refused(self, contract, message):
+        with self.assertRaisesRegex(ValueError, message):
+            generator.validate_contract(contract)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "contract.json"
+            path.write_text(json.dumps(contract), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, message):
+                python_contract.load_contract(path)
 
     def _assert_stale_check_fails(self, contract):
         with tempfile.TemporaryDirectory() as temporary:

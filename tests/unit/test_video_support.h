@@ -47,7 +47,7 @@
 #include <src/platform/windows/display_shader_manifest.h>
 #include <wrl/client.h>
 #include <wincodec.h>
-#include <tests/fixtures/host_sbs_adaptive_camera_state.h>
+#include <tests/fixtures/host_sbs_depth_state.h>
 #include <tests/fixtures/d3d11_device_release.h>
 
 namespace {

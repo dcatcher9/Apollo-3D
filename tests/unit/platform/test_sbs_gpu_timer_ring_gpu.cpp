@@ -430,9 +430,16 @@ TEST_F(SbsGpuTimerRingTest, AFullRingRefusesAConversionAndWrapsOnceSlotsAreRead)
 }
 
 TEST_F(SbsGpuTimerRingTest, AQueryThatCannotBeCreatedLeavesTimingOff) {
-  // The first slot's disjoint query, one of its timestamp queries, and a query of the last slot.
-  constexpr unsigned queries_per_slot = 7u;
-  for (const unsigned fail_from : {1u, 4u, queries_per_slot * static_cast<unsigned>(sbs_gpu_timer_ring_t::ring_size)}) {
+  // A device that creates every query tells how many the whole ring needs.
+  failing_query_device_t counting {device.Get(), ~0u};
+  ring.initialize(&counting, true);
+  EXPECT_TRUE(ring.ready());
+  const unsigned all_queries = counting.calls;
+  ASSERT_GT(all_queries, sbs_gpu_timer_ring_t::ring_size);
+  EXPECT_EQ(all_queries % sbs_gpu_timer_ring_t::ring_size, 0u) << "every slot needs the same number";
+
+  // The first slot's disjoint query, one of its timestamp queries, and the last slot's last query.
+  for (const unsigned fail_from : {1u, 4u, all_queries}) {
     failing_query_device_t failing {device.Get(), fail_from};
     ring.initialize(&failing, true);
     EXPECT_EQ(failing.calls, fail_from) << "creation stops at the first failure";
@@ -442,12 +449,6 @@ TEST_F(SbsGpuTimerRingTest, AQueryThatCannotBeCreatedLeavesTimingOff) {
     resolve();
     EXPECT_TRUE(samples.empty());
   }
-
-  // A device that creates every query asks for exactly the ring's queries.
-  failing_query_device_t counting {device.Get(), ~0u};
-  ring.initialize(&counting, true);
-  EXPECT_EQ(counting.calls, queries_per_slot * sbs_gpu_timer_ring_t::ring_size);
-  EXPECT_TRUE(ring.ready());
 
   // A later output on a working device times again, and one without diagnostics does not.
   ring.initialize(device.Get(), true);

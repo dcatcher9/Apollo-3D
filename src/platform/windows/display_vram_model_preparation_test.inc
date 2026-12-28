@@ -575,7 +575,6 @@
         self.draw_.last_draw_flat = event.flat;
         self.draw_.last_draw_repeat = event.repeat;
         self.draw_.last_draw_publication_current = event.publication_current;
-        self.draw_.last_draw_ema_motion_mask_present = event.ema_motion_mask != nullptr;
         self.draw_.last_draw_model_frame = event.model_frame;
         self.draw_.last_draw_observation_us = event.observation_us;
         self.draw_.last_draw_expected_work = event.publication.expected_work;

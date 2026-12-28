@@ -67,27 +67,17 @@ import sbsbench  # noqa: E402  (metric implementations)
 from eval_support import confined_child as _confined_child, safe_path_component
 from eval_support import scoring_jobs_arg, validate_report_paths
 import eval_parallel  # noqa: E402  (evaluator scheduling; deliberately not metric math)
-import direct_geometry_contract as direct_geometry  # noqa: E402
+import harness_contract  # noqa: E402
 import whole_clip_raw_contract  # noqa: E402
 import prod_zipdepth_convex2x as prod_convex2x  # noqa: E402
 import prod_zipdepth_convex2x_diagnostics_contract as convex2x_diagnostics  # noqa: E402
-from depth_coordinate_v2_contract import (  # noqa: E402
-    CONTRACT_SCHEMA as PARALLAX_V2_CONTRACT_SCHEMA,
-    MODEL_CALIBRATIONS,
-)
-from depth_coordinate_v2_dump_contract import (  # noqa: E402
-    composite_engine_filename_matches,
-    LIVE_RENDERER_SOURCE_CLOSURE_SHA256,
-)
-from generate_depth_coordinate_v2_contract import (  # noqa: E402
-    PARALLAX_V2_SHADER_SPECS,
-    shader_source_closure_sha256,
-)
+from depth_coordinate_v2_contract import MODEL_CALIBRATIONS  # noqa: E402
+from dump_contract_network import composite_engine_filename_matches  # noqa: E402
+from generate_depth_coordinate_v2_contract import shader_source_closure_sha256  # noqa: E402
 from run_eval_schema import (  # noqa: E402,F401
     BASELINE_SNAPSHOT_FILE, BASELINE_SNAPSHOT_SCHEMA, COMPOSITE_DEPTH_ENGINE_RECIPE, COMPOSITE_DEPTH_MODEL,
-    COMPOSITE_DEPTH_RUNTIME, CONTENT_TYPES, EVAL_SCHEMA, PARALLAX_V2_LIVE_RENDERER,
-    RETIRED_BASELINE_META_KEYS, TRAINING_LABEL_ROLES, TRAINING_LABEL_STATUS, _COMPOSITE_DEPTH_CONTRACT,
-    sha256_json,
+    COMPOSITE_DEPTH_RUNTIME, CONTENT_TYPES, EVAL_SCHEMA, TRAINING_LABEL_ROLES, TRAINING_LABEL_STATUS,
+    _COMPOSITE_DEPTH_CONTRACT, sha256_json,
 )
 from run_eval_clip_metadata import (  # noqa: E402,F401
     authenticate_whole_clip_model_artifacts, finalize_whole_clip_raw_identity, load_clip_metadata,
@@ -95,15 +85,13 @@ from run_eval_clip_metadata import (  # noqa: E402,F401
     validate_subtitle_tight_mask, validate_subtitle_transition_contract,
 )
 from run_eval_baselines import (  # noqa: E402,F401
-    _NO_CUDA_GRAPH_BASELINE, _validate_baseline_manifest, baseline_required_context,
-    clips_requiring_committed_baselines, preflight_baselines, validate_baseline_snapshot,
-    validate_cuda_graph_execution_mode,
+    _validate_baseline_manifest, baseline_required_context, clips_requiring_committed_baselines,
+    preflight_baselines, validate_baseline_snapshot,
 )
 from run_eval_gates import (  # noqa: E402,F401
-    _DIRECT_GEOMETRY_DESCRIPTOR_V6, _DIRECT_GEOMETRY_MANIFEST_V6, _TEMPORAL_AGGREGATE_FRAME_METRICS,
-    _first_result_mismatch, _require_matching_result, build_frame_records, canonical_frame_labels,
-    load_perf_metrics, metric_exempt_for_clip, perf_evidence_failures, primary_evidence_failures,
-    score_clip_gates, summarize_frame_labels, training_label_manifest, validate_direct_parallax_manifest,
+    _TEMPORAL_AGGREGATE_FRAME_METRICS, _first_result_mismatch, _require_matching_result, build_frame_records,
+    canonical_frame_labels, load_perf_metrics, metric_exempt_for_clip, perf_evidence_failures,
+    primary_evidence_failures, score_clip_gates, summarize_frame_labels, training_label_manifest,
 )
 
 
@@ -254,12 +242,13 @@ def scored_artifact_digests(directory: str | os.PathLike[str]) -> tuple[str, str
     scored_fixed = {
         "contract.json", "sbs_perf.json", "warp_map_shape.json",
         "observation.timeline",
-        "direct_parallax_manifest.json",
         convex2x_diagnostics.SIDECAR_FILENAME,
     }
-    numeric_fixed = {"warp_map_shape.json"}
-    frame_pattern = re.compile(
-        r"^(?:sbs|depth|structure|parallax|warp_map|warp_mask)_\d+\.(?:png|f32)$")
+    # The contract says which part of the scene's field is the picture.
+    numeric_fixed = {"contract.json", "warp_map_shape.json"}
+    frame_pattern = re.compile("|".join(
+        rf"{prefix}\d+{re.escape(suffix)}"
+        for prefix, suffix in harness_contract.SCORED_FRAME_FILES.items()))
     # Schema 2 has one high input (model_input_) and reuses raw_ as its sole output.
     diagnostic_frame_pattern = re.compile(r"^(?:raw|model_input)_\d+\.f32$")
     diagnostic_sidecar_present = os.path.isfile(
@@ -424,7 +413,6 @@ def metric_contract_files() -> list[str]:
         os.path.join(SCRIPT_DIR, "sbs_subtitle_metrics.py"),
         os.path.join(SCRIPT_DIR, "sbs_warp_shear_metrics.py"),
         os.path.join(SCRIPT_DIR, "sbs_mapping_shape.py"),
-        os.path.join(SCRIPT_DIR, "direct_geometry_contract.py"),
         os.path.join(SCRIPT_DIR, "thresholds.json"),
     ]
 
@@ -455,6 +443,7 @@ def label_contract_files() -> list[str]:
         os.path.join(SCRIPT_DIR, "run_eval_clip_metadata.py"),
         os.path.join(SCRIPT_DIR, "run_eval_baselines.py"),
         os.path.join(SCRIPT_DIR, "run_eval_gates.py"),
+        os.path.join(SCRIPT_DIR, "harness_contract.py"),
         os.path.join(SCRIPT_DIR, "rescore_run.py"),
         os.path.join(SCRIPT_DIR, "eval_parallel.py"),
         os.path.join(SCRIPT_DIR, "eval_support.py"),
@@ -482,9 +471,7 @@ def label_context_sha(meta: dict[str, Any]) -> str:
         "engine_sha256", "onnx_sha256", "depth_model_url", "preprocess_profile",
         "preprocess_source_closure_sha256",
         "depth_coordinate_v2_calibration_id", "depth_coordinate_v2_raw_shape",
-        "extra_args", "depth_step",
-        "depth_compensation", "warp_input",
-        "parallax_v2_render", "parallax_v2_live",
+        "extra_args", "depth_step", "depth_setting", "parallax_v2_live",
         "training_labels", "training_label_gate", "metric_runtime",
         "scored_artifact_sha256", "baseline_snapshot_sha256",
         "observation_timeline_artifacts",
@@ -558,31 +545,6 @@ def build_baseline_snapshot(base_dir: str | os.PathLike[str], baselines: dict[st
         "source_directory": os.path.abspath(base_dir),
         "clips": entries,
     }
-
-
-def extra_value(args: Sequence[str], name: str, default=None):
-    """Return the last explicit value for a two-token harness override."""
-    value = default
-    for i, token in enumerate(args[:-1]):
-        if token == name:
-            value = args[i + 1]
-    return value
-
-
-def conf_value(path: str | os.PathLike[str], name: str, default=None):
-    """Read a simple Sunshine `name = value` setting without interpreting unrelated config."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            for line in fh:
-                line = line.split("#", 1)[0].strip()
-                if "=" not in line:
-                    continue
-                key, value = (part.strip() for part in line.split("=", 1))
-                if key == name:
-                    default = value
-    except OSError:
-        pass
-    return default
 
 
 def training_label_evidence_gate(
@@ -661,14 +623,12 @@ def training_label_evidence_gate(
                 for value in clip_hashes.values())):
         blockers.append("meta.clip_set_sha1")
     raw_manifests = meta.get(whole_clip_raw_contract.RESULTS_META_KEY)
-    ordinary_run = meta.get("warp_input") != direct_geometry.WARP_INPUT
     high_shapes = {
         (shape.width, shape.height) for shape in prod_convex2x.supported_high_shapes()
     }
     high_clips = set()
     if raw_manifests is not None:
-        if (not ordinary_run or not isinstance(raw_manifests, dict) or
-                set(raw_manifests) != set(clips)):
+        if not isinstance(raw_manifests, dict) or set(raw_manifests) != set(clips):
             blockers.append(f"meta.{whole_clip_raw_contract.RESULTS_META_KEY}")
         else:
             for clip, manifest in raw_manifests.items():
@@ -690,7 +650,7 @@ def training_label_evidence_gate(
                 set(diagnostic_manifests) != set(clips)):
             blockers.append(f"meta.{convex2x_diagnostics.RESULTS_META_KEY}")
     elif diagnostic_manifests is not None and (
-            not ordinary_run or not isinstance(composite_runtime, dict) or
+            not isinstance(composite_runtime, dict) or
             not isinstance(diagnostic_manifests, dict) or
             set(diagnostic_manifests) != set(clips)):
         blockers.append(f"meta.{convex2x_diagnostics.RESULTS_META_KEY}.malformed")
@@ -895,10 +855,8 @@ def authoritative_remeasurement_clip_meta(
     ``results.json`` is only a cache.  In particular, an edited ``expected_flat`` flag or a
     forged ``source_frame_count`` can change metric applicability and label completeness.  This
     function deliberately does not read the cached per-clip metadata while constructing the
-    replacement.  The source ``meta.json``, the independent evaluation-harness contract (schema
-    22 for production depth; unrelated to Dump 3D and the independently versioned DVC2 contract),
-    schema 25 for authenticated displacement plus diagnostic-order replay), and the complete set of metric
-    artifact identities are the authorities.
+    replacement.  The source ``meta.json``, the harness's ``contract.json`` and the complete set of
+    metric artifact identities are the authorities.
     """
     run_meta = results.get("meta")
     clips = results.get("clips")
@@ -918,35 +876,19 @@ def authoritative_remeasurement_clip_meta(
         raise ValueError(f"clips.{clip}: source has no decodable image frames")
 
     artifact_dir = os.path.join(run_dir, clip)
-    direct_parallax_run = run_meta.get("warp_input") == direct_geometry.WARP_INPUT
-    depth_extension = "f32" if direct_parallax_run else "png"
-    scored_images = {
-        "SBS": sbsbench.indexed_files(os.path.join(artifact_dir, "sbs_*.png"), "sbs_"),
-        "depth": sbsbench.indexed_files(
-            os.path.join(artifact_dir, f"depth_*.{depth_extension}"), "depth_"),
-        "warp-mask": sbsbench.indexed_files(
-            os.path.join(artifact_dir, "warp_mask_*.png"), "warp_mask_"),
-    }
-    mapping_files = sbsbench.indexed_files(
-        os.path.join(artifact_dir, "warp_map_*.f32"), "warp_map_")
-    source_ids = set(source_files)
-    for name, indexed in (*scored_images.items(), ("warp-map", mapping_files)):
-        if set(indexed) != source_ids:
-            missing = sorted(source_ids - set(indexed))
-            extra = sorted(set(indexed) - source_ids)
-            raise ValueError(
-                f"clips.{clip}: {name}/source frame-id mismatch: "
-                f"missing {name}={missing}, extra {name}={extra}")
+    try:
+        scored_files = harness_contract.frame_files(
+            artifact_dir, harness_contract.SCORED_FRAME_FILES, source_files)
+    except ValueError as exc:
+        raise ValueError(f"clips.{clip}: {exc}") from exc
     if validate_images:
         try:
             # Standalone metadata authentication validates decodability. The full verifier skips
             # this duplicate prepass because its fresh measurement decodes every image, while an
             # in-memory reuse is byte/source-hash-bound to an earlier fresh measurement.
             image_size_set(source_files.values())
-            image_size_set(scored_images["SBS"].values())
-            image_size_set(scored_images["warp-mask"].values())
-            if not direct_parallax_run:
-                image_size_set(scored_images["depth"].values())
+            for prefix in ("sbs_", "warp_mask_", "depth_"):
+                image_size_set(scored_files[prefix].values())
         except OSError as exc:
             raise ValueError(f"clips.{clip}: cannot decode scored image set: {exc}") from exc
 
@@ -963,76 +905,13 @@ def authoritative_remeasurement_clip_meta(
             contract = json.load(contract_file)
     except (OSError, ValueError) as exc:
         raise ValueError(f"clips.{clip}: invalid harness contract {contract_path}: {exc}") from exc
-    expected_contract_schema = (
-        direct_geometry.CONTRACT_SCHEMA if direct_parallax_run else
-        whole_clip_raw_contract.HARNESS_CONTRACT_SCHEMA)
-    if not isinstance(contract, dict) or contract.get("schema") != expected_contract_schema:
-        raise ValueError(
-            f"clips.{clip}: harness contract schema must be {expected_contract_schema}, got "
-            f"{contract.get('schema') if isinstance(contract, dict) else None!r}")
-    validate_cuda_graph_execution_mode(
-        contract.get("cuda_graph"), contract.get("cuda_graph_captured"))
-    contract_keys = (
-        "model", "pop_strength", "cuda_graph", "cuda_graph_captured",
-        "parallax_v2_render",
-    )
-    if direct_parallax_run:
-        contract_keys += ("warp_input",)
-        if contract.get("direct_parallax_frames") != len(source_files):
-            raise ValueError(
-                f"clips.{clip}: direct-parallax frame count does not match source set")
-        try:
-            validate_direct_parallax_manifest(
-                artifact_dir, contract, source_ids, scored_images["depth"])
-        except ValueError as exc:
-            raise ValueError(f"clips.{clip}: {exc}") from exc
-    else:
-        # Ordinary evaluation-harness schema-22 runs execute the production Depth Coordinate V2;
-        # this is intentionally independent of Dump 3D and the independently versioned DVC2 contract.
-        # renderer; a legacy-pipeline result must never be remeasured as current evidence.
-        live_contract = contract.get("parallax_v2_live")
-        if (not isinstance(live_contract, dict) or
-                live_contract.get("enabled") is not True or
-                live_contract.get("renderer") != PARALLAX_V2_LIVE_RENDERER or
-                live_contract.get("legacy_levers_applied") is not False):
-            raise ValueError(
-                f"clips.{clip}: harness contract does not attest the production V2 live "
-                "signed-parallax renderer")
-        if contract.get("parallax_v2_render") is not True:
-            raise ValueError(
-                f"clips.{clip}: parallax_v2_render must be true for a V2 live evaluation run")
-    authoritative = {key: contract[key] for key in contract_keys if key in contract}
-    if "joint_plane_experiment" in contract or "joint_plane_experiment" in run_meta:
-        raise ValueError(f"clips.{clip}: retired pipeline-selection attestation is unsupported")
-    if (type(contract.get("joint_plane_mode")) is not int or
-            contract["joint_plane_mode"] != 3 or
-            type(run_meta.get("joint_plane_mode")) is not int or
-            run_meta["joint_plane_mode"] != 3):
-        raise ValueError(f"clips.{clip}: adaptive policy identity must be 3")
-    authoritative["joint_plane_mode"] = 3
-    if not direct_parallax_run:
-        validate_run_observation_timeline(artifact_dir, run_meta, clip, contract,
-                                          len(source_files), source_meta)
-    if not direct_parallax_run:
-        # Recorded as the validated boolean attestation; the full renderer descriptor stays in
-        # the harness contract so a clip-meta/baseline merge cannot shadow the run-level flag.
-        authoritative["parallax_v2_live"] = True
-    for key in contract_keys:
-        if key not in contract:
-            raise ValueError(f"clips.{clip}: harness contract is missing {key}")
-    gpu_replay_descriptor = contract.get("depth_coordinate_v2_gpu")
-    if gpu_replay_descriptor is not None and (
-            not isinstance(gpu_replay_descriptor, dict) or
-            gpu_replay_descriptor.get("enabled") is not True):
-        raise ValueError(
-            f"clips.{clip}: depth_coordinate_v2_gpu must be an enabled object when present")
-    for key in ("model", "warp_input", "cuda_graph", "pop_strength",
-                "parallax_v2_render", "depth_step", "depth_reuse_interval"):
-        if key in run_meta:
-            if key not in contract:
-                raise ValueError(f"clips.{clip}: harness contract is missing {key}")
-            _require_matching_result(
-                run_meta[key], contract[key], f"meta.{key} vs clips.{clip}.contract")
+    try:
+        harness_contract.validate_evaluation_contract(contract, run_meta)
+    except ValueError as exc:
+        raise ValueError(f"clips.{clip}: {exc}") from exc
+    validate_run_observation_timeline(artifact_dir, run_meta, clip, contract,
+                                      len(source_files), source_meta)
+    authoritative = {"model": contract["model"]}
     authoritative["source_frame_count"] = len(source_files)
     authoritative.update(published_clip_metadata(source_meta))
 
@@ -1175,13 +1054,6 @@ def verify_results_against_artifacts(
             results, clip, clips_root, run_dir,
             source_sha1=actual_clip_hash, artifact_sha256=actual_artifact_hash,
             validate_images=False)
-        if clip in baseline_manifests:
-            baseline_meta = baseline_manifests[clip].get("meta", {})
-            validate_cuda_graph_execution_mode(
-                entry_meta.get("cuda_graph"),
-                entry_meta.get("cuda_graph_captured"),
-                baseline_meta.get("cuda_graph_captured"),
-            )
         _require_matching_result(
             recorded_artifacts.get(clip), actual_artifact_hash,
             f"meta.scored_artifact_sha256.{clip}")
@@ -1378,19 +1250,6 @@ def require_current_build(build_dir: str | os.PathLike[str]) -> None:
     output = (probe.stdout or "") + (probe.stderr or "")
     if probe.returncode:
         fail("cannot build the current Sunshine executable: " + output[-2000:])
-
-
-def expected_pop_strength(extra: Sequence[str], default: float = 1.75) -> float:
-    """The strength the harness maps with: its own, unless the caller passes the lever.
-
-    No configuration option sets it. A live conversion's strength belongs to whoever presents
-    it, and the host's sbs_3d_pop_strength option is retired.
-    """
-    value = extra_value(extra, "--pop-strength", default)
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        fail(f"invalid numeric value for pop_strength: {value!r}")
 
 
 def observation_timeline_override(extra: Sequence[str]) -> tuple[Path | None, list[str]]:
@@ -1599,12 +1458,6 @@ def _composite_depth_runtime_spec(model):
     }
 
 
-def _composite_engine_filename_matches(engine_name, spec):
-    """Current digest filenames and historical explicit runtime/device/ONNX filenames."""
-    return composite_engine_filename_matches(
-        engine_name, spec['model'], spec['engine_recipe'], spec['onnx_sha256'])
-
-
 def _selected_depth_runtime(build_dir, model):
     """Authenticate the fused depth model the host requires from local assets."""
 
@@ -1678,10 +1531,9 @@ def _inspect_depth_engine(build_dir, model):
         issues.append("manifest engine must be one filename")
         engine_name = None
     if engine_name:
-        if not _composite_engine_filename_matches(engine_name, spec):
+        if not composite_engine_filename_matches(engine_name, spec["model"], spec["engine_recipe"]):
             issues.append(
-                "composite manifest engine artifact does not match the exact "
-                "model/recipe/compatibility/ONNX identity")
+                "composite manifest engine artifact does not match the exact model/recipe identity")
     selected["manifest"] = manifest
     selected["engine_name"] = engine_name
     if engine_name:
@@ -1863,7 +1715,7 @@ def main() -> None:
     ap.add_argument("--baseline-dir", help="override suite baseline directory")
     ap.add_argument("--label", default=None, help="run label (default: timestamp)")
     ap.add_argument("--extra", nargs=argparse.REMAINDER, default=[],
-                    help="extra harness args, e.g. --extra --pop-strength 1.25")
+                    help="extra harness args, e.g. --extra --depth-front 3.0 --depth-behind 1.0")
     ap.add_argument("--update-baselines", action="store_true",
                     help="write this run as the new committed baselines (use after intended changes)")
     ap.add_argument("--comparison-only", action="store_true",
@@ -1904,26 +1756,9 @@ def main() -> None:
         fail("--update-baselines requires the canonical config with no --extra overrides; "
              "move an accepted setting into bench.conf or production defaults first")
     baseline_source_head = require_clean_baseline_update(args.update_baselines)
-    direct_parallax_root = ""
-    direct_parallax_flags = [
-        index for index, value in enumerate(args.extra)
-        if value == "--direct-parallax-root"]
-    if len(direct_parallax_flags) > 1:
-        fail("--direct-parallax-root may be specified only once")
-    if direct_parallax_flags:
-        index = direct_parallax_flags[0]
-        if index + 1 >= len(args.extra) or args.extra[index + 1].startswith("--"):
-            fail("--direct-parallax-root needs a value")
-        direct_parallax_root = os.path.abspath(args.extra[index + 1])
-        args.extra[index + 1] = direct_parallax_root
-    # Depth cadence is fixed by the V2 pipeline: one inference per source frame.
-    depth_compensation = "none"
+    # An evaluation infers the depth of every source frame.
     depth_reuse_interval = 1
     depth_step = "current-once"
-    if direct_parallax_root and not args.comparison_only:
-        fail("--direct-parallax-root is reference-only and requires --comparison-only")
-    if direct_parallax_root and not os.path.isdir(direct_parallax_root):
-        fail(f"--direct-parallax-root is not a directory: {direct_parallax_root}")
     # The harness takes the last occurrence of a flag. These inputs are the evaluator's own:
     # overriding them would score a different source or location than the one hashed here.
     evaluator_owned = sorted({"--frames", "--out"} & set(args.extra))
@@ -1973,42 +1808,15 @@ def main() -> None:
         if missing_baselines:
             fail(f"missing committed baseline(s) in {base_dir}: {missing_baselines}. "
                  "Use --comparison-only for a matched A/B or --update-baselines after validation.")
-    # Immutable execution provenance: normal evaluation must instantiate the joined wrapper.
-    # External direct-parallax replay supplies geometry and executes no TensorRT inference.
-    expected_cuda_graph = not direct_parallax_root
-    # These persisted fields describe this evaluator invocation, not live Host SBS configuration.
-    # The default clip gate runs the production Depth Coordinate V2 renderer
-    # renderer. Authenticated direct-geometry replay keeps its own schema-25
-    # comparison-only contract and stays off the live flag.
-    expected_v2_live = not direct_parallax_root
-    expected_v2_render = expected_v2_live
-    expected_v2_live_contract = {
-        "enabled": True,
-        "renderer": PARALLAX_V2_LIVE_RENDERER,
-        "producer_source_closure_sha256": shader_source_closure_sha256(
-            specs=PARALLAX_V2_SHADER_SPECS),
-        "renderer_source_closure_sha256": LIVE_RENDERER_SOURCE_CLOSURE_SHA256,
-        "contract_schema": PARALLAX_V2_CONTRACT_SCHEMA,
-        "legacy_levers_applied": False,
-        # Structure-consistency metrics score the production candidate-parallax field, not raw
-        # model ordering; the harness must declare exactly this artifact contract.
-        "structure_source": "v2_candidate_parallax",
-        "structure_file_pattern": "structure_<frame-id>.png",
-        "structure_normalization": "per-frame-finite-minmax-16bit",
-    }
-    expected_pop = expected_pop_strength(args.extra)
     try:
+        depth_setting = harness_contract.requested_depth_setting(args.extra)
         timeline_override, harness_extra = observation_timeline_override(args.extra)
     except ValueError as exc:
         fail(str(exc))
-    expected_joint_mode = 3
     expected_model = expected_depth_model()
     expected_model_url = expected_depth_model_url()
     expected_preprocess_source_sha = shader_source_closure_sha256()
-    expected_v2_source_sha = expected_v2_live_contract[
-        "producer_source_closure_sha256"] if expected_v2_live else None
-    expected_v2_renderer_source_sha = expected_v2_live_contract[
-        "renderer_source_closure_sha256"] if expected_v2_live else None
+    live_shaders = harness_contract.live_shader_identity()
 
     conf_sha = sha256_files([os.path.abspath(args.conf)])
     metric_sha = metric_contract_sha()
@@ -2027,10 +1835,9 @@ def main() -> None:
     baseline_manifests = {}
     baseline_snapshot = None
     try:
-        declared_timeline_artifacts = ({clip: clip_observation_timeline_payload(
+        declared_timeline_artifacts = {clip: clip_observation_timeline_payload(
             len(sbsbench.indexed_files(os.path.join(clips_dir, clip, "frame_*.*"), "frame_")),
             source_clip_meta[clip], timeline_override)[1] for clip in clips}
-            if not direct_parallax_root else {})
     except (OSError, RuntimeError, ValueError) as exc:
         fail(str(exc))
     if args.report_control:
@@ -2057,15 +1864,9 @@ def main() -> None:
             "model": expected_model,
             "depth_model_url": expected_model_url,
             "preprocess_source_closure_sha256": expected_preprocess_source_sha,
-            "parallax_v2_source_closure_sha256": expected_v2_source_sha,
-            "parallax_v2_renderer_source_closure_sha256":
-                expected_v2_renderer_source_sha,
+            "parallax_v2_live": live_shaders,
             "eval_schema": EVAL_SCHEMA,
             "depth_step": depth_step,
-            "depth_compensation": depth_compensation,
-            "cuda_graph": expected_cuda_graph,
-            "parallax_v2_render": expected_v2_render,
-            "parallax_v2_live": expected_v2_live,
             "conf_sha256": conf_sha,
             "metric_sha256": metric_sha,
             "label_contract_sha256": label_sha,
@@ -2144,20 +1945,11 @@ def main() -> None:
             v2_calibration.preprocess.profile if v2_calibration is not None else None),
         "preprocess_source_closure_sha256": (
             preprocess_source_sha),
-        "parallax_v2_source_closure_sha256": expected_v2_source_sha,
-        "parallax_v2_renderer_source_closure_sha256":
-            expected_v2_renderer_source_sha,
+        "parallax_v2_live": live_shaders,
         "depth_coordinate_v2_calibration_id": (
             v2_calibration.calibration_id if v2_calibration is not None else None),
         "depth_coordinate_v2_raw_shape": None,
-        # One explicit v2 artistic authority; exact v2 replay must inherit this resolved
-        # global value unless its caller records an explicit CLI override.
-        "pop_strength": expected_pop,
-        "joint_plane_mode": expected_joint_mode,
-        "cuda_graph": expected_cuda_graph,
-        "parallax_v2_render": expected_v2_render,
-        "parallax_v2_live": expected_v2_live,
-        "depth_compensation": depth_compensation,
+        "depth_setting": depth_setting,
         "eval_schema": EVAL_SCHEMA, "depth_step": depth_step,
         "depth_reuse_interval": depth_reuse_interval,
         "conf_sha256": conf_sha, "metric_sha256": metric_sha,
@@ -2174,8 +1966,6 @@ def main() -> None:
                      "comparison-only" if args.comparison_only else "baseline-gated"),
         "timestamp": datetime.datetime.now().isoformat(timespec="seconds"), "run_name": label,
     }
-    if direct_parallax_root:
-        meta["warp_input"] = direct_geometry.WARP_INPUT
     if baseline_snapshot is not None:
         meta["baseline_snapshot_sha256"] = sha256_json(baseline_snapshot)
     results, regressions, issues, hard_failures = {}, [], [], []
@@ -2192,21 +1982,18 @@ def main() -> None:
         except ValueError as exc:
             fail(str(exc))
         shutil.rmtree(out_dir, ignore_errors=True)  # a reused label must not retain stale frame IDs
+        os.makedirs(out_dir, exist_ok=True)
+        source_by_id = sbsbench.indexed_files(os.path.join(clip_dir, "frame_*.*"), "frame_")
+        try:
+            timeline = prepare_clip_observation_timeline(
+                Path(out_dir), len(source_by_id), source_clip_meta[clip], timeline_override)
+        except (OSError, ValueError, TimelineError) as exc:
+            fail(f"{clip}: invalid source observation timeline: {exc}")
+        if timeline != declared_timeline_artifacts[clip]:
+            fail(f"{clip}: source observation timeline changed after preflight declaration")
         cmd = [exe, os.path.abspath(args.conf), "--sbs-bench",
-               "--frames", clip_dir, "--out", out_dir]
-        clip_extra = list(harness_extra)
-        if not direct_parallax_root:
-            os.makedirs(out_dir, exist_ok=True)
-            source_count = len(sbsbench.indexed_files(os.path.join(clip_dir, "frame_*.*"), "frame_"))
-            try:
-                timeline = prepare_clip_observation_timeline(
-                    Path(out_dir), source_count, source_clip_meta[clip], timeline_override)
-            except (OSError, ValueError, TimelineError) as exc:
-                fail(f"{clip}: invalid source observation timeline: {exc}")
-            if timeline != declared_timeline_artifacts[clip]:
-                fail(f"{clip}: source observation timeline changed after preflight declaration")
-            clip_extra += ["--observation-timeline", str(Path(out_dir) / timeline["file"])]
-        cmd += clip_extra
+               "--frames", clip_dir, "--out", out_dir, *harness_extra,
+               "--observation-timeline", str(Path(out_dir) / timeline["file"])]
         print(f"[{clip}] harness...", flush=True)
         try:
             r = subprocess.run(
@@ -2222,249 +2009,60 @@ def main() -> None:
         if not os.path.exists(contract_path):
             fail(f"{clip}: harness did not write contract.json")
         contract = json.load(open(contract_path, encoding="utf-8"))
-        gpu_replay_descriptor = contract.get("depth_coordinate_v2_gpu")
-        if gpu_replay_descriptor is not None and (
-                not isinstance(gpu_replay_descriptor, dict) or
-                gpu_replay_descriptor.get("enabled") is not True):
-            fail(f"{clip}: depth_coordinate_v2_gpu must be an enabled object when present")
-        expected_contract = {
-            "schema": (direct_geometry.CONTRACT_SCHEMA if direct_parallax_root else
-                       whole_clip_raw_contract.HARNESS_CONTRACT_SCHEMA),
-            "model": expected_model,
-            "depth_step": depth_step,
-            "depth_reuse_interval": depth_reuse_interval,
-            "pop_strength": expected_pop,
-            "joint_plane_mode": expected_joint_mode,
-            "cuda_graph": expected_cuda_graph,
-            "parallax_v2_render": expected_v2_render,
-            "cuda_graph_captured": expected_cuda_graph,
-        }
-        if direct_parallax_root:
-            expected_contract.update({
-                "warp_input": direct_geometry.WARP_INPUT,
-                "direct_parallax_frames": len(
-                    sbsbench.indexed_files(
-                        os.path.join(clip_dir, "frame_*.*"), "frame_")),
-            })
-        else:
-            expected_contract["parallax_v2_live"] = expected_v2_live_contract
-        mismatched = {key: (expected, contract.get(key))
-                      for key, expected in expected_contract.items()
-                      if contract.get(key) != expected}
-        if mismatched:
-            fail(f"{clip}: harness contract mismatch: {mismatched}")
-        if not direct_parallax_root:
-            try:
-                validate_run_observation_timeline(out_dir, meta, clip, contract, source_count,
-                                                  source_clip_meta[clip])
-            except (OSError, ValueError, TimelineError) as exc:
-                fail(f"{clip}: {exc}")
-        baseline_graph_mode = _NO_CUDA_GRAPH_BASELINE
-        if clip in baseline_manifests:
-            baseline_meta = baseline_manifests[clip].get("meta", {})
-            baseline_graph_mode = baseline_meta.get("cuda_graph_captured")
+        # One file of every kind for each source frame catches dropped or renumbered outputs before a
+        # metric runs.
         try:
-            validate_cuda_graph_execution_mode(
-                expected_cuda_graph,
-                contract.get("cuda_graph_captured"),
-                baseline_graph_mode,
-            )
-        except ValueError as exc:
+            harness_contract.validate_evaluation_contract(contract, meta)
+            validate_run_observation_timeline(out_dir, meta, clip, contract, len(source_by_id),
+                                              source_clip_meta[clip])
+            run_files = harness_contract.frame_files(
+                out_dir, harness_contract.FRAME_FILES, source_by_id)
+            with open(os.path.join(out_dir, "warp_map_shape.json"), encoding="utf-8") as fh:
+                mapping_shape = json.load(fh)
+            harness_contract.validate_warp_map_shape(
+                mapping_shape, image_size_set(source_by_id.values()),
+                image_size_set(run_files["sbs_"].values()), image_size_set(run_files["warp_mask_"].values()))
+            harness_contract.check_drawn_frames(
+                run_files, contract, mapping_shape,
+                dict(zip(sorted(source_by_id), read_observation_timeline(Path(out_dir) / timeline["file"]))))
+        except (OSError, ValueError, TimelineError) as exc:
             fail(f"{clip}: {exc}")
-        clip_meta = {"model": contract["model"],
-                     "cuda_graph": contract["cuda_graph"],
-                     "parallax_v2_render": contract["parallax_v2_render"],
-                     "pop_strength": contract["pop_strength"],
-                     "joint_plane_mode": contract["joint_plane_mode"],
-                     "cuda_graph_captured": contract["cuda_graph_captured"]}
-        if direct_parallax_root:
-            clip_meta["warp_input"] = contract["warp_input"]
-        else:
-            # The exact renderer descriptor was already matched against expected_contract
-            # above; the clip record keeps the boolean attestation so merging clip metadata
-            # into run/baseline metadata cannot shadow the run-level flag with an object.
-            clip_meta["parallax_v2_live"] = True
-
-        # A valid harness result has one source, raw-model, warp-input depth, and SBS artifact for
-        # every numeric frame identity. This catches dropped/renumbered outputs before metrics run.
-        source_by_id = sbsbench.indexed_files(
-            os.path.join(clip_dir, "frame_*.*"), "frame_")
-        source_ids = set(source_by_id)
-        clip_meta["source_frame_count"] = len(source_ids)
-        sbs_by_id = sbsbench.indexed_files(os.path.join(out_dir, "sbs_*.png"), "sbs_")
-        sbs_ids = set(sbs_by_id)
-        depth_by_id = sbsbench.indexed_files(
-            os.path.join(
-                out_dir, "depth_*.f32" if direct_parallax_root else "depth_*.png"),
-            "depth_")
-        depth_ids = set(depth_by_id)
-        raw_ids = set(sbsbench.indexed_files(os.path.join(out_dir, "raw_*.f32"), "raw_"))
-        structure_ids = set(sbsbench.indexed_files(
-            os.path.join(out_dir, "structure_*.png"), "structure_"))
-        mask_by_id = sbsbench.indexed_files(
-            os.path.join(out_dir, "warp_mask_*.png"), "warp_mask_")
-        mask_ids = set(mask_by_id)
-        ema_mask_ids = set(sbsbench.indexed_files(
-            os.path.join(out_dir, "ema_mask_*.png"), "ema_mask_"))
-        mapping_by_id = sbsbench.indexed_files(
-            os.path.join(out_dir, "warp_map_*.f32"), "warp_map_")
-        mapping_ids = set(mapping_by_id)
-        if direct_parallax_root:
-            try:
-                validate_direct_parallax_manifest(
-                    out_dir, contract, source_ids, depth_by_id)
-            except ValueError as exc:
-                fail(f"{clip}: {exc}")
-        if (contract.get("warp_mask") != {
-                "red": "finite_boundary_extrapolation"}):
-            fail(f"{clip}: missing/unknown warp-mask channel contract")
-        if (not source_ids or source_ids != sbs_ids or source_ids != depth_ids
-                or source_ids != raw_ids or source_ids != mask_ids
-                or source_ids != mapping_ids):
-            fail(f"{clip}: artifact frame-id mismatch source={sorted(source_ids)} "
-                 f"sbs={sorted(sbs_ids)} depth={sorted(depth_ids)} raw={sorted(raw_ids)} "
-                 f"warp_mask={sorted(mask_ids)} warp_map={sorted(mapping_ids)}")
-        # V2-live evaluation must publish the declared candidate-parallax structure artifact for
-        # every frame; authenticated direct-geometry replay must not emit any.
-        expected_structure_ids = source_ids if expected_v2_live else set()
-        if structure_ids != expected_structure_ids:
-            fail(f"{clip}: structure artifact frame-id mismatch "
-                 f"structure={sorted(structure_ids)} "
-                 f"expected={sorted(expected_structure_ids)}")
-        if ema_mask_ids != source_ids:
-            fail(f"{clip}: incomplete EMA motion-mask artifacts: {sorted(ema_mask_ids)}")
+        clip_meta = {"model": contract["model"], "source_frame_count": len(source_by_id)}
         if not os.path.exists(os.path.join(out_dir, "raw_shape.json")):
             fail(f"{clip}: raw_shape.json missing")
-        if not direct_parallax_root:
+        try:
+            raw_manifest = whole_clip_raw_contract.build_manifest(
+                Path(out_dir), sorted(source_by_id), {
+                    "model": expected_model,
+                    "depth_model_url": expected_model_url,
+                    "onnx_sha256": model_artifacts["onnx_sha256"],
+                    "preprocess_profile": (
+                        v2_calibration.preprocess.profile
+                        if v2_calibration is not None else ""),
+                    "preprocess_source_closure_sha256": preprocess_source_sha,
+                    "calibration_id": (
+                        v2_calibration.calibration_id
+                        if v2_calibration is not None else None),
+                    "composite_runtime_provenance":
+                        model_artifacts.get("composite_runtime_provenance"),
+                })
+        except ValueError as exc:
+            fail(f"{clip}: cannot bind whole-clip raw artifacts: {exc}")
+        whole_clip_raw_artifacts[clip] = raw_manifest
+        clip_meta["raw_model_identity"] = {
+            "calibration_status": raw_manifest["calibration_status"],
+            "calibration_id": raw_manifest["calibration_id"],
+            "preprocess_profile":
+                raw_manifest["producer_model_identity"]["preprocess_profile"],
+            "raw_shape": raw_manifest["raw_shape"],
+        }
+        composite_runtime = model_artifacts.get("composite_runtime_provenance")
+        if composite_runtime is not None:
             try:
-                raw_manifest = whole_clip_raw_contract.build_manifest(
-                    Path(out_dir), sorted(raw_ids), {
-                        "model": expected_model,
-                        "depth_model_url": expected_model_url,
-                        "onnx_sha256": model_artifacts["onnx_sha256"],
-                        "preprocess_profile": (
-                            v2_calibration.preprocess.profile
-                            if v2_calibration is not None else ""),
-                        "preprocess_source_closure_sha256": preprocess_source_sha,
-                        "calibration_id": (
-                            v2_calibration.calibration_id
-                            if v2_calibration is not None else None),
-                        "composite_runtime_provenance":
-                            model_artifacts.get("composite_runtime_provenance"),
-                    })
-                whole_clip_raw_artifacts[clip] = raw_manifest
-                clip_meta["raw_model_identity"] = {
-                    "calibration_status": raw_manifest["calibration_status"],
-                    "calibration_id": raw_manifest["calibration_id"],
-                    "preprocess_profile":
-                        raw_manifest["producer_model_identity"]["preprocess_profile"],
-                    "raw_shape": raw_manifest["raw_shape"],
-                }
+                convex2x_diagnostic_artifacts[clip] = convex2x_diagnostics.build_manifest(
+                    Path(out_dir), sorted(source_by_id), composite_runtime)
             except ValueError as exc:
-                fail(f"{clip}: cannot bind whole-clip raw artifacts: {exc}")
-            composite_runtime = model_artifacts.get("composite_runtime_provenance")
-            if composite_runtime is not None:
-                try:
-                    diagnostic_manifest = convex2x_diagnostics.build_manifest(
-                        Path(out_dir), sorted(source_ids), composite_runtime)
-                    convex2x_diagnostic_artifacts[clip] = diagnostic_manifest
-                except ValueError as exc:
-                    fail(f"{clip}: cannot bind fused convex2x diagnostics: {exc}")
-        expected_mapping_contract = {
-            "file_pattern": "warp_map_<frame-id>.f32",
-            "shape_contract": "warp_map_shape.json",
-            "dtype": "float32-le",
-            "layout": "row-major",
-            "channels": ["raw_reproject_source_u_normalized"],
-            "live_sample_transform": (
-                "clamp(raw_reproject_source_u_normalized, 0, 1)"),
-            "validity_companion": ("warp_mask_<frame-id>.png:red="
-                                   "finite_boundary_extrapolation; content validity derives "
-                                   "from warp_map_shape.json"),
-        }
-        if contract.get("warp_mapping") != expected_mapping_contract:
-            fail(f"{clip}: missing/unknown exact warp-mapping contract")
-        mapping_shape_path = os.path.join(out_dir, "warp_map_shape.json")
-        try:
-            with open(mapping_shape_path, encoding="utf-8") as fh:
-                mapping_shape = json.load(fh)
-        except (OSError, ValueError) as exc:
-            fail(f"{clip}: invalid warp_map_shape.json: {exc}")
-        expected_shape_fields = {
-            "schema": 1,
-            "dtype": expected_mapping_contract["dtype"],
-            "layout": expected_mapping_contract["layout"],
-            "channels": expected_mapping_contract["channels"],
-            "validity": {
-                "content": ("derive from content_scale_x/content_scale_y and packed output "
-                            "coordinate"),
-                "boundary_extrapolation": ("warp_mask_<frame-id>.png red == 1 where the "
-                                           "inverse sample left [0,1] source U"),
-            },
-            "live_sample_source_u_normalized": (
-                "clamp(raw_reproject_source_u_normalized, 0, 1)"),
-            "derived_inverse_displacement_output_eye_px": (
-                "(raw_reproject_source_u_normalized - "
-                "aspect_fitted_unwarped_source_u) * "
-                "content_scale_x * eye_width"),
-            "derived_signed_binocular_disparity_px": (
-                "invert both eye maps at common source-U samples; x_right - x_left"),
-        }
-        shape_mismatch = {key: (expected, mapping_shape.get(key))
-                          for key, expected in expected_shape_fields.items()
-                          if mapping_shape.get(key) != expected}
-        width = mapping_shape.get("width")
-        height = mapping_shape.get("height")
-        eye_width = mapping_shape.get("eye_width")
-        eye_height = mapping_shape.get("eye_height")
-        source_width = mapping_shape.get("source_width")
-        source_height = mapping_shape.get("source_height")
-        scale_x = mapping_shape.get("content_scale_x")
-        scale_y = mapping_shape.get("content_scale_y")
-        valid_geometry = (isinstance(width, int) and width > 0 and
-                          isinstance(height, int) and height > 0 and
-                          isinstance(eye_width, int) and eye_width * 2 == width and
-                          eye_height == height and
-                          isinstance(source_width, int) and source_width > 0 and
-                          isinstance(source_height, int) and source_height > 0 and
-                          isinstance(scale_x, (int, float)) and 0.0 < scale_x <= 1.0 and
-                          isinstance(scale_y, (int, float)) and 0.0 < scale_y <= 1.0)
-        if shape_mismatch or not valid_geometry:
-            fail(f"{clip}: warp-map shape contract mismatch: fields={shape_mismatch} "
-                 f"geometry={mapping_shape}")
-        try:
-            source_sizes = image_size_set(source_by_id.values())
-            sbs_sizes = image_size_set(sbs_by_id.values())
-            mask_sizes = image_size_set(mask_by_id.values())
-        except OSError as exc:
-            fail(f"{clip}: cannot decode artifact geometry for warp-map validation: {exc}")
-        expected_source_size = (source_width, source_height)
-        expected_output_size = (width, height)
-        source_aspect = source_width / source_height
-        eye_aspect = eye_width / eye_height
-        expected_scale_x = source_aspect / eye_aspect if eye_aspect > source_aspect else 1.0
-        expected_scale_y = eye_aspect / source_aspect if eye_aspect < source_aspect else 1.0
-        dimensions_match = (source_sizes == {expected_source_size} and
-                            sbs_sizes == {expected_output_size} and
-                            mask_sizes == {expected_output_size})
-        scales_match = (abs(scale_x - expected_scale_x) <= 1e-5 and
-                        abs(scale_y - expected_scale_y) <= 1e-5)
-        if not dimensions_match or not scales_match:
-            fail(f"{clip}: warp-map geometry is not bound to decoded artifacts: "
-                 f"source={sorted(source_sizes)} expected={expected_source_size}, "
-                 f"sbs={sorted(sbs_sizes)} mask={sorted(mask_sizes)} "
-                 f"expected={expected_output_size}, scales={(scale_x, scale_y)} "
-                 f"expected_scales={(expected_scale_x, expected_scale_y)}")
-        expected_mapping_bytes = width * height * 4
-        for frame_id in sorted(mapping_ids):
-            mapping_path = mapping_by_id[frame_id]
-            try:
-                mapping_bytes = os.path.getsize(mapping_path)
-            except OSError as exc:
-                fail(f"{clip}: cannot stat warp map {mapping_path}: {exc}")
-            if mapping_bytes != expected_mapping_bytes:
-                fail(f"{clip}: warp-map byte size mismatch for {frame_id}: "
-                     f"{mapping_bytes} != {expected_mapping_bytes}")
+                fail(f"{clip}: cannot bind fused convex2x diagnostics: {exc}")
         # Carry the clip's own metadata (scene name/description) into results so the run dir is
         # self-describing and the report can label clips without the source clips dir.
         clip_meta.update(published_clip_metadata(source_clip_meta[clip]))
@@ -2482,18 +2080,17 @@ def main() -> None:
             "clip_dir": clip_dir,
             "out_dir": out_dir,
             "clip_meta": clip_meta,
-            "source_ids": sorted(source_ids),
+            "source_ids": sorted(source_by_id),
         }
 
-    if not direct_parallax_root:
-        try:
-            finalized_raw_identity = finalize_whole_clip_raw_identity(
-                meta, whole_clip_raw_artifacts)
-        except ValueError as exc:
-            fail(str(exc))
-        for clip, summary in finalized_raw_identity.items():
-            if prepared_clips[clip]["clip_meta"].get("raw_model_identity") != summary:
-                fail(f"{clip}: per-clip raw identity changed before scoring")
+    try:
+        finalized_raw_identity = finalize_whole_clip_raw_identity(
+            meta, whole_clip_raw_artifacts)
+    except ValueError as exc:
+        fail(str(exc))
+    for clip, summary in finalized_raw_identity.items():
+        if prepared_clips[clip]["clip_meta"].get("raw_model_identity") != summary:
+            fail(f"{clip}: per-clip raw identity changed before scoring")
 
     print(
         f"[scoring] {len(clips)} clips with {scoring_jobs} CPU job"
@@ -2511,22 +2108,20 @@ def main() -> None:
 
     # The serial artifact-validation phase and parallel scoring phase are intentionally separate.
     # Prove no early clip/source changed in that gap before its rows can affect gates or baselines.
-    authenticated_capture_grids = {}
-    if not direct_parallax_root:
-        artifact_meta = {
-            **meta,
-            whole_clip_raw_contract.RESULTS_META_KEY: whole_clip_raw_artifacts,
-        }
-        if convex2x_diagnostic_artifacts:
-            artifact_meta[convex2x_diagnostics.RESULTS_META_KEY] = (
-                convex2x_diagnostic_artifacts)
-        try:
-            authenticated_capture_grids = authenticate_whole_clip_model_artifacts(
-                artifact_meta,
-                {clip: prepared_clips[clip]["source_ids"] for clip in clips},
-                out_root)
-        except (OSError, ValueError) as exc:
-            fail(f"cannot re-authenticate whole-clip model artifacts after scoring: {exc}")
+    artifact_meta = {
+        **meta,
+        whole_clip_raw_contract.RESULTS_META_KEY: whole_clip_raw_artifacts,
+    }
+    if convex2x_diagnostic_artifacts:
+        artifact_meta[convex2x_diagnostics.RESULTS_META_KEY] = (
+            convex2x_diagnostic_artifacts)
+    try:
+        authenticated_capture_grids = authenticate_whole_clip_model_artifacts(
+            artifact_meta,
+            {clip: prepared_clips[clip]["source_ids"] for clip in clips},
+            out_root)
+    except (OSError, ValueError) as exc:
+        fail(f"cannot re-authenticate whole-clip model artifacts after scoring: {exc}")
     for clip in clips:
         try:
             post_source_digests = source_evidence_digests(
@@ -2622,12 +2217,11 @@ def main() -> None:
            "hard_failures": hard_failures, "evidence_failures": evidence_failures,
            "issues": issues, "clips": results}
     meta["scored_artifact_sha256"] = scored_artifact_hashes
-    if not direct_parallax_root:
-        meta[whole_clip_raw_contract.RESULTS_META_KEY] = whole_clip_raw_artifacts
-        if (any(grid == whole_clip_raw_contract.SINGLE_HIGH_CAPTURE_GRID
-                for grid in authenticated_capture_grids.values()) or
-                convex2x_diagnostic_artifacts):
-            meta[convex2x_diagnostics.RESULTS_META_KEY] = convex2x_diagnostic_artifacts
+    meta[whole_clip_raw_contract.RESULTS_META_KEY] = whole_clip_raw_artifacts
+    if (any(grid == whole_clip_raw_contract.SINGLE_HIGH_CAPTURE_GRID
+            for grid in authenticated_capture_grids.values()) or
+            convex2x_diagnostic_artifacts):
+        meta[convex2x_diagnostics.RESULTS_META_KEY] = convex2x_diagnostic_artifacts
     bind_training_labels_to_evidence_gate(out, thresholds)
     if baseline_snapshot is not None:
         with open(os.path.join(out_root, BASELINE_SNAPSHOT_FILE), "w",

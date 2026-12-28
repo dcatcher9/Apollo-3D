@@ -578,13 +578,6 @@
     "end_session_confirm": "Zakończyć bieżącą sesję na tym komputerze? Połączone urządzenie zostanie rozłączone."
   },
   "local_monitor_session": {
-    "strength_default": "Domyślne",
-    "closer": "Bliżej",
-    "farther": "Dalej",
-    "less_depth": "Mniej głębi",
-    "more_depth": "Więcej głębi",
-    "screen": "Ekran",
-    "viewer": "Ty",
     "help": "Jak to działa",
     "connect": "Podłącz okulary i wybierz je jako okulary AR w ustawieniach lokalnego ekranu.",
     "other_displays": "Inne ekrany",
@@ -612,13 +605,6 @@
     "source_label": "Źródło 3D",
     "source_game_desc": "Pokazuje własne stereo gry przez ReShade z dodatkiem Sunshine 3D. Bez zgodnej gry obraz jest płaski.",
     "source_host_desc": "Konwertuje wszystko, co jest na pulpicie, za pomocą potoku AI Sunshine.",
-    "strength_label": "Siła 3D",
-    "strength_desc": "Działa od razu, także podczas działania 3D. Każdy lokalny wyświetlacz zachowuje własną siłę.",
-    "strength_game_desc": "Skaluje siłę ustawioną w panelu dodatku Sunshine 3D w grze: 1.75 pozostawia ją bez zmian. Działa od razu, także podczas działania 3D.",
-    "strength_failed": "Nie udało się zmienić siły 3D: {error}",
-    "placement_label": "Bliżej / dalej",
-    "placement_desc": "Przesuwa cały obraz w Twoją stronę (wartość dodatnia) lub od Ciebie (wartość ujemna). Działa od razu, także gdy 3D jest uruchomione. Każdy lokalny wyświetlacz zachowuje własne położenie.",
-    "placement_failed": "Nie udało się zmienić położenia 3D: {error}",
     "starting": "Uruchamianie…",
     "start_3d": "Uruchom 3D",
     "returning": "Powrót…",
@@ -895,6 +881,11 @@
     "third_party_notice": "Powiadomienia strony trzeciej",
     "support": "Wsparcie",
     "project": "Projekt"
+  },
+  "stereo_depth": {
+    "default": "Domyślne",
+    "screen": "Ekran",
+    "viewer": "Ty"
   },
   "theme": {
     "light": "Jasny",

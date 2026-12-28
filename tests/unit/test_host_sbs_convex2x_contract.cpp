@@ -3,13 +3,16 @@
  * @brief Pure shape and named-I/O tests for the frozen convex-2x integration boundary.
  */
 
+#include <src/depth_coordinate_v2.h>
 #include <src/host_sbs/resolution.h>
 #include <src/model_manager.h>
 #include <src/prod_zipdepth_convex2x.h>
 #include <src/video_depth_estimator.h>
 
 #include <array>
+#include <cstdint>
 #include <gtest/gtest.h>
+#include <string>
 
 namespace {
 
@@ -261,6 +264,74 @@ namespace {
     EXPECT_FALSE(checked_tensorrt_output_allocation_bytes(
       std::numeric_limits<std::size_t>::max()
     ));
+  }
+
+  TEST(DepthCoordinateV2ShapeTest, StandardSourceAspectsFitEveryAuthenticatedTensorShape) {
+    namespace v2 = models::depth_coordinate_v2;
+    const auto &calibration = v2::model_calibrations.front();
+    struct shape_case_t {
+      std::uint32_t source_width;
+      std::uint32_t source_height;
+      int tensor_width;
+      int tensor_height;
+    };
+    constexpr std::array cases {
+      shape_case_t {3840u, 2160u, 770, 434},
+      shape_case_t {5120u, 2160u, 1022, 434},
+      shape_case_t {3840u, 1600u, 1036, 434},
+      shape_case_t {2160u, 3840u, 434, 770},
+      shape_case_t {2160u, 5120u, 434, 1022},
+      shape_case_t {1600u, 3840u, 434, 1036},
+      shape_case_t {2048u, 1536u, 574, 434},
+      shape_case_t {2388u, 1668u, 616, 434},
+      shape_case_t {2360u, 1640u, 630, 434},
+      shape_case_t {2160u, 1440u, 658, 434},
+      shape_case_t {1920u, 1200u, 700, 434},
+      shape_case_t {2160u, 1080u, 868, 434},
+      shape_case_t {2340u, 1080u, 938, 434},
+      shape_case_t {2400u, 1080u, 966, 434},
+      shape_case_t {2424u, 1080u, 980, 434},
+      shape_case_t {1536u, 2048u, 434, 574},
+      shape_case_t {1668u, 2388u, 434, 616},
+      shape_case_t {1640u, 2360u, 434, 630},
+      shape_case_t {1440u, 2160u, 434, 658},
+      shape_case_t {1200u, 1920u, 434, 700},
+      shape_case_t {1080u, 2160u, 434, 868},
+      shape_case_t {1080u, 2340u, 434, 938},
+      shape_case_t {1080u, 2400u, 434, 966},
+      shape_case_t {1080u, 2424u, 434, 980},
+      shape_case_t {1080u, 1080u, 434, 434},
+    };
+    static_assert(cases.size() == 25u);
+
+    for (const auto &test_case : cases) {
+      SCOPED_TRACE(
+        std::to_string(test_case.source_width) + "x" +
+        std::to_string(test_case.source_height)
+      );
+      const auto fitted = models::fit_depth_tensor_shape(
+        test_case.source_width,
+        test_case.source_height,
+        432,
+        4.0f
+      );
+      EXPECT_EQ(fitted.width, test_case.tensor_width);
+      EXPECT_EQ(fitted.height, test_case.tensor_height);
+      EXPECT_TRUE(v2::model_calibration_supports_shape(
+        calibration,
+        static_cast<std::uint32_t>(fitted.width),
+        static_cast<std::uint32_t>(fitted.height)
+      ));
+    }
+
+    EXPECT_EQ(
+      models::fit_depth_tensor_shape(0u, 2160u, 432, 4.0f),
+      models::depth_tensor_shape_t {}
+    );
+    EXPECT_EQ(
+      models::fit_depth_tensor_shape(3840u, 0u, 432, 4.0f),
+      models::depth_tensor_shape_t {}
+    );
   }
 
 }  // namespace

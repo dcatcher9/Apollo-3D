@@ -992,14 +992,13 @@ TEST(HostSbsTelemetryTest, WireVisibleBitAssignmentsAreFrozen) {
   // renumbering an existing bit silently changes a running client's interpretation.
   EXPECT_EQ(platf::platform_caps::host_sbs_telemetry_v2, 0x40000000u);
   EXPECT_EQ(video::sbs_telemetry_valid_field::config, 1u << 0);
-  EXPECT_EQ(video::sbs_telemetry_valid_field::effective_pop, 1u << 1);
   EXPECT_EQ(video::sbs_telemetry_valid_field::edge, 1u << 2);
   EXPECT_EQ(video::sbs_telemetry_valid_field::anchor, 1u << 4);
   EXPECT_EQ(video::sbs_telemetry_valid_field::subject, 1u << 5);
   EXPECT_EQ(video::sbs_telemetry_valid_field::valid_fraction, 1u << 6);
   EXPECT_EQ(video::sbs_telemetry_valid_field::range, 1u << 7);
   EXPECT_EQ(video::sbs_telemetry_valid_field::faults, 1u << 10);
-  EXPECT_EQ(video::sbs_telemetry_valid_field::reserved, (1u << 3) | (1u << 8) | (1u << 9));
+  EXPECT_EQ(video::sbs_telemetry_valid_field::reserved, (1u << 1) | (1u << 3) | (1u << 8) | (1u << 9));
 
   EXPECT_EQ(video::sbs_telemetry_runtime_flag::profile_initialized, 1u << 0);
   EXPECT_EQ(video::sbs_telemetry_runtime_flag::adaptive_enabled, 1u << 1);
@@ -1011,23 +1010,18 @@ TEST(HostSbsTelemetryTest, WireVisibleBitAssignmentsAreFrozen) {
 }
 
 TEST(HostSbsTelemetryTest, RendererConfigUsesNeutralWirePlaneForV2) {
-  config::video_t::sbs_t settings;
-  settings.pop_strength = 1.5;
-
   video::sbs_telemetry_snapshot_t v2;
   v2.runtime_flags = video::sbs_telemetry_runtime_flag::adaptive_enabled;
-  video::apply_sbs_telemetry_config(v2, settings);
+  video::apply_sbs_telemetry_config(v2);
   // Telemetry v1 cannot encode V2's continuously tracked coordinate policy. Its neutral compatibility
   // value is a protocol placeholder and must not imply a configurable V2 plane.
   EXPECT_EQ(v2.zero_plane_mode, 2);
-  EXPECT_FLOAT_EQ(v2.pop_floor, 1.5f);
-  EXPECT_FLOAT_EQ(v2.pop_ceiling, 1.5f);
-  EXPECT_FLOAT_EQ(v2.effective_pop, 1.5f);
   EXPECT_EQ(
     v2.runtime_flags & video::sbs_telemetry_runtime_flag::adaptive_enabled,
     0u
   );
-  EXPECT_NE(v2.valid_fields & video::sbs_telemetry_valid_field::config, 0u);
+  // Only the configuration is valid: the depth is not a pop strength, so none is claimed.
+  EXPECT_EQ(v2.valid_fields, video::sbs_telemetry_valid_field::config);
 }
 
 TEST(HostSbsTelemetryTest, SubscriptionLatchIsDisabledUntilExplicitlyEnabled) {

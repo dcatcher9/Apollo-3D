@@ -762,26 +762,34 @@ TEST_F(ReShadeBridgeGpu, WritesItsStrengthForItsOwnNonceAndFollowsAChangeWithout
   EXPECT_EQ(state->consumer_strength_milli, 0u);
   EXPECT_EQ(protocol::answered_strength_scale(nonce, state->strength_nonce, state->consumer_strength_milli), 1.f);
 
-  bridge->set_strength(2.5f);
+  bridge->set_depth({6.25f, 0.f});
   EXPECT_EQ(state->consumer_nonce, nonce);
   EXPECT_EQ(state->consumer_strength_milli, 2500u);
   EXPECT_EQ(protocol::answered_strength_scale(nonce, state->strength_nonce, state->consumer_strength_milli), 2500.f / 1750.f);
-  bridge->set_strength(1.5f);
-  EXPECT_EQ(state->consumer_strength_milli, 1500u);
-  // A value outside the range asks for nothing.
-  bridge->set_strength(9.f);
-  EXPECT_EQ(state->consumer_strength_milli, 0u);
+  // Both ends count together. A small setting asks for the add-on's smallest strength: less than
+  // that would ask for nothing and show the game's own strength, which is more.
+  struct {
+    stereo_depth::setting_t setting;
+    std::uint32_t milli;
+  } const cases[] {
+    {{5.f, 0.f}, 2000u}, {{4.f, 1.f}, 2000u}, {{4.9f, 3.1f}, 3200u}, {{8.f, 0.f}, 3200u}, {{3.75f, 0.f}, 1500u}, {{0.f, 3.1f}, 1500u}, {{0.f, 0.f}, 1500u},
+  };
+  for (const auto &[setting, milli] : cases) {
+    bridge->set_depth(setting);
+    EXPECT_EQ(state->consumer_strength_milli, milli) << setting.front << " in front, " << setting.behind << " behind";
+    EXPECT_EQ(protocol::answered_volume(nonce, protocol::read_strength(*state)), 100u);
+  }
 
   // A value another writer left behind is put right by the next frame's call.
-  bridge->set_strength(2.f);
+  bridge->set_depth({5.f, 0.f});
   state->consumer_strength_milli = 1234;
-  bridge->set_strength(2.f);
+  bridge->set_depth({5.f, 0.f});
   EXPECT_EQ(state->consumer_strength_milli, 2000u);
 
   // A replaced receiver leaves the other's request alone.
   state->strength_nonce = nonce + 1;
   state->consumer_strength_milli = 1800;
-  bridge->set_strength(2.5f);
+  bridge->set_depth({6.25f, 0.f});
   EXPECT_EQ(state->consumer_strength_milli, 1800u);
   state->strength_nonce = nonce;
   EXPECT_EQ(state->consumer_nonce, nonce);
@@ -1905,7 +1913,7 @@ TEST_F(ReShadeBridgeGpu, RequestsAgainWhenItsDeclarationOrItsReplacementIsGone) 
   // An answered request is never sent again: a declaration written now belongs to another
   // receiver's request in progress, which takes the connection with its consumer_nonce.
   protocol::declare_strength(*state, {other_nonce, 2500});
-  bridge->set_strength(1.5f);
+  bridge->set_depth({3.75f, 0.f});
   InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&state->capability_nonce), static_cast<LONG64>(other_nonce));
   publish(2);
   ASSERT_TRUE(await_frame_after(1));

@@ -1,71 +1,16 @@
 """Offline horizontal strip rasterizer for the foreground replacement preview."""
 
-import hashlib
-import json
-from pathlib import Path
-
 import numpy as np
 
-from depth_coordinate_v2_contract import CALIBRATED_DEFAULTS
-from sbs_interocular_metrics import _invert_row
 from sbsbench_image_ops import _sample_scalar_uv
 
 
-def candidate_files(directory, maps, shape):
-    """Match the optional native fields to an already authenticated capture and frame IDs."""
-    capture = json.loads((directory / "contract.json").read_text(encoding="utf-8")).get("candidate_capture")
-    if not isinstance(capture, dict):
-        raise ValueError("Recapture with --extra --capture-candidate for pre-limiter projection")
-    expected = {
-        "schema": 1, "source": "v2_candidate_parallax", "units": "source-u",
-        "dtype": "float32-le", "size": list(shape[::-1]),
-    }
-    hashes = capture.pop("sha256", None)
-    ids = {key: Path(path).stem.removeprefix("warp_map_") for key, path in maps.items()}
-    if (capture != expected or not isinstance(hashes, dict) or set(hashes) != set(ids.values()) or
-            {p.name for p in directory.glob("candidate_*.f32")} !=
-            {f"candidate_{frame}.f32" for frame in ids.values()}):
-        raise ValueError("Candidate contract, grid or frame set mismatch")
-    return {key: (directory / f"candidate_{frame}.f32", hashes[frame]) for key, frame in ids.items()}
-
-
-def candidate_shift(artifact, shape, size):
-    """Convert signed GPU candidate source U to per-eye pixel shifts on the full source."""
-    path, digest = artifact
-    data = path.read_bytes()
-    if len(data) != 4 * shape[0] * shape[1] or hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError(f"Candidate size or hash mismatch for {path}")
-    field = np.frombuffer(data, dtype="<f4").reshape(shape)
-    if not np.isfinite(field).all() or np.max(np.abs(field)) > np.float32(CALIBRATED_DEFAULTS.direct_container_limit):
-        raise ValueError(f"Invalid signed candidate field in {path}")
-    w, h = size
-    u = (np.arange(w, dtype=np.float32) + 0.5) / w
-    v = (np.arange(h, dtype=np.float32)[:, None] + 0.5) / h
-    return w * _sample_scalar_uv(field, u, v)
-
-
-def source_shift(source_u, active):
-    """Recover half the crossed disparity in eye pixels, keeping native scene scale."""
-    h, w = active.shape
-    if source_u.shape != (h, 2 * w) or not np.isfinite(source_u).all():
-        raise ValueError("Expected finite, full-resolution SBS source coordinates")
-    x = np.arange(w, dtype=np.float32)
-    u = (x + 0.5) / w
-    content = np.ones(w, bool)
-    shift = np.zeros_like(active, dtype=np.float32)
-    for y in np.flatnonzero(active.any(axis=1)):
-        left, right = [
-            _invert_row(x, row, content, u, values_are_output_positions=True)[0]
-            for row in np.split(source_u[y], 2)
-        ]
-        # At a sensor edge only one eye may see the sample.
-        row = np.where(np.isnan(left), x - right,
-                       np.where(np.isnan(right), left - x, (left - right) / 2))
-        good = np.isfinite(row)
-        if not good.any():
-            raise ValueError("No invertible eye positions on a foreground row")
-        shift[y] = np.interp(x, x[good], row[good])
-    return shift
+def scene_shift(field, size):
+    """How far one eye shows each source pixel beside its place, in pixels. Positive is in front."""
+    width, height = size
+    u = (np.arange(width, dtype=np.float32) + 0.5) / width
+    v = (np.arange(height, dtype=np.float32)[:, None] + 0.5) / height
+    return width * _sample_scalar_uv(field, u, v)
 
 
 def _resolve_overlaps(out, dest, rgba, near, lo, hi):
@@ -92,7 +37,7 @@ def _resolve_overlaps(out, dest, rgba, near, lo, hi):
                         break
 
 
-def strip_displacements(y, x, shift, inset, guard=False):
+def strip_displacements(y, x, shift, inset):
     """Return run IDs and shifts for nonempty, row-major foreground positions."""
     # Never interpolate through the plate. Keep thin runs rigid and carry the
     # inner displacement out to the contour of wider ones, separately at each end.
@@ -101,19 +46,10 @@ def strip_displacements(y, x, shift, inset, guard=False):
     run = np.repeat(np.arange(len(starts)), ends - starts + 1)
     pad = np.minimum(inset, (ends - starts) / 2)
     idx = np.clip(np.arange(len(x)), (starts + pad)[run], (ends - pad)[run])
-    d = np.interp(idx, np.arange(len(x)), shift[y, x])
-    if guard:
-        # Upper envelope only inside each contiguous foreground run. Space the runs
-        # farther apart than the entire shift range so neither sweep crosses a gap.
-        slope = CALIBRATED_DEFAULTS.max_horizontal_slope
-        ramp = np.arange(len(x)) * slope + run * (np.ptp(d) + 1)
-        left = np.maximum.accumulate(d + ramp) - ramp
-        right = np.maximum.accumulate((d - ramp)[::-1])[::-1] + ramp
-        d = np.maximum(left, right)
-    return run, d
+    return run, np.interp(idx, np.arange(len(x)), shift[y, x])
 
 
-def project_strips(color, alpha, shift, inset, *, guard=False):
+def project_strips(color, alpha, shift, inset):
     """Rasterize premultiplied foreground strips. Positive shift moves left-eye content right."""
     h, w = alpha.shape
     if color.shape != (h, w, 3) or shift.shape != alpha.shape or inset < 0:
@@ -122,7 +58,7 @@ def project_strips(color, alpha, shift, inset, *, guard=False):
     y, x = np.nonzero(alpha > 0)
     if not len(x):
         return out
-    run, d = strip_displacements(y, x, shift, inset, guard)
+    run, d = strip_displacements(y, x, shift, inset)
     rgba = np.column_stack((color[y, x], np.ones(len(x)))) * alpha[y, x, None]
     for eye, sign in enumerate((1, -1)):
         center = x + 0.5 + sign * d

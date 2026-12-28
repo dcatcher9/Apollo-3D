@@ -2,7 +2,10 @@ import unittest
 
 import numpy as np
 
-from tools.sbsbench import sea_raft_temporal_oracle as oracle
+try:
+    import sea_raft_temporal_oracle as oracle
+except ImportError:  # Package discovery from the repository root.
+    from . import sea_raft_temporal_oracle as oracle
 
 
 def textured(height=72, width=128):

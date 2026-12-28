@@ -578,13 +578,6 @@
     "end_session_confirm": "Terminer la session en cours sur ce PC ? L'appareil connecté sera déconnecté."
   },
   "local_monitor_session": {
-    "strength_default": "Par défaut",
-    "closer": "Plus près",
-    "farther": "Plus loin",
-    "less_depth": "Moins de relief",
-    "more_depth": "Plus de relief",
-    "screen": "Écran",
-    "viewer": "Vous",
     "help": "Fonctionnement",
     "connect": "Connectez les lunettes et choisissez de les utiliser comme lunettes AR dans Affichage local.",
     "other_displays": "Autres écrans",
@@ -612,13 +605,6 @@
     "source_label": "Source 3D",
     "source_game_desc": "Affiche la stéréo propre au jeu via ReShade avec l'add-on Sunshine 3D. Sans jeu compatible, l'image reste plate.",
     "source_host_desc": "Convertit tout ce qui se trouve sur le bureau avec le pipeline d'IA de Sunshine.",
-    "strength_label": "Intensité 3D",
-    "strength_desc": "S'applique immédiatement, même pendant que la 3D est active. Chaque écran local conserve sa propre intensité.",
-    "strength_game_desc": "Met à l'échelle l'intensité réglée dans le panneau du module Sunshine 3D du jeu : 1.75 la laisse telle quelle. S'applique immédiatement, même pendant que la 3D est active.",
-    "strength_failed": "Impossible de modifier l'intensité 3D : {error}",
-    "placement_label": "Plus près / plus loin",
-    "placement_desc": "Déplace toute l'image vers vous (valeur positive) ou loin de vous (valeur négative). S'applique immédiatement, même pendant que la 3D fonctionne. Chaque écran local conserve son propre placement.",
-    "placement_failed": "Impossible de modifier le placement 3D : {error}",
     "starting": "Démarrage…",
     "start_3d": "Démarrer la 3D",
     "returning": "Retour…",
@@ -895,6 +881,11 @@
     "third_party_notice": "Avis aux tiers",
     "support": "Assistance",
     "project": "Projet"
+  },
+  "stereo_depth": {
+    "default": "Par défaut",
+    "screen": "Écran",
+    "viewer": "Vous"
   },
   "theme": {
     "light": "Clair",

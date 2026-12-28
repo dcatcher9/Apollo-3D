@@ -2,18 +2,15 @@
 #define DEPTH_CONSTANTS_HLSL
 
 // Shared depth-pass constant buffer (register b0). This is the single layout used by inference
-// preprocessing, private normalized depth, and the coordinate-V2 producer. It must match the
-// 16 words uploaded by ensure_cbuffers() in src/video_depth_estimator.cpp slot-for-slot.
+// preprocessing, the near-identical detector, the depth history and the text mask. It must match
+// the 16 words uploaded by ensure_cbuffers() in src/video_depth_estimator.cpp slot-for-slot.
 cbuffer Constants : register(b0) {
     uint  target_w;
     uint  target_h;
     uint  color_mode;        // 0=sRGB SDR, 1=linear SDR, 2=linear scRGB HDR
-    float ema_alpha;         // per-pixel depth temporal EMA blend (buffer_to_tex)
-    float minmax_alpha;      // normalized min/max temporal EMA blend (depth_minmax_ema)
-    uint  reduce_threads;    // total threads in the reduction dispatch (grid-stride)
-    float ema_edge_change;   // >0 enables motion-edge snap; normalized depth delta threshold
-    float ema_edge_gradient; // minimum current normalized-depth gradient
-    float ema_edge_strength; // extra blend toward current depth inside the motion mask
+    uint  depth_constants_reserved0;
+    uint4 depth_constants_reserved1;
+    uint  depth_constants_reserved2;
     uint  analysis_content_left;
     uint  analysis_content_top;
     uint  analysis_content_right;

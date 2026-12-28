@@ -4,12 +4,15 @@
  */
 // standard includes
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -22,7 +25,6 @@
 
 // local includes
 #include "config.h"
-#include "stereo_volume.h"
 #include "config_numbers.h"
 #include "entry_handler.h"
 #include "file_handler.h"
@@ -32,6 +34,7 @@
 #include "platform/common.h"
 #include "platform/windows/open3d_emitter.h"
 #include "rtsp.h"
+#include "stereo_depth_settings.h"
 #include "stream.h"
 #include "utility.h"
 #include "video.h"
@@ -175,10 +178,22 @@ namespace config {
   }
 
   bool is_retired_config_option(const std::string_view name) {
-    // sbs_3d_foreground_subtitles was a host-wide switch; sbs_3d_subtitle_apps replaces it.
-    // sbs_3d_pop_strength was one strength for every Host 3D conversion; a remote stream's
-    // client and each local surface now own theirs.
-    return name == "sbs_3d_foreground_subtitles"sv || name == "sbs_3d_pop_strength"sv;
+    // Another version of the program may share the settings file, so its options are no error, and
+    // a save leaves their lines alone (confighttp_config.cpp).
+    static constexpr std::array names {
+      // Subtitle protection is chosen per application: sbs_3d_subtitle_apps.
+      "sbs_3d_foreground_subtitles"sv,
+      // The depth of a screen is one pair of numbers: src/stereo_depth_settings.h.
+      "sbs_3d_pop_strength"sv,
+      "sbs_3d_volume"sv,
+      "local_ar_pop_strength"sv,
+      "local_ar_volume_percent"sv,
+      "local_ar_zero_adjustment"sv,
+      "local_monitor_pop_strength"sv,
+      "local_monitor_volume_percent"sv,
+      "local_monitor_zero_adjustment"sv,
+    };
+    return std::ranges::find(names, name) != names.end();
   }
 
   template<class It>
@@ -547,6 +562,34 @@ namespace config {
     return mode;
   }
 
+  video_t::screen_depth_t parse_screen_depth(std::unordered_map<std::string, std::string> &vars, const stereo_depth_settings::screen_e screen) {
+    const auto options = stereo_depth_settings::option_names(screen);
+    video_t::screen_depth_t result;
+    for (std::size_t mode = 0; mode < options.depth.size(); ++mode) {
+      const auto &names = options.depth[mode];
+      // Not a number stands for an option that is missing or was refused.
+      double front = std::numeric_limits<double>::quiet_NaN();
+      double behind = front;
+      double_between_f(vars, std::string {names.front}, front, {0.0, stereo_depth::total_maximum});
+      double_between_f(vars, std::string {names.behind}, behind, {0.0, stereo_depth::behind_maximum});
+      if (stereo_depth::valid(front, behind)) {
+        result.depth[mode] = {static_cast<float>(front), static_cast<float>(behind)};
+      } else if (!std::isnan(front) || !std::isnan(behind)) {
+        BOOST_LOG(warning) << "config: "sv << names.front << " and "sv << names.behind
+                           << " count only together, with at most "sv << stereo_depth::total_maximum << " in all"sv;
+      }
+    }
+
+    double width = 0;
+    double_between_f(vars, std::string {options.width}, width, {0.0, stereo_depth::screen_width_maximum});
+    if (stereo_depth::valid_screen_width(width)) {
+      result.width = width;
+    } else {
+      BOOST_LOG(warning) << "config: "sv << options.width << " must be at least "sv << stereo_depth::screen_width_minimum << " metres"sv;
+    }
+    return result;
+  }
+
   video_t::local_monitor_t parse_local_monitor_config(std::unordered_map<std::string, std::string> &vars, video_t::local_surface_e *surface) {
     video_t::local_monitor_t result;
     bool valid = true;
@@ -675,20 +718,13 @@ namespace config {
     int_between_f(vars, "max_bitrate", video.max_bitrate, {0, std::numeric_limits<int>::max()});
     double_between_f(vars, "minimum_fps_target", video.minimum_fps_target, {0.0, 1000.0});
 
+    video.local_ar_depth = parse_screen_depth(vars, stereo_depth_settings::screen_e::local_ar);
+    video.local_monitor_depth = parse_screen_depth(vars, stereo_depth_settings::screen_e::local_monitor);
+
     // Explicit SBS controls shared by live V2 and offline conversion. The removed legacy
     // evaluator's analysis/geometry keys (profiles, zero plane, subject shaping, adaptive pop,
     // EMA levers, dynamic depth sizing) no longer exist. Reload resets options.
     video.sbs = {};
-    bool_f(vars, "sbs_3d_volume", video.sbs.volume);
-    video.local_ar_volume_percent = video.local_monitor_volume_percent = 100;
-    int_between_f(vars, "local_ar_volume_percent", video.local_ar_volume_percent, {0, stereo_volume::maximum});
-    int_between_f(vars, "local_monitor_volume_percent", video.local_monitor_volume_percent, {0, stereo_volume::maximum});
-    video.local_ar_pop_strength = video.local_monitor_pop_strength = host_sbs_pop_strength::initial;
-    double_between_f(vars, "local_ar_pop_strength", video.local_ar_pop_strength, {host_sbs_pop_strength::minimum, host_sbs_pop_strength::maximum});
-    double_between_f(vars, "local_monitor_pop_strength", video.local_monitor_pop_strength, {host_sbs_pop_strength::minimum, host_sbs_pop_strength::maximum});
-    video.local_ar_zero_adjustment = video.local_monitor_zero_adjustment = host_sbs_zero_adjustment::initial;
-    double_between_f(vars, "local_ar_zero_adjustment", video.local_ar_zero_adjustment, {host_sbs_zero_adjustment::minimum, host_sbs_zero_adjustment::maximum});
-    double_between_f(vars, "local_monitor_zero_adjustment", video.local_monitor_zero_adjustment, {host_sbs_zero_adjustment::minimum, host_sbs_zero_adjustment::maximum});
     {
       // Per-application Host 3D subtitle protection. Off for every application by default.
       std::string subtitle_apps;

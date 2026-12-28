@@ -22,12 +22,12 @@
 #include "host_sbs/gpu_trace.h"
 #include "host_sbs/shader_cache.h"
 #include "host_sbs/depth_diagnostics.h"
+#include "host_sbs/depth_field.h"
 #include "host_sbs/depth_gpu_timing.h"
 #include "host_sbs/text_protection.h"
 #include "host_sbs/publication_readback.h"
 #include "host_sbs/root_completion.h"
 #include "host_sbs/subtitle_publication.h"
-#include "host_sbs/v2_gpu_executor.h"
 #include "logging.h"
 #include "model_manager.h"
 #include "platform/common.h"
@@ -193,13 +193,7 @@ namespace models {
     detail::warmed_execution_context_health_t text_mask_context_health;
     bool text_mask_available = false;
 
-    float ema_alpha;
-    float ema_edge_change;
-    float ema_edge_gradient;
-    float ema_edge_strength;
-    float minmax_alpha;  // temporal EMA blend for the normalized min/max
     const bool diagnostics_enabled;
-    const bool normalized_depth_diagnostics_enabled;
     focus_rvm_t focus_rvm;
     std::uint64_t focus_requests = 0, focus_enqueues = 0, focus_completions = 0;
     std::uint64_t retained_mattes = 0;
@@ -237,18 +231,18 @@ namespace models {
     [[nodiscard]] bool is_terminal() const noexcept {
       return lifecycle_state == lifecycle_state_e::terminal;
     }
-    float parallax_v2_raw_coordinate_scale = 0.0f;
-    // The strength may change while the stream runs; see live_pop_t.
-    depth_coordinate_v2::live_pop_t parallax_v2_pop;
-    const bool volume;
-    float previous_pad_gain = 0.0f;
-    // Survives a rejected submission. A retained raw tensor still needs new geometry.
-    bool pad_remap_pending = false;
-    bool pad_retry_pending = false;
-    float remap_prior_gain = 0.f;
-    bool requested_text_game = false;
+    // The setting may change while the stream runs. An admitted root takes the newest wish.
+    stereo_depth::setting_t requested_setting;
+    bool requested_picture_window = false;
+    // What the last admitted root was given.
+    stereo_depth::setting_t depth_setting;
     float window_multiplier = 1.0f;
-    static constexpr std::uint32_t joint_plane_mode = depth_coordinate_v2::adaptive_policy_id;
+    // The field in hand was laid out with other values. Survives a rejected submission: the depth
+    // that is kept still needs its new places.
+    bool setting_pending = false;
+    // A receipt was refused for a root that should have applied new values.
+    bool setting_retry = false;
+    bool current_publication_remapped = false;
     std::shared_ptr<const raw_model_provenance_t> raw_model_provenance;
     std::shared_ptr<const composite_depth_runtime_provenance_t>
       composite_depth_runtime_provenance;
@@ -286,7 +280,7 @@ namespace models {
 
     // D3D11 timing for the work around TensorRT. CUDA events above deliberately measure only
     // the inference enqueue; these timestamp queries expose the resize/normalization input pass
-    // and the depth normalization/EMA passes without ever synchronizing the CPU. A ring
+    // and the passes after inference without ever synchronizing the CPU. A ring
     // is required because query results commonly become available several source frames later.
     using d3d_perf_slot = host_sbs_depth_gpu_timing::d3d_slot_t;
     host_sbs_depth_gpu_timing::d3d_ring_t d3d_perf;
@@ -718,7 +712,6 @@ namespace models {
     // analysis/history/publication resource is target_w/target_h.
     int field_w = 0;
     int field_h = 0;
-    UINT reduce_groups = 0;  // threadgroups for the shared moments/range reduction
     int cb_color_mode = -1;  // input_color_space baked into constant buffers
     depth_tensor_content_rect_t cb_tensor_content {};
     depth_source_rect_t cb_source_region {};
@@ -756,39 +749,24 @@ namespace models {
 
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_fused_preprocess_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_tiled_preprocess_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> buffer_to_tex_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> buffer_to_tex_pad_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_moments_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_frame_resolve_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_histogram_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_publish_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_pad_cs;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> pad_dispatch;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> pad_dispatch_uav;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_map_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_map_compact_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_relief_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_coordinate_diagnostic_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_vertical_limit_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_limit_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_vertical_limit_compact_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_limit_compact_cs;
-    // Eye-specific horizontal limiter; indexed by the compact-limiter flag.
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_coordinate_v2_eye_limit_cs;
-    std::array<Microsoft::WRL::ComPtr<ID3D11Buffer>, 2u> depth_coordinate_v2_eye_limit_cbuffers;
+    // The passes that turn the network's depth into both eyes' picture places, and the one after
+    // them that keeps what the next picture is compared with.
+    host_sbs_depth_field::chain_t depth_field;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> depth_field_history_cs;
+    // The twin of the root's dispatch arguments for a picture that keeps its depth.
+    Microsoft::WRL::ComPtr<ID3D11Buffer> kept_dispatch;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> kept_dispatch_uav;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_mask_preprocess_cs;
     // The text protection's passes: the identity and the mask (host_sbs/text_protection.h).
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_identity_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> text_mask_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_resolve_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_finalize_cs;
-    Microsoft::WRL::ComPtr<ID3D11ComputeShader> near_identical_reuse_depth_cs;
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> gpu_trace_cs;
     Microsoft::WRL::ComPtr<ID3D11Buffer> cbuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> source_region_cbuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> fused_preprocess_force_cbuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> fused_preprocess_compare_cbuffer;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> depth_coordinate_v2_cbuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> text_mask_preprocess_cbuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> text_mask_resolve_cbuffer;
     Microsoft::WRL::ComPtr<ID3D11Buffer> near_identical_cbuffer;
@@ -806,7 +784,7 @@ namespace models {
         srv.Reset();
         uav.Reset();
       }
-    } near_identical_tile, near_identical_history_owner, analysis_domain;
+    } near_identical_tile, near_identical_history_owner;
 
     struct d3d_texture_views_t {
       Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
@@ -907,64 +885,11 @@ namespace models {
     unsigned raw_snapshot_retry_frames = 0;
     unsigned model_input_snapshot_retry_frames = 0;
 
-    // GPU-resident min/max for per-frame disparity normalization (no CPU readback).
-    Microsoft::WRL::ComPtr<ID3D11Buffer> minmax_raw_buf;  // min/max bits, valid and unmasked-eligible counts
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> minmax_raw_uav;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> minmax_ema_buf;  // float4 {min,max,initialized,frame_state}
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> minmax_ema_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> minmax_ema_srv;
-    // Established 32-word tagged state ABI. V2 writes only its depth-health fields; every
+    // Established 32-word tagged state ABI. The host writes only its depth-health fields; every
     // retired word keeps its zero initial value.
     Microsoft::WRL::ComPtr<ID3D11Buffer> depth_health_state_buf;
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_health_state_uav;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_health_state_srv;
-
-    // Optional evaluator fields. The two depth textures rotate for the diagnostic temporal EMA.
-    d3d_texture_views_t normalized_depth;
-    d3d_texture_views_t previous_normalized_depth;
-    d3d_texture_views_t ema_motion_mask;
-    // Synthetic letterbox support is visible to DAV2 but excluded from every analysis statistic,
-    // history comparison and positioned renderer sample.
-
-    // GPU-only raw-coordinate V2 producer. The canonical-coordinate texture is exceptional: its
-    // shader, texture, and views are created only for an explicit Dump 3D snapshot. The
-    // authenticated final field is the sole live position authority.
-    Microsoft::WRL::ComPtr<ID3D11Buffer> depth_coordinate_v2_partials_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_partials_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_partials_srv;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> depth_coordinate_v2_frame_stats_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_frame_stats_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_frame_stats_srv;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> depth_coordinate_v2_histogram_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_histogram_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_histogram_srv;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> depth_coordinate_v2_state_buf;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_state_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_state_srv;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> depth_coordinate_v2_coordinate_tex;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_coordinate_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_coordinate_srv;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> depth_coordinate_v2_candidate_tex;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_candidate_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_candidate_srv;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> relief_guide_tex;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> relief_guide_srv;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> relief_guide_uav;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> depth_coordinate_v2_vertical_majorant_tex;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_vertical_majorant_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_vertical_majorant_srv;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> depth_coordinate_v2_vertical_conditioned_tex;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>
-      depth_coordinate_v2_vertical_conditioned_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>
-      depth_coordinate_v2_vertical_conditioned_srv;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> depth_coordinate_v2_final_tex;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_final_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_final_srv;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> depth_coordinate_v2_eye_final_tex;
-    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> depth_coordinate_v2_eye_final_uav;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth_coordinate_v2_eye_final_srv;
-    bool depth_coordinate_v2_coordinate_diagnostic_error_logged = false;
 
     CUgraphicsResource cuda_in_res = nullptr;
     CUgraphicsResource cuda_out_res = nullptr;
@@ -1017,7 +942,8 @@ namespace models {
       bool depth_only_history;
       bool dump_forced;
       bool remap_on_reuse;
-      float prior_pad_gain;
+      stereo_depth::setting_t depth_setting;
+      float window_multiplier;
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> submitted_source;
       // The frame's mask is a given one, made at submission for these rows of the analysed picture.
       bool text_given;
@@ -1089,6 +1015,20 @@ namespace models {
       return requested;
     }
 
+    static host_sbs_depth_field::area_t depth_field_area(
+      const depth_tensor_shape_t &field,
+      const depth_tensor_content_rect_t &content
+    ) noexcept {
+      return {
+        .field_width = static_cast<UINT>(std::max(field.width, 0)),
+        .field_height = static_cast<UINT>(std::max(field.height, 0)),
+        .left = content.left,
+        .top = content.top,
+        .right = content.right,
+        .bottom = content.bottom,
+      };
+    }
+
     depth_input_region_t resolved_runtime_input_region(
       depth_input_region_t requested,
       const D3D11_TEXTURE2D_DESC &input_desc
@@ -1112,7 +1052,8 @@ namespace models {
         dav2_shape
       );
       const auto high_shape = host_sbs_convex2x_field_shape(dav2_shape);
-      if (!high_content || !high_shape || !high_content->valid(*high_shape)) {
+      if (!high_content || !high_shape || !high_content->valid(*high_shape) ||
+          !depth_field_area(*high_shape, *high_content).valid()) {
         if (!fused_input_region_error_logged) {
           std::ostringstream reason;
           reason << "Fused single-high input-region realization failed: source="
@@ -1694,13 +1635,7 @@ namespace models {
           sources,
           host_sbs_shader_cache::host_sbs_near_identical_finalize,
           near_identical_finalize_cs
-        ) &&
-        (!normalized_depth_diagnostics_enabled ||
-         create_shader(
-           sources,
-           host_sbs_shader_cache::host_sbs_near_identical_reuse_depth,
-           near_identical_reuse_depth_cs
-         ));
+        );
       D3D11_BUFFER_DESC constants_desc {};
       constants_desc.Usage = D3D11_USAGE_DEFAULT;
       constants_desc.ByteWidth = static_cast<UINT>(sizeof(near_identical_constants_t));
@@ -1710,8 +1645,8 @@ namespace models {
         nullptr,
         near_identical_cbuffer.ReleaseAndGetAddressOf()
       ));
-      // Separate D3D-only arguments. They never enter the CUDA transaction,
-      // and a rejected receipt cannot dispatch any of the remap stages.
+      // Separate D3D-only arguments. They never enter the CUDA transaction, and a rejected receipt
+      // cannot dispatch any pass for a picture that keeps its depth.
       D3D11_BUFFER_DESC args {};
       args.ByteWidth = static_cast<UINT>(near_identical_gpu_decision_word_count * sizeof(std::uint32_t));
       args.Usage = D3D11_USAGE_DEFAULT;
@@ -1723,11 +1658,10 @@ namespace models {
       view.Buffer.NumElements = static_cast<UINT>(near_identical_gpu_decision_word_count);
       view.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
       if (!constants_ready ||
-          FAILED(device->CreateBuffer(&args, nullptr, pad_dispatch.ReleaseAndGetAddressOf())) ||
-          FAILED(device->CreateUnorderedAccessView(pad_dispatch.Get(), &view, pad_dispatch_uav.ReleaseAndGetAddressOf()))) {
+          FAILED(device->CreateBuffer(&args, nullptr, kept_dispatch.ReleaseAndGetAddressOf())) ||
+          FAILED(device->CreateUnorderedAccessView(kept_dispatch.Get(), &view, kept_dispatch_uav.ReleaseAndGetAddressOf()))) {
         near_identical_resolve_cs.Reset();
         near_identical_finalize_cs.Reset();
-        near_identical_reuse_depth_cs.Reset();
         near_identical_cbuffer.Reset();
         log_near_identical_detector_failure_once(
           "shader or constant-buffer setup failed"
@@ -1816,7 +1750,6 @@ namespace models {
               diagnostic.expected.width, diagnostic.expected.height,
               diagnostic.expected.frame_id, diagnostic.sampled_at, sample
             )) {
-          sample.pop_strength = diagnostic.expected.pop_strength;
           cached_depth_telemetry = {.sample = sample};
         } else {
           cached_depth_telemetry = {.failed = true};
@@ -1841,55 +1774,6 @@ namespace models {
         }
       }
       service_gpu_outcome_logging();
-    }
-
-    /**
-     * Eye-specific horizontal limiter (constants in host_sbs/eye_field.h). The shader lies outside
-     * the authenticated producer closure, and the Base field never depends on it: any failure here
-     * leaves Base as the only field and the renderer on its ordinary route.
-     */
-    void initialize_eye_limiter() {
-      static constexpr host_sbs_shader_cache::shader_spec eye_spec {
-        "depth_coordinate_v2_eye_limit_cs.hlsl",
-        "main",
-        "cs_5_0"
-      };
-      const auto sources = host_sbs_shader_cache::snapshot_sources(shader_root, std::span {&eye_spec, 1u});
-      bool ready = sources && create_shader(sources, eye_spec, depth_coordinate_v2_eye_limit_cs);
-      const std::uint32_t covered_cells = host_sbs_eye_field::covered_extension_cells;
-      const std::uint32_t uncovered_cells = host_sbs_eye_field::uncovered_extension_cells;
-      for (std::uint32_t compact = 0u; ready && compact < 2u; ++compact) {
-        struct constants_t {
-          float occlusion_slope;
-          float hole_slope;
-          std::uint32_t extension_cells;
-          std::uint32_t compact;
-        } constants {
-          host_sbs_eye_field::covered_side_slope,
-          depth_coordinate_v2::max_horizontal_slope,
-          host_sbs_eye_field::extension_word(covered_cells, uncovered_cells),
-          compact,
-        };
-        D3D11_BUFFER_DESC desc {};
-        desc.Usage = D3D11_USAGE_IMMUTABLE;
-        desc.ByteWidth = static_cast<UINT>(sizeof(constants));
-        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        D3D11_SUBRESOURCE_DATA data {&constants, 0u, 0u};
-        ready = SUCCEEDED(device->CreateBuffer(
-          &desc,
-          &data,
-          depth_coordinate_v2_eye_limit_cbuffers[compact].ReleaseAndGetAddressOf()
-        ));
-      }
-      if (!ready) {
-        depth_coordinate_v2_eye_limit_cs.Reset();
-        BOOST_LOG(warning) << "Host SBS per-eye limiter shader unavailable; using the Base field.";
-        return;
-      }
-      BOOST_LOG(info) << "Host SBS eye-specific limiter active: covered-side slope "
-                      << host_sbs_eye_field::covered_side_slope << ", uncovered-side slope "
-                      << depth_coordinate_v2::max_horizontal_slope << ", foreground extension "
-                      << covered_cells << " covered-side and " << uncovered_cells << " uncovered-side cell(s).";
     }
 
     void initialize_gpu_trace() {
@@ -2227,7 +2111,7 @@ namespace models {
         static_cast<std::uint32_t>(domain_tag >> 32u),
         static_cast<std::uint32_t>(request_token),
         static_cast<std::uint32_t>(request_token >> 32u),
-        reduce_groups,
+        0u,
         stream_frame_delta,
         cuda_conditional_graph::work_flags_value(expected_work),
         cuda_conditional_graph::work_flags_value(expected_work) == 0u ?
@@ -2286,9 +2170,9 @@ namespace models {
       return true;
     }
 
-    // The fused map root authenticates the history owner it publishes against these exact b2
-    // words. Upload them once per infer postprocess, with no host update before that dispatch.
-    bool upload_near_identical_history_owner_constants(const bool skip_input_history, const bool remap = false) {
+    // The history pass authenticates the owner it publishes against these exact words. Upload them
+    // once per postprocess, with no host update before that dispatch.
+    bool upload_near_identical_history_owner_constants(const bool skip_input_history) {
       if (
         !near_identical_cbuffer || !near_identical_history_owner.srv || !cbuffer ||
         pending_root->frame_id == 0u ||
@@ -2303,7 +2187,7 @@ namespace models {
         static_cast<std::uint32_t>(target_h)
       );
       update_near_identical_constants(
-        remap ? near_identical_map_remap : (skip_input_history ? near_identical_map_skip_input_history : 0u),
+        skip_input_history ? near_identical_history_skip_input : 0u,
         0u, 0u, pending_root->frame_id, 0u, domain_tag, 0u, 0u,
         cuda_conditional_graph::work_flag_e::none,
         pending_root->observation_timestamp_us
@@ -2438,7 +2322,6 @@ namespace models {
       return pending_root && pending_root->submission_class == submission_class_e::gpu_undecided;
     }
 
-
     void dispatch_infer_postprocess(
       const UINT direct_x,
       const UINT direct_y,
@@ -2453,26 +2336,6 @@ namespace models {
           indirect_byte_offset
         );
       }
-    }
-
-    [[nodiscard]] host_sbs_v2_gpu::dispatch_command_t
-      parallax_v2_dispatch_command(
-        const UINT direct_x,
-        const UINT direct_y,
-        const UINT direct_z,
-        const std::uint32_t indirect_byte_offset
-      ) const noexcept {
-      if (!gpu_undecided_postprocess_pending()) {
-        return host_sbs_v2_gpu::dispatch_command_t::direct(
-          direct_x,
-          direct_y,
-          direct_z
-        );
-      }
-      return host_sbs_v2_gpu::dispatch_command_t::indirect(
-        near_identical_transaction.dispatch.Get(),
-        indirect_byte_offset
-      );
     }
 
     [[nodiscard]] std::uint32_t pending_near_identical_postprocess_mode() const noexcept {
@@ -2517,7 +2380,7 @@ namespace models {
         cuda_conditional_graph::work_flags_value(pending_root->subtitle_work) != 0u;
       ID3D11Buffer *geometry_cbuffer = cbuffer.Get();
       if (
-        !near_identical_finalize_cs || !pad_dispatch_uav ||
+        !near_identical_finalize_cs || !kept_dispatch_uav ||
         !near_identical_transaction.uav ||
         !near_identical_transaction.buffer || !near_identical_transaction.dispatch ||
         !near_identical_history_owner.srv ||
@@ -2536,7 +2399,7 @@ namespace models {
         geometry_cbuffer,
       };
       ID3D11UnorderedAccessView *outputs[4] = {
-        pad_dispatch_uav.Get(),
+        kept_dispatch_uav.Get(),
         nullptr,
         nullptr,
         near_identical_transaction.uav.Get(),
@@ -2567,46 +2430,6 @@ namespace models {
       );
       return true;
     }
-
-    void dispatch_near_identical_reuse_depth() {
-      if (
-        !gpu_undecided_postprocess_pending() || !near_identical_reuse_depth_cs ||
-        !near_identical_transaction.dispatch || !previous_normalized_depth.srv || !normalized_depth.uav ||
-        !cbuffer
-      ) {
-        return;
-      }
-      ID3D11ShaderResourceView *inputs[6] = {
-        nullptr,
-        nullptr,
-        nullptr,
-        nullptr,
-        nullptr,
-        previous_normalized_depth.srv.Get(),
-      };
-      ID3D11UnorderedAccessView *outputs[5] = {
-        nullptr,
-        nullptr,
-        nullptr,
-        nullptr,
-        normalized_depth.uav.Get(),
-      };
-      context->CSSetShader(near_identical_reuse_depth_cs.Get(), nullptr, 0u);
-      context->CSSetConstantBuffers(0u, 1u, cbuffer.GetAddressOf());
-      context->CSSetShaderResources(0u, 6u, inputs);
-      context->CSSetUnorderedAccessViews(0u, 5u, outputs, nullptr);
-      context->DispatchIndirect(
-        near_identical_transaction.dispatch.Get(),
-        near_identical_gpu_reuse_grid16_byte_offset
-      );
-      ID3D11ShaderResourceView *null_inputs[6] = {};
-      ID3D11UnorderedAccessView *null_outputs[5] = {};
-      ID3D11Buffer *null_constant = nullptr;
-      context->CSSetUnorderedAccessViews(0u, 5u, null_outputs, nullptr);
-      context->CSSetShaderResources(0u, 6u, null_inputs);
-      context->CSSetConstantBuffers(0u, 1u, &null_constant);
-    }
-
 
     static prepared_text_mask_ptr prepare_text_mask_context(
       const std::filesystem::path &assets_dir,
@@ -2729,21 +2552,14 @@ namespace models {
       const std::filesystem::path &assets_dir,
       const config::video_t::sbs_t &cfg,
       const config::depth_model_info &model,
-      normalized_depth_diagnostics_e normalized_depth_diagnostics,
       std::function<void()> on_text_mask_ready
     ):
         device(d),
         context(c),
         shader_root(assets_dir / "shaders" / "directx"),
-        ema_alpha((float) config::host_sbs_v2_live_calibration::depth_ema),
-        ema_edge_change((float) config::host_sbs_v2_live_calibration::edge_change),
-        ema_edge_gradient((float) config::host_sbs_v2_live_calibration::edge_gradient),
-        ema_edge_strength((float) config::host_sbs_v2_live_calibration::edge_strength),
-        minmax_alpha((float) config::host_sbs_v2_live_calibration::minmax_ema),
         diagnostics_enabled(config::sunshine.diagnostics_enabled),
-        normalized_depth_diagnostics_enabled(normalized_depth_diagnostics == normalized_depth_diagnostics_e::enabled),
-        parallax_v2_pop(static_cast<float>(cfg.pop_strength), cfg.zero_adjustment, cfg.volume_percent),
-        volume(cfg.volume) {
+        requested_setting(cfg.depth),
+        depth_setting(cfg.depth) {
       const auto init_started = std::chrono::steady_clock::now();
       // Enable the process-wide rolling collector for diagnostic runs. Do not reset it here:
       // Galaxy XR and local-AR estimators may coexist, and one session must not invalidate the
@@ -2888,7 +2704,7 @@ namespace models {
         }
       }
 
-      // Preprocessing plus the private normalized depth and its min/max health reduction.
+      // The preprocessing the depth model was calibrated with.
       const auto preprocess_sources = host_sbs_shader_cache::snapshot_sources(
         shader_root,
         host_sbs_shader_cache::preprocess_specs
@@ -2925,7 +2741,6 @@ namespace models {
           << "); Host SBS will fail flat.";
         return;
       }
-      parallax_v2_raw_coordinate_scale = coordinate_calibration->raw_coordinate_scale;
       raw_model_provenance = std::make_shared<const raw_model_provenance_t>(
         raw_model_provenance_t {
           .depth_model = model.name,
@@ -2979,64 +2794,48 @@ namespace models {
         shader_source_closure_sha256 ==
           depth_coordinate_v2::shader_source_closure_sha256;
 
-      // Create the required compute objects from the one authenticated producer snapshot.
-      // Startup prewarm populates these exact cache entries, so the constructor neither
-      // recompiles the fused preprocess from its identity-only calibration closure nor compiles the shared
-      // analysis roots once as "core" and then again as V2.
-      const std::array producer_shader_outputs {
-        std::addressof(near_identical_fused_preprocess_cs),
-        std::addressof(near_identical_tiled_preprocess_cs),
-        normalized_depth_diagnostics_enabled ? std::addressof(buffer_to_tex_cs) : nullptr,
-        normalized_depth_diagnostics_enabled ? std::addressof(buffer_to_tex_pad_cs) : nullptr,
-        std::addressof(depth_coordinate_v2_moments_cs),
-        std::addressof(depth_coordinate_v2_frame_resolve_cs),
-        std::addressof(depth_coordinate_v2_histogram_cs),
-        std::addressof(depth_coordinate_v2_publish_cs),
-        std::addressof(depth_coordinate_v2_pad_cs),
-        std::addressof(depth_coordinate_v2_map_cs),
-        normalized_depth_diagnostics_enabled ? nullptr : std::addressof(depth_coordinate_v2_map_compact_cs),
-        volume ? std::addressof(depth_coordinate_v2_relief_cs) : nullptr,
-        std::addressof(depth_coordinate_v2_vertical_limit_cs),
-        std::addressof(depth_coordinate_v2_limit_cs),
-        normalized_depth_diagnostics_enabled ? nullptr : std::addressof(depth_coordinate_v2_vertical_limit_compact_cs),
-        normalized_depth_diagnostics_enabled ? nullptr : std::addressof(depth_coordinate_v2_limit_compact_cs),
-        std::addressof(text_mask_preprocess_cs),
-        std::addressof(text_identity_cs),
-        std::addressof(text_mask_cs),
-      };
-      static_assert(
-        producer_shader_outputs.size() ==
-        host_sbs_shader_cache::parallax_v2_producer_specs.size()
-      );
-      bool producer_shaders_ok = producer_sources && shader_identity_matches;
-      for (std::size_t index = 0; index < producer_shader_outputs.size(); ++index) {
-        if (!producer_shaders_ok) {
-          break;
-        }
-        auto *output = producer_shader_outputs[index];
-        if (output == std::addressof(near_identical_tiled_preprocess_cs) ||
-            output == std::addressof(depth_coordinate_v2_map_compact_cs) ||
-            output == std::addressof(depth_coordinate_v2_vertical_limit_compact_cs) ||
-            output == std::addressof(depth_coordinate_v2_limit_compact_cs)) {
-          // A device that cannot create a specialization uses its original shader route.
-          if (!create_shader(producer_sources, host_sbs_shader_cache::parallax_v2_producer_specs[index], *output)) {
-            output->Reset();
+      // Create the required compute objects from the one authenticated producer snapshot, in the
+      // contract's order: the two preprocess programs, the passes of the depth field in their own
+      // order, the history pass, then the text protection's three. Startup prewarm populates these
+      // exact cache entries, so the constructor compiles none of them.
+      static constexpr std::size_t field_specs_first = 2u;
+      static constexpr std::size_t field_specs_end = field_specs_first + host_sbs_depth_field::program_count;
+      static_assert(host_sbs_shader_cache::parallax_v2_producer_specs.size() == field_specs_end + 4u);
+      static_assert([] {
+        for (std::size_t index = 0u; index < host_sbs_depth_field::program_count; ++index) {
+          const auto &spec = host_sbs_shader_cache::parallax_v2_producer_specs[field_specs_first + index];
+          const auto &program = host_sbs_depth_field::programs[index];
+          if (spec.filename != program.file || spec.entrypoint != program.entry) {
+            return false;
           }
-          continue;
         }
-        producer_shaders_ok = !output || create_shader(
-          producer_sources,
-          host_sbs_shader_cache::parallax_v2_producer_specs[index],
-          *output
-        );
-      }
+        return true;
+      }());
+      const auto create_producer_shader = [&](const std::size_t index, Microsoft::WRL::ComPtr<ID3D11ComputeShader> &output) {
+        return create_shader(producer_sources, host_sbs_shader_cache::parallax_v2_producer_specs[index], output);
+      };
+      std::size_t field_spec = field_specs_first;
+      const bool producer_shaders_ok =
+        producer_sources && shader_identity_matches &&
+        create_producer_shader(0u, near_identical_fused_preprocess_cs) &&
+        depth_field.create(device.Get(), [&](const host_sbs_depth_field::program_t &) {
+          Microsoft::WRL::ComPtr<ID3D11ComputeShader> shader;
+          return create_producer_shader(field_spec++, shader) ? shader : nullptr;
+        }) &&
+        create_producer_shader(field_specs_end, depth_field_history_cs) &&
+        create_producer_shader(field_specs_end + 1u, text_mask_preprocess_cs) &&
+        create_producer_shader(field_specs_end + 2u, text_identity_cs) &&
+        create_producer_shader(field_specs_end + 3u, text_mask_cs);
       if (!producer_shaders_ok) {
         BOOST_LOG(error)
           << "Host SBS V2 shader initialization or source-identity verification failed; "
              "Host SBS will fail flat.";
         return;
       }
-      initialize_eye_limiter();
+      // A device that cannot create the tiled specialization uses the original program.
+      if (!create_producer_shader(1u, near_identical_tiled_preprocess_cs)) {
+        near_identical_tiled_preprocess_cs.Reset();
+      }
 
       // One fused preprocess dispatch runs for every root. Two immutable mode buffers make the
       // comparison decision explicit at b1 without rebuilding per-frame state: force/bootstrap
@@ -3076,11 +2875,8 @@ namespace models {
           }
         );
       BOOST_LOG(info)
-        << "Host SBS parallax-v2 GPU producer loaded for model '" << model.name
-        << "' (neutral raw coordinate scale " << parallax_v2_raw_coordinate_scale
-        << ", requested pop " << parallax_v2_pop.strength()
-        << ", requested gain " << parallax_v2_pop.gain()
-        << ", volume " << (volume ? "on, tune 14" : "off")
+        << "Host SBS depth passes loaded for model '" << model.name << "' (" << depth_setting.front
+        << " in front, " << depth_setting.behind << " behind, % of the picture's width"
         << "); completed fields remain separately authenticated before rendering.";
       BOOST_LOG(info)
         << "Host SBS RGB preprocess + near-identical tile fusion is active for every frame.";
@@ -3113,44 +2909,6 @@ namespace models {
         }
       }
       initialize_inference_done_events(cuda);
-      // Raw normalization record, pre-seeded to
-      // {min = 0xFFFFFFFF, max = 0, valid = 0, eligible = 0}.
-      // The fused V2 frame resolve overwrites all four words before the histogram consumes them;
-      // Frame publication resets the raw reduction identity after each inference.
-      {
-        uint32_t init_raw[4] = {0xFFFFFFFFu, 0u, 0u, 0u};
-        D3D11_BUFFER_DESC bd = {};
-        bd.Usage = D3D11_USAGE_DEFAULT;
-        bd.ByteWidth = sizeof(init_raw);
-        bd.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-        bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
-        D3D11_SUBRESOURCE_DATA sd = {init_raw, 0, 0};
-        device->CreateBuffer(&bd, &sd, &minmax_raw_buf);
-
-        D3D11_UNORDERED_ACCESS_VIEW_DESC uav = {};
-        uav.Format = DXGI_FORMAT_R32_TYPELESS;
-        uav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-        uav.Buffer.FirstElement = 0;
-        uav.Buffer.NumElements = 4;
-        uav.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
-        device->CreateUnorderedAccessView(minmax_raw_buf.Get(), &uav, &minmax_raw_uav);
-      }
-
-      // EMA'd P2/P98 bounds. initialized = 0 so the first frame seeds directly.
-      {
-        float init_ema[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        D3D11_BUFFER_DESC bd = {};
-        bd.Usage = D3D11_USAGE_DEFAULT;
-        bd.ByteWidth = sizeof(init_ema);
-        bd.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
-        bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        bd.StructureByteStride = sizeof(float) * 4;
-        D3D11_SUBRESOURCE_DATA sd = {init_ema, 0, 0};
-        device->CreateBuffer(&bd, &sd, &minmax_ema_buf);
-        device->CreateUnorderedAccessView(minmax_ema_buf.Get(), nullptr, &minmax_ema_uav);
-        device->CreateShaderResourceView(minmax_ema_buf.Get(), nullptr, &minmax_ema_srv);
-      }
-
       // The tagged depth-health state serves offline traces, Dump 3D, and live telemetry. Its
       // CPU-initialized tag is never rewritten on the GPU.
       {
@@ -3173,9 +2931,7 @@ namespace models {
         engine && exec_context && cu_stream &&
         near_identical_fused_preprocess_cs &&
         fused_preprocess_force_cbuffer && fused_preprocess_compare_cbuffer &&
-        (!normalized_depth_diagnostics_enabled || (buffer_to_tex_cs && buffer_to_tex_pad_cs)) &&
-        depth_coordinate_v2_publish_cs &&
-        minmax_raw_uav && minmax_ema_uav && minmax_ema_srv &&
+        depth_field_history_cs &&
         depth_health_state_uav && depth_health_state_srv;
       if (!mandatory_resources_ready) {
         BOOST_LOG(error) << "Depth estimator failed: required engine or Host SBS GPU resource initialization failed.";
@@ -3491,36 +3247,16 @@ namespace models {
       // TRT runtime/engines are cached globally, do not destroy them here.
     }
 
-    void mark_d3d_parallax_start(d3d_perf_slot *slot) {
+    void mark_d3d_text_start(d3d_perf_slot *slot) {
       if (slot) {
-        slot->has_parallax = true;
-        context->End(slot->parallax_start.Get());
+        context->End(slot->text_start.Get());
       }
     }
 
-    void mark_d3d_parallax_frame_stats_start(d3d_perf_slot *slot) {
+    void mark_d3d_text_end(d3d_perf_slot *slot) {
       if (slot) {
-        slot->has_parallax_frame_stats = true;
-        context->End(slot->parallax_frame_stats_start.Get());
-      }
-    }
-
-    void mark_d3d_parallax_frame_stats_end(d3d_perf_slot *slot) {
-      if (slot && slot->has_parallax_frame_stats) {
-        context->End(slot->parallax_frame_stats_end.Get());
-      }
-    }
-
-    void mark_d3d_parallax_end(d3d_perf_slot *slot) {
-      if (slot && slot->has_parallax) {
-        context->End(slot->parallax_end.Get());
-      }
-    }
-
-    void mark_d3d_parallax_subtitle_start(d3d_perf_slot *slot) {
-      if (slot && slot->has_parallax) {
-        slot->has_parallax_subtitle_start = true;
-        context->End(slot->parallax_subtitle_start.Get());
+        context->End(slot->text_end.Get());
+        slot->has_text = true;
       }
     }
 
@@ -3531,40 +3267,6 @@ namespace models {
       text_identity.reset();
       completed_text = {};
       text_matte_commands = false;
-      depth_coordinate_v2_cbuffer.Reset();
-      depth_coordinate_v2_partials_buf.Reset();
-      depth_coordinate_v2_partials_uav.Reset();
-      depth_coordinate_v2_partials_srv.Reset();
-      depth_coordinate_v2_frame_stats_buf.Reset();
-      depth_coordinate_v2_frame_stats_uav.Reset();
-      depth_coordinate_v2_frame_stats_srv.Reset();
-      depth_coordinate_v2_histogram_buf.Reset();
-      depth_coordinate_v2_histogram_uav.Reset();
-      depth_coordinate_v2_histogram_srv.Reset();
-      depth_coordinate_v2_state_buf.Reset();
-      depth_coordinate_v2_state_uav.Reset();
-      depth_coordinate_v2_state_srv.Reset();
-      depth_coordinate_v2_coordinate_tex.Reset();
-      depth_coordinate_v2_coordinate_uav.Reset();
-      depth_coordinate_v2_coordinate_srv.Reset();
-      depth_coordinate_v2_candidate_tex.Reset();
-      depth_coordinate_v2_candidate_uav.Reset();
-      depth_coordinate_v2_candidate_srv.Reset();
-      relief_guide_tex.Reset();
-      relief_guide_srv.Reset();
-      relief_guide_uav.Reset();
-      depth_coordinate_v2_vertical_majorant_tex.Reset();
-      depth_coordinate_v2_vertical_majorant_uav.Reset();
-      depth_coordinate_v2_vertical_majorant_srv.Reset();
-      depth_coordinate_v2_vertical_conditioned_tex.Reset();
-      depth_coordinate_v2_vertical_conditioned_uav.Reset();
-      depth_coordinate_v2_vertical_conditioned_srv.Reset();
-      depth_coordinate_v2_final_tex.Reset();
-      depth_coordinate_v2_final_uav.Reset();
-      depth_coordinate_v2_final_srv.Reset();
-      depth_coordinate_v2_eye_final_tex.Reset();
-      depth_coordinate_v2_eye_final_uav.Reset();
-      depth_coordinate_v2_eye_final_srv.Reset();
     }
     void fail_parallax_v2_producer(std::string_view reason) {
       // The lazy resource initializer is the sole caller, and its sole caller immediately
@@ -3582,7 +3284,7 @@ namespace models {
     bool dispatch_text_protection() {
       if (!ensure_text_protection() ||
           !text_identity.ready() || !near_identical_transaction.dispatch ||
-          !near_identical_transaction.srv || !depth_coordinate_v2_state_srv || !depth_coordinate_v2_final_srv ||
+          !near_identical_transaction.srv || !depth_field.outputs().state || !depth_field.outputs().base ||
           !depth_health_state_srv) {
         return false;
       }
@@ -3620,10 +3322,9 @@ namespace models {
         .map_width = static_cast<UINT>(map_shape.width),
         .map_height = static_cast<UINT>(map_shape.height),
         .root = near_identical_transaction.srv.Get(),
-        .scene_state = depth_coordinate_v2_state_srv.Get(),
+        .scene_state = depth_field.outputs().state,
         .depth_health = depth_health_state_srv.Get(),
         .depth_constants = cbuffer.Get(),
-        .coordinate_constants = depth_coordinate_v2_cbuffer.Get(),
         .identity = text_identity.uav.Get(),
       };
       if (!text_protection.dispatch(context.Get(), frame)) {
@@ -3812,15 +3513,14 @@ namespace models {
       const std::uint32_t word_count,
       Microsoft::WRL::ComPtr<ID3D11Buffer> &buffer,
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> &srv,
-      Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> &uav,
-      const std::uint32_t words_per_element = 1u
+      Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> &uav
     ) {
       D3D11_BUFFER_DESC desc {};
       desc.Usage = D3D11_USAGE_DEFAULT;
       desc.ByteWidth = word_count * sizeof(std::uint32_t);
       desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
       desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-      desc.StructureByteStride = words_per_element * sizeof(std::uint32_t);
+      desc.StructureByteStride = sizeof(std::uint32_t);
       return SUCCEEDED(device->CreateBuffer(&desc, nullptr, &buffer)) &&
              SUCCEEDED(device->CreateShaderResourceView(buffer.Get(), nullptr, &srv)) &&
              SUCCEEDED(device->CreateUnorderedAccessView(buffer.Get(), nullptr, &uav));
@@ -3966,17 +3666,15 @@ namespace models {
     }
 
     bool ensure_parallax_v2_resources() {
-      using namespace depth_coordinate_v2;
       if (parallax_v2_producer_active) {
         return true;
       }
       invalidate_publication();
-      if (target_w <= 0 || target_h <= 0 || field_w <= 0 || field_h <= 0 ||
-          reduce_groups == 0) {
+      if (target_w <= 0 || target_h <= 0 || field_w <= 0 || field_h <= 0) {
         std::ostringstream reason;
-        reason << "invalid model/field/reduction dimensions model="
+        reason << "invalid model/field dimensions model="
                << target_w << 'x' << target_h << ", field="
-               << field_w << 'x' << field_h << ", reduce_groups=" << reduce_groups;
+               << field_w << 'x' << field_h;
         fail_parallax_v2_producer(reason.str());
         return false;
       }
@@ -4010,392 +3708,67 @@ namespace models {
         return false;
       }
 
-      auto create_float4_buffer = [&](
-                                    std::size_t vector_count,
-                                    const void *initial_data,
-                                    Microsoft::WRL::ComPtr<ID3D11Buffer> &buffer,
-                                    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> &srv,
-                                    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> &uav
-                                  ) {
-        const std::size_t byte_count = vector_count * sizeof(float) * 4u;
-        if (byte_count == 0 || byte_count > std::numeric_limits<UINT>::max()) {
-          return false;
-        }
-        D3D11_BUFFER_DESC desc {};
-        desc.Usage = D3D11_USAGE_DEFAULT;
-        desc.ByteWidth = static_cast<UINT>(byte_count);
-        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-        desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        desc.StructureByteStride = sizeof(float) * 4u;
-        D3D11_SUBRESOURCE_DATA init {initial_data, 0, 0};
-        return SUCCEEDED(device->CreateBuffer(
-                 &desc,
-                 initial_data ? &init : nullptr,
-                 &buffer
-               )) &&
-               SUCCEEDED(device->CreateShaderResourceView(buffer.Get(), nullptr, &srv)) &&
-               SUCCEEDED(device->CreateUnorderedAccessView(buffer.Get(), nullptr, &uav));
-      };
-
-      bool resources_ok = create_float4_buffer(
-                            static_cast<std::size_t>(reduce_groups) * 3u,
-                            nullptr,
-                            depth_coordinate_v2_partials_buf,
-                            depth_coordinate_v2_partials_srv,
-                            depth_coordinate_v2_partials_uav
-                          ) &&
-                          create_float4_buffer(
-                            frame_stats_vector_count,
-                            nullptr,
-                            depth_coordinate_v2_frame_stats_buf,
-                            depth_coordinate_v2_frame_stats_srv,
-                            depth_coordinate_v2_frame_stats_uav
-                          );
-      resources_ok = resources_ok && create_float4_buffer(
-        static_cast<std::size_t>(reduce_groups) * 128u,
-        nullptr,
-        depth_coordinate_v2_histogram_buf,
-        depth_coordinate_v2_histogram_srv,
-        depth_coordinate_v2_histogram_uav
-      );
-
-      resources_ok = resources_ok &&
-                     create_float4_buffer(
-                       state_vector_count,
-                       state_initial_words.data(),
-                       depth_coordinate_v2_state_buf,
-                       depth_coordinate_v2_state_srv,
-                       depth_coordinate_v2_state_uav
-                     );
-
-      D3D11_TEXTURE2D_DESC texture_desc {};
-      texture_desc.Width = static_cast<UINT>(field_w);
-      texture_desc.Height = static_cast<UINT>(field_h);
-      texture_desc.MipLevels = 1;
-      texture_desc.ArraySize = 1;
-      texture_desc.Format = DXGI_FORMAT_R32_FLOAT;
-      texture_desc.SampleDesc.Count = 1;
-      texture_desc.Usage = D3D11_USAGE_DEFAULT;
-      texture_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-      auto create_float_texture = [&](
-                                    Microsoft::WRL::ComPtr<ID3D11Texture2D> &texture,
-                                  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> *srv,
-                                  Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> &uav
-                                  ) {
-        return SUCCEEDED(device->CreateTexture2D(&texture_desc, nullptr, &texture)) &&
-               (!srv || SUCCEEDED(device->CreateShaderResourceView(
-                           texture.Get(),
-                           nullptr,
-                           srv->ReleaseAndGetAddressOf()
-                         ))) &&
-               SUCCEEDED(device->CreateUnorderedAccessView(texture.Get(), nullptr, &uav));
-      };
-      resources_ok = resources_ok &&
-                     create_float_texture(
-                        depth_coordinate_v2_candidate_tex,
-                        &depth_coordinate_v2_candidate_srv,
-                        depth_coordinate_v2_candidate_uav
-                      ) &&
-                     create_float_texture(
-                       depth_coordinate_v2_vertical_majorant_tex,
-                       &depth_coordinate_v2_vertical_majorant_srv,
-                       depth_coordinate_v2_vertical_majorant_uav
-                     ) &&
-                     create_float_texture(
-                       depth_coordinate_v2_vertical_conditioned_tex,
-                       &depth_coordinate_v2_vertical_conditioned_srv,
-                       depth_coordinate_v2_vertical_conditioned_uav
-                     ) &&
-                     create_float_texture(
-                       depth_coordinate_v2_final_tex,
-                       &depth_coordinate_v2_final_srv,
-                       depth_coordinate_v2_final_uav
-                     );
-      if (resources_ok && volume) {
-        auto guide_desc = texture_desc;
-        guide_desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-        resources_ok = SUCCEEDED(device->CreateTexture2D(&guide_desc, nullptr, &relief_guide_tex)) &&
-                       SUCCEEDED(device->CreateShaderResourceView(relief_guide_tex.Get(), nullptr, &relief_guide_srv)) &&
-                       SUCCEEDED(device->CreateUnorderedAccessView(relief_guide_tex.Get(), nullptr, &relief_guide_uav));
-      }
-      if (resources_ok && depth_coordinate_v2_eye_limit_cs) {
-        // Twice the field height: left-eye rows, then right-eye rows. A failure here only loses
-        // the research field; the Base view then has no companion and renders as before.
-        auto eye_desc = texture_desc;
-        eye_desc.Height *= 2u;
-        const bool eye_ok =
-          SUCCEEDED(device->CreateTexture2D(&eye_desc, nullptr, &depth_coordinate_v2_eye_final_tex)) &&
-          SUCCEEDED(device->CreateShaderResourceView(
-            depth_coordinate_v2_eye_final_tex.Get(),
-            nullptr,
-            &depth_coordinate_v2_eye_final_srv
-          )) &&
-          SUCCEEDED(device->CreateUnorderedAccessView(
-            depth_coordinate_v2_eye_final_tex.Get(),
-            nullptr,
-            &depth_coordinate_v2_eye_final_uav
-          )) &&
-          host_sbs_eye_field::attach(depth_coordinate_v2_final_srv.Get(), depth_coordinate_v2_eye_final_srv.Get());
-        if (!eye_ok) {
-          depth_coordinate_v2_eye_final_tex.Reset();
-          depth_coordinate_v2_eye_final_uav.Reset();
-          depth_coordinate_v2_eye_final_srv.Reset();
-          BOOST_LOG(warning) << "Host SBS per-eye limiter resources unavailable; using the Base field.";
-        }
-      }
-
-      const constants_t constants {
-        .raw_coordinate_scale = parallax_v2_raw_coordinate_scale,
-        .collapse_abs_epsilon = collapse_abs_epsilon,
-        .coordinate_reserved0 = parallax_v2_pop.adjustment(),
-        .coordinate_reserved1 = 0.0f,
-        .requested_gain = parallax_v2_pop.gain(),
-        .max_horizontal_slope = max_horizontal_slope,
-        .direct_container_limit = direct_container_limit,
-        .convergence_curve_default = convergence_curve_default,
-        .joint_plane_mode = joint_plane_mode,
-        .joint_plane_reserved0 = volume ? 1u : 0u,
-        .joint_plane_reserved1 = parallax_v2_pop.volume_weight_bits(volume),
-        .joint_plane_reserved2 = parallax_v2_pop.volume_control(volume),
-      };
-      D3D11_BUFFER_DESC constants_desc {};
-      constants_desc.Usage = D3D11_USAGE_DEFAULT;
-      constants_desc.ByteWidth = sizeof(constants);
-      constants_desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-      D3D11_SUBRESOURCE_DATA constants_data {&constants, 0, 0};
-      resources_ok = resources_ok && SUCCEEDED(device->CreateBuffer(
-        &constants_desc,
-        &constants_data,
-        &depth_coordinate_v2_cbuffer
-      ));
-      resources_ok = resources_ok && ensure_subtitle_resources();
-
-      if (!resources_ok) {
+      if (!ensure_subtitle_resources()) {
         fail_parallax_v2_producer("GPU resource allocation failed"sv);
         return false;
       }
-
-      const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-      context->ClearUnorderedAccessViewFloat(depth_coordinate_v2_candidate_uav.Get(), clear);
-      context->ClearUnorderedAccessViewFloat(
-        depth_coordinate_v2_vertical_majorant_uav.Get(),
-        clear
-      );
-      context->ClearUnorderedAccessViewFloat(
-        depth_coordinate_v2_vertical_conditioned_uav.Get(),
-        clear
-      );
-      context->ClearUnorderedAccessViewFloat(depth_coordinate_v2_final_uav.Get(), clear);
-      if (depth_coordinate_v2_eye_final_uav) {
-        context->ClearUnorderedAccessViewFloat(depth_coordinate_v2_eye_final_uav.Get(), clear);
-      }
       parallax_v2_producer_active = true;
       BOOST_LOG(info)
-        << "Host SBS adaptive plane: foreground-adjusted zero, robust Host depth scale, "
-           "strength-linked depth floor, linear mapping, per-group text targets; "
-        << "maximum per-eye source-U displacement=" << depth_coordinate_v2::direct_container_limit
-        << ", source clock=monotonic microseconds.";
-      BOOST_LOG(info)
-        << "Host SBS V2 GPU producer active on one "
-        << target_w << 'x' << target_h << " fused convex2x analysis/live grid"
-        << "; the candidate feeds the 75% vertical upper and 25% vertical lower envelope "
-           "followed by one horizontal majorant; the renderer will authenticate its first "
-           "completed field before the one-time "
-           "V2-or-flat latch.";
+        << "Host SBS depth is active on one " << target_w << 'x' << target_h
+        << " fused convex2x analysis/live grid; source clock=monotonic microseconds; the renderer "
+           "will authenticate its first completed field before the one-time V2-or-flat latch.";
       return true;
     }
 
-    bool upload_parallax_v2_observation_constants(float gain) {
-      if (!depth_coordinate_v2_cbuffer) {
+    // The passes are laid out for the picture's cells. Moving a video window keeps them; another
+    // size of it lays them out anew, which also forgets what earlier pictures left, as the change
+    // of the analysis domain does for every other history.
+    bool lay_out_depth_field(const depth_input_region_t &region) {
+      const auto content = live_field_content(region);
+      if (!content) {
         return false;
       }
-      using namespace depth_coordinate_v2;
-      const constants_t constants {
-        .raw_coordinate_scale = parallax_v2_raw_coordinate_scale,
-        .collapse_abs_epsilon = collapse_abs_epsilon,
-        .coordinate_reserved0 = parallax_v2_pop.adjustment(),
-        .coordinate_reserved1 = previous_pad_gain,
-        .requested_gain = gain,
-        .max_horizontal_slope = max_horizontal_slope,
-        .direct_container_limit = direct_container_limit,
-        .convergence_curve_default = convergence_curve_default,
-        .joint_plane_mode = joint_plane_mode,
-        .joint_plane_reserved0 = volume ? 1u : 0u,
-        .joint_plane_reserved1 = parallax_v2_pop.volume_weight_bits(volume),
-        .joint_plane_reserved2 = parallax_v2_pop.volume_control(volume),
-        .joint_observation_timestamp_low = static_cast<std::uint32_t>(pending_root->observation_timestamp_us),
-        .joint_observation_timestamp_high = static_cast<std::uint32_t>(pending_root->observation_timestamp_us >> 32u),
-        .joint_observation_reserved0 = 0u,
-        .joint_observation_reserved1 = 0u,
-      };
-      context->UpdateSubresource(depth_coordinate_v2_cbuffer.Get(), 0, nullptr, &constants, 0, 0);
-      return true;
+      const auto area = depth_field_area(live_field_shape(), *content);
+      if (depth_field.outputs().base && depth_field.area() == area) {
+        return true;
+      }
+      if (!depth_field.configure(context.Get(), area)) {
+        return false;
+      }
+      const auto &fields = depth_field.outputs();
+      return host_sbs_eye_field::attach(fields.base, fields.eyes, fields.rows);
     }
 
-    bool dispatch_parallax_v2_frame_publication(d3d_perf_slot *perf_slot) {
-      if (!parallax_v2_producer_active) {
+    // What this picture leaves for the next one besides its field: itself for the comparison, the
+    // record of its owner and the health words. A picture that keeps its depth runs no group here,
+    // so all of it stays the owner's.
+    bool dispatch_depth_history(const bool skip_input_history) {
+      if (!upload_near_identical_history_owner_constants(skip_input_history)) {
         return false;
       }
-      if (!upload_parallax_v2_observation_constants(parallax_v2_pop.gain())) {
-        return false;
-      }
-
-      mark_d3d_parallax_frame_stats_start(perf_slot);
-      const host_sbs_v2_gpu::moments_frame_command_t command {
-        .constants = {
-          .depth = cbuffer.Get(),
-          .coordinate_v2 = depth_coordinate_v2_cbuffer.Get(),
-        },
-        .moments_shader = depth_coordinate_v2_moments_cs.Get(),
-        .frame_resolve_shader = depth_coordinate_v2_frame_resolve_cs.Get(),
-        .raw_depth = tensor_out_srv.Get(),
-        .analysis_domain = analysis_domain.srv.Get(),
-        .partials_output = depth_coordinate_v2_partials_uav.Get(),
-        .partials = depth_coordinate_v2_partials_srv.Get(),
-        .frame_stats_output = depth_coordinate_v2_frame_stats_uav.Get(),
-        .minmax_raw_output = minmax_raw_uav.Get(),
-        .moments_dispatch = parallax_v2_dispatch_command(reduce_groups, 1u, 1u, near_identical_gpu_infer_reduce_byte_offset),
-        .frame_resolve_dispatch = parallax_v2_dispatch_command(1u, 1u, 1u, near_identical_gpu_infer_one_byte_offset),
-        .histogram_shader = depth_coordinate_v2_histogram_cs.Get(),
-        .quantile_shader = depth_coordinate_v2_publish_cs.Get(),
-        .frame_stats = depth_coordinate_v2_frame_stats_srv.Get(),
-        .histogram_output = depth_coordinate_v2_histogram_uav.Get(),
-        .histogram = depth_coordinate_v2_histogram_srv.Get(),
-        .publication_outputs = host_sbs_v2_gpu::frame_publication_outputs_t {
-          .minmax_ema = minmax_ema_uav.Get(),
-          .depth_health = depth_health_state_uav.Get(),
-          .camera_state = depth_coordinate_v2_state_uav.Get(),
-        },
+      ID3D11Buffer *constants[2] = {cbuffer.Get(), near_identical_cbuffer.Get()};
+      ID3D11ShaderResourceView *inputs[2] = {depth_field.outputs().state, tensor_in_srv.Get()};
+      ID3D11UnorderedAccessView *outputs[3] = {
+        tensor_previous_input_uav.Get(),
+        near_identical_history_owner.uav.Get(),
+        depth_health_state_uav.Get(),
       };
-      const bool recorded = host_sbs_v2_gpu::record_moments_frame(
-        context.Get(),
-        command
+      context->CSSetConstantBuffers(0u, 2u, constants);
+      context->CSSetShaderResources(0u, 2u, inputs);
+      context->CSSetUnorderedAccessViews(0u, 3u, outputs, nullptr);
+      context->CSSetShader(depth_field_history_cs.Get(), nullptr, 0u);
+      dispatch_infer_postprocess(
+        (static_cast<UINT>(target_w) + 15u) / 16u,
+        (static_cast<UINT>(target_h) + 15u) / 16u,
+        1u,
+        near_identical_gpu_infer_grid16_byte_offset
       );
-      return recorded;
-    }
-
-    bool dispatch_parallax_v2_producer(d3d_perf_slot *perf_slot, const bool skip_input_history, const bool remap = false) {
-      if (!parallax_v2_producer_active) {
-        return false;
-      }
-
-      const auto content = live_field_content(pending_root->input_region);
-      const bool use_compact_limiters =
-        depth_coordinate_v2_vertical_limit_compact_cs && depth_coordinate_v2_limit_compact_cs &&
-        !gpu_undecided_postprocess_pending() && !normalized_depth_diagnostics_enabled &&
-        !pending_root->dump_forced && !completion_dump_snapshot_requested &&
-        pending_root->input_region.is_video_region() &&
-        content && content->valid(live_field_shape()) &&
-        content->right - content->left > depth_coordinate_v2::limiter_serial_max_lines &&
-        (content->left != 0u || content->right < static_cast<std::uint32_t>(field_w));
-
-      // The relief halo samples the full replicated field, including on pad remaps.
-      const bool relief = volume && parallax_v2_pop.volume_weight() > 1.0f;
-      const bool use_compact_map = !relief && use_compact_limiters && depth_coordinate_v2_map_compact_cs;
-      const auto map_width = use_compact_map && skip_input_history ?
-                               content->width() :
-                               static_cast<UINT>(target_w);
-
-      const bool eye_pass = depth_coordinate_v2_eye_limit_cs && depth_coordinate_v2_eye_final_uav &&
-                            depth_coordinate_v2_eye_limit_cbuffers[0u] && depth_coordinate_v2_eye_limit_cbuffers[1u];
-
-      // Camera publication above uses the unmodified pad gain for D. Only mapping gets
-      // the window boost, before the display bound and both spatial limiters. The next
-      // publication always restores the pad gain, including on return to full screen.
-      if (window_multiplier != 1.0f && !upload_parallax_v2_observation_constants(parallax_v2_pop.gain() * window_multiplier)) {
-        return false;
-      }
-
-      // Mapping publishes the history owner and may copy NCHW input. An explicit Dump 3D
-      // separately materializes the full-size canonical-coordinate field.
-      const auto geometry_dispatch = [&](UINT x, UINT y, UINT z, std::uint32_t offset) {
-        return remap ? host_sbs_v2_gpu::dispatch_command_t::indirect(pad_dispatch.Get(), offset) :
-                       parallax_v2_dispatch_command(x, y, z, offset);
-      };
-      const host_sbs_v2_gpu::base_geometry_command_t command {
-        .constants = {
-          .depth = cbuffer.Get(),
-          .coordinate_v2 = depth_coordinate_v2_cbuffer.Get(),
-        },
-        .near_identical_constants = near_identical_cbuffer.Get(),
-        .map_shader = use_compact_map ? depth_coordinate_v2_map_compact_cs.Get() : depth_coordinate_v2_map_cs.Get(),
-        .vertical_shader = use_compact_limiters ? depth_coordinate_v2_vertical_limit_compact_cs.Get() :
-                                                  depth_coordinate_v2_vertical_limit_cs.Get(),
-        .horizontal_shader = use_compact_limiters ? depth_coordinate_v2_limit_compact_cs.Get() :
-                                                    depth_coordinate_v2_limit_cs.Get(),
-        .raw_depth = tensor_out_srv.Get(),
-        .state = depth_coordinate_v2_state_srv.Get(),
-        .analysis_domain = analysis_domain.srv.Get(),
-        .minmax_ema = minmax_ema_srv.Get(),
-        .current_model_input = tensor_in_srv.Get(),
-        .depth_health_state = depth_health_state_srv.Get(),
-        .candidate = depth_coordinate_v2_candidate_srv.Get(),
-        .vertical_conditioned = depth_coordinate_v2_vertical_conditioned_srv.Get(),
-        .candidate_output = depth_coordinate_v2_candidate_uav.Get(),
-        .previous_model_input_output = tensor_previous_input_uav.Get(),
-        .history_owner_output = near_identical_history_owner.uav.Get(),
-        .vertical_majorant_output = depth_coordinate_v2_vertical_majorant_uav.Get(),
-        .vertical_conditioned_output = depth_coordinate_v2_vertical_conditioned_uav.Get(),
-        .final_output = depth_coordinate_v2_final_uav.Get(),
-        .map_dispatch = geometry_dispatch(
-          (map_width + 15u) / 16u,
-          (target_h + 15) / 16,
-          1u,
-          near_identical_gpu_infer_grid16_byte_offset
-        ),
-        .vertical_dispatch = geometry_dispatch(
-          host_sbs_v2_gpu::limiter_groups(static_cast<UINT>(field_w)),
-          1u,
-          1u,
-          near_identical_gpu_infer_columns_byte_offset
-        ),
-        .horizontal_dispatch = geometry_dispatch(
-          host_sbs_v2_gpu::limiter_groups(static_cast<UINT>(field_h)),
-          1u,
-          1u,
-          near_identical_gpu_infer_rows_byte_offset
-        ),
-        .map_start = perf_slot && perf_slot->has_parallax ?
-                       (remap ? perf_slot->remap_map_start.Get() : perf_slot->parallax_map_start.Get()) : nullptr,
-        .limits_start = perf_slot ? (remap ? perf_slot->remap_limits_start.Get() : perf_slot->parallax_limits_start.Get()) : nullptr,
-        .relief_shader = relief ? depth_coordinate_v2_relief_cs.Get() : nullptr,
-        .relief_guide = relief ? relief_guide_srv.Get() : nullptr,
-        .relief_guide_output = relief ? relief_guide_uav.Get() : nullptr,
-      };
-      if (!host_sbs_v2_gpu::record_base_geometry(context.Get(), command)) {
-        return false;
-      }
-      if (eye_pass) {
-        // Same vertical share and the same (possibly GPU-gated) dispatch as the horizontal
-        // majorant just recorded, so both fields always describe the same frame.
-        const host_sbs_v2_gpu::eye_limit_command_t eye_command {
-          .constants = command.constants,
-          .near_identical_constants = command.near_identical_constants,
-          .eye_constants = depth_coordinate_v2_eye_limit_cbuffers[use_compact_limiters ? 1u : 0u].Get(),
-          .shader = depth_coordinate_v2_eye_limit_cs.Get(),
-          .vertical_conditioned = depth_coordinate_v2_vertical_conditioned_srv.Get(),
-          .eye_output = depth_coordinate_v2_eye_final_uav.Get(),
-          .dispatch = command.horizontal_dispatch,
-        };
-        if (!host_sbs_v2_gpu::record_eye_limit(context.Get(), eye_command)) {
-          return false;
-        }
-      }
-      if (remap) {
-        if (command.map_start && command.limits_start) {
-          perf_slot->has_remap = true;
-        }
-      } else {
-        if (command.map_start) {
-          perf_slot->has_parallax_map_start = true;
-        }
-        if (command.limits_start) {
-          perf_slot->has_parallax_limits_start = true;
-        }
-      }
-
-      ID3D11Buffer *null_constants[2] = {nullptr, nullptr};
-      context->CSSetConstantBuffers(1, 2, null_constants);
+      ID3D11Buffer *null_constants[2] = {};
+      ID3D11ShaderResourceView *null_inputs[2] = {};
+      ID3D11UnorderedAccessView *null_outputs[3] = {};
+      context->CSSetUnorderedAccessViews(0u, 3u, null_outputs, nullptr);
+      context->CSSetShaderResources(0u, 2u, null_inputs);
+      context->CSSetConstantBuffers(0u, 2u, null_constants);
       return true;
     }
 
@@ -4476,8 +3849,8 @@ namespace models {
         .subtitle_domain = {pending_root->input_region.width(), pending_root->input_region.height(),
           static_cast<std::uint32_t>(field_w), static_cast<std::uint32_t>(field_h),
           content.left, content.top, content.right, content.bottom},
-        .raw_coordinate_scale = parallax_v2_raw_coordinate_scale,
-        .joint_plane_mode = joint_plane_mode,
+        .depth_setting = pending_root->depth_setting,
+        .window_multiplier = pending_root->window_multiplier,
         .expected_work = cuda_conditional_graph::work_flags_value(pending_root->subtitle_work),
         .submission_class = gpu_undecided_postprocess_pending() ?
                               publication_receipt::submission_class_e::gpu_undecided :
@@ -4486,26 +3859,22 @@ namespace models {
         .host_subtitle_outcome = pending_gpu_trace_append.host_subtitle_outcome,
         .depth_only_history = pending_root->depth_only_history,
         .text_given = pending_root->text_given,
-        .pop_strength = parallax_v2_pop.strength(),
       };
     }
 
     void snapshot_pending_publication_receipt() {
       current_publication = pending_publication_expected();
-      remap_prior_gain = pending_root->remap_on_reuse ? pending_root->prior_pad_gain : 0.f;
+      current_publication_remapped = pending_root->remap_on_reuse;
       publication_readback.submit(
         {{
           near_identical_transaction.buffer.Get(),
           near_identical_history_owner.buffer.Get(),
           text_identity.buffer.Get(),
-          depth_coordinate_v2_state_buf.Get(),
-          minmax_ema_buf.Get(),
+          depth_field.state_buffer(),
           depth_health_state_buf.Get(),
           gpu_outcome_buffer.Get(),
         }},
-        current_publication,
-        diagnostics_enabled ? depth_coordinate_v2_frame_stats_buf.Get() : nullptr,
-        parallax_v2_pop.adjustment(), parallax_v2_pop.volume_percent()
+        current_publication
       );
     }
 
@@ -4520,12 +3889,11 @@ namespace models {
       auto result = publication_readback.poll(publication_generation);
       consume_completion_diagnostics(result);
       for (std::size_t i = 0; i < result.rejected_count; ++i) {
-        // A stale receipt must never invalidate a newer pad position.
-        if (remap_prior_gain != 0.f && publication_is_current(result.rejected[i])) {
+        // A stale receipt must never invalidate a newer setting.
+        if (current_publication_remapped && publication_is_current(result.rejected[i])) {
           gpu_undecided_requires_force_infer_refresh = true;
-          previous_pad_gain = remap_prior_gain;
-          pad_remap_pending = true;
-          pad_retry_pending = true;
+          setting_pending = true;
+          setting_retry = true;
           invalidate_publication();
         }
       }
@@ -4625,117 +3993,10 @@ namespace models {
 
     }
 
-    bool ensure_parallax_v2_coordinate_diagnostic_resource() {
-      if (depth_coordinate_v2_coordinate_tex && depth_coordinate_v2_coordinate_uav &&
-          depth_coordinate_v2_coordinate_srv) {
-        return true;
-      }
-      if (!parallax_v2_producer_active || target_w <= 0 || target_h <= 0) {
-        return false;
-      }
-      if (!depth_coordinate_v2_coordinate_diagnostic_cs) {
-        const auto diagnostic_sources = host_sbs_shader_cache::snapshot_sources(
-          shader_root,
-          host_sbs_shader_cache::parallax_v2_coordinate_diagnostic_specs
-        );
-        if (!diagnostic_sources || !create_shader(diagnostic_sources, host_sbs_shader_cache::depth_coordinate_v2_coordinate_diagnostic, depth_coordinate_v2_coordinate_diagnostic_cs)) {
-          if (!depth_coordinate_v2_coordinate_diagnostic_error_logged) {
-            BOOST_LOG(warning)
-              << "Host SBS V2 canonical-coordinate Dump 3D shader is unavailable; "
-                 "live rendering remains active.";
-            depth_coordinate_v2_coordinate_diagnostic_error_logged = true;
-          }
-          return false;
-        }
-      }
-
-      D3D11_TEXTURE2D_DESC desc {};
-      desc.Width = static_cast<UINT>(field_w);
-      desc.Height = static_cast<UINT>(field_h);
-      desc.MipLevels = 1;
-      desc.ArraySize = 1;
-      desc.Format = DXGI_FORMAT_R32_FLOAT;
-      desc.SampleDesc.Count = 1;
-      desc.Usage = D3D11_USAGE_DEFAULT;
-      desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-      const bool created =
-        SUCCEEDED(device->CreateTexture2D(
-          &desc,
-          nullptr,
-          depth_coordinate_v2_coordinate_tex.ReleaseAndGetAddressOf()
-        )) &&
-        SUCCEEDED(device->CreateShaderResourceView(
-          depth_coordinate_v2_coordinate_tex.Get(),
-          nullptr,
-          depth_coordinate_v2_coordinate_srv.ReleaseAndGetAddressOf()
-        )) &&
-        SUCCEEDED(device->CreateUnorderedAccessView(
-          depth_coordinate_v2_coordinate_tex.Get(),
-          nullptr,
-          depth_coordinate_v2_coordinate_uav.ReleaseAndGetAddressOf()
-        ));
-      if (!created) {
-        depth_coordinate_v2_coordinate_tex.Reset();
-        depth_coordinate_v2_coordinate_uav.Reset();
-        depth_coordinate_v2_coordinate_srv.Reset();
-        if (!depth_coordinate_v2_coordinate_diagnostic_error_logged) {
-          BOOST_LOG(warning)
-            << "Host SBS V2 could not allocate the Dump 3D canonical-coordinate texture; "
-               "live rendering is unaffected.";
-          depth_coordinate_v2_coordinate_diagnostic_error_logged = true;
-        }
-      }
-      return created;
-    }
-
-    bool dispatch_parallax_v2_coordinate_diagnostic() {
-      if (!ensure_parallax_v2_coordinate_diagnostic_resource()) {
-        return false;
-      }
-
-      ID3D11Buffer *constant_buffers[2] = {
-        cbuffer.Get(),
-        depth_coordinate_v2_cbuffer.Get(),
-      };
-      ID3D11ShaderResourceView *inputs[3] = {
-        tensor_out_srv.Get(),
-        depth_coordinate_v2_state_srv.Get(),
-        analysis_domain.srv.Get(),
-      };
-      context->CSSetShader(
-        depth_coordinate_v2_coordinate_diagnostic_cs.Get(),
-        nullptr,
-        0
-      );
-      context->CSSetConstantBuffers(0, 2, constant_buffers);
-      context->CSSetShaderResources(0, 3, inputs);
-      context->CSSetUnorderedAccessViews(
-        0,
-        1,
-        depth_coordinate_v2_coordinate_uav.GetAddressOf(),
-        nullptr
-      );
-      context->Dispatch(
-        (static_cast<UINT>(field_w) + 15u) / 16u,
-        (static_cast<UINT>(field_h) + 15u) / 16u,
-        1u
-      );
-
-      ID3D11ShaderResourceView *null_srvs[3] = {nullptr, nullptr, nullptr};
-      ID3D11UnorderedAccessView *null_uav = nullptr;
-      ID3D11Buffer *null_constant = nullptr;
-      context->CSSetShaderResources(0, 3, null_srvs);
-      context->CSSetUnorderedAccessViews(0, 1, &null_uav, nullptr);
-      context->CSSetConstantBuffers(1, 1, &null_constant);
-      return true;
-    }
-
     struct completion_snapshot_validity_t {
       bool raw_model_depth = false;
       bool model_input = false;
       bool composite = false;
-      bool coordinate = false;
-      bool base_diagnostics = false;
     };
 
     struct completed_depth_metadata_t {
@@ -4750,13 +4011,10 @@ namespace models {
       bool gpu_undecided = false;
       completion_snapshot_validity_t snapshots;
       std::shared_ptr<const host_sbs_subtitle_publication::views_t> subtitle_draw_publication;
-      // What the observation's field was mapped with. The estimator's own strength may already
+      // What the observation's field was laid out with. The estimator's own setting may already
       // be the next root's by the time the observation is handed on.
-      float requested_pop_strength = 0.0f;
-      float requested_gain = 0.0f;
-      float mapping_multiplier = 1.0f;
-      float zero_adjustment = 0.0f;
-      int volume_percent = -1;
+      stereo_depth::setting_t depth_setting {};
+      float window_multiplier = 1.0f;
     };
 
     // Both completion paths call this only after ordered postprocess, receipt and debug copies.
@@ -4774,6 +4032,8 @@ namespace models {
         .subtitle_work_suppressed = depth_optional_work_suppresses_subtitle(pending_root->optional_work),
         .gpu_undecided = gpu_undecided_postprocess_pending(),
         .snapshots = snapshots,
+        .depth_setting = pending_root->depth_setting,
+        .window_multiplier = pending_root->window_multiplier,
       };
       focus_rvm.publish(context.Get(), completed);
       if (diagnostics_enabled && completed.focus_coefficients) {
@@ -4783,18 +4043,13 @@ namespace models {
                           << " retained=" << retained_mattes;
         }
       }
-      completed.requested_pop_strength = parallax_v2_pop.strength();
-      completed.requested_gain = parallax_v2_pop.gain();
-      completed.mapping_multiplier = window_multiplier;
-      completed.zero_adjustment = parallax_v2_pop.adjustment();
-      completed.volume_percent = volume ? parallax_v2_pop.volume_percent() : -1;
       if (!completed.gpu_undecided) {
         gpu_undecided_requires_force_infer_refresh = false;
       }
       if (text_protection_enabled && !completed.subtitle_work_suppressed &&
           completed_text.text_matte) {
         completed.subtitle_draw_publication = subtitle_draw_pool.publish(device.Get(), context.Get(), {
-          depth_coordinate_v2_final_srv.Get(), depth_coordinate_v2_state_srv.Get(),
+          depth_field.outputs().base, depth_field.outputs().state,
           completed_text.text_matte.Get(), completed_text.source.Get(),
           completed_text.identity.Get()
         });
@@ -4835,10 +4090,7 @@ namespace models {
       r.focus_coefficients = completed.focus_coefficients;
       r.focus_width = completed.focus_width;
       r.focus_height = completed.focus_height;
-      r.depth = normalized_depth.srv;
       r.depth_health_state = depth_health_state_srv;
-      r.depth_frame_state = minmax_ema_srv;
-      r.ema_motion_mask = ema_motion_mask.srv;
       r.raw_model_depth = tensor_out_srv;
       if (completed.snapshots.raw_model_depth) {
         r.raw_model_depth_snapshot = raw_snapshot_srv;
@@ -4859,18 +4111,8 @@ namespace models {
         }
       }
       if (parallax_v2_producer_active) {
-        if (completed.snapshots.coordinate) {
-          r.v2_coordinate = depth_coordinate_v2_coordinate_srv;
-        }
-        r.base_diagnostics_omitted = !completed.snapshots.base_diagnostics;
-        if (!r.base_diagnostics_omitted) {
-          r.v2_candidate_parallax = depth_coordinate_v2_candidate_srv;
-          r.v2_vertical_majorant = depth_coordinate_v2_vertical_majorant_srv;
-          r.v2_vertical_conditioned = depth_coordinate_v2_vertical_conditioned_srv;
-        }
-        r.v2_base_final_parallax = depth_coordinate_v2_final_srv;
-        r.v2_state = depth_coordinate_v2_state_srv;
-        r.v2_frame_stats = depth_coordinate_v2_frame_stats_srv;
+        r.v2_base_final_parallax = depth_field.outputs().base;
+        r.v2_state = depth_field.outputs().state;
         const auto calibration_shape = calibrated_dav2_shape();
         if (calibration_shape &&
             host_sbs_v2_depth_shape_is_authenticated(*calibration_shape)) {
@@ -4901,14 +4143,8 @@ namespace models {
           r.gpu_trace_provenance = gpu_trace_provenance;
         }
         r.parallax_v2_producer_active = true;
-        r.parallax_v2_raw_coordinate_scale = parallax_v2_raw_coordinate_scale;
-        r.parallax_v2_requested_pop_strength = completed.requested_pop_strength;
-        r.parallax_v2_requested_gain = completed.requested_gain;
-        r.parallax_v2_window_multiplier = completed.mapping_multiplier;
-        r.parallax_v2_zero_adjustment = completed.zero_adjustment;
-        r.parallax_v2_volume = volume && completed.volume_percent != 0;
-        r.parallax_v2_volume_percent = completed.volume_percent;
-        r.parallax_v2_joint_plane_mode = joint_plane_mode;
+        r.depth_setting = completed.depth_setting;
+        r.window_multiplier = completed.window_multiplier;
       }
       r.raw_width = target_w;
       r.raw_height = target_h;
@@ -5023,7 +4259,7 @@ namespace models {
       } else {
         input_domain_reset = prepare_pending_input_domain();
         completion_dump_snapshot_requested = snapshot_requested;
-        if (!normalize_depth_output(d3d_timer, input_domain_reset)) {
+        if (!publish_completed_root(d3d_timer, input_domain_reset)) {
           mark_d3d_post_end(d3d_timer);
           return {};
         }
@@ -5046,12 +4282,7 @@ namespace models {
       // Dump 3D copies the exact completed input and output, outside the live postprocess interval.
       // For ROI this uses the pending crop-local domain and its exact tensor-content rectangle.
       completion_snapshot_validity_t snapshots;
-      // An indirect dispatch can preserve padding from an earlier compact completion. Expose
-      // the diagnostic fields only when their writer is known to have filled the full grid.
-      snapshots.base_diagnostics = normalized_depth_diagnostics_enabled ||
-                                   (snapshot_requested && !gpu_undecided_postprocess_pending());
       if (snapshot_requested && !gpu_undecided_postprocess_pending()) {
-        snapshots.coordinate = dispatch_parallax_v2_coordinate_diagnostic();
         snapshots.raw_model_depth = snapshot_buffer(
           tensor_out_buf.Get(),
           raw_snapshot_buf,
@@ -5336,25 +4567,18 @@ namespace models {
 
       D3D11_BUFFER_DESC cb_desc = {};
       cb_desc.Usage = D3D11_USAGE_IMMUTABLE;
-      cb_desc.ByteWidth = 64;  // shared depth-pass cbuffer (16 floats/uints; see below)
+      cb_desc.ByteWidth = 64;  // shared depth-pass cbuffer (16 words; see below)
       cb_desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 
-      // Shared depth-pass constants, 16 scalars = 4 float4 registers. THIS fill is the
+      // Shared depth-pass constants, 16 words = 4 registers. THIS fill is the
       // single source of truth for the canonical layout in
-      // shaders/directx/include/depth_constants.hlsl -- every cbf[N] below must stay
-      // slot-for-slot with the include (which every depth shader #includes). To add a
-      // field: append it here AND to the include.
+      // shaders/directx/include/depth_constants.hlsl -- every cb[N] below must stay
+      // slot-for-slot with the include (which every pass on the network's grid #includes). To add
+      // a field: append it here AND to the include. Words 3 to 8 are reserved and stay zero.
       uint32_t cb[16] = {};
-      float *cbf = (float *) cb;
       cb[0] = (uint32_t) target_w;
       cb[1] = (uint32_t) target_h;
       cb[2] = (uint32_t) color_mode;
-      cbf[3] = ema_alpha;
-      cbf[4] = minmax_alpha;
-      cb[5] = reduce_groups * 256u;  // total threads for the reduction grid-stride
-      cbf[6] = ema_edge_change;
-      cbf[7] = ema_edge_gradient;
-      cbf[8] = ema_edge_strength;
       cb[9] = tensor_content.left;
       cb[10] = tensor_content.top;
       cb[11] = tensor_content.right;
@@ -5419,15 +4643,7 @@ namespace models {
       // Domain changes are rare (video selection/extent or full-frame fallback). Reset every
       // history that could otherwise compare browser pixels with video-local pixels. All writes
       // are ordered on the owning immediate context; there is no CPU readback or synchronization.
-      const std::uint32_t raw_identity[4] = {0xFFFFFFFFu, 0u, 0u, 0u};
-      const float zero4[4] = {0.0f, 0.0f, 0.0f, 0.0f};
       const UINT zero_uint4[4] = {0u, 0u, 0u, 0u};
-      if (minmax_raw_buf) {
-        context->UpdateSubresource(minmax_raw_buf.Get(), 0, nullptr, raw_identity, 0, 0);
-      }
-      if (minmax_ema_buf) {
-        context->UpdateSubresource(minmax_ema_buf.Get(), 0, nullptr, zero4, 0, 0);
-      }
       if (depth_health_state_buf) {
         context->UpdateSubresource(
           depth_health_state_buf.Get(),
@@ -5446,37 +4662,7 @@ namespace models {
           near_identical_history_owner.uav.Get(), zero_uint4
         );
       }
-      clear_normalized_depth_diagnostics();
-      if (depth_coordinate_v2_state_buf) {
-        context->UpdateSubresource(
-          depth_coordinate_v2_state_buf.Get(),
-          0,
-          nullptr,
-          depth_coordinate_v2::state_initial_words.data(),
-          0,
-          0
-        );
-      }
-      for (auto *uav : {
-             depth_coordinate_v2_partials_uav.Get(),
-             depth_coordinate_v2_frame_stats_uav.Get(),
-           }) {
-        if (uav) {
-          context->ClearUnorderedAccessViewUint(uav, zero_uint4);
-        }
-      }
-      for (auto *uav : {
-             depth_coordinate_v2_coordinate_uav.Get(),
-             depth_coordinate_v2_candidate_uav.Get(),
-             depth_coordinate_v2_vertical_majorant_uav.Get(),
-             depth_coordinate_v2_vertical_conditioned_uav.Get(),
-             depth_coordinate_v2_final_uav.Get(),
-             depth_coordinate_v2_eye_final_uav.Get(),
-           }) {
-        if (uav) {
-          context->ClearUnorderedAccessViewFloat(uav, zero4);
-        }
-      }
+      depth_field.reset(context.Get());
     }
 
     bool prepare_pending_input_domain() {
@@ -5490,81 +4676,9 @@ namespace models {
       return changed;
     }
 
-    void clear_normalized_depth_diagnostics() {
-      if (!normalized_depth.ready() || !previous_normalized_depth.ready() || !ema_motion_mask.ready()) {
-        return;
-      }
-      const float zero_depth[4] {};
-      const UINT zero_mask[4] {};
-      context->ClearUnorderedAccessViewFloat(normalized_depth.uav.Get(), zero_depth);
-      context->ClearUnorderedAccessViewFloat(previous_normalized_depth.uav.Get(), zero_depth);
-      context->ClearUnorderedAccessViewUint(ema_motion_mask.uav.Get(), zero_mask);
-    }
-
-    void dispatch_normalized_depth_diagnostics() {
-      // Rotate the two identically provisioned depth textures. The old current side becomes the
-      // immutable previous-frame SRV, while the older side becomes this completion's UAV target.
-      // This preserves the exact EMA history without a full-field CopyResource every frame.
-      std::swap(normalized_depth, previous_normalized_depth);
-
-      // Buffer to Texture: normalize disparity, classify the deterministic moving-edge
-      // stencil, apply temporal EMA, and publish the diagnostic mask in one content dispatch.
-      // Consuming the mask decision in-register removes the R32 mask round trip while retaining
-      // the exact independently observable mask. Contain-fit padding is filled afterward by a
-      // lightweight UAV copy entry point, avoiding repeated boundary-stencil work. Full-content
-      // fields remain one dispatch. MinMaxEma.frame_state makes the first valid frame snap and
-      // makes an all-invalid frame hold entirely on the GPU.
-      context->CSSetShader(buffer_to_tex_cs.Get(), nullptr, 0);
-      context->CSSetConstantBuffers(0, 1, cbuffer.GetAddressOf());
-      ID3D11ShaderResourceView *bt_srvs[4] = {
-        tensor_out_srv.Get(),
-        minmax_ema_srv.Get(),
-        previous_normalized_depth.srv.Get(),
-        analysis_domain.srv.Get(),
-      };
-      ID3D11UnorderedAccessView *bt_uavs[2] = {
-        normalized_depth.uav.Get(),
-        ema_motion_mask.uav.Get(),
-      };
-      context->CSSetShaderResources(0, 4, bt_srvs);
-      context->CSSetUnorderedAccessViews(0, 2, bt_uavs, nullptr);
-
-      dispatch_infer_postprocess(
-        (target_w + 15) / 16,
-        (target_h + 15) / 16,
-        1u,
-        near_identical_gpu_infer_grid16_byte_offset
-      );
-
-      const auto &tensor_content = pending_root->input_region.tensor_content;
-      const bool has_synthetic_padding =
-        tensor_content.left != 0u || tensor_content.top != 0u ||
-        tensor_content.right != target_w || tensor_content.bottom != target_h;
-      if (has_synthetic_padding) {
-        // The preceding dispatch has completed its UAV accesses before this dispatch begins.
-        // pad_main reads only an already-written admitted boundary texel and writes one excluded
-        // destination, so no cross-thread or cross-group dependency exists inside this pass.
-        context->CSSetShader(buffer_to_tex_pad_cs.Get(), nullptr, 0);
-        dispatch_infer_postprocess(
-          (target_w + 15) / 16,
-          (target_h + 15) / 16,
-          1u,
-          near_identical_gpu_infer_grid16_byte_offset
-        );
-      }
-
-      ID3D11UnorderedAccessView *null_uav2[2] = {nullptr, nullptr};
-      ID3D11ShaderResourceView *null_srvs[4] = {
-        nullptr, nullptr, nullptr, nullptr
-      };
-      context->CSSetUnorderedAccessViews(0, 2, null_uav2, nullptr);
-      context->CSSetShaderResources(0, 4, null_srvs);
-      dispatch_near_identical_reuse_depth();
-    }
-
-    // Publish the live V2 depth and subtitle state from finished raw disparity. The shared
-    // scale passes also supply the evaluator's optional normalized texture and motion mask.
-    bool normalize_depth_output(
+    // Queues everything a finished root leads to: the scene's depth field, the history for the next
+    // picture and the text protection. The text is the last step and changes nothing of the field.
+    bool publish_completed_root(
       d3d_perf_slot *perf_slot,
       const bool input_domain_reset
     ) {
@@ -5598,63 +4712,54 @@ namespace models {
       const auto trace_host_subtitle_outcome = subtitle_work_suppressed ?
         host_sbs_gpu_trace::host_subtitle_outcome_e::suppressed :
         host_sbs_gpu_trace::host_subtitle_outcome_e::ordinary_record;
-      // Resolve quantiles, normalization and camera state from the shared scan before mapping.
-      // The authenticated zero-group argument preserves all three on depth reuse.
-      if (!dispatch_parallax_v2_frame_publication(perf_slot)) {
+      // Only the device knows whether a GPU-undecided root ran the network or keeps the last depth.
+      // The passes then follow its arguments; a kept picture lays its depth out again if the
+      // setting changed, and leaves the field as it is otherwise.
+      const host_sbs_depth_field::decision_t decision {
+        .infer = near_identical_transaction.uav.Get(),
+        .remap = kept_dispatch_uav.Get(),
+        .new_setting = pending_root->remap_on_reuse,
+      };
+      std::array<ID3D11Query *, host_sbs_depth_field::stage_count + 1u> marks {};
+      if (perf_slot) {
+        std::ranges::transform(perf_slot->field, marks.begin(), [](const auto &query) {
+          return query.Get();
+        });
+      }
+      if (!parallax_v2_producer_active || !lay_out_depth_field(pending_root->input_region) ||
+          !depth_field.record(
+            context.Get(),
+            {
+              .raw_depth = tensor_out_srv.Get(),
+              .model_input = tensor_in_srv.Get(),
+              .timestamp_us = pending_root->observation_timestamp_us,
+              .in_front = pending_root->depth_setting.front,
+              .behind = pending_root->depth_setting.behind,
+              .window = pending_root->window_multiplier,
+            },
+            gpu_undecided_postprocess_pending() ? &decision : nullptr,
+            marks
+          )) {
+        BOOST_LOG(error) << "Host SBS could not queue the depth passes; the V2 producer is terminal.";
         mark_terminal_failure();
         return false;
       }
-      // Only a validated reuse receipt enables this one-group dispatch. Re-evaluate
-      // the floor against retained quantiles before window compensation is applied.
-      if (pending_root->remap_on_reuse && previous_pad_gain != 0.0f &&
-          !host_sbs_v2_gpu::record_state(context.Get(), {
-            .constants = {cbuffer.Get(), depth_coordinate_v2_cbuffer.Get()},
-            .shader = depth_coordinate_v2_pad_cs.Get(),
-            .frame_stats = depth_coordinate_v2_frame_stats_srv.Get(),
-            .depth_health_state = depth_health_state_srv.Get(),
-            .state_output = depth_coordinate_v2_state_uav.Get(),
-            .dispatch = host_sbs_v2_gpu::dispatch_command_t::indirect(pad_dispatch.Get(), near_identical_gpu_infer_one_byte_offset),
-          })) {
-        mark_terminal_failure();
-        return false;
+      if (perf_slot) {
+        perf_slot->has_field = true;
       }
-      mark_d3d_parallax_frame_stats_end(perf_slot);
-      // The root retains the old gain until publication for a possible repair.
-      previous_pad_gain = 0.0f;
+      setting_pending = false;
 
-      if (normalized_depth_diagnostics_enabled) {
-        dispatch_normalized_depth_diagnostics();
-      }
       // Only an explicitly maintained depth-only baseline needs the suppressed input tensor.
-      // The depth receipt still needs its owner even when the map skips the copy.
+      // The depth receipt still needs its owner even when the pass skips the copy.
       const bool skip_input_history =
         subtitle_work_suppressed && !pending_root->depth_only_history && !subtitle_publication_branch_opaque;
-      if (!upload_near_identical_history_owner_constants(skip_input_history)) {
+      if (!dispatch_depth_history(skip_input_history)) {
         fail_gpu_conditional_bridge_once(
           "GPU inference-observation history-owner constants failed"
         );
         return false;
       }
-
-      if (parallax_v2_producer_active) {
-        // Join this mapping interval with the earlier frame-publication interval. Normalized
-        // diagnostic textures are outside the sum. Both intervals sit inside depth_postprocess_gpu.
-        mark_d3d_parallax_start(perf_slot);
-      }
-      if (!dispatch_parallax_v2_producer(perf_slot, skip_input_history)) {
-        mark_terminal_failure();
-        return false;
-      }
-      // The infer and remap dispatches are mutually exclusive on the GPU.
-      // Keep the old comparison tensor and owner even when the matte is new.
-      if (pending_root->remap_on_reuse &&
-          (!upload_near_identical_history_owner_constants(true, true) ||
-           !dispatch_parallax_v2_producer(perf_slot, true, true))) {
-        mark_terminal_failure();
-        return false;
-      }
-      pad_remap_pending = false;
-      mark_d3d_parallax_subtitle_start(perf_slot);
+      mark_d3d_text_start(perf_slot);
       // A suppressed observation publishes the scene alone and leaves the text state as it is.
       if (!subtitle_work_suppressed && !dispatch_text_protection()) {
         mark_terminal_failure();
@@ -5664,9 +4769,7 @@ namespace models {
         }
         return false;
       }
-      if (parallax_v2_producer_active) {
-        mark_d3d_parallax_end(perf_slot);
-      }
+      mark_d3d_text_end(perf_slot);
 
       pending_gpu_trace_append = {
         .host_subtitle_outcome = trace_host_subtitle_outcome,
@@ -5828,7 +4931,7 @@ namespace models {
       if (!preflighted) {
         switch (query_pending_execution(cuda, "depth estimate admission")) {
           case pending_execution_readiness_e::busy:
-            // Reuse the last normalized depth and health state while the joined exact-frame root is
+            // Reuse the last depth and health state while the joined exact-frame root is
             // busy. This keeps the bounded one-observation contract without exposing its branch.
             if (diagnostics_enabled) {
               throughput_stats_busy_drops++;
@@ -5913,9 +5016,7 @@ namespace models {
         target_w = requested_shape.width;
         target_h = requested_shape.height;
 
-        // Threads for the shared moments/range reduction; grid-stride handles any element count.
-        int elems = target_w * target_h;
-        reduce_groups = (UINT) std::min(64, std::max(1, (elems + 255) / 256));
+        const int elems = target_w * target_h;
 
         release_parallax_v2_resources();
         field_w = target_w;
@@ -5995,19 +5096,6 @@ namespace models {
                          &tensor_out_srv
                        ));
 
-        if (normalized_depth_diagnostics_enabled) {
-          resources_ok = resources_ok &&
-                         create_shader_texture(target_w, target_h, DXGI_FORMAT_R32_FLOAT, normalized_depth) &&
-                         create_shader_texture(target_w, target_h, DXGI_FORMAT_R32_FLOAT, previous_normalized_depth) &&
-                         create_shader_texture(target_w, target_h, DXGI_FORMAT_R32_UINT, ema_motion_mask);
-        }
-
-        constexpr auto domain_words =
-          sizeof(host_sbs_v2_gpu::analysis_domain_record_t) / sizeof(std::uint32_t);
-        resources_ok = resources_ok && create_shader_uint_buffer(
-          domain_words, analysis_domain.buffer, analysis_domain.srv, analysis_domain.uav, domain_words
-        );
-
         if (!resources_ok) {
           BOOST_LOG(error)
             << "Depth estimator D3D11 resource creation failed; Host SBS V2 will fail flat.";
@@ -6017,7 +5105,8 @@ namespace models {
           return {};
         }
 
-        if (!ensure_parallax_v2_resources()) {
+        // The passes are laid out here, so the first completion does not pay for it.
+        if (!ensure_parallax_v2_resources() || !lay_out_depth_field(input_region)) {
           mark_terminal_failure();
           return {};
         }
@@ -6025,8 +5114,6 @@ namespace models {
         // Initialize the comparison history before the first eligible fused preprocess.
         const UINT clear_uint[4] {};
         context->ClearUnorderedAccessViewUint(tensor_previous_input_uav.Get(), clear_uint);
-        clear_normalized_depth_diagnostics();
-        context->ClearUnorderedAccessViewUint(analysis_domain.uav.Get(), clear_uint);
 
         const auto res1 = cuda_in_res ? CUDA_SUCCESS :
           cuda.cuGraphicsD3D11RegisterResource(&cuda_in_res, tensor_in_buf.Get(), 0);
@@ -6263,28 +5350,18 @@ namespace models {
       );
       const bool depth_only_history = adaptive_reuse_request.depth_only_history &&
         accepted_optional_work == depth_optional_work_mode_e::disable_subtitle && !snapshot_raw_model_depth;
-      // Never reuse a mapped field across an edit. The detector can retain
-      // raw depth, with the new camera and geometry applied after the receipt.
-      const float prior_gain = parallax_v2_pop.gain();
-      const bool independent = parallax_v2_pop.volume_percent() >= 0;
-      const bool pad_changed = parallax_v2_pop.admit_root();
-      if (independent != (parallax_v2_pop.volume_percent() >= 0)) {
-        // Only switching protocols changes the coordinate floor at constant gain.
-        gpu_undecided_requires_force_infer_refresh = true;
-      }
-      if (!previous_pad_gain && prior_gain != parallax_v2_pop.gain()) {
-        previous_pad_gain = prior_gain;
-      }
-      const float multiplier = window_parallax_multiplier(input_region, requested_text_game);
+      // A changed setting never needs the network again: a picture that keeps its depth only lays
+      // that depth out anew, after its receipt has decided so.
+      const float multiplier = window_parallax_multiplier(input_region, requested_picture_window);
       if (multiplier != window_multiplier) {
-        window_multiplier = multiplier;
-        gpu_undecided_requires_force_infer_refresh = true;
         BOOST_LOG(info) << "Host SBS window compensation " << multiplier << "x, width "
                         << input_region.width() << "/" << input_region.source_width
                         << ", frame " << frame_id;
       }
-      if (pad_changed) {
-        pad_remap_pending = true;
+      if (requested_setting != depth_setting || multiplier != window_multiplier) {
+        depth_setting = requested_setting;
+        window_multiplier = multiplier;
+        setting_pending = true;
       }
       // The CPU may only classify a frame as GPU-undecided from host-owned facts. The wrapper is
       // prepared after the exact D3D interop pointers are mapped; no pre-existing source graph is
@@ -6392,7 +5469,7 @@ namespace models {
       context->CSSetShaderResources(0, 2, preprocess_srvs);
       ID3D11UnorderedAccessView *preprocess_uavs[3] = {
         tensor_in_uav.Get(),
-        analysis_domain.uav.Get(),
+        nullptr,
         near_identical_tile.uav.Get(),
       };
       context->CSSetUnorderedAccessViews(0, 3, preprocess_uavs, nullptr);
@@ -6425,9 +5502,9 @@ namespace models {
         return {};
       }
 
-      // Only Focus owns recurrent inference. Volume consumes the admitted depth field.
+      // Only Focus owns recurrent inference.
       if (diagnostics_enabled && focus) ++focus_requests;
-      const bool retain_matte = focus && pad_remap_pending &&
+      const bool retain_matte = focus && setting_pending &&
         accepted_submission_class == submission_class_e::gpu_undecided &&
         adaptive_reuse_request.retained_matte_frame_id != 0u &&
         adaptive_reuse_request.retained_matte_frame_id == current_publication.frame_id &&
@@ -7066,21 +6143,20 @@ namespace models {
           .text_mask_armed = text_mask_armed,
           .depth_only_history = depth_only_history,
           .dump_forced = snapshot_raw_model_depth,
-          .remap_on_reuse = pad_remap_pending && accepted_submission_class == submission_class_e::gpu_undecided,
-          .prior_pad_gain = previous_pad_gain != 0.f ? previous_pad_gain : prior_gain,
+          .remap_on_reuse = setting_pending && accepted_submission_class == submission_class_e::gpu_undecided,
+          .depth_setting = depth_setting,
+          .window_multiplier = window_multiplier,
           .submitted_source = {},
           .text_given = given_mask.has_value(),
           .text_given_top = given_mask ? given_mask->top : 0u,
           .text_given_rows = given_mask ? given_mask->rows : 0u,
           .text_mask_shape = text_mask_shape,
         };
-        pad_retry_pending = false;
+        setting_retry = false;
         if (diagnostics_enabled && retain_matte) ++retained_mattes;
-        if (pad_remap_pending) {
-          BOOST_LOG(info) << "Host SBS strength is " << parallax_v2_pop.strength()
-                          << ", zero adjustment " << parallax_v2_pop.adjustment()
-                          << ", volume_percent=" << parallax_v2_pop.volume_percent()
-                          << " from frame " << frame_id
+        if (setting_pending) {
+          BOOST_LOG(info) << "Host SBS depth is " << depth_setting.front << " in front, "
+                          << depth_setting.behind << " behind from frame " << frame_id
                           << (pending_root->remap_on_reuse ? "; depth=GPU decision, remap on reuse." : "; depth=force infer.")
                           << (retain_matte ? " matte=retained" : focus_mapped ? " matte=infer" : " matte=off");
         }
@@ -7129,7 +6205,6 @@ namespace models {
     const std::filesystem::path &assets_dir,
     const config::video_t::sbs_t &cfg,
     const config::depth_model_info &model,
-    normalized_depth_diagnostics_e normalized_depth_diagnostics,
     std::function<void()> on_text_mask_ready
   ):
       pimpl(std::make_unique<impl>(
@@ -7138,7 +6213,6 @@ namespace models {
         assets_dir,
         cfg,
         model,
-        normalized_depth_diagnostics,
         std::move(on_text_mask_ready)
       )) {}
 
@@ -7232,10 +6306,10 @@ namespace models {
     return pimpl && pimpl->can_accept();
   }
 
-  void video_depth_estimator::set_pop_strength(const float strength, const float adjustment, const bool text_game, const int volume_percent) {
-    if (pimpl) {
-      pimpl->parallax_v2_pop.request(strength, adjustment, !pimpl->volume ? -1 : volume_percent);
-      pimpl->requested_text_game = text_game;
+  void video_depth_estimator::set_depth(const stereo_depth::setting_t setting, const bool picture_window) {
+    if (pimpl && stereo_depth::valid(setting)) {
+      pimpl->requested_setting = setting;
+      pimpl->requested_picture_window = picture_window;
     }
   }
 
@@ -7317,8 +6391,8 @@ namespace models {
     return pimpl && pimpl->advance_pending_until(deadline, max_queries, source_access);
   }
 
-  bool video_depth_estimator::pad_retry_due() const {
-    return pimpl && pimpl->pad_retry_pending;
+  bool video_depth_estimator::depth_setting_due() const {
+    return pimpl && pimpl->setting_retry;
   }
 
   void video_depth_estimator::poll_gpu_completion() {

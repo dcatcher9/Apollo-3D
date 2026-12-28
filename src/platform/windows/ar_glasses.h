@@ -20,7 +20,6 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -594,29 +593,6 @@ namespace ar_glasses {
   bool ar_source_is_game();
   /** Switch the chosen surface's 3D source now and remember it. A running session continues. */
   bool set_local_source(bool game);
-  /** Each local surface owns the Host 3D strength of its conversion: the value its presenter
-   * follows while 3D runs. */
-  std::shared_ptr<config::live_stereo_t> local_strength_source(bool monitor);
-  /** The strength of the chosen surface, and of each one, to two decimals. */
-  double local_strength();
-  /** Read or publish both coordinates of a local depth pad gesture together. */
-  std::pair<double, double> local_position();
-  struct local_controls_t { double strength, adjustment; int volume; };
-  local_controls_t local_controls();
-  bool set_local_position(double strength, double adjustment, std::optional<int> volume = std::nullopt);
-  double monitor_strength();
-  double ar_strength();
-  /** Change the chosen surface's strength now and remember it. False for a surface that is off
-   * and for a value outside config::host_sbs_pop_strength's range. */
-  bool set_local_strength(double strength);
-  /** The Closer/Farther adjustment of the chosen surface, and of each one, to two decimals.
-   * It shares the surface's position with the strength, so a conversion takes both together. */
-  double local_zero_adjustment();
-  double monitor_zero_adjustment();
-  double ar_zero_adjustment();
-  /** Change the chosen surface's adjustment now and remember it. False for a surface that is
-   * off and for a value outside config::host_sbs_zero_adjustment's range. */
-  bool set_local_zero_adjustment(double adjustment);
 
   /** Approve or reject a discovered monitor model. Pending is not accepted from the UI. */
   bool set_device_decision(std::string_view id, device_decision_e decision);
@@ -627,11 +603,19 @@ namespace ar_glasses {
   /** Load persisted preservation decisions without starting the controller or writing config. */
   void load_preservation_policy();
 
+  /** The configuration file, read while no thread of this program replaces it: a file that is open
+   * cannot be replaced, and one that is being replaced cannot be opened. Empty when there is no
+   * file, nothing when there is one that cannot be read completely.
+   */
+  std::optional<std::string> read_config();
+
   /** Atomically replace or append one `key = value` line, keeping every other line as it is. */
   bool persist_config_value(std::string_view key, std::string_view value);
 
-  /** Atomically write a general configuration snapshot while injecting the latest device list. */
-  bool write_config_with_devices(std::string_view contents);
+  /** Atomically write a general configuration snapshot with the latest device list. The file's own
+   * lines stay for every option that `keeps_line` accepts, whatever the snapshot says about it.
+   */
+  bool write_config_with_devices(std::string_view contents, const std::function<bool(std::string_view option)> &keeps_line);
 
   /** Monitor approved AR displays and own the local virtual-desktop presentation lifecycle. */
   std::unique_ptr<platf::deinit_t> init();

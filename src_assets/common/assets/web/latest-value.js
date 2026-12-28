@@ -12,8 +12,8 @@ export function latestValueSender(send, intervalMs = 0) {
     running ??= (async () => {
       try {
         while (unsent) {
-          // Read wanted after the wait. Gestures during either the request or
-          // the cooldown replace the pending triplet, including the final value.
+          // Read wanted after the wait. A move during the request or the cooldown replaces
+          // the pending value, so the last one of a gesture is always sent.
           if (intervalMs > 0) {
             const wait = nextSendAt - performance.now()
             if (wait > 0) await new Promise(resolve => setTimeout(resolve, Math.ceil(wait)))

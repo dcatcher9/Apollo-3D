@@ -286,7 +286,7 @@ TEST(VideoCaptureLifecycleTest, CopiesConfigAndRetainsExactImagesAndWakeDespiteC
   config.framerateX100 = 5994;
   config.sbs_mode = video::SBS_AI;
   config.sbs_config = {
-    .pop_strength = 1.25,
+    .depth = {4.5f, 1.0f},
     .max_encode_width = 7680,
   };
   config.encode_wake = std::make_shared<video::encode_wake_t>();
@@ -319,7 +319,7 @@ TEST(VideoCaptureLifecycleTest, CopiesConfigAndRetainsExactImagesAndWakeDespiteC
   EXPECT_EQ(actual.videoFormat, expected.videoFormat);
   EXPECT_EQ(actual.dynamicRange, expected.dynamicRange);
   EXPECT_EQ(actual.sbs_mode, expected.sbs_mode);
-  EXPECT_EQ(actual.sbs_config.pop_strength, expected.sbs_config.pop_strength);
+  EXPECT_EQ(actual.sbs_config.depth, expected.sbs_config.depth);
   EXPECT_EQ(actual.sbs_config.max_encode_width, expected.sbs_config.max_encode_width);
   EXPECT_EQ(actual.encode_wake, expected.encode_wake);
   EXPECT_EQ(state.observed_images, expected_images);

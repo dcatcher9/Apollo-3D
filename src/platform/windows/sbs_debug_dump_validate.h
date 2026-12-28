@@ -16,6 +16,7 @@
 #include <vector>
 
 // local includes
+#include "src/depth_coordinate_v2.h"
 #include "src/host_sbs/resolution.h"
 
 namespace models {
@@ -28,6 +29,8 @@ namespace platf::sbs_debug {
   struct frame;
 
   namespace detail {
+    struct texture_snapshot;
+
     /** Word `index` of a captured little-endian record. */
     std::uint32_t subtitle_word(
       const std::vector<std::uint8_t> &bytes,
@@ -51,12 +54,40 @@ namespace platf::sbs_debug {
       const frame &completed
     );
 
-    /** Authenticate the state/statistics pair before serializing V2 diagnostic documents. */
-    bool parallax_v2_state_matches_frame(
-      const std::vector<float> &state,
-      const std::vector<float> &frame_stats,
-      const frame &completed
+    /** The captured record in words. A record of another length reads as zero, which is not valid. */
+    models::depth_coordinate_v2::state_words_t captured_state_words(
+      const std::vector<std::uint8_t> &bytes
     ) noexcept;
+
+    /**
+     * The record the fields were laid out with: a usable depth, made with the setting the
+     * publication names. Its time is that of the picture shown or, when the card kept a depth,
+     * that of the earlier picture the depth is of. Empty when all of this is so, else the reason.
+     */
+    std::string depth_state_error(
+      const models::depth_coordinate_v2::state_words_t &state,
+      const frame &completed
+    );
+
+    /**
+     * The scene's shift for one eye: one number per cell of the field, none beyond the contract's
+     * limit. Empty when this is so, else the reason.
+     */
+    std::string base_parallax_error(const texture_snapshot &base, const frame &completed);
+
+    /**
+     * Both eyes' fields, the left one above the right one. Along a row a shift changes no faster
+     * than the lookup allows: where a near thing covers the background at most by the covered
+     * slope, where the eye looks behind it at most by the seen slope. So every output place has
+     * exactly one origin. Empty when this is so, else the reason.
+     */
+    std::string eye_shifts_error(const texture_snapshot &eyes, const frame &completed);
+
+    /**
+     * The rows shown, on every fourth cell of the analysed picture: every one inside the picture,
+     * and none above the one before it. Empty when this is so, else the reason.
+     */
+    std::string shown_rows_error(const texture_snapshot &rows, const frame &completed);
 
     /** Bind a high-grid dump to the exact schema-2 fused composite runtime identity. */
     bool composite_runtime_provenance_is_authenticated(const frame &completed) noexcept;
@@ -94,13 +125,11 @@ namespace platf::sbs_debug {
      */
     bool text_identity_matches_completion(
       const std::vector<std::uint8_t> &identity,
-      const std::vector<float> &state,
+      const models::depth_coordinate_v2::state_words_t &state,
       const frame &completed
     ) noexcept;
 
-    /**
-     * Text evidence requires the identity, band and a matching scene field.
-     */
+    /** Text evidence requires the identity, the band and the scene's field. */
     bool subtitle_capture_resources_are_authenticated(const frame &completed) noexcept;
 
     /** Bind the producer shader identity to the current Depth Coordinate contract. */
@@ -111,31 +140,6 @@ namespace platf::sbs_debug {
     /** Bind the optional GPU-trace shader identity to its pinned source closure. */
     bool gpu_trace_shader_identity_matches_contract(
       const std::shared_ptr<const models::host_sbs_gpu_trace_provenance_t> &identity
-    );
-
-    struct normalization_state {
-      float lower = 0.0f;
-      float upper = 0.0f;
-      float initialized = 0.0f;
-      float frame_state = 0.0f;
-    };
-
-    enum class depth_dumpability {
-      valid,
-      invalid,
-      unreadable,
-    };
-
-    /** Decode the captured comparison-only depth normalization state. */
-    depth_dumpability decode_normalization_state(
-      const std::vector<std::uint8_t> &bytes,
-      normalization_state &state
-    );
-
-    /** True when the captured ParallaxState is a valid, authenticated camera state. */
-    bool v2_state_is_dumpable(
-      const std::vector<float> &state,
-      float raw_coordinate_scale
     );
 
     /** The DAV2 grid whose exact convex-2x realization is the completed capture grid. */

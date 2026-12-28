@@ -206,7 +206,7 @@ TEST(TensorRtContextLifecycleTest, EstimatorDestructorUsesOnlyBoundedNonblocking
   const auto source = read_video_depth_estimator_sources();
   ASSERT_FALSE(source.empty());
   const auto begin = source.find("~impl() {");
-  const auto end = source.find("void mark_d3d_parallax_start(", begin);
+  const auto end = source.find("void mark_d3d_text_start(", begin);
   ASSERT_NE(begin, std::string::npos);
   ASSERT_NE(end, std::string::npos);
   const auto destructor = source.substr(begin, end - begin);

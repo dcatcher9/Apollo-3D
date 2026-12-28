@@ -17,20 +17,6 @@ import sbsbench  # noqa: E402
 import eval_parallel  # noqa: E402
 
 
-def depth_compensation_from_meta(meta):
-    """Preserve or derive the explicit schema-13 depth-compensation contract."""
-    value = meta.get("depth_compensation")
-    if value in ("none", "external-reference", "external-treatment", "nvof-1x1"):
-        return value
-    extra_args = meta.get("extra_args") or []
-    if "--depth-override-root" in extra_args:
-        return ("external-treatment" if "--depth-override-all" in extra_args else
-                "external-reference")
-    if "--depth-motion-compensation" in extra_args:
-        return "nvof-1x1"
-    return "none"
-
-
 def refresh_contract_metadata(data):
     """Refresh Python metric/label semantics; harness/evaluator schema is immutable."""
     data["meta"]["metric_sha256"] = run_eval.metric_contract_sha()
@@ -189,10 +175,6 @@ def main():
     data["regressions"] = []
     data["verdict"] = ("hard_failures" if hard_failures else
                        "evidence_failures" if evidence_failures else "comparison_only")
-    depth_compensation = depth_compensation_from_meta(data.get("meta", {}))
-    data["meta"]["depth_compensation"] = depth_compensation
-    for entry in data["clips"].values():
-        entry.setdefault("meta", {})["depth_compensation"] = depth_compensation
     data["meta"]["clip_set_sha1"] = current_clip_hashes
     data["meta"]["clips_root"] = clips_root
     data["meta"]["scored_artifact_sha256"] = artifact_hashes

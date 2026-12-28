@@ -15,6 +15,7 @@
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/process.h"
+#include "src/stereo_depth_settings.h"
 #include "src/utility.h"
 #include "src/uuid.h"
 
@@ -1625,20 +1626,19 @@ namespace ar_glasses {
         presenter_config.source_switch = monitor_source_switch_;
       }
       presenter_config.sbs_config = config::video.sbs;
-      // The surface owns its strength and its Closer/Farther adjustment; their sliders in the
-      // web UI change them while 3D runs. One pair of sliders serves both of the surface's
-      // 3D sources.
-      presenter_config.sbs_config.live_pop_strength = local_strength_source(monitor_surface_);
-      presenter_config.sbs_config.live_game_strength = presenter_config.sbs_config.live_pop_strength;
-      const auto position = presenter_config.sbs_config.live_pop_strength->load(std::memory_order_relaxed);
-      presenter_config.sbs_config.pop_strength = position.strength;
-      presenter_config.sbs_config.zero_adjustment = position.zero_adjustment;
-      presenter_config.sbs_config.volume_percent = position.volume_percent;
+      // Every screen has its own depth for each of its two 3D sources. The web UI changes them
+      // while 3D runs.
+      using stereo_depth_settings::screen_e;
+      const auto screen = monitor_surface_ ? screen_e::local_monitor : screen_e::local_ar;
+      presenter_config.sbs_config.live_depth = stereo_depth_settings::live(screen, stereo_depth::mode_e::host);
+      presenter_config.sbs_config.live_game_depth = stereo_depth_settings::live(screen, stereo_depth::mode_e::game);
       // The saved choice only picks the source. A game's own stereo takes the same Game 3D
       // route on glasses as on the shutter monitor and in a remote stream.
       if (!monitor_surface_ && presentation_target.game_source && presenter_config.sbs_mode == ::video::SBS_AI) {
         presenter_config.sbs_mode = ::video::SBS_GAME_SBS;
       }
+      presenter_config.sbs_config.depth =
+        (::video::is_game_mode(presenter_config.sbs_mode) ? presenter_config.sbs_config.live_game_depth : presenter_config.sbs_config.live_depth)->load();
       presenter_config.capture_failover = capture_failover_;
       presenter_config.live_target = live_target_;
       presented_frames_ = std::make_shared<std::atomic<std::uint64_t>>(0);

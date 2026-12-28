@@ -481,8 +481,9 @@ namespace platf {
      * that work standing until the next capture arrives. The call draws and encodes nothing and
      * hands no result to anyone: the next conversion finds the work further along. It may block
      * until `deadline`, so the caller passes the moment by which it expects the next capture.
-     * Returns true when that work is finished and a conversion of the retained source would now
-     * deliver its picture without waiting.
+     * Returns true when the retained source should be converted again at once: that work is
+     * finished and its picture can be delivered without waiting, or the last conversion delivered
+     * an older picture and left the work of this source to the next one.
      */
     virtual bool advance_pending_conversion(std::chrono::steady_clock::time_point deadline) {
       return false;

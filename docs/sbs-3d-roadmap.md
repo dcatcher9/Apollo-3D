@@ -12,9 +12,9 @@ semantic video independently of a spanning browser's nearest monitor. These fixe
 of every scene object.
 
 The only manual development launcher is `E:\ApolloDev\run-dev.cmd`. Physical monitor
-recovery, live XR acceptance and live FPS remain unqualified by the headless checks. Text groups
-can merge or split as the mask changes, and a group's target can then change abruptly between
-frames.
+recovery, live XR acceptance and live FPS remain unqualified by the headless checks. Texts
+can join or fall apart as the mask changes: a joined text stands where the nearer one stood, and
+each part then goes back to what fits it.
 
 Sunshine 3D ships one host-side geometry pipeline: Depth Coordinate V2. This document describes
 only the current product, its known limitations, and work that may still be justified.
@@ -43,11 +43,11 @@ Sunshine's V2 provider.
 
 Host V2 uses an authenticated DAV2 Small backbone with frozen ZipDepth convex-2x reconstruction,
 one high-resolution model input/output and one high-resolution downstream grid. Its sole pipeline
-continuously observes a Host-relative zero and scale, maps depth linearly by default, and protects current
-native glyphs at an adaptive UI plane. The optional [Volume experiment](host-sbs.md#local-volume-experiment)
-adjusts relief across continuous depth surfaces before the existing limiters. The pipeline retains literal configured pop and bounded vertical and
-horizontal scene-Base conditioning. Each Base eye has a unique contractive inverse; glyph source
-selection can be discontinuous. Invalid or unauthenticated scene geometry renders flat.
+follows the range of each scene, lays it out between two numbers, [In front and Behind](host-sbs.md#depth-setting),
+draws near things slightly larger and pulls the background in beside their outlines, and lays the
+picture's own letters over the finished scene, each text at one depth. The
+[depth formula](host-sbs.md#depth-formula) and its [limits](host-sbs.md#limits-at-outlines) give every
+output place of an eye exactly one origin. Invalid or unauthenticated scene geometry renders flat.
 
 On Desktop Duplication, a fresh exact matched-frame rectangle may replace full-frame analysis with
 one source rectangle. The unique largest fully contained `<video>` in the foreground Chrome or Edge
@@ -72,9 +72,8 @@ The complete implementation contract is in [Host SBS pipeline](host-sbs.md).
 
 ## What is intentionally absent
 
-- No geometry endpoint normalization into `[0,1]`, subject stretch/recenter, adaptive pop gain, or
-  configurable zero-plane translation. Private normalized depth/range EMA remains history
-  evidence, separate from the adaptive geometry zero/scale controller.
+- No control beside the two numbers, no depth curve that follows the single picture, no plane
+  anchored to a guessed main subject.
 - No damage-driven ROI selection, image-tracked ROI, background-window/tab ROI, or second-inference
   ROI. The foreground window-region route replaces that frame's full analysis with at most one
   causally attributed crop. DDup damage can only retain an independently authorized exact route;
@@ -86,12 +85,12 @@ The complete implementation contract is in [Host SBS pipeline](host-sbs.md).
 - No CPU depth fallback or best-effort use of an unauthenticated model/shape.
 - No timer-forced refresh of a kept depth. Geometry adaptation consumes genuine depth
   observations. Exact DDup/redelivery or an authorized changed-frame reuse can keep a depth, and
-  with it unfinished camera adaptation, indefinitely. Text does not decide about depth: the text
+  with it an unfinished adaptation to the range of a scene, indefinitely. Text does not decide about depth: the text
   of every submitted frame is observed, against the frame's own depth or the kept one.
   The text mask network is the optional child of the conditional root; no text is recognised.
 
-The extra model, routing and renderer exclusions are architectural boundaries. The sole adaptive
-geometry and subtitle-plane policy is owned by [Host SBS](host-sbs.md#adaptive-geometry-and-subtitle-plane).
+The extra model, routing and renderer exclusions are architectural boundaries. The formula is owned
+by [Host SBS](host-sbs.md#depth-formula).
 
 ## Known limitations
 
@@ -132,23 +131,20 @@ the full-source domain only after exact capture mapping.
 
 The route has no compositor-visible-region oracle. The subtitle treatment is the
 [text mask](host-sbs.md#text-mask) over the whole analysed picture, whose ink is grouped on the
-depth grid anew for every frame. It keeps no line, box or cover record, and no group or target
-from an earlier frame.
+depth grid anew for every frame. It keeps no line, box or cover record. Only the depth and place
+of each text are remembered, for up to 0.4 s after it vanished ([Letters](host-sbs.md#letters)).
 Unsupported identities and shapes preserve ordinary V2 exactly. Dump and replay accept only the
 current schema. The host does not reconstruct hidden video.
 
-Actual rendering uses the ordinary inverse on a per-eye field in which each text group is moved
-toward its own target; an unavailable or unauthorized mask leaves the scene's field as it is.
-The analytic subtitle selector, the text plane state and the shared pin field are removed.
-Ordinary scene depth retains both axis guards.
-A group's target is the 95th percentile of the scene displacement under its ink, and the group
-moves further toward it the more that displacement varies; it is not the maximum scene depth, a
+The draw lays each text over the finished scene at one depth. The scene is not changed by it, and
+an unavailable or unauthorized mask leaves the scene with its text in it. The right depth of a
+text is the 95 % point of the scene shift under its letters; it is not the maximum scene depth, a
 guarantee of clearance for every glyph, or a comfort qualification. The rule is owned by
-[Host SBS](host-sbs.md#text-mask). A reuse keeps the depth and
+[Letters](host-sbs.md#letters). A reuse keeps the depth and
 observes its own frame's text. There is no second subtitle pipeline.
 
 The mask is a learned estimate and does not identify semantic dialogue. Text it misses gets no
-protection, and a scene pixel it marks can receive a group target. Each group has one target of
+protection, and a scene pixel it marks can be drawn as a letter. Each text has one depth of
 its own, so a caption and a corner logo far apart in the picture do not share a depth; ink that
 the grouping joins does. Broader font, color, HDR, transition and false-positive qualification remains
 required for the current policy.
@@ -187,8 +183,8 @@ ineligible abstention (`2`) publishes on a valid infer and on a valid reuse alik
 suppression (`0`) publishes no observation. Reuse preserves raw depth and observes
 its own frame's text: identity, band and matte. No mode relabels
 a retained mask as a new observation, and there is no adaptive text-band or localized subtitle
-veto. A live pad edit remaps retained depth with the new settings without advancing
-the depth owner or the camera clock. Other reuse preserves the camera and V2 Base.
+veto. A changed depth setting makes the fields of a retained depth again without advancing
+the depth owner or the state's clock. Other reuse preserves the state and its fields.
 
 Reprojection consumes the complete atomic final field directly with current capture color. A
 validated completed-publication receipt distinguishes completed color from the actual depth and
@@ -231,7 +227,7 @@ complete atomic final field is rendered directly. The recurrence was introduced 
 earlier infer/reuse clocking hypothesis; removing it eliminates a persistent full-field resource and
 pass, effective field lag, and rendering semantics coupled to reuse-owner age. Keep the GPU history
 owner and diagnostic trace. The subtitle route is the [text mask](host-sbs.md#text-mask); its
-groups and targets are made anew for every observation. Historical compatible-handoff
+groups are made anew for every observation, and the depth and place of each text are held over time. Historical compatible-handoff
 fading from an old depth field remains retired.
 
 The current policy is schema 7: the detector alone decides whether depth is kept, legal work is
@@ -365,7 +361,7 @@ Before changing V2 geometry:
    reuse, separately check dirty and move rectangles inside, outside, and touching each half-open ROI
    edge; repeated and missing sequences; metadata/protected-content failure; WGC fallback; and
    continuous clean proof beyond the retained history ring versus an evicted unchecked interval.
-5. Confirm the result in Galaxy XR at the intended pop strength before changing the production
+5. Confirm the result in Galaxy XR at the intended depth setting before changing the production
    contract or baselines.
 
 Galaxy XR window-region and subtitle scenarios, each exercised for at least 20 seconds and finished

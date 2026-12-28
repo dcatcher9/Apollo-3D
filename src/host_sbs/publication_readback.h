@@ -70,12 +70,11 @@ namespace models::host_sbs_publication_readback {
   };
 
   // The offsets describe existing GPU records, copied without another shader or CUDA node.
-  inline constexpr std::array<std::pair<std::size_t, std::size_t>, 7> publication_copy_ranges {{
+  inline constexpr std::array<std::pair<std::size_t, std::size_t>, 6> publication_copy_ranges {{
     {publication_receipt::transaction_begin, publication_receipt::transaction_word_count},
     {publication_receipt::history_owner_begin, publication_receipt::history_owner_word_count},
     {publication_receipt::identity_begin, publication_receipt::identity_word_count},
     {publication_receipt::parallax_state_begin, publication_receipt::parallax_state_word_count},
-    {publication_receipt::depth_frame_state_begin, publication_receipt::depth_frame_state_word_count},
     {publication_receipt::depth_health_state_begin, publication_receipt::depth_health_state_word_count},
     {publication_receipt::outcome_counts_begin, publication_receipt::outcome_counts_word_count},
   }};
@@ -86,9 +85,7 @@ namespace models::host_sbs_publication_readback {
 
     bool submit(
       const std::array<ID3D11Buffer *, publication_copy_ranges.size()> &sources,
-      const publication_receipt::expected_t &expected,
-      ID3D11Buffer *frame_stats = nullptr,
-      float zero_adjustment = 0.0f, int volume_percent = -1
+      const publication_receipt::expected_t &expected
     );
 
     publication_receipt_poll_result poll(const std::uint64_t estimator_generation);
@@ -107,17 +104,14 @@ namespace models::host_sbs_publication_readback {
       std::chrono::steady_clock::time_point sampled_at {};
       bool depth_health_present = false;
       bool outcomes_present = false;
-      std::optional<float> pad_adjustment;
-      int volume_percent = -1;
+      bool log_depth = false;
     };
 
     ID3D11Device *device_;
     ID3D11DeviceContext *context_;
     std::array<slot_t, publication_receipt::slot_count> slots_;
-    std::chrono::steady_clock::time_point next_pad_sample_ {};
-    float last_strength_ = 0.0f;
-    float last_adjustment_ = 0.0f;
-    int last_volume_percent_ = -1;
+    std::chrono::steady_clock::time_point next_depth_log_ {};
+    stereo_depth::setting_t logged_setting_ {};
     bool ready_ = false;
     bool disabled_ = false;
     bool failure_pending_ = false;

@@ -1,16 +1,12 @@
 /**
  * @file src/host_sbs/eye_field.h
- * @brief Eye-specific limiter field that accompanies the Base field.
+ * @brief The two fields the renderer looks a picture up through, carried by their Base field.
  *
- * The producer attaches the eye field to the Base field's shader resource view as private data,
- * so every holder of the Base view (live, queued and harness routes) reaches the same
- * companion without a second publication path. A Base view without a companion renders exactly
- * as before.
+ * The producer attaches them to the Base field's shader resource view as private data, so every
+ * holder of the Base view (live, queued and harness routes) reaches the same companions without a
+ * second publication path. A Base view without both companions renders flat.
  */
 #pragma once
-
-// standard includes
-#include <cstdint>
 
 // platform includes
 #include <d3d11.h>
@@ -18,58 +14,56 @@
 
 namespace models::host_sbs_eye_field {
 
-  /** Private-data key of the companion view on the Base view. */
-  inline constexpr GUID companion_private_data {
+  /** Private-data keys of the companion views on the Base view. */
+  inline constexpr GUID eyes_private_data {
     0x6f4d2a51,
     0x93c7,
     0x4e0b,
     {0xa1, 0x5e, 0x2b, 0x7c, 0x44, 0x9d, 0x30, 0xe8}
   };
+  inline constexpr GUID rows_private_data {
+    0x2be1c0f4,
+    0x5a36,
+    0x4d92,
+    {0x8f, 0x07, 0xd1, 0x63, 0x9c, 0x5e, 0xb8, 0x14}
+  };
 
-  /** Pixel-shader slot of `EyeParallax` in the Host-SBS V2 reprojection shaders. */
-  inline constexpr UINT pixel_slot = 15u;
+  /** Shader slots of `ShownRows` and `EyeShifts` in include/sbs_reprojection_v2_common.hlsl. */
+  inline constexpr UINT rows_pixel_slot = 14u;
+  inline constexpr UINT eyes_pixel_slot = 15u;
 
-  /**
-   * Largest slope, in parallax per source U, on the side of a nearer object that the object covers
-   * in that eye. Below one, so each eye map keeps a unique contractive inverse. The side the object
-   * uncovers keeps depth_coordinate_v2::max_horizontal_slope.
-   */
-  inline constexpr float covered_side_slope = 0.9f;
+  struct companions_t {
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> eyes;  ///< both eyes' fields, the left one above the right one
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> rows;  ///< which row of the picture is shown, minus the row itself
 
-  /**
-   * Cells over which a foreground value is carried unchanged before the ramp starts, on the side the
-   * object covers and on the side it uncovers. At most 8 each (the shader's history length).
-   * docs/host-sbs.md (eye-specific horizontal limiter) records the measured trade-off.
-   */
-  inline constexpr std::uint32_t covered_extension_cells = 4u;
-  inline constexpr std::uint32_t uncovered_extension_cells = 4u;
+    explicit operator bool() const noexcept {
+      return eyes && rows;
+    }
+  };
 
-  /** Both counts as the shader's `eye_extension_cells` word. */
-  constexpr std::uint32_t extension_word(std::uint32_t covered, std::uint32_t uncovered) noexcept {
-    return (covered & 0xffffu) | ((uncovered & 0xffffu) << 16u);
+  /** Attach both companions, or detach them with nulls. The Base view keeps one reference to each. */
+  inline bool attach(ID3D11ShaderResourceView *base, ID3D11ShaderResourceView *eyes, ID3D11ShaderResourceView *rows) noexcept {
+    return base && !eyes == !rows &&
+           SUCCEEDED(base->SetPrivateDataInterface(eyes_private_data, eyes)) &&
+           SUCCEEDED(base->SetPrivateDataInterface(rows_private_data, rows));
   }
 
-  /** Attach (or, with null, detach) the companion. The Base view keeps one reference. */
-  inline bool attach(ID3D11ShaderResourceView *base, ID3D11ShaderResourceView *eye) noexcept {
-    return base && SUCCEEDED(base->SetPrivateDataInterface(companion_private_data, eye));
-  }
-
-  /** The companion of this Base view, or null. */
-  inline Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> companion(ID3D11ShaderResourceView *base) noexcept {
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> eye;
-    if (!base) {
-      return eye;
-    }
-    IUnknown *raw = nullptr;
-    UINT size = sizeof(raw);
-    if (FAILED(base->GetPrivateData(companion_private_data, &size, &raw)) || !raw) {
-      return eye;
-    }
-    // GetPrivateData returns an interface with one added reference.
-    Microsoft::WRL::ComPtr<IUnknown> owned;
-    owned.Attach(raw);
-    owned.As(&eye);
-    return eye;
+  /** The companions of this Base view; both are null where one is missing. */
+  inline companions_t companions(ID3D11ShaderResourceView *base) noexcept {
+    const auto read = [base](const GUID &key) {
+      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+      IUnknown *raw = nullptr;
+      UINT size = sizeof(raw);
+      if (base && SUCCEEDED(base->GetPrivateData(key, &size, &raw)) && raw) {
+        // GetPrivateData returns an interface with one added reference.
+        Microsoft::WRL::ComPtr<IUnknown> owned;
+        owned.Attach(raw);
+        owned.As(&view);
+      }
+      return view;
+    };
+    companions_t result {read(eyes_private_data), read(rows_private_data)};
+    return result ? result : companions_t {};
   }
 
 }  // namespace models::host_sbs_eye_field

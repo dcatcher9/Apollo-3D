@@ -1,7 +1,6 @@
 /** Production joined-inference regressions with and without the optional text mask network. */
 #include <gtest/gtest.h>
 
-#include "host_sbs_limiter_oracle.h"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -16,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <src/depth_coordinate_v2.h>
+#include <src/host_sbs/eye_field.h>
 #include <src/host_sbs/shader_cache.h>
 #include <src/host_sbs/text_protection.h>
 #include <src/model_manager.h>
@@ -223,20 +223,19 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoin
   const auto &calibration = v2::model_calibrations.front();
   const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
   using estimator_t = models::video_depth_estimator;
-  estimator_t estimator {device, context, assets.path, config::video_t::sbs_t {}, model,
-                         estimator_t::normalized_depth_diagnostics_e::enabled};
+  estimator_t estimator {device, context, assets.path, config::video_t::sbs_t {}, model};
   ASSERT_TRUE(estimator.is_valid());
   // The protection has its shaders and its weights; only the network that feeds it is absent.
   const models::text_protection_configuration_t protection {(assets.path / "shaders" / "directx").string()};
   ASSERT_TRUE(estimator.configure_text_protection(protection, error)) << error;
 
-  // Every completion of this estimator publishes the scene's field with its intermediate fields.
+  // Every completion of this estimator publishes the scene's fields.
   const auto expect_scene = [](const models::depth_observation_views_t &observation) {
-    EXPECT_FALSE(observation.base_diagnostics_omitted);
-    EXPECT_TRUE(observation.v2_vertical_majorant);
-    EXPECT_TRUE(observation.v2_vertical_conditioned);
     ASSERT_TRUE(observation.v2_base_final_parallax);
     EXPECT_EQ(observation.final_parallax(), observation.v2_base_final_parallax.Get());
+    const auto companions = models::host_sbs_eye_field::companions(observation.final_parallax());
+    EXPECT_TRUE(companions.eyes);
+    EXPECT_TRUE(companions.rows);
   };
   const auto expect_text_state_untouched = [&](const models::depth_observation_views_t &observation, std::uint64_t frame) {
     EXPECT_TRUE(observation.subtitle_work_suppressed);
@@ -441,8 +440,7 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
   const auto root = with_mask ? std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets" : assets.path;
   const auto &calibration = v2::model_calibrations.front();
   const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
-  estimator_t target(device, context, root, config::video_t::sbs_t {}, model,
-    estimator_t::normalized_depth_diagnostics_e::enabled);
+  estimator_t target(device, context, root, config::video_t::sbs_t {}, model);
   ASSERT_TRUE(target.is_valid());
   if (with_mask) {
     std::string error;
@@ -518,7 +516,8 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
     }
     // Run both browser and text game mappings, including a return to full source.
     const bool text_game = authority == authority_t::foreground_client && with_mask;
-    target.set_pop_strength(2.f, .2f, text_game);
+    constexpr stereo_depth::setting_t setting {5.f, 1.f};
+    target.set_depth(setting, text_game);
     const auto sent = submit(region);
     ASSERT_TRUE(sent.submission.inference_enqueued);
     ASSERT_EQ(sent.submission.text_mask_inference_enqueued, with_mask);
@@ -534,26 +533,21 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
     ASSERT_EQ(obs.input_region.authority, authority);
     const float multiplier = authority == authority_t::chromium_video || text_game ?
       std::min(1.5f, std::sqrt(float(width) / rect.width())) : 1.f;
-    EXPECT_FLOAT_EQ(obs.parallax_v2_window_multiplier, multiplier);
-    EXPECT_FLOAT_EQ(obs.parallax_v2_requested_gain, 2.f * v2::gain_per_pop);
-    // At strength 2 the floor is the calibrated raw scale even when mapping is boosted.
-    std::vector<std::uint32_t> state, stats;
+    EXPECT_FLOAT_EQ(obs.window_multiplier, multiplier);
+    EXPECT_EQ(obs.depth_setting, setting);
+    std::vector<std::uint32_t> state, base;
     ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_state.Get(), state));
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_frame_stats.Get(), stats));
-    const float span = std::bit_cast<float>(stats.at(v2::frame_stat_percentile_high)) -
-                       std::bit_cast<float>(stats.at(v2::frame_stat_percentile_low));
-    EXPECT_FLOAT_EQ(std::bit_cast<float>(state.at(v2::gain_target_nearest)),
-                    std::max(.5f * span, obs.parallax_v2_raw_coordinate_scale));
-    std::vector<std::uint32_t> coordinates, candidates;
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_coordinate.Get(), coordinates));
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_candidate_parallax.Get(), candidates));
-    ASSERT_EQ(coordinates.size(), candidates.size());
-    ASSERT_FALSE(coordinates.empty());
-    for (std::size_t i = 0; i < coordinates.size(); i += 997u) {
-      const float shifted = std::bit_cast<float>(coordinates[i]) + .2f;
-      const float expected = std::clamp(2.f * v2::gain_per_pop * multiplier * shifted,
-                                        -v2::direct_container_limit, v2::direct_container_limit);
-      ASSERT_NEAR(std::bit_cast<float>(candidates[i]), expected, 1.e-7f) << i;
+    ASSERT_EQ(state.size(), v2::state_word_count);
+    EXPECT_FLOAT_EQ(std::bit_cast<float>(state[v2::state_in_front]), setting.front);
+    EXPECT_FLOAT_EQ(std::bit_cast<float>(state[v2::state_behind]), setting.behind);
+    EXPECT_FLOAT_EQ(std::bit_cast<float>(state[v2::state_window]), multiplier);
+    // The soft ends of the formula let a picture pass the two numbers of the setting a little.
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_base_final_parallax.Get(), base));
+    ASSERT_EQ(base.size(), static_cast<std::size_t>(w * h));
+    const float unit = multiplier / 200.f, more = .15f * setting.total();
+    for (const auto word : base) {
+      const float shift = std::bit_cast<float>(word);
+      ASSERT_TRUE(shift <= (setting.front + more) * unit && shift >= -(setting.behind + more) * unit) << shift;
     }
     ASSERT_NO_FATAL_FAILURE(check_mask(obs));
     std::vector<std::uint32_t> pixels, raw;
@@ -589,16 +583,16 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
   ASSERT_NO_FATAL_FAILURE(exercise({}, authority_t::full_source, 1540, 868, true));
 }
 
-TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnosticsForLateSnapshot) {
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, ALateSnapshotChangesNoFieldOfAPaddedPicture) {
   namespace shaders = models::host_sbs_shader_cache;
   const auto shader_sources = shaders::snapshot_sources(assets.path / "shaders" / "directx", shaders::parallax_v2_producer_specs);
   ASSERT_TRUE(shader_sources);
   ASSERT_EQ(shaders::source_closure_sha256(shader_sources), v2::shader_source_closure_sha256);
-  for (const auto &spec : {shaders::depth_coordinate_v2_map_compact, shaders::depth_coordinate_v2_vertical_limit_compact, shaders::depth_coordinate_v2_limit_compact}) {
+  for (const auto &spec : shaders::parallax_v2_producer_specs) {
     const auto bytecode = shaders::get_embedded(shader_sources, spec);
-    ASSERT_TRUE(bytecode) << spec.filename;
+    ASSERT_TRUE(bytecode) << spec.filename << ' ' << spec.entrypoint;
     ComPtr<ID3D11ComputeShader> shader;
-    ASSERT_TRUE(SUCCEEDED(device->CreateComputeShader(bytecode->data(), bytecode->size(), nullptr, &shader))) << spec.filename;
+    ASSERT_TRUE(SUCCEEDED(device->CreateComputeShader(bytecode->data(), bytecode->size(), nullptr, &shader))) << spec.filename << ' ' << spec.entrypoint;
   }
 
   using estimator_t = models::video_depth_estimator;
@@ -606,8 +600,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnostic
   const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
   const auto make_estimator = [&]() {
     return std::make_unique<estimator_t>(
-      device, context, assets.path, config::video_t::sbs_t {}, model,
-      estimator_t::normalized_depth_diagnostics_e::disabled
+      device, context, assets.path, config::video_t::sbs_t {}, model
     );
   };
 
@@ -621,7 +614,6 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnostic
   ASSERT_TRUE(content);
   ASSERT_GT(content->left, 0u);
   ASSERT_LT(content->right, static_cast<std::uint32_t>(high->width));
-  ASSERT_GT(content->width(), v2::limiter_serial_max_lines);
   const models::depth_input_region_t region {
     .source_width = width,
     .source_height = height,
@@ -632,21 +624,6 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnostic
     .tensor_content = plan->tensor_content,
     .analysis_generation = 1u,
     .authority = models::depth_analysis_authority_e::chromium_video,
-  };
-
-  const auto expect_field = [&](ID3D11ShaderResourceView *view, const std::vector<float> &expected, const char *name) {
-    std::vector<std::uint32_t> actual;
-    ASSERT_TRUE(read_words(device.Get(), context.Get(), view, actual)) << name;
-    ASSERT_EQ(actual.size(), expected.size()) << name;
-    const auto mismatch = std::mismatch(expected.begin(), expected.end(), actual.begin(), [](float value, std::uint32_t word) {
-      return std::bit_cast<std::uint32_t>(value) == word;
-    });
-    if (mismatch.first != expected.end()) {
-      const auto index = mismatch.first - expected.begin();
-      ADD_FAILURE() << name << " differs at " << index % high->width << ',' << index / high->width
-                    << " expected bits=" << std::bit_cast<std::uint32_t>(*mismatch.first)
-                    << " actual bits=" << *mismatch.second;
-    }
   };
 
   const auto complete = [&](estimator_t &target, std::uint64_t frame, bool snapshot, models::depth_step_result_t &result) {
@@ -668,54 +645,45 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, PaddedLiveBaseRestoresFullDiagnostic
     ASSERT_EQ(result.observation.completed_frame_id, frame);
   };
 
+  // What the draw reads of one picture, bit for bit.
+  using fields_t = std::array<std::vector<std::uint32_t>, 4u>;
+  const auto read_fields = [&](const models::depth_observation_views_t &observation, fields_t &fields) {
+    const auto companions = models::host_sbs_eye_field::companions(observation.final_parallax());
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.final_parallax(), fields[0]));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), companions.eyes.Get(), fields[1]));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), companions.rows.Get(), fields[2]));
+    ASSERT_TRUE(read_words(device.Get(), context.Get(), observation.v2_state.Get(), fields[3]));
+  };
+
   constexpr std::uint64_t frame_count = 6u;
-  // Collect diagnostics with a separate camera history and release the reference estimator
-  // before creating the live estimator. Only one TensorRT context is admitted per model.
-  std::vector<std::vector<float>> reference_candidates(frame_count);
-  {
-    const auto full_grid = make_estimator();
-    ASSERT_TRUE(full_grid->is_valid());
+  // The same pictures twice: a snapshot of each, then one of every third. The first estimator
+  // goes before the second comes, only one TensorRT context is admitted per model.
+  std::array<fields_t, frame_count> with_snapshots;
+  for (const bool every_picture : {true, false}) {
+    SCOPED_TRACE(every_picture);
+    const auto estimator = make_estimator();
+    ASSERT_TRUE(estimator->is_valid());
     for (std::uint64_t frame = 1u; frame <= frame_count; ++frame) {
       SCOPED_TRACE(frame);
-      models::depth_step_result_t reference;
-      ASSERT_NO_FATAL_FAILURE(complete(*full_grid, frame, true, reference));
-      std::vector<std::uint32_t> words;
-      ASSERT_TRUE(read_words(device.Get(), context.Get(), reference.observation.v2_candidate_parallax.Get(), words));
-      auto &candidate = reference_candidates[frame - 1u];
-      candidate.resize(words.size());
-      std::transform(words.begin(), words.end(), candidate.begin(), std::bit_cast<float, std::uint32_t>);
-    }
-  }
-
-  const auto estimator = make_estimator();
-  ASSERT_TRUE(estimator->is_valid());
-  for (std::uint64_t frame = 1u; frame <= frame_count; ++frame) {
-    SCOPED_TRACE(frame);
-    const bool snapshot = frame % 3u == 2u;
-    models::depth_step_result_t completed;
-    ASSERT_NO_FATAL_FAILURE(complete(*estimator, frame, snapshot, completed));
-    const auto &observation = completed.observation;
-    ASSERT_FALSE(observation.gpu_undecided_completion);
-    ASSERT_EQ(observation.field_content, *content);
-    ASSERT_EQ(observation.field_width, high->width);
-    ASSERT_EQ(observation.field_height, high->height);
-    ASSERT_EQ(observation.base_diagnostics_omitted, !snapshot);
-    ASSERT_EQ(static_cast<bool>(observation.v2_candidate_parallax), snapshot);
-    ASSERT_EQ(static_cast<bool>(observation.v2_vertical_majorant), snapshot);
-    ASSERT_EQ(static_cast<bool>(observation.v2_vertical_conditioned), snapshot);
-    ASSERT_EQ(static_cast<bool>(observation.raw_model_depth_snapshot), snapshot);
-    ASSERT_EQ(static_cast<bool>(observation.model_input_snapshot), snapshot);
-
-    const auto &candidate = reference_candidates[frame - 1u];
-    const auto vertical = host_sbs_test::exact_q30_vertical_oracle(candidate, high->width, high->height, content->width());
-    ASSERT_EQ(vertical.majorant.size(), candidate.size());
-    ASSERT_EQ(vertical.conditioned.size(), candidate.size());
-    const auto base = host_sbs_test::exact_q30_horizontal_oracle(vertical.conditioned, high->width, high->height, content->width());
-    ASSERT_NO_FATAL_FAILURE(expect_field(observation.v2_base_final_parallax.Get(), base, "Base"));
-    if (snapshot) {
-      ASSERT_NO_FATAL_FAILURE(expect_field(observation.v2_candidate_parallax.Get(), candidate, "candidate"));
-      ASSERT_NO_FATAL_FAILURE(expect_field(observation.v2_vertical_majorant.Get(), vertical.majorant, "vertical majorant"));
-      ASSERT_NO_FATAL_FAILURE(expect_field(observation.v2_vertical_conditioned.Get(), vertical.conditioned, "vertical conditioned"));
+      const bool snapshot = every_picture || frame % 3u == 2u;
+      models::depth_step_result_t completed;
+      ASSERT_NO_FATAL_FAILURE(complete(*estimator, frame, snapshot, completed));
+      const auto &observation = completed.observation;
+      ASSERT_FALSE(observation.gpu_undecided_completion);
+      ASSERT_EQ(observation.field_content, *content);
+      ASSERT_EQ(observation.field_width, high->width);
+      ASSERT_EQ(observation.field_height, high->height);
+      ASSERT_EQ(static_cast<bool>(observation.raw_model_depth_snapshot), snapshot);
+      ASSERT_EQ(static_cast<bool>(observation.model_input_snapshot), snapshot);
+      fields_t fields;
+      ASSERT_NO_FATAL_FAILURE(read_fields(observation, fields));
+      if (every_picture) {
+        with_snapshots[frame - 1u] = std::move(fields);
+      } else {
+        for (std::size_t field = 0u; field < fields.size(); ++field) {
+          EXPECT_TRUE(fields[field] == with_snapshots[frame - 1u][field]) << "field " << field;
+        }
+      }
     }
   }
 }
@@ -808,8 +776,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, FirstForcedRootCapturesTheMaskGraphA
   // per model, so this estimator is released before the next one is made.
   published_t without_network;
   {
-    estimator_t reference {device, context, assets.path, config::video_t::sbs_t {}, model,
-                           estimator_t::normalized_depth_diagnostics_e::disabled};
+    estimator_t reference {device, context, assets.path, config::video_t::sbs_t {}, model};
     ASSERT_TRUE(reference.is_valid());
     ASSERT_NO_FATAL_FAILURE(complete(reference, first_frame, first_clock, no_context, without_network));
     EXPECT_EQ(reference.text_mask_graph_capture_count_for_test(), 0u);
@@ -817,8 +784,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, FirstForcedRootCapturesTheMaskGraphA
   EXPECT_FALSE(without_network.mask_armed);
   EXPECT_TRUE(without_network.subtitle_work_suppressed);
 
-  estimator_t estimator {device, context, packaged, config::video_t::sbs_t {}, model,
-                         estimator_t::normalized_depth_diagnostics_e::disabled};
+  estimator_t estimator {device, context, packaged, config::video_t::sbs_t {}, model};
   ASSERT_TRUE(estimator.is_valid());
   EXPECT_EQ(estimator.text_mask_graph_capture_count_for_test(), 0u);
 
@@ -895,8 +861,7 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, LiveTextMaskAttachesOnceAfterThePend
   ASSERT_EQ(held.get_future().wait_for(std::chrono::seconds {5}), std::future_status::ready);
   const auto wake = std::make_shared<std::promise<void>>();
   auto notified = wake->get_future();
-  estimator_t estimator {device, context, packaged, config::video_t::sbs_t {}, model,
-                         estimator_t::normalized_depth_diagnostics_e::disabled, [wake] { wake->set_value(); }};
+  estimator_t estimator {device, context, packaged, config::video_t::sbs_t {}, model, [wake] { wake->set_value(); }};
   ASSERT_TRUE(estimator.is_valid());
   std::string error;
   const models::text_protection_configuration_t protection {(packaged / "shaders" / "directx").string()};

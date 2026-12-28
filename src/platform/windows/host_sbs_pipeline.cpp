@@ -93,6 +93,7 @@ namespace platf::dxgi::host_sbs_pipeline {
 
   subtitle_inputs_t subtitle_inputs(const models::depth_observation_views_t &completed) noexcept {
     return {
+      .clock_us = completed.publication.observation_timestamp_us,
       .text_matte = completed.text_matte.Get(),
       .display_band = completed.text_band.Get(),
       .text_identity = completed.text_identity.Get(),
@@ -178,12 +179,11 @@ namespace platf::dxgi::host_sbs_pipeline {
     };
   }
 
-  models::host_sbs_text_groups::view_t pass_t::prepare_group_field(
+  models::host_sbs_text_groups::view_t pass_t::prepare_letters(
     ID3D11DeviceContext *context, host_sbs_v2_draw_command_t &draw,
-    const models::host_sbs_subtitle_render_constants_t &constants, const subtitle_inputs_t &inputs,
-    bool export_dense
+    const models::host_sbs_subtitle_render_constants_t &constants, const subtitle_inputs_t &inputs
   ) {
-    draw.eye_field = nullptr;
+    draw.letters = {};
     if (!subtitles_ready_ || !inputs.complete() ||
         constants.enabled != 1u || !draw.sampler || !draw.geometry_constants || !draw.subtitle_constants ||
         !draw.shader_resources[0] || !draw.shader_resources[1] || !draw.shader_resources[2]) {
@@ -191,13 +191,17 @@ namespace platf::dxgi::host_sbs_pipeline {
     }
     const auto &scene = draw.shader_resources;
     const models::host_sbs_text_groups::draw_t operands {
-      {scene[0], scene[1], scene[2], inputs.text_matte, inputs.display_band, inputs.text_identity},
-      draw.geometry_constants, draw.subtitle_constants, draw.sampler, export_dense
+      .inputs = {scene[0], scene[1], scene[2], inputs.text_matte, inputs.display_band, inputs.text_identity},
+      .geometry = draw.geometry_constants,
+      .subtitle = draw.subtitle_constants,
+      .sampler = draw.sampler,
+      .clock_us = inputs.clock_us,
+      .colour_mode = constants.color_mode,
     };
     const auto grid = groups_.dispatch(context, inputs.text_matte, constants.source_width, constants.source_height,
                                        inputs.field, inputs.content, &operands);
     if (grid.groups) {
-      draw.eye_field = groups_.eyes();
+      draw.letters = groups_.letters();
     }
     return grid;
   }

@@ -7,7 +7,7 @@
 // standard includes
 #include <algorithm>
 #include <cstdint>
-#include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -29,6 +29,7 @@ namespace platf::sbs_debug {
     std::uint32_t format_bytes_per_pixel(const DXGI_FORMAT format) {
       switch (format) {
         case DXGI_FORMAT_R8_UINT:
+        case DXGI_FORMAT_R8_UNORM:
           return 1;
         case DXGI_FORMAT_R32_FLOAT:
         case DXGI_FORMAT_R32_UINT:
@@ -39,6 +40,7 @@ namespace platf::sbs_debug {
         case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
           return 4;
         case DXGI_FORMAT_R16G16B16A16_FLOAT:
+        case DXGI_FORMAT_R32G32_FLOAT:
           return 8;
         case DXGI_FORMAT_R32G32B32A32_FLOAT:
           return 16;
@@ -119,15 +121,17 @@ namespace platf::sbs_debug {
         stage_buffer_resource(device, ctx, buffer, bytes, staging);
     }
 
-    bool stage_exact_scalar_buffer(
+    bool stage_structured_buffer(
       ID3D11Device *device,
       ID3D11DeviceContext *ctx,
       ID3D11ShaderResourceView *srv,
-      const std::size_t word_count,
+      const UINT stride,
+      const std::optional<UINT> count,
       staged_buffer &staging
     ) {
-      if (!srv || word_count == 0u ||
-          word_count > std::numeric_limits<UINT>::max() / sizeof(std::uint32_t)) return false;
+      if (!srv || stride == 0u) {
+        return false;
+      }
       Microsoft::WRL::ComPtr<ID3D11Resource> resource;
       Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
       srv->GetResource(&resource);
@@ -136,13 +140,15 @@ namespace platf::sbs_debug {
       D3D11_SHADER_RESOURCE_VIEW_DESC view {};
       buffer->GetDesc(&desc);
       srv->GetDesc(&view);
-      if (desc.ByteWidth != word_count * sizeof(std::uint32_t) ||
-          desc.StructureByteStride != sizeof(std::uint32_t) ||
+      if (desc.StructureByteStride != stride ||
           (desc.MiscFlags & D3D11_RESOURCE_MISC_BUFFER_STRUCTURED) == 0u ||
           view.ViewDimension != D3D11_SRV_DIMENSION_BUFFER ||
           view.Format != DXGI_FORMAT_UNKNOWN || view.Buffer.FirstElement != 0u ||
-          view.Buffer.NumElements != word_count) return false;
-      return stage_buffer(device, ctx, srv, desc.ByteWidth, staging);
+          view.Buffer.NumElements != desc.ByteWidth / stride ||
+          (count && view.Buffer.NumElements != *count)) {
+        return false;
+      }
+      return stage_buffer_resource(device, ctx, buffer.Get(), desc.ByteWidth, staging);
     }
 
     bool stage_texture(

@@ -1,9 +1,10 @@
 <script setup>
 import { computed, inject, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import DepthPad from './DepthPad.vue'
 import DisplayArt from './DisplayArt.vue'
+import StereoDepthControl from './StereoDepthControl.vue'
 import { getJson, postJson } from './api'
 import { latestValueSender } from './latest-value'
+import { sameDepth } from './stereo-depth'
 
 const $t = inject('i18n').t
 
@@ -63,15 +64,11 @@ const refresh = async (force = false) => {
   reading = true
   const withInventory = inventoryWanted || (force && props.inventory)
   inventoryWanted = false
-  const positionSetBefore = positionSets
+  const depthSetBefore = depthSets
   try {
     const body = await getJson(withInventory ? './api/local-monitor?inventory=1' : './api/local-monitor')
-    // A read that was under way while the pad moved may carry the earlier one.
-    if (positionSets !== positionSetBefore && status.value?.surface === body.surface && status.value) {
-      body.strength = status.value.strength
-      body.zero_adjustment = status.value.zero_adjustment
-      body.volume_percent = status.value.volume_percent
-    }
+    // A read that was under way while the depth moved may carry the earlier one.
+    if (depthSets !== depthSetBefore && sameDepthOwner(status.value, body)) body.depth = status.value.depth
     // A state-only reply keeps the monitors and ports from the last inventory read.
     status.value =
       body.devices === undefined && status.value
@@ -124,85 +121,40 @@ const chooseSource = async source => {
     sourceBusy.value = ''
   }
 }
-// Keep the grip under the pointer while the previous request is in flight.
-const limits = computed(() => ({
-  strength_min: status.value?.strength_min ?? 1.5,
-  strength_max: status.value?.strength_max ?? 3.5,
-  zero_adjustment_min: status.value?.zero_adjustment_min ?? -0.2,
-  zero_adjustment_max: status.value?.zero_adjustment_max ?? 0.8,
-}))
-const home = computed(() => ({
-  strength: status.value?.strength_default ?? 2,
-  zero_adjustment: status.value?.zero_adjustment_default ?? 0,
-  volume_percent: 100,
-}))
-const volumeMax = computed(() => status.value?.volume_max ?? 350)
+// Each display keeps a depth for each source. The card shows and sets the one in use, at once and
+// also while 3D is running.
+const sameDepthOwner = (one, other) => one?.surface === other.surface && one.source === other.source
 const pending = shallowRef(null)
-const position = computed(
-  () =>
-    pending.value ?? {
-      strength: status.value?.strength ?? home.value.strength,
-      zero_adjustment: status.value?.zero_adjustment ?? home.value.zero_adjustment,
-      volume_percent: status.value?.volume_control ? status.value.volume_percent : 100,
-    },
-)
-const isDefault = computed(
-  () =>
-    position.value.strength === home.value.strength &&
-    position.value.zero_adjustment === home.value.zero_adjustment &&
-    position.value.volume_percent === home.value.volume_percent,
-)
-// A side view of the screen, mountains and foreground figure, matching XrDepthPad.
-const span = computed(() => 30 * position.value.strength)
-const subject = computed(
-  () => 138 + span.value * 0.2 + (status.value?.volume_control ? 105 : span.value) * position.value.zero_adjustment,
-)
-let positionSets = 0
-const sendPosition = latestValueSender(async next => {
-  const { strength, zero_adjustment } = next
-  if (status.value.position_control) {
-    const payload = { action: 'position', strength, zero_adjustment }
-    if (status.value.volume_control) payload.volume_percent = next.volume_percent
-    const reply = await postJson('./api/local-monitor', payload)
-    positionSets++
-    status.value = {
-      ...status.value,
-      strength: reply.strength,
-      zero_adjustment: reply.zero_adjustment,
-      volume_percent: reply.volume_percent,
-    }
-    return
-  }
-  // A previously installed host may only support single-axis requests.
-  if (status.value.strength !== strength) {
-    const reply = await postJson('./api/local-monitor', { action: 'strength', strength })
-    positionSets++
-    status.value = { ...status.value, strength: reply.strength }
-  }
-  if (status.value.zero_adjustment !== zero_adjustment) {
-    const reply = await postJson('./api/local-monitor', { action: 'zero_adjustment', zero_adjustment })
-    positionSets++
-    status.value = { ...status.value, zero_adjustment: reply.zero_adjustment }
-  }
-}, 22)
-const movePosition = async change => {
-  // Merge into the latest gesture, including any edit waiting for its reply.
-  const next = { ...position.value, ...change }
-  if (
-    controlsDisabled.value ||
-    (position.value.strength === next.strength &&
-      position.value.zero_adjustment === next.zero_adjustment &&
-      position.value.volume_percent === next.volume_percent)
-  )
-    return
+const depth = computed(() => {
+  const known = status.value?.depth
+  return known && pending.value?.source === status.value.source ? { ...known, ...pending.value } : known
+})
+let depthSets = 0
+const setDepth = async change => {
+  const reply = await postJson('./api/local-monitor', change)
+  depthSets++
+  if (status.value.source === reply.source) status.value = { ...status.value, depth: reply.depth }
+}
+const sendDepth = latestValueSender(next => setDepth({ action: 'depth', ...next }), 22)
+const moveDepth = async ends => {
+  if (controlsDisabled.value || sameDepth(depth.value, ends)) return
+  const next = { source: status.value.source, ...ends }
   actionError.value = ''
   pending.value = next
   try {
-    await sendPosition(next)
+    await sendDepth(next)
   } catch (reason) {
-    actionError.value = $t('local_monitor_session.strength_failed', { error: String(reason) })
+    actionError.value = $t('stereo_depth.save_failed', { error: String(reason) })
   } finally {
     if (pending.value === next) pending.value = null
+  }
+}
+const setScreenWidth = async metres => {
+  actionError.value = ''
+  try {
+    await setDepth({ action: 'screen_width', source: status.value.source, screen_width: metres })
+  } catch (reason) {
+    actionError.value = $t('stereo_depth.save_failed', { error: String(reason) })
   }
 }
 const control = async action => {
@@ -292,7 +244,7 @@ defineExpose({ refresh })
       {{ $t('local_monitor_session.restart_required') }}
     </p>
     <template v-if="status?.enabled && !changingSurface">
-      <div class="controls-grid" :class="{ 'has-volume': status.volume_control }">
+      <div class="controls-grid">
         <div class="adjust">
           <span id="source-label" class="adjust-label">{{ $t('local_monitor_session.source_label') }}</span>
           <div class="source-switch" role="group" aria-labelledby="source-label">
@@ -309,95 +261,15 @@ defineExpose({ refresh })
             </button>
           </div>
         </div>
-
-        <div class="pad-summary">
-          <div class="coordinates">
-            <div>
-              <label for="monitor-session-strength">{{ $t('local_monitor_session.strength_label') }}</label>
-              <output id="monitor-session-strength">{{ position.strength.toFixed(2) }}</output>
-            </div>
-            <div>
-              <label for="monitor-session-placement">{{ $t('local_monitor_session.placement_label') }}</label>
-              <output id="monitor-session-placement">{{
-                (position.zero_adjustment > 0 ? '+' : '') + position.zero_adjustment.toFixed(2)
-              }}</output>
-            </div>
-            <button
-              type="button"
-              class="btn btn-apollo-quiet"
-              :disabled="controlsDisabled || isDefault"
-              @click="movePosition(home)"
-            >
-              <i class="fa-solid fa-arrow-rotate-left"></i>{{ $t('local_monitor_session.strength_default') }}
-            </button>
-          </div>
-          <svg class="side-view" viewBox="0 0 300 83" aria-hidden="true">
-            <path d="M6 78H294 M138 25V78" stroke="currentColor" stroke-dasharray="3 3" />
-            <text x="138" y="15" text-anchor="middle">{{ $t('local_monitor_session.screen') }}</text>
-            <text x="297" y="54" text-anchor="end">{{ $t('local_monitor_session.viewer') }}</text>
-            <g :transform="'translate(' + (subject - span) + ',78)'">
-              <path
-                d="M-27 0L-6 -32L5 -16L13 -24L28 0Z"
-                fill="var(--apollo-accent-deep)"
-                stroke="currentColor"
-                stroke-linejoin="round"
-                stroke-width="1.6"
-              />
-              <path d="M-13 -21L-6 -32L2 -20L-4 -22L-8 -19Z" fill="currentColor" />
-            </g>
-            <g :transform="'translate(' + subject + ',78)'" color="var(--apollo-accent)">
-              <circle cy="-39" r="5" fill="currentColor" />
-              <path
-                d="M0 -29V-15M-9 -19L0 -29L9 -19M-8 -2L0 -15L8 -2"
-                stroke="currentColor"
-                stroke-width="4"
-                fill="none"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </g>
-          </svg>
-        </div>
-        <DepthPad
-          :position="position"
-          :home="home"
-          :limits="limits"
+        <StereoDepthControl
+          v-if="depth"
+          :key="status.surface"
+          :depth="depth"
+          :surface="status.surface"
           :disabled="controlsDisabled"
-          @move="movePosition"
+          @move="moveDepth"
+          @width="setScreenWidth"
         />
-        <div v-if="status.volume_control" class="volume-control">
-          <label for="monitor-session-volume">{{ $t('local_monitor_session.volume_label') }}</label>
-          <button
-            type="button"
-            class="btn btn-apollo-quiet"
-            :disabled="controlsDisabled || !position.volume_percent"
-            :aria-label="$t('local_monitor_session.volume_label') + ' −5%'"
-            @click="movePosition({ volume_percent: Math.max(0, position.volume_percent - 5) })"
-          >
-            −
-          </button>
-          <input
-            id="monitor-session-volume"
-            type="range"
-            min="0"
-            :max="volumeMax"
-            step="5"
-            :value="position.volume_percent"
-            :disabled="controlsDisabled"
-            :aria-valuetext="position.volume_percent + '%'"
-            @input="movePosition({ volume_percent: $event.target.valueAsNumber })"
-          />
-          <output for="monitor-session-volume">{{ position.volume_percent }}%</output>
-          <button
-            type="button"
-            class="btn btn-apollo-quiet"
-            :disabled="controlsDisabled || position.volume_percent >= volumeMax"
-            :aria-label="$t('local_monitor_session.volume_label') + ' +5%'"
-            @click="movePosition({ volume_percent: Math.min(volumeMax, position.volume_percent + 5) })"
-          >
-            +
-          </button>
-        </div>
       </div>
       <details class="control-help">
         <summary><i class="fa-regular fa-circle-question"></i> {{ $t('local_monitor_session.help') }}</summary>
@@ -410,17 +282,9 @@ defineExpose({ refresh })
             )
           }}
         </p>
-        <p>
-          {{
-            $t(
-              status.source === 'game'
-                ? 'local_monitor_session.strength_game_desc'
-                : 'local_monitor_session.strength_desc',
-            )
-          }}
-        </p>
-        <p>{{ $t('local_monitor_session.placement_desc') }}</p>
-        <p v-if="status.volume_control">{{ $t('local_monitor_session.volume_desc') }}</p>
+        <p>{{ $t('stereo_depth.help_ends') }}</p>
+        <p>{{ $t('stereo_depth.help_unit') }}</p>
+        <p>{{ $t('stereo_depth.help_automatic') }}</p>
         <i18n-t keypath="local_monitor_session.shortcuts" tag="p">
           <template #toggle><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>3</kbd></template>
           <template #stop><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd></template>
@@ -465,8 +329,7 @@ defineExpose({ refresh })
 .scene-actions,
 .session-tag,
 .scene-action,
-.scene-link,
-.adjust-label {
+.scene-link {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -546,129 +409,19 @@ defineExpose({ refresh })
 .scene-actions i {
   font-size: var(--apollo-text-small);
 }
-.volume-control {
-  display: grid;
-  align-items: center;
-  grid-template-columns: auto auto minmax(0, 1fr) 5ch auto;
-  gap: clamp(6px, 1.5cqw, 16px);
-  margin: 0;
-  font-weight: 600;
-}
-.volume-control output {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.volume-control input {
-  width: 100%;
-  min-width: 0;
-  height: 40px;
-  cursor: pointer;
-  touch-action: pan-y;
-  accent-color: var(--apollo-accent);
-}
-.volume-control button {
-  min-width: 40px;
-  min-height: 40px;
-}
-@container (max-width: 465px) {
-  .volume-control {
-    grid-template-columns: auto minmax(0, 1fr) 5ch auto;
-  }
-  .volume-control label {
-    grid-column: 1 / -1;
-  }
-}
 .controls-grid {
   display: grid;
-  grid-template-columns: minmax(270px, 0.85fr) 1.25fr;
-  grid-template-rows: auto 1fr;
-  gap: 20px clamp(18px, 3.5cqw, 48px);
+  gap: 20px;
   padding: 24px 3.5cqw 16px;
-}
-@container (min-width: 840px) {
-  .controls-grid.has-volume {
-    grid-template-columns: minmax(270px, 0.92fr) minmax(312px, 1.18fr) clamp(96px, 11cqw, 132px);
-    column-gap: clamp(14px, 2cqw, 28px);
-  }
-  .volume-control {
-    grid-column: 3;
-    grid-row: 1 / 3;
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 40px minmax(116px, 1fr) 40px auto;
-    place-items: center;
-    gap: 5px;
-    border: 1px solid var(--apollo-border);
-    border-radius: var(--apollo-radius-panel);
-    padding: 14px 4px;
-  }
-  .volume-control button:last-child {
-    grid-row: 2;
-  }
-  .volume-control button:first-of-type {
-    grid-row: 4;
-  }
-  .volume-control input {
-    writing-mode: vertical-lr;
-    direction: rtl;
-    touch-action: pan-x;
-    width: 48px;
-    height: 100%;
-    min-height: 0;
-    grid-row: 3;
-  }
-  .volume-control output {
-    text-align: center;
-    color: var(--apollo-accent);
-    font-size: var(--apollo-text-emphasis, 1.15rem);
-  }
-}
-@container (max-width: 839.99px) {
-  .volume-control {
-    grid-column: 1 / -1;
-  }
-}
-.depth-pad {
-  grid-column: 2;
-  grid-row: 1/3;
 }
 .adjust {
   display: grid;
   grid-template-rows: auto 40px;
   gap: 9px;
+  max-width: 420px;
 }
-.adjust-label,
-.coordinates label {
+.adjust-label {
   font-size: var(--apollo-text-caption);
-  font-weight: 600;
-}
-.coordinates {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.coordinates output {
-  display: block;
-  font-size: var(--apollo-text-title);
-  line-height: 1.25;
-  letter-spacing: -0.03em;
-  font-weight: 640;
-  font-variant-numeric: tabular-nums;
-  color: var(--apollo-accent);
-}
-.coordinates button {
-  padding: 6px 10px;
-}
-.side-view {
-  width: 100%;
-  height: 96px;
-  margin-top: 10px;
-  color: var(--apollo-text-secondary);
-}
-.side-view text {
-  fill: currentColor;
-  font-size: var(--apollo-text-small);
   font-weight: 600;
 }
 .source-switch {
@@ -723,17 +476,8 @@ defineExpose({ refresh })
 }
 @container (max-width:760px) {
   .controls-grid {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto;
     gap: 16px;
     padding: 17px 22px;
-  }
-  .depth-pad {
-    grid-column: 1;
-    grid-row: 3;
-  }
-  .side-view {
-    height: 73px;
   }
   .control-help {
     padding: 0 22px 16px;
@@ -779,13 +523,7 @@ defineExpose({ refresh })
     padding: 0 15px;
   }
   .controls-grid {
-    grid-template-columns: 1fr;
-    gap: 10px;
-    padding: 16px 20px 8px;
-  }
-  .coordinates button {
-    font-size: var(--apollo-text-small);
-    padding: 4px 7px;
+    padding: 16px 20px;
   }
   .control-help {
     padding: 0 20px 14px;

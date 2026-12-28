@@ -1538,16 +1538,15 @@ void SunshineHostCandidateCS(uint3 id : SV_DispatchThreadID)
                 parallax += GameSurfaceRelief(coordinate, q, percent);
         }
     }
-    // Same signed source-U safety domain as the current Host conditioner.
+    // The signed source-U safety domain of a Game 3D picture.
     // This bound applies to CURRENT pixels, including newly revealed near
     // geometry that the asynchronous CPU extrema have not observed yet.
     // It never rewrites/clips raw depth and never moves the screen plane.
     SunshineHostCandidateStore[int2(id.xy)] = clamp(parallax, -displayLimit, displayLimit);
 }
 
-// The vertical limit: Game 3D's own version of the rule in the host's
-// depth_coordinate_v2_vertical_limit_cs.hlsl. A change of the host's does not
-// reach it; the native runtime tests compare its picture with the frozen FX.
+// The vertical limit: Game 3D's own rule. Host 3D limits its fields differently;
+// the native runtime tests compare this picture with the frozen FX.
 // {forward upper end, forward lower end, backward upper start, backward lower start}
 groupshared int4 V_LocalEndsQ30[8u][8u];
 // {incoming forward upper, incoming forward lower, incoming backward upper, incoming backward lower}
@@ -1819,8 +1818,7 @@ void SunshineHostVerticalLiveCS(
     SunshineHostVertical(group_id, group_thread_id, false);
 }
 
-// The horizontal limit: Game 3D's own version of the rule in the host's
-// depth_coordinate_v2_limit_cs.hlsl, tested as the vertical one is.
+// The horizontal limit: Game 3D's own rule, tested as the vertical one is.
 // {forward end, backward start}
 groupshared int2 H_LocalEndsQ30[8u][8u];
 // {incoming forward value, incoming backward value}

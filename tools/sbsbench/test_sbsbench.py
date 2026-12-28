@@ -1,7 +1,6 @@
 import io
 import ast
 import glob
-import hashlib
 import json
 import os
 import re
@@ -14,6 +13,7 @@ import argparse
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 import zipfile
 
@@ -29,25 +29,7 @@ import run_eval  # noqa: E402
 import rescore_run  # noqa: E402
 import sbsbench  # noqa: E402
 import eval_parallel  # noqa: E402
-
-
-# The depth estimator's translation units, main file first. The C++ tests read the same list
-# through tests/unit/test_estimator_sources.h.
-ESTIMATOR_SOURCES = (
-    ("src", "video_depth_estimator.cpp"),
-    ("src", "video_depth_estimator_authentication.cpp"),
-    ("src", "host_sbs", "root_completion.h"),
-    ("src", "host_sbs", "depth_diagnostics.h"),
-)
-
-
-def read_estimator_sources(repo):
-    """The depth estimator's source text as one string, for the source-text contracts."""
-    parts = []
-    for relative in ESTIMATOR_SOURCES:
-        with open(os.path.join(repo, *relative), encoding="utf-8") as fh:
-            parts.append(fh.read())
-    return "".join(parts)
+import harness_test_support as harness_run  # noqa: E402
 
 
 def write_composite_engine_build(build, manifest_delay=2, composite_onnx_sha256=None):
@@ -155,18 +137,21 @@ class EvalContractTests(unittest.TestCase):
                 stream.write(b"canonical-sbs")
             with open(os.path.join(run, "warp_map_00001.f32"), "wb") as stream:
                 stream.write(b"canonical-map")
-            with open(os.path.join(run, "structure_00001.png"), "wb") as stream:
-                stream.write(b"canonical-structure")
+            for name in ("base_parallax_00001.f32", "contract.json"):
+                with open(os.path.join(run, name), "wb") as stream:
+                    stream.write(b"canonical")
             oracle_dir = os.path.join(run, "offline_oracles")
             os.makedirs(oracle_dir)
             report_path = os.path.join(run, "report.html")
             oracle_path = os.path.join(oracle_dir, "flip.json")
-            for path, value in ((report_path, b"report-v1"), (oracle_path, b"oracle-v1")):
+            # What the draw read besides the scene's field is checked, and no measure reads it.
+            checked_path = os.path.join(run, "eye_shifts_00001.f32")
+            for path, value in ((report_path, b"report-v1"), (oracle_path, b"oracle-v1"), (checked_path, b"v1")):
                 with open(path, "wb") as stream:
                     stream.write(value)
             original, numeric_original = run_eval.scored_artifact_digests(run)
 
-            for path, value in ((report_path, b"report-v2"), (oracle_path, b"oracle-v2")):
+            for path, value in ((report_path, b"report-v2"), (oracle_path, b"oracle-v2"), (checked_path, b"v2")):
                 with open(path, "wb") as stream:
                     stream.write(value)
             self.assertEqual(original, run_eval.scored_artifact_sha256(run))
@@ -183,186 +168,15 @@ class EvalContractTests(unittest.TestCase):
 
             with open(os.path.join(run, "sbs_00001.png"), "wb") as stream:
                 stream.write(b"canonical-sbs")
-            with open(os.path.join(run, "structure_00001.png"), "wb") as stream:
-                stream.write(b"changed-structure")
-            self.assertNotEqual(numeric_original, run_eval.scored_artifact_digests(run)[1])
-
-    def test_direct_parallax_manifest_is_authenticated_and_geometry_bound(self):
-        with tempfile.TemporaryDirectory() as artifact_dir:
-            depth_files = {}
-            fields = []
-            for frame_id, encoded, maximum, order in (
-                    (1, 0.5, 0.0, -0.75), (2, 0.75, 0.02, 1.25)):
-                field_bytes = np.full((8, 12), encoded, dtype="<f4").tobytes()
-                field_sha = hashlib.sha256(field_bytes).hexdigest()
-                order_bytes = np.full((8, 12), order, dtype="<f4").tobytes()
-                order_sha = hashlib.sha256(order_bytes).hexdigest()
-                depth_path = os.path.join(artifact_dir, f"depth_{frame_id:05d}.f32")
-                parallax_path = os.path.join(
-                    artifact_dir, f"parallax_{frame_id:05d}.f32")
-                with open(depth_path, "wb") as stream:
-                    stream.write(order_bytes)
-                with open(parallax_path, "wb") as stream:
-                    stream.write(field_bytes)
-                depth_files[frame_id] = depth_path
-                fields.append({
-                    "frame_id": f"{frame_id:05d}",
-                    "width": 12,
-                    "height": 8,
-                    "parallax_sha256": field_sha,
-                    "maximum_absolute_source_u": maximum,
-                    "order_sha256": order_sha,
-                    "order_minimum": order,
-                    "order_maximum": order,
-                })
-            manifest = {
-                **run_eval._DIRECT_GEOMETRY_MANIFEST_V6,
-                "fields": fields,
-            }
-            manifest_path = os.path.join(
-                artifact_dir, "direct_parallax_manifest.json")
-            with open(manifest_path, "w", encoding="utf-8", newline="\n") as stream:
-                json.dump(manifest, stream, indent=2)
-                stream.write("\n")
-            contract = {
-                "schema": run_eval.direct_geometry.CONTRACT_SCHEMA,
-                "warp_input": run_eval.direct_geometry.WARP_INPUT,
-                "direct_parallax_frames": 2,
-                "direct_parallax": run_eval._DIRECT_GEOMETRY_DESCRIPTOR_V6,
-                "direct_parallax_manifest": {
-                    "file": "direct_parallax_manifest.json",
-                    "schema": run_eval.direct_geometry.MANIFEST_SCHEMA,
-                    "sha256": run_eval.file_sha256(manifest_path),
-                },
-            }
-
-            loaded = run_eval.validate_direct_parallax_manifest(
-                artifact_dir, contract, {1, 2}, depth_files)
-            self.assertEqual(loaded["fields"][0]["maximum_absolute_source_u"], 0.0)
-            self.assertEqual(loaded["fields"][1]["maximum_absolute_source_u"], 0.02)
-
-            old_contract = json.loads(json.dumps(contract))
-            old_contract["schema"] = 20
-            with self.assertRaisesRegex(ValueError, "requires harness contract schema 25"):
-                run_eval.validate_direct_parallax_manifest(
-                    artifact_dir, old_contract, {1, 2}, depth_files)
-            old_contract = json.loads(json.dumps(contract))
-            old_contract["warp_input"] = "external-final-parallax-and-order-v3"
-            with self.assertRaisesRegex(ValueError, "unknown warp_input"):
-                run_eval.validate_direct_parallax_manifest(
-                    artifact_dir, old_contract, {1, 2}, depth_files)
-            old_contract = json.loads(json.dumps(contract))
-            old_contract["direct_parallax_manifest"]["schema"] = 3
-            with self.assertRaisesRegex(ValueError, "invalid manifest reference"):
-                run_eval.validate_direct_parallax_manifest(
-                    artifact_dir, old_contract, {1, 2}, depth_files)
-
-            # The manifest is provenance rather than a numeric metric input: changing it must
-            # invalidate the full artifact digest without pretending the scored pixels changed.
-            with open(os.path.join(artifact_dir, "sbs_00001.png"), "wb") as stream:
-                stream.write(b"numeric")
-            before = run_eval.scored_artifact_digests(artifact_dir)
-            contract["direct_parallax_manifest"]["sha256"] = "0" * 64
-            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-                run_eval.validate_direct_parallax_manifest(
-                    artifact_dir, contract, {1, 2}, depth_files)
-            with open(manifest_path, "ab") as stream:
-                stream.write(b" ")
-            after = run_eval.scored_artifact_digests(artifact_dir)
-            self.assertNotEqual(before[0], after[0])
-            self.assertEqual(before[1], after[1])
-
-    def test_direct_parallax_manifest_rejects_invalid_bound_and_dimensions(self):
-        with tempfile.TemporaryDirectory() as artifact_dir:
-            depth_path = os.path.join(artifact_dir, "depth_00001.f32")
-            parallax_path = os.path.join(artifact_dir, "parallax_00001.f32")
-            order_values = np.ones((8, 12), dtype="<f4")
-            parallax_values = np.zeros((8, 12), dtype="<f4")
-            order_values.tofile(depth_path)
-            parallax_values.tofile(parallax_path)
-            manifest = {
-                **run_eval._DIRECT_GEOMETRY_MANIFEST_V6,
-                "fields": [{
-                    "frame_id": "00001",
-                    "width": 12,
-                    "height": 8,
-                    "parallax_sha256": hashlib.sha256(parallax_values.tobytes()).hexdigest(),
-                    "maximum_absolute_source_u": 0.0401,
-                    "order_sha256": hashlib.sha256(order_values.tobytes()).hexdigest(),
-                    "order_minimum": -1.0,
-                    "order_maximum": 1.0,
-                }],
-            }
-            manifest_path = os.path.join(
-                artifact_dir, "direct_parallax_manifest.json")
-
-            def write_contract():
-                with open(manifest_path, "w", encoding="utf-8", newline="\n") as stream:
-                    json.dump(manifest, stream, indent=2)
-                    stream.write("\n")
-                return {
-                    "schema": run_eval.direct_geometry.CONTRACT_SCHEMA,
-                    "warp_input": run_eval.direct_geometry.WARP_INPUT,
-                    "direct_parallax_frames": 1,
-                    "direct_parallax": run_eval._DIRECT_GEOMETRY_DESCRIPTOR_V6,
-                    "direct_parallax_manifest": {
-                        "file": "direct_parallax_manifest.json",
-                        "schema": run_eval.direct_geometry.MANIFEST_SCHEMA,
-                        "sha256": run_eval.file_sha256(manifest_path),
-                    },
-                }
-
-            with self.assertRaisesRegex(ValueError, "invalid displacement bound"):
-                run_eval.validate_direct_parallax_manifest(
-                    artifact_dir, write_contract(), {1}, {1: depth_path})
-            manifest["fields"][0]["maximum_absolute_source_u"] = 0.02
-            manifest["fields"][0]["order_minimum"] = 2.0
-            with self.assertRaisesRegex(ValueError, "invalid order range"):
-                run_eval.validate_direct_parallax_manifest(
-                    artifact_dir, write_contract(), {1}, {1: depth_path})
-            manifest["fields"][0]["order_minimum"] = 1.0
-            parallax_values.fill(0.0)
-            parallax_values[:, 1::2] = 1.0
-            parallax_values.tofile(parallax_path)
-            manifest["fields"][0]["parallax_sha256"] = hashlib.sha256(
-                parallax_values.tobytes()).hexdigest()
-            manifest["fields"][0]["maximum_absolute_source_u"] = \
-                run_eval.direct_geometry.SOURCE_U_LIMIT
-            with self.assertRaisesRegex(ValueError, "horizontal slope bound"):
-                run_eval.validate_direct_parallax_manifest(
-                    artifact_dir, write_contract(), {1}, {1: depth_path})
-            manifest["fields"][0]["width"] = 11
-            with self.assertRaisesRegex(ValueError, "artifact size mismatch"):
-                run_eval.validate_direct_parallax_manifest(
-                    artifact_dir, write_contract(), {1}, {1: depth_path})
-
-    def test_conditioned_parallax_cannot_replace_canonical_depth_order(self):
-        # The near-preserving Lipschitz majorant raises background samples around a nearby
-        # foreground cliff. That conditioned displacement is safe warp geometry, but its
-        # numeric ordering can therefore disagree with the semantic order that produced it.
-        canonical_order = np.array([[2.0, 0.5, 1.0]], dtype=np.float32)
-        pre_limiter = np.array([[0.020, 0.010, 0.015]], dtype=np.float32)
-        texel_slope = 0.001
-        conditioned = np.max(np.stack([
-            pre_limiter[:, source:source + 1] - texel_slope * np.abs(
-                np.arange(pre_limiter.shape[1]) - source)
-            for source in range(pre_limiter.shape[1])
-        ], axis=0), axis=0)
-
-        self.assertGreater(canonical_order[0, 2], canonical_order[0, 1])
-        self.assertLess(conditioned[0, 2], conditioned[0, 1])
-        self.assertEqual(
-            run_eval._DIRECT_GEOMETRY_DESCRIPTOR_V6["depth_artifact_semantics"],
-            "canonical-pre-limiter-order-float32-v1")
-        self.assertFalse(
-            run_eval._DIRECT_GEOMETRY_DESCRIPTOR_V6["renderer_uses_order"])
-        self.assertEqual(
-            run_eval._DIRECT_GEOMETRY_DESCRIPTOR_V6["order_role"],
-            "diagnostic-semantic-depth-only-v1")
-        self.assertNotIn(
-            "occlusion_order", run_eval._DIRECT_GEOMETRY_DESCRIPTOR_V6)
-        self.assertNotIn(
-            "displacement_high_is_near", run_eval._DIRECT_GEOMETRY_DESCRIPTOR_V6)
+            for name in ("base_parallax_00001.f32", "contract.json"):
+                with self.subTest(name=name):
+                    self.assertEqual(numeric_original, run_eval.scored_artifact_digests(run)[1])
+                    path = os.path.join(run, name)
+                    with open(path, "wb") as stream:
+                        stream.write(b"changed")
+                    self.assertNotEqual(numeric_original, run_eval.scored_artifact_digests(run)[1])
+                    with open(path, "wb") as stream:
+                        stream.write(b"canonical")
 
     def test_clip_hash_covers_stereo_reference_and_contract(self):
         with tempfile.TemporaryDirectory() as clip:
@@ -553,16 +367,16 @@ class EvalContractTests(unittest.TestCase):
             "sbs_interocular_phase_chroma.py",
             "sbs_interocular_photometric_rivalry.py", "sbs_stereo_window_metrics.py",
             "sbs_subtitle_metrics.py", "sbs_warp_shear_metrics.py",
-            "sbs_mapping_shape.py",
-            "direct_geometry_contract.py", "thresholds.json",
+            "sbs_mapping_shape.py", "thresholds.json",
         })
 
     def test_label_contract_covers_parallel_result_association(self):
         names = {os.path.basename(path) for path in run_eval.label_contract_files()}
-        self.assertIn("eval_parallel.py", names)
-        self.assertNotIn(
-            "eval_parallel.py",
-            {os.path.basename(path) for path in run_eval.metric_contract_files()})
+        metric_names = {os.path.basename(path) for path in run_eval.metric_contract_files()}
+        # Neither changes a measure's number, but both decide which pictures get one.
+        for name in ("eval_parallel.py", "harness_contract.py"):
+            self.assertIn(name, names)
+            self.assertNotIn(name, metric_names)
         self.assertEqual(
             run_eval.label_contract_sha(),
             run_eval.sha256_files(run_eval.label_contract_files()))
@@ -916,19 +730,14 @@ class EvalContractTests(unittest.TestCase):
                 issues = run_eval.check_engines(build, model)
             self.assertTrue(any("engine artifact" in issue for issue in issues))
 
-    def test_composite_cache_filename_grammar_retains_historical_controls(self):
-        spec = {"model": "depth", "engine_recipe": "recipe", "onnx_sha256": "a" * 64}
-        current = "depth.recipe.cache-" + "b" * 64 + ".engine"
-        legacy = "depth.recipe.trt11_2_1_2-sm120-gpu0123456789abcdef-onnx" + "a" * 64 + ".engine"
-        self.assertTrue(run_eval._composite_engine_filename_matches(current, spec))
-        self.assertTrue(run_eval._composite_engine_filename_matches(legacy, spec))
-        for bad in (current.replace("b" * 64, "b" * 63), current + ".part",
-                    current.replace("b" * 64, "g" * 64), "../" + current,
-                    "..\\" + current, current.replace("recipe", "other"),
-                    legacy.replace("-onnx" + "a" * 64, "-onnx" + "c" * 64),
-                    legacy.replace("gpu0123456789abcdef", "gpuunknown")):
+    def test_composite_engine_filename_is_a_name_of_the_engine_cache(self):
+        good = "depth.recipe.cache-" + "b" * 64 + ".engine"
+        self.assertTrue(run_eval.composite_engine_filename_matches(good, "depth", "recipe"))
+        for bad in (good.replace("b" * 64, "b" * 63), good + ".part", good.replace("b" * 64, "g" * 64),
+                    "../" + good, "..\\" + good, good.replace("recipe", "other"),
+                    good.replace("depth", "other"), "depth.recipe.engine", None):
             with self.subTest(filename=bad):
-                self.assertFalse(run_eval._composite_engine_filename_matches(bad, spec))
+                self.assertFalse(run_eval.composite_engine_filename_matches(bad, "depth", "recipe"))
 
     def test_present_composite_fails_closed_on_onnx_or_manifest_mismatch(self):
         with tempfile.TemporaryDirectory() as build:
@@ -1328,7 +1137,7 @@ class EvalContractTests(unittest.TestCase):
             context = {
                 "eval_schema": run_eval.EVAL_SCHEMA,
                 "metric_sha256": "metric",
-                "parallax_v2_renderer_source_closure_sha256": "renderer-a",
+                "parallax_v2_live": {"renderer_source_closure_sha256": "renderer-a"},
                 "run_kind": "baseline-update",
             }
             payload = {
@@ -1357,7 +1166,7 @@ class EvalContractTests(unittest.TestCase):
                 run_eval.preflight_baselines(
                     baseline_dir, ["clip"], context, {"clip": "cliphash"})
             payload["meta"]["eval_schema"] = run_eval.EVAL_SCHEMA
-            payload["meta"]["parallax_v2_renderer_source_closure_sha256"] = "renderer-b"
+            payload["meta"]["parallax_v2_live"] = {"renderer_source_closure_sha256": "renderer-b"}
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh)
             with self.assertRaisesRegex(ValueError, "stale/incompatible"):
@@ -1365,16 +1174,17 @@ class EvalContractTests(unittest.TestCase):
                     baseline_dir, ["clip"], context, {"clip": "cliphash"})
 
     def test_numeric_baseline_context_excludes_reusable_label_implementation(self):
+        shaders = {
+            "producer_source_closure_sha256": "producer-sha",
+            "renderer_source_closure_sha256": "renderer-sha",
+            "contract_schema": 1,
+        }
         candidate = {
             "suite": "core",
             "model": "model",
-            "parallax_v2_source_closure_sha256": "producer-sha",
-            "parallax_v2_renderer_source_closure_sha256": "renderer-sha",
+            "parallax_v2_live": shaders,
             "eval_schema": run_eval.EVAL_SCHEMA,
             "depth_step": "current-once",
-            "depth_compensation": "none",
-            "cuda_graph": True,
-            "parallax_v2_render": True,
             "conf_sha256": "config",
             "metric_sha256": "numeric-metrics",
             "label_contract_sha256": "labels-only",
@@ -1384,73 +1194,8 @@ class EvalContractTests(unittest.TestCase):
         self.assertEqual(context["mode"], "canonical-v2")
         self.assertNotIn("profile", context)
         self.assertEqual(context["metric_sha256"], "numeric-metrics")
-        self.assertEqual(
-            context["parallax_v2_source_closure_sha256"], "producer-sha")
-        self.assertEqual(
-            context["parallax_v2_renderer_source_closure_sha256"], "renderer-sha")
-        self.assertTrue(context["cuda_graph"])
-        self.assertTrue(context["parallax_v2_render"])
+        self.assertEqual(context["parallax_v2_live"], shaders)
         self.assertNotIn("label_contract_sha256", context)
-
-    def test_cuda_graph_mode_is_part_of_fail_closed_baseline_context(self):
-        with tempfile.TemporaryDirectory() as baseline_dir:
-            context = {
-                "eval_schema": run_eval.EVAL_SCHEMA,
-                "metric_sha256": "metric",
-                "run_kind": "baseline-update",
-                "cuda_graph": False,
-            }
-            payload = {
-                "meta": {
-                    **context,
-                    "cuda_graph": True,
-                    "clip_sha1": "cliphash",
-                    "extra_args": [],
-                    "git_dirty": False,
-                },
-                "aggregate": {"quality": 1.0},
-                "perf_ms": {"warp": 1.0},
-            }
-            path = os.path.join(baseline_dir, "clip.json")
-            with open(path, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh)
-
-            with self.assertRaisesRegex(ValueError, "stale/incompatible"):
-                run_eval.preflight_baselines(
-                    baseline_dir, ["clip"], context, {"clip": "cliphash"})
-
-            payload["meta"]["cuda_graph"] = False
-            with open(path, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh)
-            loaded = run_eval.preflight_baselines(
-                baseline_dir, ["clip"], context, {"clip": "cliphash"})
-            self.assertFalse(loaded["clip"]["meta"]["cuda_graph"])
-
-    def test_cuda_graph_actual_execution_mode_fails_closed(self):
-        self.assertTrue(run_eval.validate_cuda_graph_execution_mode(
-            True, True, True))
-        self.assertFalse(run_eval.validate_cuda_graph_execution_mode(
-            False, False, False))
-
-        for requested, captured in ((True, False), (False, True)):
-            with self.subTest(requested=requested, captured=captured):
-                with self.assertRaisesRegex(ValueError, "refusing to mix"):
-                    run_eval.validate_cuda_graph_execution_mode(
-                        requested, captured)
-
-        for captured in (None, 1, "true"):
-            with self.subTest(invalid_candidate=captured):
-                with self.assertRaisesRegex(ValueError, "must be a boolean"):
-                    run_eval.validate_cuda_graph_execution_mode(True, captured)
-
-        for baseline in (None, 1, "true"):
-            with self.subTest(invalid_baseline=baseline):
-                with self.assertRaisesRegex(ValueError, "baseline.*must be boolean"):
-                    run_eval.validate_cuda_graph_execution_mode(
-                        True, True, baseline)
-
-        with self.assertRaisesRegex(ValueError, "baseline CUDA graph.*differs"):
-            run_eval.validate_cuda_graph_execution_mode(True, True, False)
 
     def test_every_scored_clip_requires_a_committed_baseline(self):
         clips = ["decisive", "reference", "probe"]
@@ -1621,189 +1366,6 @@ class EvalContractTests(unittest.TestCase):
         self.assertIn('"onnx_sha256"', report)
         self.assertIn('--allow-executable-diff', report)
 
-    def test_production_v2_pop_strength_belongs_to_the_presenter(self):
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        with open(os.path.join(repo, "src", "config.cpp"), encoding="utf-8") as fh:
-            config = fh.read()
-        # No option sets one strength for every conversion; each local surface has its own.
-        self.assertIn('name == "sbs_3d_pop_strength"sv', config)
-        self.assertNotIn('"sbs_3d_pop_strength", video.sbs.pop_strength', config)
-        for surface in ("local_ar_pop_strength", "local_monitor_pop_strength"):
-            self.assertIn(
-                f'double_between_f(vars, "{surface}", video.{surface}, '
-                '{host_sbs_pop_strength::minimum, host_sbs_pop_strength::maximum});', config)
-        with open(os.path.join(repo, "src", "config.h"), encoding="utf-8") as fh:
-            config_header = fh.read()
-        self.assertIn("double pop_strength = 1.75;", config_header)
-        self.assertIn("inline constexpr double initial = 2.0;", config_header)
-        with open(os.path.join(repo, "src_assets", "common", "assets", "web",
-                               "ConfigPage.vue"), encoding="utf-8") as fh:
-            web_config = fh.read()
-        self.assertNotIn("sbs_3d_pop_strength", web_config)
-        with open(os.path.join(repo, "docs", "configuration.md"),
-                  encoding="utf-8") as fh:
-            configuration_doc = fh.read()
-        self.assertNotIn("sbs_3d_pop_strength", configuration_doc)
-        pop_doc = configuration_doc[configuration_doc.index("### local_ar_pop_strength"):]
-        self.assertIn("<td>Default</td><td><code>2.00</code></td>", pop_doc.split("\n## ", 1)[0])
-        with open(os.path.join(repo, "tools", "sbsbench", "run_eval.py"),
-                  encoding="utf-8") as fh:
-            run_eval_source = fh.read()
-        self.assertIn("expected_pop = expected_pop_strength(args.extra)", run_eval_source)
-        self.assertIn('extra_value(extra, "--pop-strength", default)', run_eval_source)
-        self.assertIn(
-            '"renderer_source_closure_sha256": LIVE_RENDERER_SOURCE_CLOSURE_SHA256',
-            run_eval_source,
-        )
-
-        with open(os.path.join(repo, "src", "depth_coordinate_v2.h"),
-                  encoding="utf-8") as fh:
-            coordinate = fh.read()
-        self.assertIn("requested_pop_strength(const float configured_pop)", coordinate)
-        self.assertIn(
-            "return gain_per_pop * requested_pop_strength(configured_pop);", coordinate)
-        self.assertNotIn("adaptive_pop_max", coordinate)
-        self.assertNotIn("zero_plane", coordinate)
-
-        estimator = read_estimator_sources(repo)
-        self.assertIn("static_cast<float>(cfg.pop_strength)", estimator)
-        # The gain is the live strength's, and a result reports the strength its own field
-        # was mapped with, not the one a later root may have taken.
-        self.assertIn(".requested_gain = parallax_v2_pop.gain(),", estimator)
-        self.assertNotIn("= parallax_v2_requested_gain", estimator)
-        self.assertIn("completed.requested_pop_strength = parallax_v2_pop.strength();", estimator)
-        self.assertIn(
-            "r.parallax_v2_requested_pop_strength = completed.requested_pop_strength;",
-            estimator,
-        )
-        self.assertIn("r.parallax_v2_requested_gain = completed.requested_gain;", estimator)
-
-        live_shader_path = os.path.join(
-            repo, "src_assets", "windows", "assets", "shaders", "directx",
-            "include", "sbs_reprojection_v2_common.hlsl")
-        with open(live_shader_path, encoding="utf-8") as fh:
-            live_shader = fh.read()
-        self.assertIn("Texture2D<float> BaseParallax : register(t1);", live_shader)
-        self.assertIn('float2 sample_uv = ReprojectIfAuthorized(source_uv, eye_sign);', live_shader)
-        self.assertNotIn("pop_strength", live_shader)
-
-    def test_depth_runtime_seeds_history_and_sanitizes_nonfinite_model_output(self):
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        estimator = read_estimator_sources(repo)
-        self.assertNotIn("cbuffer_first_frame", estimator)
-        self.assertIn("host_sbs_v2_gpu::record_base_geometry(", estimator)
-        self.assertIn(".previous_model_input_output = tensor_previous_input_uav.Get()", estimator)
-        self.assertIn("tensor_previous_input_uav", estimator)
-        self.assertIn("dispatch_parallax_v2_frame_publication(perf_slot)", estimator)
-        self.assertIn("static_cast<std::size_t>(reduce_groups) * 3u", estimator)
-        with open(os.path.join(repo, "src", "host_sbs/depth_gpu_timing.cpp"),
-                  encoding="utf-8") as fh:
-            timing = fh.read()
-        self.assertIn("parallax_frame_stats_end -", timing)
-
-        with open(os.path.join(repo, "src", "host_sbs/v2_gpu_executor.cpp"),
-                  encoding="utf-8") as fh:
-            executor = fh.read()
-        self.assertIn("bool record_base_geometry(", executor)
-        self.assertIn("ID3D11ShaderResourceView *map_inputs[6]", executor)
-        self.assertNotIn("command.volume_coefficients", executor)
-        self.assertIn("ID3D11UnorderedAccessView *map_outputs[4]", executor)
-        self.assertIn("command.relief_guide_output,", executor)
-        self.assertIn("auto dispatch = command.map_dispatch;", executor)
-        self.assertIn("CSSetShaderResources(0u, 6u, map_inputs)", executor)
-        self.assertIn("CSSetUnorderedAccessViews(0u, 4u, map_outputs, nullptr)", executor)
-
-        shader_dir = os.path.join(repo, "src_assets", "windows", "assets", "shaders",
-                                  "directx")
-        for name in ("depth_coordinate_v2_moments_cs.hlsl",
-                     "depth_coordinate_v2_frame_resolve_cs.hlsl",
-                     "depth_coordinate_v2_histogram_cs.hlsl",
-                     "buffer_to_tex_cs.hlsl"):
-            shader_path = os.path.join(shader_dir, name)
-            with self.subTest(shader=name), open(shader_path, encoding="utf-8") as fh:
-                self.assertIn("isinf", fh.read())
-
-        with open(os.path.join(shader_dir, "depth_coordinate_v2_moments_cs.hlsl"),
-                  encoding="utf-8") as fh:
-            reduction = fh.read()
-        self.assertIn("RWStructuredBuffer<uint4> Partials", reduction)
-        self.assertIn("value >= 0.0f", reduction)
-        self.assertIn("uint normalization_bits = asuint(value)", reduction)
-        self.assertIn("g_normalization_valid_count", reduction)
-        self.assertIn("Partials[gid.x * 3u + 2u]", reduction)
-        with open(os.path.join(shader_dir,
-                               "depth_coordinate_v2_frame_resolve_cs.hlsl"),
-                  encoding="utf-8") as fh:
-            frame_resolve = fh.read()
-        self.assertIn("RWByteAddressBuffer MinMaxRaw : register(u1)", frame_resolve)
-        self.assertIn("MinMaxRaw.Store(0, normalization_minimum_bits)", frame_resolve)
-        self.assertIn("MinMaxRaw.Store(4, normalization_maximum_bits)", frame_resolve)
-        self.assertIn("MinMaxRaw.Store(8, normalization_valid_count)", frame_resolve)
-        self.assertIn("MinMaxRaw.Store(12, eligible_count)", frame_resolve)
-        with open(os.path.join(shader_dir, "include", "depth_minmax_ema_common.hlsl"),
-                  encoding="utf-8") as fh:
-            bounds = fh.read()
-        self.assertIn("eligible_count > 0u && valid_count == eligible_count", bounds)
-        self.assertIn("MinMaxRaw.Store(8, 0u)", bounds)
-        self.assertIn("MinMaxRaw.Store(12, 0u)", bounds)
-        self.assertIn("s.w = 0.0f", bounds)
-        self.assertIn("s.w = 2.0f", bounds)
-        with open(os.path.join(shader_dir, "buffer_to_tex_cs.hlsl"),
-                  encoding="utf-8") as fh:
-            mapper = fh.read()
-        self.assertIn("OutputTexture[DTid.xy] = PreviousDepth[sample_position]", mapper)
-        self.assertIn("TensorAnalysisClampCell(DTid.xy, use_domain, domain_rectangle)", mapper)
-        self.assertIn("scale.w < 0.5f", mapper)
-        self.assertIn("scale.w > 1.5f ? 1.0f : ema_alpha", mapper)
-        self.assertFalse(os.path.exists(os.path.join(shader_dir, "depth_ema_motion_cs.hlsl")))
-        self.assertFalse(os.path.exists(
-            os.path.join(shader_dir, "depth_valid_history_cs.hlsl")))
-        with open(os.path.join(shader_dir, "depth_coordinate_v2_map_cs.hlsl"),
-                  encoding="utf-8") as fh:
-            history = fh.read()
-        self.assertIn("DepthValidHistoryAdvances(MinMaxEma[0].w)", history)
-        self.assertIn("PreviousModelInput[raw_index + 2u * plane]", history)
-        self.assertIn("NearIdenticalHistoryOwnerOutput", history)
-
-    def test_harness_contract_is_v2_only_and_machine_verified(self):
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        with open(os.path.join(repo, "src_assets", "windows", "assets", "shaders", "directx",
-                               "include", "sbs_reprojection_v2_common.hlsl"), encoding="utf-8") as fh:
-            shader = fh.read()
-        self.assertIn("StructuredBuffer<float4> ParallaxState", shader)
-
-        with open(os.path.join(repo, "src", "sbs_bench_harness.cpp"), encoding="utf-8") as fh:
-            harness = fh.read()
-        self.assertIn('fs::path(o.out) / "contract.json"', harness)
-        self.assertIn(
-            '(direct_parallax_mode ? direct_geometry_contract_schema : '
-            '(o.device_conditional_replay ? 30u : '
-            '(o.device_conditional_replay_control ? 31u : 22u)))',
-            " ".join(harness.split()))
-        self.assertIn('direct_geometry_contract_schema = 25u', harness)
-        self.assertIn('direct_geometry_manifest_schema = 6u', harness)
-        self.assertIn(
-            '"external-final-parallax-with-diagnostic-order-v6"',
-            harness)
-        self.assertIn('\\"pop_strength\\"', harness)
-        self.assertIn('"mapping_ps"', harness)
-        self.assertIn('"warp_map_%s.f32"', harness)
-        self.assertIn('fs::path(o.out) / "warp_map_shape.json"', harness)
-        self.assertIn('raw_reproject_source_u_normalized', harness)
-        self.assertIn('live_sample_transform', harness)
-        self.assertIn('\\"warp_mapping\\"', harness)
-
-        with open(os.path.join(repo, "tools", "sbsbench", "run_eval.py"),
-                  encoding="utf-8") as fh:
-            evaluator = fh.read()
-        self.assertIn('contract_path = os.path.join(out_dir, "contract.json")', evaluator)
-        self.assertIn('mapping_path = mapping_by_id[frame_id]', evaluator)
-        self.assertIn('"raw_reproject_source_u_normalized"', evaluator)
-
-        with open(os.path.join(repo, "src", "stream.cpp"), encoding="utf-8") as fh:
-            stream = fh.read()
-        self.assertNotIn("SBS_PRESENTATION_FIXED_HEIGHT", stream)
-
     def test_harness_publishes_the_whole_clip_contract_through_its_typed_codec(self):
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         with open(os.path.join(repo, "src", "sbs_bench_harness.cpp"),
@@ -1813,91 +1375,6 @@ class EvalContractTests(unittest.TestCase):
         self.assertIn('offline_sbs::wire::whole_clip_contract_t', harness)
         self.assertIn('offline_sbs::wire::to_json(', harness)
         self.assertIn('offline_sbs::wire::whole_clip_resolved_runtime_t', harness)
-
-    def test_depth_reuse_cadence_is_fixed_at_one_inference_per_frame(self):
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        with open(os.path.join(repo, "src", "sbs_bench_harness.cpp"), encoding="utf-8") as fh:
-            harness = fh.read()
-        self.assertIn("int effective_depth_every = 1;", harness)
-        self.assertIn("depth_reuse_interval", harness)
-        with open(os.path.join(repo, "tools", "sbsbench", "run_eval.py"),
-                  encoding="utf-8") as fh:
-            evaluator = fh.read()
-        self.assertIn('"depth_compensation": depth_compensation', evaluator)
-        self.assertIn('depth_reuse_interval = 1', evaluator)
-        self.assertIn('depth_step = "current-once"', evaluator)
-        self.assertGreaterEqual(
-            evaluator.count("whole_clip_raw_contract.HARNESS_CONTRACT_SCHEMA"), 2)
-        self.assertIn('"warp_map_*.f32"', evaluator)
-        self.assertIn('expected_mapping_bytes = width * height * 4', evaluator)
-
-    def test_direct_parallax_is_harness_only_and_machine_verified(self):
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        with open(os.path.join(repo, "src", "sbs_bench_harness.cpp"),
-                  encoding="utf-8") as fh:
-            harness = fh.read()
-        self.assertIn('a == "--direct-parallax-root"', harness)
-        self.assertNotIn('a == "--direct-candidate-root"', harness)
-        self.assertNotIn('a == "--direct-candidate-fill"', harness)
-        self.assertIn('o.output_every != 1', harness)
-        self.assertNotIn('direct_parallax_max_abs * 1.10f', harness)
-        self.assertIn(
-            'direct_parallax_source_u_limit =\n'
-            '      models::depth_coordinate_v2::direct_container_limit', harness)
-        self.assertIn(
-            'direct_parallax_max_horizontal_slope =\n'
-            '      models::depth_coordinate_v2::max_horizontal_slope', harness)
-        self.assertIn('violates the generated horizontal slope contract', harness)
-        self.assertIn('"order_" + output_id + ".f32"', harness)
-        self.assertIn('"direct_parallax_manifest.json"', harness)
-        self.assertNotIn('"direct_candidate_manifest.json"', harness)
-        self.assertNotIn('SBS_DIRECT_CANDIDATE_PARALLAX', harness)
-        self.assertNotIn('SBS_CANDIDATE_GAP_FILL', harness)
-        self.assertIn(
-            '(direct_parallax_mode ? direct_geometry_contract_schema : '
-            '(o.device_conditional_replay ? 30u : '
-            '(o.device_conditional_replay_control ? 31u : 22u)))',
-            " ".join(harness.split()))
-        self.assertIn('{"renderer_uses_order", false}', harness)
-        self.assertIn(
-            '{"order_role", "diagnostic-semantic-depth-only-v1"}',
-            harness)
-        self.assertIn('("depth_" + output_id + ".f32")', harness)
-        self.assertNotIn('"displacement_high_is_near"', harness)
-
-        shader_root = os.path.join(
-            repo, "src_assets", "windows", "assets", "shaders", "directx")
-        with open(os.path.join(shader_root, "sbs_direct_replay_ps.hlsl"),
-                  encoding="utf-8") as fh:
-            reprojection = fh.read()
-        self.assertNotIn("CanonicalOrderTexture", reprojection)
-        self.assertNotIn("SBS_DIRECT_CANDIDATE_PARALLAX", reprojection)
-        self.assertNotIn("SBS_CANDIDATE_GAP_FILL", reprojection)
-        direct_inverse = reprojection[reprojection.index("float2 Reproject"):
-                                      reprojection.index("float4 main_ps")]
-        self.assertIn("for (int iteration = 0; iteration < 11; ++iteration)",
-                      direct_inverse)
-        self.assertIn(
-            "float next_source_x = destination_uv.x + eye_sign *",
-            direct_inverse)
-        self.assertIn(
-            "asuint(next_source_x) == asuint(source_x)", direct_inverse)
-        self.assertLess(
-            direct_inverse.index("asuint(next_source_x) == asuint(source_x)"),
-            direct_inverse.index("source_x = next_source_x;"))
-        self.assertLess(
-            direct_inverse.index("source_x = next_source_x;"),
-            direct_inverse.index("if (exactly_settled)"))
-        self.assertNotIn("bgOrder", direct_inverse)
-        self.assertIn("/sbs_direct_replay_ps.hlsl", harness)
-
-        evaluator_path = os.path.join(repo, "tools", "sbsbench", "run_eval.py")
-        with open(evaluator_path, encoding="utf-8") as fh:
-            evaluator = fh.read()
-        self.assertIn(
-            'direct_parallax_root and not args.comparison_only', evaluator)
-        self.assertIn(
-            'validate_direct_parallax_manifest(', evaluator)
 
     def test_live_debug_dump_is_session_scoped_and_host_sbs_only(self):
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1918,48 +1395,6 @@ class EvalContractTests(unittest.TestCase):
         self.assertNotIn("extern std::atomic<bool> sbs_debug_dump_pending", dumper)
         self.assertIn("button_request_", dumper)
 
-    def test_eval_strength_is_the_harness_default_unless_the_lever_is_passed(self):
-        self.assertEqual(run_eval.expected_pop_strength([]), 1.75)
-        self.assertEqual(run_eval.expected_pop_strength(["--pop-strength", "2.5"]), 2.5)
-        self.assertEqual(
-            run_eval.expected_pop_strength(["--frames", "x", "--pop-strength", "1.45"]), 1.45)
-
-    def test_edge_selective_ema_uses_immutable_history_and_exports_locality_mask(self):
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        shader_dir = os.path.join(repo, "src_assets", "windows", "assets", "shaders",
-                                  "directx")
-        with open(os.path.join(shader_dir, "buffer_to_tex_cs.hlsl"),
-                  encoding="utf-8") as fh:
-            fused_shader = fh.read()
-        self.assertIn("PreviousDepth", fused_shader)
-        self.assertIn("ema_edge_change", fused_shader)
-        self.assertIn("RWTexture2D<uint>         MotionMask : register(u1)", fused_shader)
-        self.assertIn("OutputTexture[DTid.xy] = moving ?", fused_shader)
-        estimator = read_estimator_sources(repo)
-        self.assertIn("std::swap(normalized_depth, previous_normalized_depth);", estimator)
-        self.assertIn("previous_normalized_depth.srv.Get()", estimator)
-        self.assertIn("normalized_depth.uav.Get()", estimator)
-        self.assertRegex(estimator, r"if \(normalized_depth_diagnostics_enabled\) \{\s+"
-                                    r"dispatch_normalized_depth_diagnostics\(\);\s+\}")
-        self.assertIn("r.ema_motion_mask = ema_motion_mask.srv;", estimator)
-        self.assertIn("ID3D11UnorderedAccessView *bt_uavs[2]", estimator)
-        with open(os.path.join(repo, "src", "sbs_bench_harness.cpp"),
-                  encoding="utf-8") as fh:
-            harness = fh.read()
-        self.assertIn('"ema_mask_%s.png"', harness)
-
-    def test_rescore_derives_depth_compensation_for_schema_upgrade(self):
-        self.assertEqual(rescore_run.depth_compensation_from_meta({}), "none")
-        self.assertEqual(rescore_run.depth_compensation_from_meta(
-            {"extra_args": ["--depth-override-root", "reference"]}),
-            "external-reference")
-        self.assertEqual(rescore_run.depth_compensation_from_meta(
-            {"depth_compensation": "nvof-1x1"}), "nvof-1x1")
-        self.assertEqual(rescore_run.depth_compensation_from_meta(
-            {"extra_args": ["--depth-override-root", "reference",
-                            "--depth-override-all"]}),
-            "external-treatment")
-
     def test_rescore_requires_current_comparison_only_provenance(self):
         valid = {"meta": {"run_kind": "comparison-only",
                           "eval_schema": run_eval.EVAL_SCHEMA,
@@ -1975,39 +1410,6 @@ class EvalContractTests(unittest.TestCase):
             rescore_run.validate_rescore_provenance(
                 {"meta": {"run_kind": "comparison-only",
                           "eval_schema": run_eval.EVAL_SCHEMA - 1}})
-
-    def test_warp_and_coverage_apply_per_eye_aspect_mapping(self):
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        shader_dir = os.path.join(repo, "src_assets", "windows", "assets", "shaders", "directx")
-        for name in ("include/sbs_reprojection_v2_common.hlsl", "sbs_direct_replay_ps.hlsl"):
-            with self.subTest(shader=name), open(os.path.join(shader_dir, name), encoding="utf-8") as fh:
-                shader = fh.read()
-                self.assertIn("ContentToSourceUV", shader)
-                expected_loops = 2 if name == "include/sbs_reprojection_v2_common.hlsl" else 1
-                self.assertEqual(
-                    shader.count("for (int iteration = 0; iteration < 11; ++iteration)"),
-                    expected_loops,
-                )
-                self.assertEqual(
-                    shader.count("asuint(next_source_x) == asuint(source_x)"),
-                    expected_loops,
-                )
-                self.assertEqual(
-                    shader.count("source_x = next_source_x;"), expected_loops)
-                self.assertEqual(
-                    shader.count("if (exactly_settled)"), expected_loops)
-                cursor = 0
-                for _ in range(expected_loops):
-                    predicate_at = shader.index(
-                        "asuint(next_source_x) == asuint(source_x)", cursor)
-                    assignment_at = shader.index(
-                        "source_x = next_source_x;", predicate_at)
-                    break_at = shader.index("if (exactly_settled)", assignment_at)
-                    self.assertLess(predicate_at, assignment_at)
-                    self.assertLess(assignment_at, break_at)
-                    cursor = break_at + 1
-                self.assertNotIn("next_source_x == source_x", shader)
-                self.assertNotIn("abs(next_source_x", shader)
 
     def test_host_sbs_intermediate_follows_observed_capture_transfer(self):
         repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -2378,71 +1780,41 @@ class EvalContractTests(unittest.TestCase):
             self.assertEqual(rows[0]["_frame_id"], 7)
             self.assertEqual(agg["_n"], 1)
 
-    def test_direct_sequence_scores_canonical_order_not_conditioned_parallax(self):
+    def test_sequence_scores_the_scenes_field_with_the_layout_of_its_contract(self):
         with tempfile.TemporaryDirectory() as root:
             seq = os.path.join(root, "seq")
             frames = os.path.join(root, "frames")
             os.makedirs(seq)
             os.makedirs(frames)
-            Image.fromarray(np.zeros((4, 8, 3), dtype=np.uint8)).save(
-                os.path.join(seq, "sbs_00001.png"))
-            Image.fromarray(np.zeros((4, 4, 3), dtype=np.uint8)).save(
-                os.path.join(frames, "frame_00001.png"))
+            for frame_id in (1, 2):
+                Image.fromarray(np.zeros((4, 8, 3), dtype=np.uint8)).save(
+                    os.path.join(seq, f"sbs_{frame_id:05d}.png"))
+                Image.fromarray(np.zeros((4, 4, 3), dtype=np.uint8)).save(
+                    os.path.join(frames, f"frame_{frame_id:05d}.png"))
             with open(os.path.join(frames, "meta.json"), "w", encoding="utf-8") as stream:
                 json.dump({}, stream)
+            field_paths = [os.path.join(seq, f"base_parallax_{frame_id:05d}.f32") for frame_id in (1, 2)]
+            np.zeros((6, 8), dtype="<f4").tofile(field_paths[0])
+            with self.assertRaisesRegex(ValueError, r"scene-field/SBS frame-id mismatch: missing field=\[2\]"):
+                sbsbench.measure_sequence(seq, frames)
+            np.zeros((6, 8), dtype="<f4").tofile(field_paths[1])
+            with self.assertRaisesRegex(ValueError, "scene fields lack a valid contract"):
+                sbsbench.measure_sequence(seq, frames)
 
-            # Canonical order says sample 2 is nearer than sample 1, while the cliff limiter has
-            # raised sample 1's final displacement above sample 2. The scorer must receive the
-            # former; parallax remains authenticated but is never substituted as semantic depth.
-            order = np.array([[1.0, -1.0, 0.9], [1.0, -1.0, 0.9]], dtype="<f4")
-            encoded = np.array([[0.75, 0.7375, 0.725],
-                                [0.75, 0.7375, 0.725]], dtype="<f4")
-            depth_path = os.path.join(seq, "depth_00001.f32")
-            parallax_path = os.path.join(seq, "parallax_00001.f32")
-            order.tofile(depth_path)
-            encoded.tofile(parallax_path)
-            field = {
-                "frame_id": "00001", "width": 3, "height": 2,
-                "parallax_sha256": run_eval.file_sha256(parallax_path),
-                "maximum_absolute_source_u": float(np.max(np.abs(
-                    (encoded.astype(np.float64) * 2.0 - 1.0) *
-                    run_eval.direct_geometry.SOURCE_U_LIMIT))),
-                "order_sha256": run_eval.file_sha256(depth_path),
-                "order_minimum": float(np.min(order)),
-                "order_maximum": float(np.max(order)),
-            }
-            manifest = {**run_eval._DIRECT_GEOMETRY_MANIFEST_V6, "fields": [field]}
-            manifest_path = os.path.join(seq, "direct_parallax_manifest.json")
-            with open(manifest_path, "w", encoding="utf-8", newline="\n") as stream:
-                json.dump(manifest, stream, indent=2)
-                stream.write("\n")
-            contract = {
-                "schema": run_eval.direct_geometry.CONTRACT_SCHEMA,
-                "warp_input": run_eval.direct_geometry.WARP_INPUT,
-                "direct_parallax_frames": 1,
-                "direct_parallax": run_eval._DIRECT_GEOMETRY_DESCRIPTOR_V6,
-                "direct_parallax_manifest": {
-                    "file": "direct_parallax_manifest.json",
-                    "schema": run_eval.direct_geometry.MANIFEST_SCHEMA,
-                    "sha256": run_eval.file_sha256(manifest_path),
-                },
-            }
+            contract = harness_run.contract_document(8, 6, content=(1, 2, 7, 5))
             with open(os.path.join(seq, "contract.json"), "w", encoding="utf-8") as stream:
                 json.dump(contract, stream)
 
-            def inspect_job(jobs):
-                self.assertEqual(len(jobs), 1)
-                self.assertEqual(jobs[0]["depth_shape"], (2, 3))
-                np.testing.assert_array_equal(
-                    sbsbench.load_depth(jobs[0]["depth_path"], jobs[0]["depth_shape"]), order)
-                self.assertNotEqual(jobs[0]["depth_path"], parallax_path)
-                return [{"_frame_id": 1}]
+            def inspect_jobs(jobs):
+                self.assertEqual([job["scene_field_path"] for job in jobs], field_paths)
+                self.assertEqual([job["scene_field_layout"] for job in jobs], [(8, 6, (1, 2, 7, 5))] * 2)
+                return [{"_frame_id": job["frame_id"]} for job in jobs]
 
             with mock.patch.object(
-                    sbsbench, "_measure_sequence_spatial_rows", side_effect=inspect_job):
+                    sbsbench, "_measure_sequence_spatial_rows", side_effect=inspect_jobs):
                 rows, agg = sbsbench.measure_sequence(seq, frames)
-            self.assertEqual(rows, [{"_frame_id": 1}])
-            self.assertEqual(agg["_n"], 1)
+            self.assertEqual([row["_frame_id"] for row in rows], [1, 2])
+            self.assertEqual(agg["_n"], 2)
 
     def _write_parallel_sequence_fixture(self, root, frame_count=8):
         seq = os.path.join(root, "seq")
@@ -2942,6 +2314,66 @@ class EvalContractTests(unittest.TestCase):
         self.assertGreater(good["image_integrity_pct"], 99.0)
         self.assertLess(bad["source_coverage_pct"], good["source_coverage_pct"] - 15.0)
         self.assertLess(bad["image_integrity_pct"], good["image_integrity_pct"] - 10.0)
+
+    def test_a_package_is_compared_with_the_places_that_its_map_names(self):
+        # A near thing in the middle: apart between the eyes, drawn larger, its rows moved.
+        width, height = 320, 180
+        rng = np.random.default_rng(5)
+        source = np.asarray(Image.fromarray(rng.integers(0, 256, (30, 53), np.uint8)).resize(
+            (width, height), Image.Resampling.BICUBIC))
+        u, v = np.meshgrid((np.arange(width) + 0.5) / width, (np.arange(height) + 0.5) / height)
+        near = np.exp(-((u - 0.5) / 0.2) ** 2 - ((v - 0.5) / 0.3) ** 2)
+        places = np.concatenate([np.stack((
+            u - sign * 0.03 * near - 0.06 * (u - 0.5) * near, v - 0.04 * (v - 0.5) * near), axis=-1)
+            for sign in (1, -1)], axis=1).astype("<f4")
+        scene = np.rint(255 * sbsbench._sample_scalar_uv(
+            source.astype(np.float32) / 255, *np.moveaxis(places, -1, 0))).astype(np.uint8)
+        # Letters lie over it at places of their own.
+        lettered, mask = scene.copy(), np.zeros((height, 2 * width, 3), np.uint8)
+        for eye in range(2):
+            box = np.s_[140:165, eye * width + 90:eye * width + 230]
+            lettered[box], mask[box] = 255, (0, 255, 0)
+        shape = {
+            "available": True, "schema": 4, "artifact": "warp_map.f32",
+            "width": 2 * width, "height": height, "eye_width": width, "eye_height": height,
+            "source_width": width, "source_height": height, "content_scale_x": 1.0, "content_scale_y": 1.0,
+            "dtype": "float32-le", "layout": "row-major", "channels": ["source_x", "source_y"],
+        }
+        extent = {"width": width, "height": height}
+
+        def measured(picture, ink=mask, contract=shape):
+            with tempfile.TemporaryDirectory() as folder:
+                Image.fromarray(picture).save(os.path.join(folder, "sbs.png"))
+                Image.fromarray(source).save(os.path.join(folder, "source.png"))
+                Image.fromarray(ink).save(os.path.join(folder, "warp_mask.png"))
+                places.tofile(os.path.join(folder, "warp_map.f32"))
+                if contract is not None:
+                    harness_run.write_json(Path(folder, "dump_manifest.json"), {
+                        "warp_map_contract": contract,
+                        "dimensions": {"source": extent, "eye": extent,
+                                       "content_fit": {"scale_x": 1.0, "scale_y": 1.0}}})
+                return {key: value for key, value in sbsbench.measure(folder).items() if key != "_dump"}
+
+        good = measured(lettered)
+        self.assertGreater(good["source_coverage_pct"], 99.9)
+        self.assertGreater(good["image_integrity_pct"], 99.0)
+        self.assertLess(good["vmisalign_p99_pct"], 0.15)
+        self.assertEqual(good, measured(scene))
+
+        # A letter that the mask does not name, a lost part and one eye a row too low are faults.
+        self.assertLess(measured(lettered, np.zeros_like(mask))["source_coverage_pct"], 95.0)
+        lost = scene.copy()
+        lost[40:90, 60:140] = 0
+        self.assertLess(measured(lost)["source_coverage_pct"], 95.0)
+        lower = np.concatenate((np.roll(scene[:, :width], 1, axis=0), scene[:, width:]), axis=1)
+        self.assertGreater(measured(lower)["vmisalign_p99_pct"], 0.4)
+
+        # Without a map there is only the search for something alike to the side.
+        without = {"available": False, "schema": 4, "artifact": None}
+        for contract in (without, None):
+            self.assertLess(measured(scene, contract=contract)["source_coverage_pct"], 90.0)
+        with self.assertRaisesRegex(ValueError, "warp-map contract"):
+            measured(scene, contract={**shape, "schema": 3})
 
     def test_ground_truth_depth_metrics_reward_aligned_structure(self):
         gt = np.full((96, 160), 0.25, np.float32)

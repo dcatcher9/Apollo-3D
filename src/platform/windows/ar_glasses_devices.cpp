@@ -23,7 +23,6 @@
 #include <cctype>
 #include <cmath>
 #include <cwctype>
-#include <format>
 #include <iterator>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -832,24 +831,17 @@ namespace ar_glasses {
     return preserve_during_remote_virtual_display_policy(model_id, friendly_name, known_devices);
   }
 
-  bool write_config_with_devices(std::string_view contents) {
+  bool write_config_with_devices(std::string_view contents, const std::function<bool(std::string_view option)> &keeps_line) {
     std::lock_guard lock(device_mutex);
-    auto merged = replace_managed_config_value(std::string(contents), serialize_devices_locked());
-    for (bool monitor : {false, true}) {
-      // -1 selects the legacy renderer while Volume is disabled. It is never
-      // a persisted preference. Keep the per-surface value loaded at startup.
-      const int live = local_strength_source(monitor)->load(std::memory_order_relaxed).volume_percent;
-      const int saved = monitor ? config::video.local_monitor_volume_percent : config::video.local_ar_volume_percent;
-      merged = replace_config_value(std::move(merged), monitor ? "local_monitor_volume_percent"sv : "local_ar_volume_percent"sv,
-                                    std::to_string(live >= 0 ? live : saved));
+    auto merged = read_config_lines(keeps_line);
+    if (!merged) {
+      BOOST_LOG(error) << "Could not read the complete configuration file; refusing to replace it with the general settings ["sv
+                       << config::sunshine.config_file << "]."sv;
+      return false;
     }
-    // Sample both axes inside the same lock as update_position. A general settings save
-    // must never overwrite a newer gesture with an older or partially sampled pair.
-    merged = replace_config_value(std::move(merged), "local_ar_pop_strength"sv, std::format("{:.2f}", ar_strength()));
-    merged = replace_config_value(std::move(merged), "local_ar_zero_adjustment"sv, std::format("{:.2f}", ar_zero_adjustment()));
-    merged = replace_config_value(std::move(merged), "local_monitor_pop_strength"sv, std::format("{:.2f}", monitor_strength()));
-    merged = replace_config_value(std::move(merged), "local_monitor_zero_adjustment"sv, std::format("{:.2f}", monitor_zero_adjustment()));
-    return write_config_atomically(merged);
+    // The first line of an option is the one that counts, so the kept lines come first.
+    merged->append(contents);
+    return write_config_atomically(replace_managed_config_value(std::move(*merged), serialize_devices_locked()));
   }
 
   void load_preservation_policy() {

@@ -30,55 +30,25 @@ HLSL_TARGET = (
     "include" / "depth_coordinate_v2_contract.generated.hlsl"
 )
 SHADER_ROOT = HLSL_TARGET.parent.parent
-# Lines of LIMITER_SERIAL_MAX_LINES cells or fewer keep the serial float recurrence. Longer
-# lines are scanned in LIMITER_LINE_CHUNKS Q30 chunks, LIMITER_GROUP_LINES adjacent lines per
-# group, so neighboring threads read and write neighboring texels.
-LIMITER_SERIAL_MAX_LINES = 32
-LIMITER_GROUP_LINES = 8
-LIMITER_LINE_CHUNKS = 8
-LIMITER_Q_FRACTION_BITS = 30
-LIMITER_Q_SCALE = 1 << LIMITER_Q_FRACTION_BITS
 
 EXPECTED_TOP_LEVEL_KEYS = {
-    "schema", "vector_width", "calibrated_defaults", "constant_buffer", "frame_stats",
-    "v2_state", "model_calibrations", "capture_provenance", "shader_implementation",
-    "text_mask", "final_parallax", "selected_map",
+    "schema", "capture_provenance", "text_mask", "final_parallax", "shader_implementation",
+    "field_limits", "model_calibrations", "v2_state", "selected_map",
 }
-
-
-def _float32(value: float) -> float:
-    return struct.unpack("<f", struct.pack("<f", float(value)))[0]
-
-
-EXPECTED_FIELD_KEYS = {"index", "name", "type", "gpu_encoding", "initial"}
-EXPECTED_LAYOUT_FIELD_KEYS = {"index", "name", "type"}
-EXPECTED_DEFAULT_NAMES = (
-    "collapse_abs_epsilon",
-    "adaptive_policy_id",
-    "gain_per_pop",
-    "host_floor_neutral_strength",
-    "host_floor_slope",
-    "host_floor_min_ratio",
-    "host_floor_max_ratio",
-    "reference_pop_strength",
-    "direct_container_limit",
-    "max_horizontal_slope",
-    "max_vertical_shear",
-    "vertical_majorant_share",
-    "convergence_curve_default",
-    "adaptive_time_constant_seconds",
-    "adaptive_log_scale_rate",
-    "adaptive_zero_midpoint_share",
-    "adaptive_zero_max_half_span_share",
-    "adaptive_max_tick_gap_ms",
-    "host_percentile_bin_count",
-    "host_percentile_low",
-    "host_percentile_high",
+# What the passes and the renderer keep to; both languages read them from the generated files.
+FIELD_LIMIT_NAMES = (
+    "shift_limit",
+    "seen_slope",
+    "covered_slope",
+    "vertical_shift_cells",
+    "row_step_cells",
+    "setting_total_maximum",
+    "setting_behind_maximum",
+    "window_multiplier_maximum",
 )
-EXPECTED_DEFAULT_KEYS = set(EXPECTED_DEFAULT_NAMES)
 EXPECTED_MODEL_CALIBRATION_KEYS = {
     "calibration_id", "depth_model", "depth_model_url", "onnx_sha256",
-    "raw_coordinate_scale", "calibrated_input_shapes", "preprocess",
+    "calibrated_input_shapes", "preprocess",
 }
 EXPECTED_PREPROCESS_KEYS = {
     "profile", "source_closure_schema", "source_file", "source_entrypoint",
@@ -93,26 +63,32 @@ EXPECTED_SHADER_IMPLEMENTATION_KEYS = {
 EXPECTED_SHADER_SPEC_KEYS = {
     "source_file", "source_entrypoint", "source_target",
 }
-CANONICAL_SELECTED_MAP = {'schema': 2,
-                          'authority': 'authenticated-ordinary-base-inverse-v2',
-                          'base_inverse': 'at-most-11-step-contractive-fixed-point-on-ordinary-base-with-existing-roi-embedding',
-                          'sample_policy': 'one-native-bilinear-color-sample-at-authenticated-base-uv',
-                          'subtitle_policy': 'ordinary-renderers-have-no-subtitle-selector',
-                          'shared_map': 'separate-authenticated-same-draw-native-shared-pin-field-and-inverse-not-this-base-diagnostic',
-                          'invalid_subtitle_policy': 'preserve-authorized-base-with-subtitle-permission-disabled',
-                          'invalid_depth_policy': 'independent-flat-identity-renderer',
-                          'empty_policy': 'joined-new-empty-matte-zero-scp-inactive-immediate-base-no-added-frame-delay'}
-CANONICAL_FINAL_PARALLAX = {'schema': 4,
-                            'authority': 'authenticated-subtitle-conditioned-r32f-diagnostic-only',
-                            'publication_policy': 'atomic-joined-publication-retains-independent-final-diagnostic',
-                            'reuse_policy': 'reuse-keeps-base-and-state-and-observes-the-text-of-every-submitted-frame',
-                            'invalid_policy': 'fail-closed-flat',
-                            'current_rgb_policy': 'bounded-matched-color-reuse-current-draw-can-only-revoke-matte'}
-CANONICAL_TEXT_MASK = {'schema': 47,
+CANONICAL_SELECTED_MAP = {
+    "schema": 3,
+    "authority": "authenticated-eye-fields-inverse-v3",
+    "base_inverse": "exact-cell-by-cell-search-in-the-output-row-then-one-row-lookup",
+    "sample_policy": "one-native-bilinear-color-sample-at-the-scene-place-or-at-the-letter-place",
+    "subtitle_policy": "letters-are-the-frames-own-pixels-moved-flat-over-the-finished-scene",
+    "shared_map": "one-row-map-for-both-eyes-and-one-sideways-field-per-eye",
+    "invalid_subtitle_policy": "the-scene-stays-as-it-is-and-letters-stay-in-it",
+    "invalid_depth_policy": "independent-flat-identity-renderer",
+    "empty_policy": "without-letters-the-scene-is-drawn-alone-without-delay",
+}
+CANONICAL_FINAL_PARALLAX = {
+    "schema": 5,
+    "authority": "the-scenes-shift-for-one-eye-without-text",
+    "publication_policy": "base-with-its-eye-and-row-fields-state-and-text-mask-are-published-together",
+    "reuse_policy": "reuse-keeps-depth-and-clock-remakes-the-fields-only-for-a-changed-setting-"
+                    "and-observes-the-text-of-every-submitted-frame",
+    "invalid_policy": "fail-closed-flat",
+    "current_rgb_policy": "bounded-matched-color-reuse-current-draw-can-only-revoke-matte",
+}
+CANONICAL_TEXT_MASK = {'schema': 48,
                        'logical_model': 'text_mask_small_modelopt_fp16',
                        'asset_path': 'models/text_mask_small_mixed_fp16_fp32io.onnx',
                        'artifact_onnx_sha256': 'ff576e5958a4391a4c3d1333117d6b0888d85d0571647aed9a77fb16982c8afd',
-                       'source_url': 'local-training://p1/simple/Aster45/161334d291f8ddb92d9658ea3e350c02e40b87824969b872f7621337780c488f',
+                       'source_url': 'local-training://p1/simple/Aster45/'
+                                     '161334d291f8ddb92d9658ea3e350c02e40b87824969b872f7621337780c488f',
                        'source_onnx_sha256': 'cd8a29c86a3d997b66cf9e87eee06bf8f4ac4562380a79d18392a92e6f77d4e4',
                        'conversion_tool': 'nvidia-modelopt',
                        'conversion_version': '0.45.0',
@@ -163,7 +139,7 @@ CANONICAL_TEXT_MASK = {'schema': 47,
                                         {'width': 868, 'height': 1960},
                                         {'width': 868, 'height': 868}],
                                         'source_crop_whole_picture': True},
-                       'geometry_authority': 'per-group-p05-p95-on-final-parallax',
+                       'geometry_authority': 'one-flat-piece-per-text-at-the-p95-of-the-scenes-shift-under-its-letters',
                        'identity_policy': {'schema': 6,
                                            'recipe': 28,
                                            'band_max_extent': 5120,
@@ -174,57 +150,34 @@ CANONICAL_TEXT_MASK = {'schema': 47,
                                            'reserved_offset': 28,
                                            'reserved_word_count': 4}}
 
-EXPECTED_CONSTANT_FIELD_NAMES = (
-    "raw_coordinate_scale",
-    "collapse_abs_epsilon",
-    "coordinate_reserved0",
-    "coordinate_reserved1",
-    "requested_gain",
-    "max_horizontal_slope",
-    "direct_container_limit",
-    "convergence_curve_default",
-    "joint_plane_mode",
-    "joint_plane_reserved0",
-    "joint_plane_reserved1",
-    "joint_plane_reserved2",
-    "joint_observation_timestamp_low",
-    "joint_observation_timestamp_high",
-    "joint_observation_reserved0",
-    "joint_observation_reserved1",
-)
-EXPECTED_FRAME_STAT_FIELD_NAMES = (
-    "mean",
-    "population_std",
-    "minimum",
-    "maximum",
-    "valid_count",
-    "texel_count",
-    "valid",
+EXPECTED_STATE_FIELD_KEYS = {"index", "name", "type", "gpu_encoding", "initial"}
+# The words of the state record in their physical order, as dumps and readbacks list them.
+STATE_FIELD_NAMES = (
+    "tag",
+    "authorised",
+    "pictures",
+    "cuts",
+    "clock_low",
+    "clock_high",
+    "fresh",
+    "restart",
+    "far_end",
+    "scale",
+    "page",
+    "elapsed",
+    "far_tail",
+    "near_tail",
+    "finite_share",
     "reserved",
-    "percentile_low", "percentile_high", "percentile_valid", "percentile_bin_width",
+    "no_match",
+    "colour_change",
+    "picture_change",
+    "no_match_held",
+    "colour_change_held",
+    "in_front",
+    "behind",
+    "window",
 )
-EXPECTED_V2_STATE_FIELD_NAMES = (
-    "center",
-    "inverse_scale",
-    "convergence_curve",
-    "container_scale",
-    "calibration_revision",
-    "frame_valid",
-    "control_reserved_0",
-    "contract_tag_bits",
-    "camera_center_integrity_bits",
-    "renderer_authorization_bits",
-    "joint_plane_mode_bits",
-    "mapping_state_reserved_2",
-    "gain_last_observation_low", "gain_last_observation_high",
-    "gain_clock_armed", "gain_seed_count",
-    "gain_target_zero", "gain_target_inverse_scale", "gain_target_nearest",
-    "gain_display_limit",
-    "gain_seed_first_low", "gain_seed_first_high",
-    "gain_seed_last_low", "gain_seed_last_high",
-    "gain_seed_mean_nearest", "gain_seed_mean_zero", "gain_pending_floor_ratio_bits", "gain_reserved1",
-)
-CONTRACT_TAG_SENTINEL = "contract_tag"
 SHADER_MANIFEST = shader_manifest_generator.load_manifest()
 PREPROCESS_SHADER_ROOT = shader_manifest_generator.SHADER_ROOT
 PREPROCESS_SHADER_SPECS = shader_manifest_generator.group_specs(
@@ -235,17 +188,6 @@ SHADER_COMPILE_FLAGS = SHADER_MANIFEST["shader_compile_flags"]
 SOURCE_CLOSURE_SCHEMA = SHADER_MANIFEST["source_closure_schema"]
 ALGORITHM_TAG_SHADER_DIGEST_SENTINEL = (
     "shader-source-closure-sha256-authenticated-separately-v1")
-
-
-def _identifier(value: str) -> str:
-    identifier = re.sub(r"[^a-zA-Z0-9_]", "_", value)
-    if not identifier or identifier[0].isdigit():
-        raise ValueError(f"cannot turn {value!r} into an identifier")
-    return identifier
-
-
-def _upper_identifier(value: str) -> str:
-    return _identifier(value).upper()
 
 
 shader_source_closure_sha256 = shader_manifest_generator.shader_source_closure_sha256
@@ -296,26 +238,15 @@ def contract_tag_semantic_digest(contract: dict[str, Any]) -> str:
     return hashlib.sha256(contract_tag_semantic_bytes(contract)).hexdigest()
 
 
-def tag_is_finite_normal(tag: int) -> bool:
-    """Whether ``tag`` survives an exact uint-as-float-as-uint GPU round trip."""
-
-    exponent = (tag >> 23) & 0xFF
-    return 0 < exponent < 0xFF
-
-
 def contract_tag(contract: dict[str, Any]) -> int:
-    # One GPU word is available and transported through a float4 via asfloat/asuint. Reject
-    # zero/subnormal and NaN/Inf encodings because drivers may flush or canonicalize those bits.
+    """The word that marks a state record as this contract's.
+
+    A record nobody has written reads as zero on the GPU, so the first word of the digest that is
+    not zero is the tag.
+    """
+
     digest = hashlib.sha256(contract_tag_semantic_bytes(contract)).digest()
-    tag = int.from_bytes(digest[:4], "big")
-    nonce = 0
-    while not tag_is_finite_normal(tag):
-        nonce += 1
-        candidate = hashlib.sha256(
-            digest + b"\0depth-coordinate-v2-tag\0" + nonce.to_bytes(4, "big")
-        ).digest()
-        tag = int.from_bytes(candidate[:4], "big")
-    return tag
+    return next(word for word in struct.unpack(">8I", digest) if word)
 
 
 def validate_contract(
@@ -329,8 +260,6 @@ def validate_contract(
     schema = contract.get("schema")
     if not isinstance(schema, int) or isinstance(schema, bool) or schema < 1:
         raise ValueError("manifest schema must be a positive integer")
-    if contract.get("vector_width") != 4:
-        raise ValueError("depth-coordinate-v2 state vector width must be exactly four")
 
     provenance = contract.get("capture_provenance")
     if (not isinstance(provenance, dict) or
@@ -348,19 +277,12 @@ def validate_contract(
     if contract["text_mask"]["field_policy"]["source_crop_whole_picture"] is not True:
         raise ValueError("text_mask.field_policy.source_crop_whole_picture must be exactly true")
     for name, expected in CANONICAL_TEXT_MASK["identity_policy"].items():
-        if type(expected) is bool:
-            if type(contract["text_mask"]["identity_policy"][name]) is not bool:
-                raise ValueError("text_mask.identity_policy switches must be exact booleans")
-            continue
-        if type(expected) is not int:
-            continue
-        if type(contract["text_mask"]["identity_policy"][name]) is not int:
+        if type(contract["text_mask"]["identity_policy"][name]) is not type(expected):
             raise ValueError("text_mask.identity_policy layout words must be exact integers")
     if contract.get("selected_map") != CANONICAL_SELECTED_MAP:
-        raise ValueError("selected_map must exactly match the ordinary authenticated Base inverse")
+        raise ValueError("selected_map must exactly match the lookup the renderer does")
     if contract.get("final_parallax") != CANONICAL_FINAL_PARALLAX:
-        raise ValueError(
-            "final_parallax must exactly match the authenticated direct-render contract")
+        raise ValueError("final_parallax must exactly match what a publication holds")
 
     shader_implementation = contract.get("shader_implementation")
     if (not isinstance(shader_implementation, dict) or
@@ -398,47 +320,22 @@ def validate_contract(
         raise ValueError(
             "shader_implementation.source_closure_sha256 is not the generated producer view")
 
-    calibrated_defaults = contract.get("calibrated_defaults")
-    if not isinstance(calibrated_defaults, dict) or set(calibrated_defaults) != EXPECTED_DEFAULT_KEYS:
-        raise ValueError(
-            "calibrated_defaults keys must be exactly " +
-            ", ".join(sorted(EXPECTED_DEFAULT_KEYS)))
-    for name, value in calibrated_defaults.items():
+    limits = contract.get("field_limits")
+    if not isinstance(limits, dict) or set(limits) != set(FIELD_LIMIT_NAMES):
+        raise ValueError("field_limits keys must be exactly " + ", ".join(FIELD_LIMIT_NAMES))
+    for name, value in limits.items():
         if (not isinstance(value, (int, float)) or isinstance(value, bool) or
-                not math.isfinite(float(value))):
-            raise ValueError(f"calibrated default {name} must be finite")
-        if name == "adaptive_policy_id":
-            if type(value) is not int or value != 3:
-                raise ValueError("adaptive_policy_id must be exactly integer 3")
-        elif name == "convergence_curve_default":
-            if float(value) != 0.0:
-                raise ValueError("convergence_curve_default must be exactly zero")
-        elif float(value) <= 0.0:
-            raise ValueError(f"calibrated default {name} must be positive")
-    if calibrated_defaults["max_horizontal_slope"] >= 1.0:
-        raise ValueError("max_horizontal_slope must be below one")
-    if (calibrated_defaults["host_percentile_bin_count"] != 256 or
-            not 0.0 < calibrated_defaults["host_percentile_low"] <
-            calibrated_defaults["host_percentile_high"] < 1.0):
-        raise ValueError("Host percentile histogram bins or ranks are invalid")
-    for name in ("adaptive_zero_midpoint_share", "adaptive_zero_max_half_span_share"):
-        if calibrated_defaults[name] > 1.0:
-            raise ValueError(f"{name} cannot exceed one")
-    if calibrated_defaults["adaptive_max_tick_gap_ms"] != 250:
-        raise ValueError("adaptive source-clock gap limit is invalid")
-    for name in ("max_horizontal_slope", "max_vertical_shear"):
-        scaled = float(calibrated_defaults[name]) * LIMITER_Q_SCALE
-        if not scaled.is_integer() or scaled <= 0.0 or scaled > 0xFFFFFFFF:
-            raise ValueError(f"{name} must have an exact unsigned Q30 numerator")
-    limiter_q_limit = math.ceil(
-        _float32(calibrated_defaults["direct_container_limit"]) * LIMITER_Q_SCALE)
-    if limiter_q_limit <= 0 or 4 * limiter_q_limit > 0x7FFFFFFF:
-        raise ValueError("direct_container_limit is unsafe for signed Q30 limiter arithmetic")
-    majorant_share = _float32(calibrated_defaults["vertical_majorant_share"])
-    minorant_share = _float32(_float32(1.0) - majorant_share)
-    if majorant_share <= 0.0 or minorant_share <= 0.0:
-        raise ValueError(
-            "vertical_majorant_share and its complement must remain positive in float32")
+                not math.isfinite(float(value)) or float(value) <= 0.0):
+            raise ValueError(f"field_limits.{name} must be finite and positive")
+    # A slope above one would fold the picture. Just one cuts from a near thing to what is seen beside it.
+    if not limits["seen_slope"] < limits["covered_slope"] <= 1.0:
+        raise ValueError("field_limits.seen_slope < field_limits.covered_slope <= 1 must hold")
+    if limits["shift_limit"] >= 0.5:
+        raise ValueError("field_limits.shift_limit must be below half of the picture")
+    if limits["setting_behind_maximum"] > limits["setting_total_maximum"]:
+        raise ValueError("field_limits.setting_behind_maximum cannot exceed setting_total_maximum")
+    if limits["window_multiplier_maximum"] < 1.0:
+        raise ValueError("field_limits.window_multiplier_maximum cannot be below one")
 
     calibrations = contract.get("model_calibrations")
     if not isinstance(calibrations, list) or not calibrations:
@@ -458,16 +355,13 @@ def validate_contract(
         digest = calibration.get("onnx_sha256")
         if not isinstance(calibration_id, str) or not calibration_id:
             raise ValueError(f"{prefix}.calibration_id must be a non-empty string")
-        if (not isinstance(model, str) or not model or _identifier(model) != model):
+        if (not isinstance(model, str) or
+                shader_manifest_generator.IDENTIFIER.fullmatch(model) is None):
             raise ValueError(f"{prefix}.depth_model must be an identifier")
         if not isinstance(url, str) or not url.startswith("https://"):
             raise ValueError(f"{prefix}.depth_model_url must be an HTTPS URL")
         if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
             raise ValueError(f"{prefix}.onnx_sha256 must be lowercase SHA-256")
-        scale = calibration.get("raw_coordinate_scale")
-        if (not isinstance(scale, (int, float)) or isinstance(scale, bool) or
-                not math.isfinite(float(scale)) or float(scale) <= 0.0):
-            raise ValueError(f"{prefix}.raw_coordinate_scale must be finite and positive")
         if calibration_id in seen_ids or model in seen_models or digest in seen_hashes:
             raise ValueError("model calibration ids, model names, and ONNX hashes must be unique")
         seen_ids.add(calibration_id)
@@ -543,51 +437,6 @@ def validate_contract(
                     (name == "imagenet_std" and any(float(value) <= 0.0 for value in values))):
                 raise ValueError(f"{prefix}.preprocess.{name} must contain three finite values")
 
-    def validate_float_layout(
-            name: str, fields: Any, expected_names: tuple[str, ...]) -> None:
-        if not isinstance(fields, list) or not fields:
-            raise ValueError(f"{name} fields must be a non-empty list")
-        if len(fields) % contract["vector_width"]:
-            raise ValueError(f"{name} field count must contain complete float4 vectors")
-        if any(not isinstance(field, dict) or set(field) != EXPECTED_LAYOUT_FIELD_KEYS
-               for field in fields):
-            raise ValueError(
-                f"every {name} field must contain exactly " +
-                ", ".join(sorted(EXPECTED_LAYOUT_FIELD_KEYS)))
-        if [field["index"] for field in fields] != list(range(len(fields))):
-            raise ValueError(f"{name} fields must be ordered by contiguous index")
-        names = [field["name"] for field in fields]
-        if any(not isinstance(value, str) or not value or _identifier(value) != value
-               for value in names):
-            raise ValueError(f"{name} field names must be C/HLSL identifiers")
-        if len(set(names)) != len(names):
-            raise ValueError(f"{name} field names must be unique")
-        if tuple(names) != expected_names:
-            raise ValueError(
-                f"{name} physical field order must be exactly " +
-                ", ".join(expected_names))
-        expected_types = (["float32"] * 8 + ["uint32"] * 8
-                          if name == "constant_buffer" else ["float32"] * len(fields))
-        if [field["type"] for field in fields] != expected_types:
-            raise ValueError(f"{name} has an invalid ordered field type layout")
-
-    constant_buffer = contract.get("constant_buffer")
-    if (not isinstance(constant_buffer, dict) or
-            set(constant_buffer) != {"name", "register", "fields"}):
-        raise ValueError("constant_buffer must contain exactly name, register, and fields")
-    if (_identifier(str(constant_buffer.get("name", ""))) != constant_buffer.get("name") or
-            not re.fullmatch(r"b[0-9]+", str(constant_buffer.get("register", "")))):
-        raise ValueError("constant_buffer requires an identifier name and bN register")
-    validate_float_layout(
-        "constant_buffer", constant_buffer.get("fields"), EXPECTED_CONSTANT_FIELD_NAMES)
-
-    frame_stats = contract.get("frame_stats")
-    if (not isinstance(frame_stats, dict) or set(frame_stats) != {"source", "fields"} or
-            not isinstance(frame_stats.get("source"), str) or not frame_stats["source"]):
-        raise ValueError("frame_stats must contain a non-empty source and fields")
-    validate_float_layout(
-        "frame_stats", frame_stats.get("fields"), EXPECTED_FRAME_STAT_FIELD_NAMES)
-
     v2_state = contract.get("v2_state")
     if (not isinstance(v2_state, dict) or
             set(v2_state) != {"source", "capture", "fields"}):
@@ -596,56 +445,33 @@ def validate_contract(
         if not isinstance(v2_state.get(key), str) or not v2_state[key]:
             raise ValueError(f"v2_state {key} must be a non-empty string")
     fields = v2_state.get("fields")
-    if not isinstance(fields, list) or not fields:
-        raise ValueError("manifest fields must be a non-empty list")
-    if len(fields) % contract["vector_width"]:
-        raise ValueError("manifest field count must contain complete float4 vectors")
-    if any(not isinstance(field, dict) or set(field) != EXPECTED_FIELD_KEYS
-           for field in fields):
+    if (not isinstance(fields, list) or
+            any(not isinstance(field, dict) or set(field) != EXPECTED_STATE_FIELD_KEYS
+                for field in fields)):
         raise ValueError(
-            "every field must contain exactly " + ", ".join(sorted(EXPECTED_FIELD_KEYS)))
-    indices = [field["index"] for field in fields]
-    if indices != list(range(len(fields))):
-        raise ValueError("manifest fields must be ordered by contiguous index")
-    names = [field["name"] for field in fields]
-    if any(not isinstance(name, str) or not name or _identifier(name) != name
-           for name in names):
-        raise ValueError("field names must be non-empty C/HLSL identifiers")
-    if len(set(names)) != len(names):
-        raise ValueError("field names must be unique")
-    if tuple(names) != EXPECTED_V2_STATE_FIELD_NAMES:
+            "every v2_state field must contain exactly " +
+            ", ".join(sorted(EXPECTED_STATE_FIELD_KEYS)))
+    if [field["index"] for field in fields] != list(range(len(fields))):
+        raise ValueError("v2_state fields must be ordered by contiguous index")
+    if tuple(field["name"] for field in fields) != STATE_FIELD_NAMES:
         raise ValueError(
-            "v2_state physical field order must be exactly " +
-            ", ".join(EXPECTED_V2_STATE_FIELD_NAMES))
-
-    tag_fields = []
+            "v2_state physical field order must be exactly " + ", ".join(STATE_FIELD_NAMES))
     for field in fields:
-        field_type = field["type"]
-        encoding = field["gpu_encoding"]
-        initial = field["initial"]
-        if field_type == "float32":
-            if encoding != "float":
-                raise ValueError(f"float32 field {field['name']} must use float encoding")
+        name, initial = field["name"], field["initial"]
+        if field["type"] == "float32":
+            if field["gpu_encoding"] != "float":
+                raise ValueError(f"float32 field {name} must use float encoding")
             if (not isinstance(initial, (int, float)) or isinstance(initial, bool) or
                     not math.isfinite(float(initial))):
-                raise ValueError(f"float32 field {field['name']} needs a finite initial value")
-        elif field_type == "uint32":
-            if encoding != "uint_bits":
-                raise ValueError(f"uint32 field {field['name']} must use uint_bits encoding")
-            if initial == CONTRACT_TAG_SENTINEL:
-                tag_fields.append(field)
-            elif (not isinstance(initial, int) or isinstance(initial, bool) or
-                  not 0 <= initial <= 0xFFFFFFFF):
-                raise ValueError(f"uint32 field {field['name']} needs a uint32 initial value")
+                raise ValueError(f"float32 field {name} needs a finite initial value")
+        elif field["type"] == "uint32":
+            if field["gpu_encoding"] != "uint_bits":
+                raise ValueError(f"uint32 field {name} must use uint_bits encoding")
+            if (not isinstance(initial, int) or isinstance(initial, bool) or
+                    not 0 <= initial <= 0xFFFFFFFF):
+                raise ValueError(f"uint32 field {name} needs a uint32 initial value")
         else:
-            raise ValueError(f"unsupported field type for {field['name']}: {field_type!r}")
-    if (len(tag_fields) != 1 or tag_fields[0]["name"] != "contract_tag_bits" or
-            tag_fields[0]["index"] !=
-            EXPECTED_V2_STATE_FIELD_NAMES.index("contract_tag_bits")):
-        raise ValueError(
-            "contract_tag_bits must be the sole uint32 contract tag sentinel at its "
-            "authenticated physical index")
-    contract_tag(contract)
+            raise ValueError(f"unsupported field type for {name}: {field['type']!r}")
     return contract
 
 
@@ -667,20 +493,15 @@ def _float_literal(value: float | int) -> str:
     return f"{numeric:.9g}f"
 
 
-def _initial_word_cpp(field: dict[str, Any], tag: int) -> str:
-    initial = field["initial"]
-    if initial == CONTRACT_TAG_SENTINEL:
-        return "contract_tag"
+def _initial_word_cpp(field: dict[str, Any]) -> str:
     if field["type"] == "uint32":
-        return f"{int(initial)}u"
-    return f"std::bit_cast<std::uint32_t>({_float_literal(initial)})"
+        return f"{field['initial']}u"
+    return f"std::bit_cast<std::uint32_t>({_float_literal(field['initial'])})"
 
 
 def render_cpp(contract: dict[str, Any]) -> str:
     fields = contract["v2_state"]["fields"]
-    defaults = contract["calibrated_defaults"]
-    constants = contract["constant_buffer"]["fields"]
-    frame_stats = contract["frame_stats"]["fields"]
+    limits = contract["field_limits"]
     tag = contract_tag(contract)
     digest = contract_digest(contract)
     tag_semantic_digest = contract_tag_semantic_digest(contract)
@@ -720,9 +541,6 @@ def render_cpp(contract: dict[str, Any]) -> str:
         f'  inline constexpr std::string_view contract_tag_semantic_sha256 = "{tag_semantic_digest}";',
         f'  inline constexpr std::string_view v2_state_source = "{contract["v2_state"]["source"]}";',
         f'  inline constexpr std::string_view v2_state_capture = "{contract["v2_state"]["capture"]}";',
-        f'  inline constexpr std::string_view frame_stats_source = "{contract["frame_stats"]["source"]}";',
-        f'  inline constexpr std::string_view constant_buffer_name = "{contract["constant_buffer"]["name"]}";',
-        f'  inline constexpr std::string_view constant_buffer_register = "{contract["constant_buffer"]["register"]}";',
         f"  inline constexpr std::uint32_t capture_provenance_schema = "
         f"{contract['capture_provenance']['schema']}u;",
         f"  inline constexpr std::string_view capture_provenance_manifest_key = "
@@ -741,7 +559,8 @@ def render_cpp(contract: dict[str, Any]) -> str:
         f"{json.dumps(final_parallax['invalid_policy'])};",
         f"  inline constexpr std::string_view final_parallax_current_rgb_policy = "
         f"{json.dumps(final_parallax['current_rgb_policy'])};",
-        f"  inline constexpr std::string_view selected_map_contract_json = {json.dumps(json.dumps(contract['selected_map'], separators=(',', ':')))};",
+        f"  inline constexpr std::string_view selected_map_contract_json = "
+        f"{json.dumps(json.dumps(contract['selected_map'], separators=(',', ':')))};",
         f"  inline constexpr std::string_view subtitle_geometry_authority = "
         f"{json.dumps(text_mask['geometry_authority'])};",
         f"  inline constexpr std::uint32_t text_mask_contract_schema = "
@@ -750,9 +569,12 @@ def render_cpp(contract: dict[str, Any]) -> str:
         f"  inline constexpr std::uint32_t text_identity_recipe = {text_mask['identity_policy']['recipe']}u;",
         f"  inline constexpr std::uint32_t text_identity_tag = {text_mask['identity_policy']['tag']}u;",
         f"  inline constexpr std::uint32_t text_identity_word_count = {text_mask['identity_policy']['word_count']}u;",
-        f"  inline constexpr std::uint32_t text_identity_matte_valid_word = {text_mask['identity_policy']['matte_valid_word']}u;",
-        f"  inline constexpr std::uint32_t text_identity_reserved_offset = {text_mask['identity_policy']['reserved_offset']}u;",
-        f"  inline constexpr std::uint32_t text_identity_reserved_word_count = {text_mask['identity_policy']['reserved_word_count']}u;",
+        f"  inline constexpr std::uint32_t text_identity_matte_valid_word = "
+        f"{text_mask['identity_policy']['matte_valid_word']}u;",
+        f"  inline constexpr std::uint32_t text_identity_reserved_offset = "
+        f"{text_mask['identity_policy']['reserved_offset']}u;",
+        f"  inline constexpr std::uint32_t text_identity_reserved_word_count = "
+        f"{text_mask['identity_policy']['reserved_word_count']}u;",
         f"  inline constexpr std::uint32_t text_band_max_extent = {text_mask['identity_policy']['band_max_extent']}u;",
         f"  inline constexpr std::string_view text_mask_model_name = "
         f"{json.dumps(text_mask['logical_model'])};",
@@ -826,30 +648,13 @@ def render_cpp(contract: dict[str, Any]) -> str:
         "",
     ]
     lines.extend(
-        (f"  inline constexpr std::uint32_t {_identifier(name)} = {defaults[name]}u;"
-         if name == "adaptive_policy_id" else
-         f"  inline constexpr float {_identifier(name)} = {_float_literal(defaults[name])};")
-        for name in EXPECTED_DEFAULT_NAMES
+        f"  inline constexpr float {name} = {_float_literal(limits[name])};"
+        for name in FIELD_LIMIT_NAMES
     )
     lines.extend([
-        f"  inline constexpr std::uint32_t limiter_serial_max_lines = {LIMITER_SERIAL_MAX_LINES}u;",
-        f"  inline constexpr std::uint32_t limiter_group_lines = {LIMITER_GROUP_LINES}u;",
-        f"  inline constexpr std::uint32_t limiter_line_chunks = {LIMITER_LINE_CHUNKS}u;",
-        f"  inline constexpr std::uint32_t limiter_q_fraction_bits = "
-        f"{LIMITER_Q_FRACTION_BITS}u;",
-        f"  inline constexpr std::uint32_t limiter_q_scale = {LIMITER_Q_SCALE}u;",
-        f"  inline constexpr std::int32_t limiter_container_q_limit = "
-        f"{math.ceil(_float32(defaults['direct_container_limit']) * LIMITER_Q_SCALE)};",
-        f"  inline constexpr std::uint32_t limiter_horizontal_step_q_numerator = "
-        f"{int(float(defaults['max_horizontal_slope']) * LIMITER_Q_SCALE)}u;",
-        f"  inline constexpr std::uint32_t limiter_vertical_step_q_numerator = "
-        f"{int(float(defaults['max_vertical_shear']) * LIMITER_Q_SCALE)}u;",
-        "  inline constexpr std::string_view direct_parallax_decode_expression = "
-        f'"(encoded * 2 - 1) * {json.dumps(float(defaults["direct_container_limit"]))}";',
-        "  static_assert(convergence_curve_default == 0.0f);",
-        "  static_assert(max_horizontal_slope > 0.0f && max_horizontal_slope < 1.0f);",
-        "  static_assert(max_vertical_shear > 0.0f);",
-        "  static_assert(vertical_majorant_share > 0.0f && vertical_majorant_share < 1.0f);",
+        "  static_assert(seen_slope > 0.0f && seen_slope < 1.0f && covered_slope > seen_slope && "
+        "covered_slope <= 1.0f);",
+        "  static_assert(shift_limit > 0.0f && shift_limit < 0.5f);",
         "",
         "  struct model_preprocess_contract_t {",
         "    std::string_view profile;",
@@ -876,7 +681,6 @@ def render_cpp(contract: dict[str, Any]) -> str:
         "    std::string_view depth_model;",
         "    std::string_view depth_model_url;",
         "    std::string_view onnx_sha256;",
-        "    float raw_coordinate_scale;",
         "    model_preprocess_contract_t preprocess;",
         "  };",
         "",
@@ -900,7 +704,6 @@ def render_cpp(contract: dict[str, Any]) -> str:
             f"      {json.dumps(calibration['depth_model'])},",
             f"      {json.dumps(calibration['depth_model_url'])},",
             f"      {json.dumps(calibration['onnx_sha256'])},",
-            f"      {_float_literal(calibration['raw_coordinate_scale'])},",
             "      {",
             f"        {json.dumps(preprocess['profile'])},",
             f"        {preprocess['source_closure_schema']}u,",
@@ -991,82 +794,6 @@ def render_cpp(contract: dict[str, Any]) -> str:
         "    return false;",
         "  }",
         "",
-        "  enum class constant_word_e : std::size_t {",
-    ])
-    lines.extend(
-        f"    {_identifier(field['name'])} = {field['index']}u," for field in constants
-    )
-    lines.extend([
-        f"    count = {len(constants)}u,",
-        "  };",
-        "",
-        "  constexpr std::size_t constant_index(const constant_word_e word) {",
-        "    return static_cast<std::size_t>(word);",
-        "  }",
-        "",
-        "  inline constexpr std::size_t constant_float_count =",
-        "    constant_index(constant_word_e::count);",
-        "  inline constexpr std::size_t constant_vector_count = constant_float_count / 4u;",
-        "  inline constexpr std::array<const char *, constant_float_count> "
-        "constant_field_names {{",
-    ])
-    lines.extend(f'    "{field["name"]}",' for field in constants)
-    lines.extend([
-        "  }};",
-        "",
-        "  struct alignas(16) constants_t {",
-    ])
-    lines.extend(
-        f"    {'float' if field['type'] == 'float32' else 'std::uint32_t'} "
-        f"{_identifier(field['name'])} {{}};" for field in constants)
-    lines.extend([
-        "  };",
-        "",
-        "  static_assert(std::is_standard_layout_v<constants_t>);",
-        "  static_assert(std::is_trivially_copyable_v<constants_t>);",
-        "  static_assert(alignof(constants_t) == 16u);",
-        "  static_assert(sizeof(constants_t) == constant_float_count * sizeof(float));",
-        "  static_assert(sizeof(constants_t) % 16u == 0u);",
-    ])
-    lines.extend(
-        f"  static_assert(offsetof(constants_t, {_identifier(field['name'])}) == "
-        f"constant_index(constant_word_e::{_identifier(field['name'])}) * sizeof(float));"
-        for field in constants
-    )
-    lines.extend([
-        "",
-        "  enum class frame_stat_word_e : std::size_t {",
-    ])
-    lines.extend(
-        f"    {_identifier(field['name'])} = {field['index']}u," for field in frame_stats
-    )
-    lines.extend([
-        f"    count = {len(frame_stats)}u,",
-        "  };",
-        "",
-        "  constexpr std::size_t frame_stat_index(const frame_stat_word_e word) {",
-        "    return static_cast<std::size_t>(word);",
-        "  }",
-        "",
-    ])
-    lines.extend(
-        f"  inline constexpr std::size_t frame_stat_{_identifier(field['name'])} = "
-        f"frame_stat_index(frame_stat_word_e::{_identifier(field['name'])});"
-        for field in frame_stats
-    )
-    lines.extend([
-        "",
-        "  inline constexpr std::size_t frame_stats_float_count =",
-        "    frame_stat_index(frame_stat_word_e::count);",
-        "  inline constexpr std::size_t frame_stats_vector_count =",
-        "    frame_stats_float_count / 4u;",
-        "  inline constexpr std::array<const char *, frame_stats_float_count> "
-        "frame_stat_names {{",
-    ])
-    lines.extend(f'    "{field["name"]}",' for field in frame_stats)
-    lines.extend([
-        "  }};",
-        "",
         "  enum class state_gpu_encoding_e {",
         "    float_value,",
         "    uint_bits,",
@@ -1075,7 +802,7 @@ def render_cpp(contract: dict[str, Any]) -> str:
         "  enum class state_word_e : std::size_t {",
     ])
     lines.extend(
-        f"    {_identifier(field['name'])} = {field['index']}u," for field in fields
+        f"    {field['name']} = {field['index']}u," for field in fields
     )
     lines.extend([
         f"    count = {len(fields)}u,",
@@ -1087,18 +814,15 @@ def render_cpp(contract: dict[str, Any]) -> str:
         "",
     ])
     lines.extend(
-        f"  inline constexpr std::size_t {_identifier(field['name'])} = "
-        f"state_index(state_word_e::{_identifier(field['name'])});"
+        f"  inline constexpr std::size_t state_{field['name']} = "
+        f"state_index(state_word_e::{field['name']});"
         for field in fields
     )
     lines.extend([
         "",
-        "  inline constexpr std::size_t state_float_count =",
+        "  inline constexpr std::size_t state_word_count =",
         "    state_index(state_word_e::count);",
-        f"  inline constexpr std::size_t state_vector_width = {contract['vector_width']}u;",
-        "  inline constexpr std::size_t state_vector_count =",
-        "    state_float_count / state_vector_width;",
-        "  using state_words_t = std::array<std::uint32_t, state_float_count>;",
+        "  using state_words_t = std::array<std::uint32_t, state_word_count>;",
         "",
         "  struct state_field_descriptor_t {",
         "    state_word_e word;",
@@ -1116,17 +840,17 @@ def render_cpp(contract: dict[str, Any]) -> str:
         lines.append(
             "    {state_word_e::%s, \"%s\", \"%s\", state_gpu_encoding_e::%s, %s},"
             % (
-                _identifier(field["name"]),
+                field["name"],
                 field["name"],
                 field["type"],
                 encoding,
-                _initial_word_cpp(field, tag),
+                _initial_word_cpp(field),
             )
         )
     lines.extend([
         "  }};",
         "",
-        "  inline constexpr std::array<const char *, state_float_count> "
+        "  inline constexpr std::array<const char *, state_word_count> "
         "state_field_names {{",
     ])
     lines.extend(f'    "{field["name"]}",' for field in fields)
@@ -1135,7 +859,7 @@ def render_cpp(contract: dict[str, Any]) -> str:
         "",
         "  inline constexpr state_words_t state_initial_words {{",
     ])
-    lines.extend(f"    {_initial_word_cpp(field, tag)}," for field in fields)
+    lines.extend(f"    {_initial_word_cpp(field)}," for field in fields)
     lines.extend([
         "  }};",
         "",
@@ -1153,18 +877,8 @@ def render_cpp(contract: dict[str, Any]) -> str:
         "      state_gpu_encoding_e::uint_bits;",
         "  }",
         "",
-        "  constexpr bool contract_tag_is_finite_normal(const std::uint32_t value) {",
-        "    const auto exponent = (value >> 23u) & 0xffu;",
-        "    return exponent > 0u && exponent < 0xffu;",
-        "  }",
-        "",
-        "  static_assert(frame_stats_float_count % 4u == 0u);",
-        "  static_assert(state_float_count % state_vector_width == 0u);",
         "  static_assert(state_field_layout_matches_indices());",
         "  static_assert(contract_tag != 0u);",
-        "  static_assert(contract_tag_is_finite_normal(contract_tag));",
-        "  static_assert(state_initial_words[state_index(state_word_e::contract_tag_bits)] ==",
-        "                contract_tag);",
         "}  // namespace models::depth_coordinate_v2",
         "",
     ])
@@ -1173,10 +887,7 @@ def render_cpp(contract: dict[str, Any]) -> str:
 
 def render_hlsl(contract: dict[str, Any]) -> str:
     fields = contract["v2_state"]["fields"]
-    constant_buffer = contract["constant_buffer"]
-    constants = constant_buffer["fields"]
-    frame_stats = contract["frame_stats"]["fields"]
-    defaults = contract["calibrated_defaults"]
+    limits = contract["field_limits"]
     text_mask = contract["text_mask"]
     text_mask_input = text_mask["input_tensor"]
     text_mask_output = text_mask["output_tensor"]
@@ -1193,12 +904,6 @@ def render_hlsl(contract: dict[str, Any]) -> str:
     calibrated_max_dimension = max(
         max(width, height) for width, height in calibrated_shapes
     )
-    limiter_container_q_limit = math.ceil(
-        _float32(defaults["direct_container_limit"]) * LIMITER_Q_SCALE)
-    limiter_horizontal_step_q_numerator = int(
-        float(defaults["max_horizontal_slope"]) * LIMITER_Q_SCALE)
-    limiter_vertical_step_q_numerator = int(
-        float(defaults["max_vertical_shear"]) * LIMITER_Q_SCALE)
     shape_macros = [
         macro
         for index, (width, height) in enumerate(calibrated_shapes)
@@ -1230,7 +935,6 @@ def render_hlsl(contract: dict[str, Any]) -> str:
         ]
     )
     tag = contract_tag(contract)
-    components = ("x", "y", "z", "w")
     lines = [
         "// Generated by tools/sbsbench/generate_depth_coordinate_v2_contract.py.",
         "// Edit tools/sbsbench/contracts/depth-coordinate-v2-v1.json instead.",
@@ -1240,7 +944,7 @@ def render_hlsl(contract: dict[str, Any]) -> str:
         f"#define V2_CONTRACT_SCHEMA {contract['schema']}u",
         f"#define V2_CONTRACT_TAG 0x{tag:08X}u",
         f"#define V2_STATE_WORD_COUNT {len(fields)}u",
-        f"#define V2_STATE_VECTOR_COUNT {len(fields) // contract['vector_width']}u",
+        f"#define V2_STATE_BYTE_COUNT {4 * len(fields)}u",
         f"#define V2_TEXT_IDENTITY_SCHEMA {text_mask['identity_policy']['schema']}u",
         f"#define V2_TEXT_IDENTITY_RECIPE {text_mask['identity_policy']['recipe']}u",
         f"#define V2_TEXT_IDENTITY_TAG 0x{text_mask['identity_policy']['tag']:08X}u",
@@ -1257,39 +961,11 @@ def render_hlsl(contract: dict[str, Any]) -> str:
         f"#define V2_TEXT_MASK_OUTPUT_WIDTH {text_mask_output['shape'][3]}u",
         f"#define V2_MODEL_CALIBRATED_SHAPE_COUNT {len(calibrated_shapes)}u",
         f"#define V2_MODEL_CALIBRATED_MAX_DIMENSION {calibrated_max_dimension}u",
-        f"#define V2_LIMITER_SERIAL_MAX_LINES {LIMITER_SERIAL_MAX_LINES}u",
-        f"#define V2_LIMITER_GROUP_LINES {LIMITER_GROUP_LINES}u",
-        f"#define V2_LIMITER_LINE_CHUNKS {LIMITER_LINE_CHUNKS}u",
-        f"#define V2_LIMITER_Q_FRACTION_BITS {LIMITER_Q_FRACTION_BITS}u",
-        f"#define V2_LIMITER_Q_SCALE {LIMITER_Q_SCALE}.0f",
-        f"#define V2_LIMITER_CONTAINER_Q_LIMIT {limiter_container_q_limit}",
-        f"#define V2_LIMITER_HORIZONTAL_STEP_Q_NUMERATOR "
-        f"{limiter_horizontal_step_q_numerator}u",
-        f"#define V2_LIMITER_VERTICAL_STEP_Q_NUMERATOR "
-        f"{limiter_vertical_step_q_numerator}u",
         *shape_macros,
         *live_field_shape_macros,
         f"#define V2_TEXT_MASK_CROP_WHOLE_PICTURE "
         f"{1 if field_policy['source_crop_whole_picture'] else 0}u",
-        f"#define V2_DIRECT_CONTAINER_LIMIT "
-        f"{_float_literal(defaults['direct_container_limit'])}",
-        f"#define V2_MAX_VERTICAL_SHEAR "
-        f"{_float_literal(defaults['max_vertical_shear'])}",
-        f"#define V2_VERTICAL_MAJORANT_SHARE "
-        f"{_float_literal(defaults['vertical_majorant_share'])}",
-        # The live pixel shader authenticates the published convergence curve against this
-        # compile-time contract value. It must never read the producer constant buffer, which is
-        # not bound at the warp draw's pixel stage.
-        f"#define V2_CONVERGENCE_CURVE_DEFAULT "
-        f"{_float_literal(defaults['convergence_curve_default'])}",
-        f"#define V2_ADAPTIVE_POLICY_ID {defaults['adaptive_policy_id']}u",
-        *[item for name in EXPECTED_DEFAULT_NAMES if name == "gain_per_pop" or
-          (name != "adaptive_policy_id" and name.startswith(("adaptive_", "host_percentile_", "host_floor_")))
-          for item in (
-              f"#define V2_{name.upper()} {_float_literal(defaults[name])}",
-              f"static const float v2_{name} = V2_{name.upper()};")],
-        "static const float v2_max_vertical_shear = V2_MAX_VERTICAL_SHEAR;",
-        "static const float v2_vertical_majorant_share = V2_VERTICAL_MAJORANT_SHARE;",
+        *(f"#define V2_{name.upper()} {_float_literal(limits[name])}" for name in FIELD_LIMIT_NAMES),
         "",
         "uint V2TextMaskFieldCellScale(uint field_width, uint field_height) {",
         f"    if ({coarse_shape_predicate}) return 1u;",
@@ -1312,43 +988,15 @@ def render_hlsl(contract: dict[str, Any]) -> str:
         "    return true;",
         "}",
         "",
-        f"cbuffer {constant_buffer['name']} : register({constant_buffer['register']}) {{",
-    ]
-    lines.extend(
-        f"    {'float' if field['type'] == 'float32' else 'uint'} v2_{field['name']};"
-        for field in constants)
-    lines.extend([
+        "// The record a scene leaves from picture to picture.",
+        "struct DepthFieldState {",
+        *(f"    {'uint' if field['type'] == 'uint32' else 'float'} {field['name']};"
+          for field in fields),
         "};",
         "",
-        f"#define V2_CONSTANT_WORD_COUNT {len(constants)}u",
-        f"#define V2_CONSTANT_VECTOR_COUNT {len(constants) // contract['vector_width']}u",
-        f"#define V2_FRAME_STATS_WORD_COUNT {len(frame_stats)}u",
-        f"#define V2_FRAME_STATS_VECTOR_COUNT "
-        f"{len(frame_stats) // contract['vector_width']}u",
+        "#endif",
         "",
-    ])
-    for field in frame_stats:
-        upper = _upper_identifier(field["name"])
-        vector = int(field["index"]) // contract["vector_width"]
-        component = components[int(field["index"]) % contract["vector_width"]]
-        lines.extend([
-            f"#define V2_FRAME_STATS_WORD_{upper} {field['index']}u",
-            f"#define V2_FRAME_STATS_VECTOR_{upper} {vector}u",
-            f"#define V2_FRAME_STATS_{upper}(value) ((value).{component})",
-        ])
-    lines.extend([
-        "",
-    ])
-    for field in fields:
-        upper = _upper_identifier(field["name"])
-        vector = int(field["index"]) // contract["vector_width"]
-        component = components[int(field["index"]) % contract["vector_width"]]
-        lines.extend([
-            f"#define V2_STATE_WORD_{upper} {field['index']}u",
-            f"#define V2_STATE_VECTOR_{upper} {vector}u",
-            f"#define V2_STATE_{upper}(value) ((value).{component})",
-        ])
-    lines.extend(["", "#endif", ""])
+    ]
     return "\n".join(lines)
 
 

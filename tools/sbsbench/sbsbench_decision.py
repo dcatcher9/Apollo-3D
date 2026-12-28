@@ -43,9 +43,10 @@ EVIDENCE_SUPPORT_REQUIREMENTS = {
 HARD_MAX_AGG = {
     # A single eligible transition makes the clip's measured temporal percentile applicable.
     "static_support",
+    "exact_beyond_setting_pct",
     "exact_positive_disparity_pct", "exact_negative_disparity_pct",
     "vmisalign_p99_pct",
-    "exact_symmetry_residual_p95_pct",
+    "exact_common_shift_p95_pct",
     "exact_mapping_stretch_pct", "exact_mapping_fold_pct",
     "warp_cross_row_shear_severity_pct",
     "experimental_stereo_window_crossed_burden_pct",
@@ -460,10 +461,4 @@ def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
                            sum(vals) if k in SUM_AGG else np.mean(vals))
     agg["_n"] = len(rows)
     agg["_models"] = sorted({r.get("_model", "") for r in rows})
-    depth_metric_semantics = sorted({
-        r["_depth_structure_metric_semantics"] for r in rows
-        if "_depth_structure_metric_semantics" in r
-    })
-    if depth_metric_semantics:
-        agg["_depth_structure_metric_semantics"] = depth_metric_semantics
     return agg

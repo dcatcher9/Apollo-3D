@@ -151,14 +151,15 @@ def _validate_authoritative_results(
 COLS = [
     ("exact_visible_pop_spread_pct", "visible_pop", False, True, 0),
     ("exact_binocular_support_pct", "binocular_support", False, True, 0),
+    ("exact_beyond_setting_pct", "beyond_setting", True, True, 0),
     ("exact_positive_disparity_pct", "disp_positive", True, True, 0),
     ("exact_negative_disparity_pct", "disp_negative", True, True, 0),
-    ("exact_over_3pct_area_pct", "over_limit_area", True, False, 0.01),
+    ("exact_over_3pct_area_pct", "over_3pct_area", True, False, 0.01),
     ("exact_polarity_ok", "depth_polarity", False, True, 0),
     ("exact_local_polarity_component_pct", "local_polarity", True, False, 0.01),
     ("exact_mapping_stretch_pct", "mapping_stretch", True, True, 0),
     ("exact_mapping_fold_pct", "mapping_fold", True, False, 0.01),
-    ("exact_symmetry_residual_p95_pct", "camera_symmetry", True, False, 0.01),
+    ("exact_common_shift_p95_pct", "common_shift", True, False, 0.01),
     ("warp_cross_row_shear_severity_pct", "row_shear", True, False, 0.01),
     ("experimental_stereo_window_crossed_burden_pct", "window_conflict", True, False, 0.001),
     ("interocular_phase_orientation_burden_pct", "phase_conflict", True, False, 0.01),
@@ -447,24 +448,19 @@ def _exact_source_evidence_for_run(run, clip, idx):
     shape = _read_json(shape_path)
     mapping = sbsbench.load_warp_mapping(mapping_path, shape)
     output = sbsbench.load_rgb(output_path)
-    if output.shape[:2] != mapping.shape:
+    if output.shape[:2] != mapping.shape[:2]:
         raise ValueError(f"report warp map {mapping.shape} != output {output.shape[:2]}")
     source_rgb = sbsbench.load_rgb(source)
     eye_outputs = sbsbench.split_eyes(output)
     eye_maps = sbsbench.split_eyes(mapping)
-    height, eye_width = eye_outputs[0].shape[:2]
-    scale_x, scale_y = float(shape["content_scale_x"]), float(shape["content_scale_y"])
-    output_v = (np.arange(height, dtype=np.float32) + 0.5) / height
-    lo_y = 0.5 * (1.0 - scale_y)
-    source_v = np.broadcast_to(
-        np.clip((output_v - lo_y) / scale_y, 0.0, 1.0)[:, None], (height, eye_width))
+    eye_width = eye_outputs[0].shape[1]
     expected, residuals, topology = [], [], []
-    baseline_step = float(shape["source_width"]) / max(scale_x * eye_width, 1.0)
-    for eye, sampled_u in zip(eye_outputs, eye_maps):
-        # The sidecar preserves raw Reproject U for geometry. Displayed color and topology both
-        # consume main_ps's saturated coordinate; raw U remains available to comfort metrics.
-        live_sampled_u = np.clip(sampled_u, 0.0, 1.0)
-        mapped = sbsbench._sample_rgb_uv(source_rgb, live_sampled_u, source_v)
+    baseline_step = float(shape["source_width"]) / max(
+        float(shape["content_scale_x"]) * eye_width, 1.0)
+    for eye, places in zip(eye_outputs, eye_maps):
+        # The shader looks up the source at the clamped place, so color and topology both use it.
+        live_sampled_u, live_sampled_v = np.moveaxis(np.clip(places, 0.0, 1.0), -1, 0)
+        mapped = sbsbench._sample_rgb_uv(source_rgb, live_sampled_u, live_sampled_v)
         expected.append(mapped)
         residuals.append(np.abs(sbsbench.rgb_luma(eye) - sbsbench.rgb_luma(mapped)))
         source_step = np.diff(live_sampled_u * float(shape["source_width"]), axis=1,
@@ -479,26 +475,27 @@ def _detector_inputs_for_run(run, clip, idx):
     output_path = frame_path(run, clip, idx)
     mapping_path = artifact_path(run, clip, "warp_map_", idx)
     mask_path = artifact_path(run, clip, "warp_mask_", idx)
-    depth_path = artifact_path(run, clip, "depth_", idx)
+    scene_path = artifact_path(run, clip, "base_parallax_", idx)
     input_path = source_path(clip, idx)
     shape_path = os.path.join(run, clip, "warp_map_shape.json")
-    if not all((output_path, mapping_path, mask_path, depth_path, input_path)):
+    if not all((output_path, mapping_path, mask_path, scene_path, input_path)):
         return None
     if not os.path.exists(shape_path):
         return None
     shape = _read_json(shape_path)
+    layout = sbsbench.scene_field_layout(_read_json(os.path.join(run, clip, "contract.json")))
     mapping = sbsbench.load_warp_mapping(mapping_path, shape)
     output = sbsbench.load_rgb(output_path)
     source = sbsbench.load_rgb(input_path)
-    depth = sbsbench.load_depth(depth_path)
+    scene = sbsbench.scene_order(sbsbench.load_scene_field(scene_path, layout))
     mask = np.asarray(Image.open(mask_path).convert("RGB"), np.float32) / 255.0
-    if output.shape[:2] != mapping.shape or mask.shape[:2] != mapping.shape:
+    if output.shape[:2] != mapping.shape[:2] or mask.shape[:2] != mapping.shape[:2]:
         raise ValueError("detector output/map/mask geometry mismatch")
     return {
         "shape": shape,
         "mapping": mapping,
         "mask": mask,
-        "depth": depth,
+        "scene": scene,
         "source": source,
         "eyes": sbsbench.split_eyes(output),
     }
@@ -653,10 +650,10 @@ def stereo_window_evidence(clip, idx, metric):
     for data in inputs:
         shape = data["shape"]
         depth = sbsbench.resize_depth(
-            data["depth"], int(shape["source_width"]), int(shape["source_height"]))
+            data["scene"], int(shape["source_width"]), int(shape["source_height"]))
         coverage = data["mask"][..., 0] < 0.5
         metrics, maps = sbs_stereo_window_metrics.measure_stereo_window_violation(
-            data["mapping"], shape, data["source"], depth=depth,
+            data["mapping"][..., 0], shape, data["source"], depth=depth,
             coverage_mask=coverage, return_maps=True)
         measured.append((metrics, maps))
     ranked = [(float(item[0][metric]), run_index)
@@ -1086,10 +1083,8 @@ PRIMARY_STYLE_AXES = (
 
 HARD_DISPLAY = (
     ("exact_binocular_support_pct", "Exact binocular support", "%"),
-    ("exact_positive_disparity_pct", "Positive disparity tail", "%"),
-    ("exact_negative_disparity_pct", "Negative disparity tail", "%"),
+    ("exact_beyond_setting_pct", "Depth beyond the setting", "%"),
     ("exact_polarity_ok", "Depth/disparity polarity", "%"),
-    ("exact_symmetry_residual_p95_pct", "Camera symmetry residual", "%"),
     ("vmisalign_p99_pct", "Vertical alignment P99", "%"),
     ("source_coverage_pct", "Source coverage", "%"),
     ("image_integrity_pct", "Image integrity", "%"),
@@ -1101,10 +1096,8 @@ HARD_DISPLAY = (
 
 HARD_SUPPORT_KEYS = {
     "exact_binocular_support_pct": "exact_binocular_support_count",
-    "exact_positive_disparity_pct": "exact_binocular_support_count",
-    "exact_negative_disparity_pct": "exact_binocular_support_count",
+    "exact_beyond_setting_pct": "exact_binocular_support_count",
     "exact_polarity_ok": "exact_polarity_support_pct",
-    "exact_symmetry_residual_p95_pct": "exact_binocular_support_count",
     "vmisalign_p99_pct": "vmisalign_support_pct",
     "source_coverage_pct": "source_fidelity_support_pct",
     "image_integrity_pct": "image_integrity_support",
@@ -1118,17 +1111,20 @@ SUPPORTING_HEATMAP_AXES = (
     ("exact_mapping_fold_pct", "fold"),
     ("exact_local_polarity_component_pct", "local polarity"),
     ("warp_cross_row_shear_severity_pct", "row shear"),
-    ("exact_over_3pct_area_pct", "over-limit"),
+    ("exact_common_shift_p95_pct", "common shift"),
+    ("exact_negative_disparity_pct", "in front"),
+    ("exact_positive_disparity_pct", "behind"),
+    ("exact_over_3pct_area_pct", "beyond 3%"),
     ("experimental_stereo_window_crossed_burden_pct", "window"),
     ("interocular_phase_orientation_burden_pct", "phase"),
     ("interocular_exposure_rivalry_burden_pct", "exposure"),
     ("interocular_color_gain_rivalry_burden_pct", "colour"),
     ("flow_temporal_p95", "flow temporal"),
-    ("subtitle_region_binocular_support_pct", "legacy subtitle region support"),
+    ("subtitle_region_binocular_support_pct", "subtitle region support"),
     ("subtitle_region_output_area_coverage_pct", "subtitle region output area"),
     ("subtitle_glyph_output_area_coverage_pct", "subtitle glyph output area"),
-    ("subtitle_glyph_soft_plane_inlier_pct", "subtitle soft-plane (Base)"),
-    ("subtitle_constant_plane_rms_error_pct", "legacy subtitle plane residual"),
+    ("subtitle_glyph_soft_plane_inlier_pct", "subtitle soft-plane"),
+    ("subtitle_constant_plane_rms_error_pct", "subtitle plane residual"),
     ("subtitle_plane_abs_disparity_pct", "subtitle plane magnitude"),
     ("subtitle_disparity_variance_pct2", "subtitle disparity variance"),
     ("subtitle_sharpness_preservation_pct", "subtitle sharpness"),
@@ -1505,7 +1501,7 @@ def scorecard_charts():
 METRIC_DEFS = [
     ("exact_disparity_plateau_far_pct",
          "plateau_far",
-         "Share of the binocular field rendering at exactly the minimum disparity. Shaped-depth clamping maps every pixel outside the subject band onto one shaped depth, and the parallax field is a pure function of it, so those pixels render as a flat plane with no relief. exact_visible_pop_spread_pct cannot see this: it is a p0.5..p99.5 spread, so pinning pixels onto the extremes places those percentiles inside the plateaus and rewards clipping.",
+         "Share of the binocular field rendering at exactly the minimum disparity. Places of different depth that a limit pins to one end of the range render as a flat plane with no relief. exact_visible_pop_spread_pct cannot see this: it is a p0.5..p99.5 spread, so pinning pixels onto the extremes places those percentiles inside the plateaus and rewards clipping.",
          "lower = less cardboarding"),
     ("exact_disparity_plateau_near_pct",
          "plateau_near",
@@ -1513,7 +1509,7 @@ METRIC_DEFS = [
          "lower = less cardboarding"),
     ("exact_disparity_plateau_far_depth_span_pct",
          "plateau_far_span",
-         "Depth range the far plateau swallowed, as a share of the frame's. This is what separates real cardboarding from legitimate flat geometry: ~0 means those pixels genuinely share one depth (sky, a far wall) and one plane is the correct rendering, while a wide span means relief was destroyed. Measured on processed depth, so it cannot see relief already flattened by the upstream normalization clip.",
+         "Depth range the far plateau swallowed, as a share of the frame's. This is what separates real cardboarding from legitimate flat geometry: ~0 means those pixels genuinely share one depth (sky, a far wall) and one plane is the correct rendering, while a wide span means relief was destroyed. Measured on the field that the depth formula makes, so it cannot see relief that is already flat there.",
          "lower = less destroyed relief"),
     ("exact_disparity_plateau_near_depth_span_pct",
          "plateau_near_span",
@@ -1531,14 +1527,18 @@ METRIC_DEFS = [
          "binocular_support",
          "Common rendered area backed by source samples uniquely visible in both exact production eye maps, limited by the smaller per-eye Jacobian. This independent floor prevents a collapsed or mostly non-overlapping render from hiding unsafe disparity tails.",
          "must remain above the evidence floor"),
+    ("exact_beyond_setting_pct",
+         "beyond_setting",
+         "How much farther the scene comes out of the screen, or goes back behind it, than the setting asks for, in percent of the picture's width. Compares the two tails of actual x_right - x_left with the run's own setting.",
+         "must stay below the formula's own bound"),
     ("exact_positive_disparity_pct",
          "disp_positive",
-         "Output-area-weighted p99.9 positive tail of actual x_right - x_left after independently inverting both exact eye maps onto common, uniquely visible source samples.",
-         "must stay below comfort limit"),
+         "How far the scene goes back behind the screen: output-area-weighted p99.9 of actual x_right - x_left after independently inverting both exact eye maps onto common, uniquely visible source samples.",
+         "describes the chosen depth"),
     ("exact_negative_disparity_pct",
          "disp_negative",
-         "Magnitude of the output-area-weighted p0.1 negative tail of actual x_right - x_left on the same mutually valid binocular support.",
-         "must stay below comfort limit"),
+         "How far the scene comes out of the screen: magnitude of the output-area-weighted p0.1 of actual x_right - x_left on the same mutually valid binocular support.",
+         "describes the chosen depth"),
     ("exact_polarity_ok",
          "depth_polarity",
          "Hard high-near depth-to-disparity polarity contract from exact shader coordinates. Flat depth reports unsupported evidence instead of inventing a fit.",
@@ -1549,8 +1549,8 @@ METRIC_DEFS = [
          "lower = smaller coherent reversal"),
     ("exact_over_3pct_area_pct",
          "comfort_over_3_area",
-         "Exact content area beyond the current 3% heuristic comfort boundary. Area complements the p0.1/p99.9 hard tail by revealing how much of the image carries the violation.",
-         "lower = less over-limit burden"),
+         "Exact content area with more than 3% image disparity. It complements the p0.1/p99.9 tails by showing how much of the picture reaches that far.",
+         "describes the chosen depth"),
     ("source_coverage_pct",
          "coverage",
          "Worst-eye pixels matching the exact source sample selected by the production shader. This is a renderer-conformance check with no candidate-chosen correspondence search; it does not judge whether the selected geometry looks perceptually correct.",
@@ -1598,45 +1598,45 @@ METRIC_DEFS = [
     ("subtitle_glyph_soft_plane_inlier_pct",
          "subtitle_soft_plane_inliers",
          "Worst independently authored vertical band's output-area-weighted glyph fraction within five binocular eye pixels of its weighted-median disparity.",
-         "diagnostic of the Base output; run_eval renders no subtitle route"),
+         "diagnostic; the scored pictures show the scene without letters laid over it"),
     ("subtitle_region_binocular_support_pct",
-         "subtitle_legacy_region_support",
-         "Legacy conservative minimum of canonical visibility and output-area coverage over the loose authored subtitle rectangle.",
-         "diagnostic; glyph visibility is the current hard authority"),
+         "subtitle_region_support",
+         "The smaller of canonical visibility and output-area coverage over the loose authored subtitle rectangle.",
+         "diagnostic; glyph visibility decides"),
     ("subtitle_region_output_area_coverage_pct",
          "subtitle_region_output_area",
-         "Mutually rendered output-area coverage over the legacy loose subtitle rectangle.",
+         "Mutually rendered output-area coverage over the loose subtitle rectangle.",
          "diagnostic for local compression"),
     ("subtitle_glyph_output_area_coverage_pct",
          "subtitle_glyph_output_area",
          "Mutually rendered output-area coverage over authenticated tight glyph support.",
          "diagnostic for local compression"),
     ("subtitle_constant_plane_rms_error_pct",
-         "subtitle_legacy_constant_plane_error",
-         "Legacy output-area-weighted RMS residual about each frame's globally fitted subtitle-plane disparity, in resolution-normalized reference-aspect disparity percent.",
-         "diagnostic; bounded local scene relief may remain"),
+         "subtitle_constant_plane_error",
+         "Output-area-weighted RMS residual about each frame's globally fitted subtitle-plane disparity, in resolution-normalized reference-aspect disparity percent.",
+         "diagnostic; text in the picture follows the scene's relief"),
     ("subtitle_plane_abs_disparity_pct",
          "subtitle_plane_magnitude",
          "Absolute output-area-weighted fitted subtitle-plane disparity in reference-aspect image-disparity percent; no zero target is authored.",
-         "diagnostic; exact closure and global slope invariants own safety"),
+         "diagnostic"),
     ("subtitle_disparity_variance_pct2",
          "subtitle_disparity_variance",
-         "Output-area-weighted exact disparity variance inside the authenticated tight glyph/outline mask when required, or the legacy loose region otherwise, after resolution normalization into squared reference-aspect image-disparity percent.",
+         "Output-area-weighted exact disparity variance inside the authenticated tight glyph/outline mask when required, or the loose region otherwise, after resolution normalization into squared reference-aspect image-disparity percent.",
          "lower = a more constant subtitle plane"),
     ("subtitle_sharpness_preservation_pct",
          "subtitle_sharpness",
-         "Worse-eye horizontal-gradient energy after exact registration back to the authenticated tight glyph/outline mask when required, or the legacy loose region otherwise, divided by the unwarped full-resolution source energy.",
+         "Worse-eye horizontal-gradient energy after exact registration back to the authenticated tight glyph/outline mask when required, or the loose region otherwise, divided by the unwarped full-resolution source energy.",
          "higher = more source text sharpness retained"),
     ("vmisalign_p99_pct",
          "vmis",
-         "Texture-weighted P99 vertical L↔R offset as a percentage of eye height. The upper tail catches a localized epipolar fault that a P95 summary can dilute.",
+         "Texture-weighted P99 vertical L↔R offset as a percentage of eye height, plus the P99 of what the two maps' own rows differ. The upper tail catches a localized epipolar fault that a P95 summary can dilute.",
          "must be ≈ 0"),
     ("exact_mapping_fold_pct", "mapping_fold",
          "Exact source-coordinate steps that reverse direction, indicating a horizontal warp fold.",
          "lower = fewer folds"),
-    ("exact_symmetry_residual_p95_pct", "camera_symmetry",
-         "P95 common-camera translation residual after independently inverting both exact eye maps onto the same source samples. It is a hard renderer-conformance constraint, not stereo disparity or a perceptual-quality vote.",
-         "must remain at or below the symmetric-camera limit"),
+    ("exact_common_shift_p95_pct", "common_shift",
+         "P95 of how far beside its own place both eyes together show the picture. The depth formula draws near things a little larger and lets the background come in at their outlines, so it is not zero; it is not stereo disparity.",
+         "lower = less change to the flat picture"),
     ("warp_cross_row_shear_severity_pct", "row_shear",
          "Unsupported change in horizontal warp displacement between adjacent rows, normalized through image coordinates. Source-authored horizontal boundaries, aspect-fit bars, clamps, folds and collapsed topology are excluded before the strongest horizontal tear runs are summarized.",
          "lower = less row-wise tearing"),

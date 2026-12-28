@@ -5,10 +5,9 @@
 #include "video_depth_estimator.h"
 
 #include "depth_coordinate_v2.h"
+#include "host_sbs/eye_field.h"
 #include "prod_zipdepth_convex2x.h"
 
-#include <array>
-#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -21,8 +20,7 @@ namespace models {
     bool r32_float_texture_srv_matches(
       ID3D11ShaderResourceView *view,
       const std::uint32_t width,
-      const std::uint32_t height,
-      ID3D11Resource **identity = nullptr
+      const std::uint32_t height
     ) {
       if (!view || width == 0u || height == 0u) {
         return false;
@@ -37,8 +35,7 @@ namespace models {
       texture->GetDesc(&desc);
       D3D11_SHADER_RESOURCE_VIEW_DESC view_desc {};
       view->GetDesc(&view_desc);
-      const bool valid =
-        desc.Width == width && desc.Height == height &&
+      return desc.Width == width && desc.Height == height &&
         desc.MipLevels == 1u && desc.ArraySize == 1u &&
         desc.Format == DXGI_FORMAT_R32_FLOAT &&
         desc.SampleDesc.Count == 1u && desc.SampleDesc.Quality == 0u &&
@@ -46,23 +43,14 @@ namespace models {
         view_desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D &&
         view_desc.Texture2D.MostDetailedMip == 0u &&
         view_desc.Texture2D.MipLevels == 1u;
-      if (valid && identity) {
-        *identity = resource.Detach();
-      }
-      return valid;
     }
 
   }  // namespace
 
   bool parallax_v2_result_is_authenticated(const depth_observation_views_t &result) {
-    const bool expects_base_diagnostics = !result.base_diagnostics_omitted;
     if (!result.completed_frame_valid || result.completed_frame_id == 0u ||
         !result.parallax_v2_producer_active ||
-        static_cast<bool>(result.v2_candidate_parallax) != expects_base_diagnostics ||
-        static_cast<bool>(result.v2_vertical_majorant) != expects_base_diagnostics ||
-        static_cast<bool>(result.v2_vertical_conditioned) != expects_base_diagnostics ||
-        !result.v2_base_final_parallax ||
-        !result.v2_state || !result.v2_frame_stats ||
+        !result.v2_base_final_parallax || !result.v2_state || !result.text_identity ||
         !result.raw_model_provenance || !result.composite_depth_runtime_provenance ||
         !result.parallax_v2_shader_provenance ||
         result.raw_width <= 0 || result.raw_height <= 0 ||
@@ -107,52 +95,17 @@ namespace models {
       return false;
     }
 
-    std::array<Microsoft::WRL::ComPtr<ID3D11Resource>, 6u> field_resources;
-    const std::array<ID3D11ShaderResourceView *, 4u> field_views {
-      result.v2_candidate_parallax.Get(),
-      result.v2_vertical_majorant.Get(),
-      result.v2_vertical_conditioned.Get(),
-      result.v2_base_final_parallax.Get(),
-    };
-    for (std::size_t index = 0u; index < field_views.size(); ++index) {
-      if (!field_views[index]) {
-        // The completeness check above permits absent diagnostics.
-        continue;
-      }
-      ID3D11Resource *resource = nullptr;
-      if (!r32_float_texture_srv_matches(
-            field_views[index],
-            static_cast<std::uint32_t>(result.field_width),
-            static_cast<std::uint32_t>(result.field_height),
-            &resource
-          )) {
-        return false;
-      }
-      field_resources[index].Attach(resource);
-      for (std::size_t previous = 0u; previous < index; ++previous) {
-        if (field_resources[previous].Get() == field_resources[index].Get()) {
-          return false;
-        }
-      }
-    }
-    if (result.v2_coordinate) {
-      ID3D11Resource *resource = nullptr;
-      if (!r32_float_texture_srv_matches(
-            result.v2_coordinate.Get(),
-            static_cast<std::uint32_t>(result.field_width),
-            static_cast<std::uint32_t>(result.field_height),
-            &resource
-          )) {
-        return false;
-      }
-      field_resources.back().Attach(resource);
-      for (std::size_t previous = 0u; previous + 1u < field_resources.size(); ++previous) {
-        if (field_resources[previous].Get() == field_resources.back().Get()) {
-          return false;
-        }
-      }
-    }
-    if (!result.text_identity) {
+    // The renderer looks the picture up through the two fields that belong to this base: both eyes'
+    // shifts, one above the other, and the shown rows at every fourth point of the picture itself,
+    // without the padding that a video window can have in the field.
+    const auto width = static_cast<std::uint32_t>(result.field_width);
+    const auto height = static_cast<std::uint32_t>(result.field_height);
+    const auto picture_width = result.field_content.width();
+    const auto picture_height = result.field_content.height();
+    const auto field = host_sbs_eye_field::companions(result.v2_base_final_parallax.Get());
+    if (!r32_float_texture_srv_matches(result.v2_base_final_parallax.Get(), width, height) ||
+        !r32_float_texture_srv_matches(field.eyes.Get(), width, 2u * height) ||
+        !r32_float_texture_srv_matches(field.rows.Get(), (picture_width + 3u) / 4u, (picture_height + 3u) / 4u)) {
       return false;
     }
 
@@ -172,15 +125,9 @@ namespace models {
       static_cast<std::uint32_t>(calibrated_dav2_shape.width),
       static_cast<std::uint32_t>(calibrated_dav2_shape.height)
     );
-    if (!calibration ||
-        !depth_coordinate_v2::joint_plane_mode_word_is_valid(result.parallax_v2_joint_plane_mode) ||
-        std::abs(result.parallax_v2_raw_coordinate_scale -
-                 calibration->raw_coordinate_scale) > 1.0e-6f ||
-        !depth_coordinate_v2::parallax_runtime_constants_are_valid(
-          result.parallax_v2_raw_coordinate_scale,
-          result.parallax_v2_requested_pop_strength,
-          result.parallax_v2_requested_gain
-        )) {
+    if (!calibration || !stereo_depth::valid(result.depth_setting) ||
+        !(result.window_multiplier >= 1.0f &&
+          result.window_multiplier <= depth_coordinate_v2::window_multiplier_maximum)) {
       return false;
     }
     const auto &composite = *result.composite_depth_runtime_provenance;

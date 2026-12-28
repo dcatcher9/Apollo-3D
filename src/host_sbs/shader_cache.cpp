@@ -323,7 +323,7 @@ namespace models::host_sbs_shader_cache {
     std::atomic<std::uint64_t> rejected_artifact_count {0u};
     std::atomic<std::uint64_t> embedded_hit_count {0u};
     std::atomic<std::uint64_t> temporary_artifact_sequence {0u};
-    constexpr std::size_t maximum_persistent_artifact_count = 128u;
+    constexpr std::size_t maximum_persistent_artifact_count = 192u;
 
     bytecode_t load_embedded_artifact(const std::string &key, const owned_shader_spec &spec) {
       const auto name = resource_name(key);

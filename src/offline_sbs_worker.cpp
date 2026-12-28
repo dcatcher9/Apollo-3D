@@ -994,7 +994,8 @@ namespace offline_sbs {
         analysis_header.model != analysis_runtime.model ||
         analysis_header.model != typed_analysis_contract.model ||
         analysis_header.depth_reuse_interval != analysis_runtime.depth_reuse_interval ||
-        analysis_header.pop_strength != analysis_runtime.pop_strength
+        analysis_header.depth_front != analysis_runtime.depth_front ||
+        analysis_header.depth_behind != analysis_runtime.depth_behind
       ) {
         throw worker_error(
           "completion header config disagrees with the authenticated analysis runtime"

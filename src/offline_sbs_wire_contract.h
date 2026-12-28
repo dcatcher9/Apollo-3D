@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include "stereo_depth.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -60,7 +62,8 @@ namespace offline_sbs::wire {
     std::string model;
     std::string frame_transport;
     std::string model_url;
-    double pop_strength = 1.0;
+    double depth_front = stereo_depth::front_initial;
+    double depth_behind = stereo_depth::behind_initial;
     int depth_width = 0;
     int depth_height = 0;
     int depth_reuse_interval = 0;

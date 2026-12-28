@@ -32,7 +32,7 @@ from PIL import Image
 
 from eval_support import confined_child as _confined_child, safe_path_component
 from depth_coordinate_v2_contract import MODEL_CALIBRATIONS
-from depth_coordinate_v2_dump_contract import (
+from dump_contract_capture import (
     expected_capture_grid_for_source, fit_host_sbs_v2_depth_tensor_shape, source_raster_within_budget,
 )
 

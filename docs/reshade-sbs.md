@@ -1069,9 +1069,9 @@ Manual setup and presentation requirements:
    active Streamline depth provider. AMD depth integration is not implemented yet.
    For game-provided depth the size on that row is the last valid copy's, also through a gap; without
    current depth the picture is 2D.
-   The 3D strength chosen where the picture is shown, on the client or with the local surface's
-   slider, scales the panel's strength while that picture runs; the panel keeps showing and saving
-   its own value (**Consumer strength** in
+   The [Game 3D depth](host-sbs.md#depth-setting) of the screen that shows the picture scales
+   the panel's strength while that picture runs; the panel keeps showing and saving its own value
+   (**Consumer strength** in
    [Protocol and consumer declarations](#protocol-and-consumer-declarations)).
 
 ### Frame Generation status
@@ -3107,7 +3107,7 @@ nearest-covered-depth mode 2 and its reduction passes were removed on 11-25).
 ### Eye-specific horizontal limiter
 
 **Eye-specific horizontal limiter.** `SunshineHostEyeLimitCS` (marker `SUNSHINE_EYE_LIMITER`)
-builds one horizontal field per eye directly from the vertical field, as [Host SBS](host-sbs.md#eye-specific-horizontal-limiter) does: on the side of a
+builds one horizontal field per eye directly from the vertical field, as [Host SBS](host-sbs.md#limits-at-outlines) does with other numbers: on the side of a
 nearer object that the object covers in that eye the field may fall at 0.9 per source width, after
 the foreground value has been extended by one texel; on the uncovered side it keeps the scene
 field's 0.5. Each workgroup processes eight rows in 32 chunks with 16-pixel checkpoints.
@@ -7872,10 +7872,11 @@ invalid values and a mismatched nonce leave relief off. The shader gets depth-re
 in bit zero and the percentage in bits 8–23 of the existing word at offset 8.
 Missing depth always writes zero. The candidate pass decodes four neighboring samples
 in the selected depth basis and rejects missing support or steep steps. The two
-opposing pairs use the shared Host AI chord check to suppress one-sided depth
+opposing pairs use a chord check to suppress one-sided depth
 steps even below the excursion threshold. The largest excursion across all four
-taps still gates both axes. It uses the same bounded slider function as Host AI before the game's transition, per-frame
-cap, spatial limiters and UI protection. No extra texture or pass is required.
+taps still gates both axes. A bounded function of the percentage scales the result before the
+game's transition, per-frame cap, spatial limiters and UI protection. No extra texture or pass is
+required. Sunshine always asks for 100.
 
 **Consumer strength.** A consumer may ask for a 3D strength while it is attached. It writes
 `consumer_strength_milli` (offset 168), a value in thousandths from 1500 to 3500, and with its
@@ -7888,10 +7889,11 @@ value / 1750 before the 0 to 100 clamp. A producer honours the value only when `
 equals the nonce it answers (`answered_strength_scale`): zero, a value outside the range, a
 consumer that never wrote the nonce and a replaced one all leave the game's strength alone. The
 two fields occupy what was padding, so the protocol version and every other offset are unchanged,
-and a host or an add-on from before them ignores them. Sunshine writes the Game 3D strength of
-whoever presents the picture: a remote stream's client, or the local surface's slider
-([Host SBS](host-sbs.md#pop-and-the-displacement-bound)). The panel keeps showing and saving the
-game's own setting.
+and a host or an add-on from before them ignores them. Sunshine derives the strength from the
+[Game 3D depth](host-sbs.md#depth-setting) of the screen that shows the picture, in proportion
+to the sum of its two numbers: 2.0 at 5.0 percent. It never asks for less than 1.5, because a smaller
+value would ask for nothing and the game would show its own strength, which is more. The panel keeps
+showing and saving the game's own setting.
 
 **PQ wire transfer.** `transfer::pq` (3) is Rec.2020 primaries and SMPTE ST 2084 code values,
 1.0 = 10000 cd/m2, valid only as R10G10B10A2_UNORM (DXGI 24); its slots carry the cursor plane
@@ -8290,10 +8292,10 @@ IDR, reference-invalidation, stream-gamma, video-mode and shutdown requests, and
 reinit, wake an independent provider's encode loop at once; a reference invalidation then encodes
 a recovery frame immediately, like an IDR.
 
-While the receiver holds a packed export, a changed Game 3D pad position also requests
-conversion at the next provider slot. The converter can shift the retained eyes immediately
-and forwards strength to the producer for its next render. It acknowledges only the
-position sampled for that draw, so a second change during conversion remains pending.
+While the receiver holds a packed export, a changed [Game 3D depth](host-sbs.md#depth-setting)
+also requests conversion at the next provider slot, which forwards the strength to the producer for
+its next render. It acknowledges only the setting sampled for that draw, so a second change during
+conversion remains pending.
 
 The cursor no longer needs a full-frame scratch copy: only its changed rectangles, grown by
 `ceil(5 + 3/s)` texels where s is the most minified pass's scale, are copied (decoded to FP16 scRGB

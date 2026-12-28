@@ -5,105 +5,315 @@
   "source_macro_count": 0,
   "specs": [
     {
-      "name": "buffer_to_tex",
-      "source_file": "buffer_to_tex_cs.hlsl",
-      "source_entrypoint": "domain_main",
+      "name": "depth_field_cut_picture",
+      "source_file": "depth_field_cut_cs.hlsl",
+      "source_entrypoint": "picture_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "buffer_to_tex_pad",
-      "source_file": "buffer_to_tex_cs.hlsl",
-      "source_entrypoint": "domain_pad_main",
+      "name": "depth_field_cut_match",
+      "source_file": "depth_field_cut_cs.hlsl",
+      "source_entrypoint": "match_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_coordinate_v2_moments",
-      "source_file": "depth_coordinate_v2_moments_cs.hlsl",
-      "source_entrypoint": "domain_main",
+      "name": "depth_field_cut_decide",
+      "source_file": "depth_field_cut_cs.hlsl",
+      "source_entrypoint": "decide_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_coordinate_v2_frame_resolve",
-      "source_file": "depth_coordinate_v2_frame_resolve_cs.hlsl",
+      "name": "depth_field_range_change",
+      "source_file": "depth_field_range_cs.hlsl",
+      "source_entrypoint": "change_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_range_moved",
+      "source_file": "depth_field_range_cs.hlsl",
+      "source_entrypoint": "moved_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_range_calm",
+      "source_file": "depth_field_range_cs.hlsl",
+      "source_entrypoint": "calm_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_range_tails",
+      "source_file": "depth_field_range_cs.hlsl",
+      "source_entrypoint": "tails_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_range_state",
+      "source_file": "depth_field_range_cs.hlsl",
+      "source_entrypoint": "state_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_slopes",
+      "source_file": "depth_field_shape_cs.hlsl",
+      "source_entrypoint": "slopes_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_blur",
+      "source_file": "depth_field_shape_cs.hlsl",
+      "source_entrypoint": "blur_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_rims",
+      "source_file": "depth_field_shape_cs.hlsl",
+      "source_entrypoint": "rims_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_spread",
+      "source_file": "depth_field_shape_cs.hlsl",
+      "source_entrypoint": "spread_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_wish",
+      "source_file": "depth_field_shape_cs.hlsl",
+      "source_entrypoint": "wish_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_depth",
+      "source_file": "depth_field_shape_cs.hlsl",
+      "source_entrypoint": "depth_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_relax",
+      "source_file": "depth_field_shape_solve_cs.hlsl",
+      "source_entrypoint": "relax_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_residual",
+      "source_file": "depth_field_shape_solve_cs.hlsl",
+      "source_entrypoint": "residual_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_restrict",
+      "source_file": "depth_field_shape_solve_cs.hlsl",
+      "source_entrypoint": "restrict_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_restrict_wish",
+      "source_file": "depth_field_shape_solve_cs.hlsl",
+      "source_entrypoint": "restrict_wish_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_coarsen",
+      "source_file": "depth_field_shape_solve_cs.hlsl",
+      "source_entrypoint": "coarsen_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_small",
+      "source_file": "depth_field_shape_solve_cs.hlsl",
+      "source_entrypoint": "small_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_shape_pair",
+      "source_file": "depth_field_shape_solve_cs.hlsl",
+      "source_entrypoint": "pair_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_limit",
+      "source_file": "depth_field_limit_cs.hlsl",
       "source_entrypoint": "main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_coordinate_v2_histogram",
-      "source_file": "depth_coordinate_v2_histogram_cs.hlsl",
-      "source_entrypoint": "domain_main",
+      "name": "depth_field_pull_gaps",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "gaps_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_coordinate_v2_quantiles",
-      "source_file": "depth_coordinate_v2_quantiles_cs.hlsl",
+      "name": "depth_field_pull_sides",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "sides_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_equation",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "equation_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_coarser",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "coarser_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_raise",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "raise_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_system",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "system_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_add",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "add_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_relax",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "relax_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_rest",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "rest_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_small",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "small_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_pair",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "pair_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_flags",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "flags_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_finish",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "finish_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_sweep",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "sweep_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_pool",
+      "source_file": "depth_field_height_cs.hlsl",
+      "source_entrypoint": "pool_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_links",
+      "source_file": "depth_field_height_cs.hlsl",
+      "source_entrypoint": "links_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_rows",
+      "source_file": "depth_field_height_cs.hlsl",
+      "source_entrypoint": "rows_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_relax",
+      "source_file": "depth_field_height_solve_cs.hlsl",
+      "source_entrypoint": "relax_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_residual",
+      "source_file": "depth_field_height_solve_cs.hlsl",
+      "source_entrypoint": "residual_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_restrict",
+      "source_file": "depth_field_height_solve_cs.hlsl",
+      "source_entrypoint": "restrict_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_restrict_wish",
+      "source_file": "depth_field_height_solve_cs.hlsl",
+      "source_entrypoint": "restrict_wish_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_coarsen",
+      "source_file": "depth_field_height_solve_cs.hlsl",
+      "source_entrypoint": "coarsen_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_inverse",
+      "source_file": "depth_field_height_solve_cs.hlsl",
+      "source_entrypoint": "inverse_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_small",
+      "source_file": "depth_field_height_solve_cs.hlsl",
+      "source_entrypoint": "small_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_height_pair",
+      "source_file": "depth_field_height_solve_cs.hlsl",
+      "source_entrypoint": "pair_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_eyes",
+      "source_file": "depth_field_eyes_cs.hlsl",
       "source_entrypoint": "main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_coordinate_v2_publish",
-      "source_file": "depth_coordinate_v2_quantiles_cs.hlsl",
-      "source_entrypoint": "publish_main",
+      "name": "depth_field_plan_dispatch",
+      "source_file": "depth_field_plan_cs.hlsl",
+      "source_entrypoint": "dispatch_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_coordinate_v2_pad",
-      "source_file": "depth_coordinate_v2_state_resolve_cs.hlsl",
-      "source_entrypoint": "pad_main",
+      "name": "depth_field_plan_begin",
+      "source_file": "depth_field_plan_cs.hlsl",
+      "source_entrypoint": "begin_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_coordinate_v2_state_resolve",
-      "source_file": "depth_coordinate_v2_state_resolve_cs.hlsl",
+      "name": "depth_field_plan_done",
+      "source_file": "depth_field_plan_cs.hlsl",
+      "source_entrypoint": "done_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_history",
+      "source_file": "depth_field_history_cs.hlsl",
       "source_entrypoint": "main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "depth_coordinate_v2_map",
-      "source_file": "depth_coordinate_v2_map_cs.hlsl",
-      "source_entrypoint": "domain_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "depth_coordinate_v2_map_compact",
-      "source_file": "depth_coordinate_v2_map_cs.hlsl",
-      "source_entrypoint": "compact_domain_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "depth_coordinate_v2_coordinate_diagnostic",
-      "source_file": "depth_coordinate_v2_map_cs.hlsl",
-      "source_entrypoint": "domain_coordinate_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "depth_coordinate_v2_relief",
-      "source_file": "depth_coordinate_v2_relief_cs.hlsl",
-      "source_entrypoint": "main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "depth_coordinate_v2_vertical_limit",
-      "source_file": "depth_coordinate_v2_vertical_limit_cs.hlsl",
-      "source_entrypoint": "main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "depth_coordinate_v2_limit",
-      "source_file": "depth_coordinate_v2_limit_cs.hlsl",
-      "source_entrypoint": "main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "depth_coordinate_v2_vertical_limit_compact",
-      "source_file": "depth_coordinate_v2_vertical_limit_cs.hlsl",
-      "source_entrypoint": "compact_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "depth_coordinate_v2_limit_compact",
-      "source_file": "depth_coordinate_v2_limit_cs.hlsl",
-      "source_entrypoint": "compact_main",
       "source_target": "cs_5_0"
     },
     {
@@ -149,12 +359,6 @@
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_near_identical_reuse_depth",
-      "source_file": "host_sbs_near_identical_detector_cs.hlsl",
-      "source_entrypoint": "reuse_depth_main",
-      "source_target": "cs_5_0"
-    },
-    {
       "name": "host_sbs_gpu_trace",
       "source_file": "host_sbs_gpu_trace_cs.hlsl",
       "source_entrypoint": "main",
@@ -197,15 +401,27 @@
       "source_target": "ps_5_0"
     },
     {
-      "name": "host_sbs_group_seed",
-      "source_file": "host_sbs_text_groups_cs.hlsl",
-      "source_entrypoint": "seed_main",
+      "name": "host_sbs_letters_begin",
+      "source_file": "host_sbs_letters_memory_cs.hlsl",
+      "source_entrypoint": "begin_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_group_seed_large",
+      "name": "host_sbs_group_rows",
       "source_file": "host_sbs_text_groups_cs.hlsl",
-      "source_entrypoint": "seed_large_main",
+      "source_entrypoint": "rows_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_group_rows_unchecked",
+      "source_file": "host_sbs_text_groups_cs.hlsl",
+      "source_entrypoint": "rows_unchecked_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_group_seed",
+      "source_file": "host_sbs_text_groups_cs.hlsl",
+      "source_entrypoint": "seed_main",
       "source_target": "cs_5_0"
     },
     {
@@ -227,36 +443,6 @@
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_group_draw_seed",
-      "source_file": "host_sbs_group_planes_cs.hlsl",
-      "source_entrypoint": "seed_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_group_draw_seed_large",
-      "source_file": "host_sbs_group_planes_cs.hlsl",
-      "source_entrypoint": "seed_large_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_group_draw_flatten",
-      "source_file": "host_sbs_group_planes_cs.hlsl",
-      "source_entrypoint": "flatten_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_group_draw_filter",
-      "source_file": "host_sbs_group_planes_cs.hlsl",
-      "source_entrypoint": "filter_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "host_sbs_group_rows",
-      "source_file": "host_sbs_group_planes_cs.hlsl",
-      "source_entrypoint": "rows_main",
-      "source_target": "cs_5_0"
-    },
-    {
       "name": "host_sbs_group_collect",
       "source_file": "host_sbs_group_planes_cs.hlsl",
       "source_entrypoint": "collect_main",
@@ -275,9 +461,63 @@
       "source_target": "cs_5_0"
     },
     {
-      "name": "host_sbs_group_field",
+      "name": "host_sbs_group_order",
       "source_file": "host_sbs_group_planes_cs.hlsl",
-      "source_entrypoint": "field_main",
+      "source_entrypoint": "order_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_letters_list",
+      "source_file": "host_sbs_letters_cs.hlsl",
+      "source_entrypoint": "list_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_letters_compare",
+      "source_file": "host_sbs_letters_memory_cs.hlsl",
+      "source_entrypoint": "compare_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_letters_decide",
+      "source_file": "host_sbs_letters_memory_cs.hlsl",
+      "source_entrypoint": "decide_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_letters_settle",
+      "source_file": "host_sbs_letters_memory_cs.hlsl",
+      "source_entrypoint": "settle_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_letters_remember",
+      "source_file": "host_sbs_letters_memory_cs.hlsl",
+      "source_entrypoint": "remember_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_letters_wipe",
+      "source_file": "host_sbs_letters_cs.hlsl",
+      "source_entrypoint": "wipe_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_letters_edge",
+      "source_file": "host_sbs_letters_cs.hlsl",
+      "source_entrypoint": "edge_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_letters_fill",
+      "source_file": "host_sbs_letters_cs.hlsl",
+      "source_entrypoint": "fill_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "host_sbs_letters_fill_linear",
+      "source_file": "host_sbs_letters_cs.hlsl",
+      "source_entrypoint": "fill_linear_main",
       "source_target": "cs_5_0"
     },
     {
@@ -307,56 +547,78 @@
         "host_sbs_near_identical_fused_preprocess",
         "host_sbs_near_identical_tiled_preprocess"
       ],
-      "source_closure_sha256": "e3c2d621aa2d66c6a663680d4b348b69647c0598b0ce77083eecda6f4340bfe3"
+      "source_closure_sha256": "4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427"
     },
     {
       "name": "parallax_v2_producer",
-      "description": "Complete authenticated producer: the depth model's input and the text mask network's, the final coordinate, and the completed text mask and identity.",
+      "description": "The producer: the depth network's input, the depth field's passes, the text mask with its input and identity.",
       "specs": [
         "host_sbs_near_identical_fused_preprocess",
         "host_sbs_near_identical_tiled_preprocess",
-        "buffer_to_tex",
-        "buffer_to_tex_pad",
-        "depth_coordinate_v2_moments",
-        "depth_coordinate_v2_frame_resolve",
-        "depth_coordinate_v2_histogram",
-        "depth_coordinate_v2_publish",
-        "depth_coordinate_v2_pad",
-        "depth_coordinate_v2_map",
-        "depth_coordinate_v2_map_compact",
-        "depth_coordinate_v2_relief",
-        "depth_coordinate_v2_vertical_limit",
-        "depth_coordinate_v2_limit",
-        "depth_coordinate_v2_vertical_limit_compact",
-        "depth_coordinate_v2_limit_compact",
+        "depth_field_cut_picture",
+        "depth_field_cut_match",
+        "depth_field_cut_decide",
+        "depth_field_range_change",
+        "depth_field_range_moved",
+        "depth_field_range_calm",
+        "depth_field_range_tails",
+        "depth_field_range_state",
+        "depth_field_shape_slopes",
+        "depth_field_shape_blur",
+        "depth_field_shape_rims",
+        "depth_field_shape_spread",
+        "depth_field_shape_wish",
+        "depth_field_shape_depth",
+        "depth_field_shape_relax",
+        "depth_field_shape_residual",
+        "depth_field_shape_restrict",
+        "depth_field_shape_restrict_wish",
+        "depth_field_shape_coarsen",
+        "depth_field_shape_small",
+        "depth_field_shape_pair",
+        "depth_field_limit",
+        "depth_field_pull_gaps",
+        "depth_field_pull_sides",
+        "depth_field_pull_equation",
+        "depth_field_pull_coarser",
+        "depth_field_pull_raise",
+        "depth_field_pull_system",
+        "depth_field_pull_add",
+        "depth_field_pull_relax",
+        "depth_field_pull_rest",
+        "depth_field_pull_small",
+        "depth_field_pull_pair",
+        "depth_field_pull_flags",
+        "depth_field_pull_finish",
+        "depth_field_pull_sweep",
+        "depth_field_height_pool",
+        "depth_field_height_links",
+        "depth_field_height_rows",
+        "depth_field_height_relax",
+        "depth_field_height_residual",
+        "depth_field_height_restrict",
+        "depth_field_height_restrict_wish",
+        "depth_field_height_coarsen",
+        "depth_field_height_inverse",
+        "depth_field_height_small",
+        "depth_field_height_pair",
+        "depth_field_eyes",
+        "depth_field_plan_dispatch",
+        "depth_field_plan_begin",
+        "depth_field_plan_done",
+        "depth_field_history",
         "host_sbs_text_mask_preprocess",
         "host_sbs_text_identity",
         "host_sbs_text_mask_resolve"
       ],
-      "source_closure_sha256": "924a2026fdae912cd6733f629bf790145e6c7a029758e3e2913b87ecc02b9bd2"
-    },
-    {
-      "name": "parallax_v2_replay_resolve",
-      "description": "Raw-coordinate replay quantiles and camera resolve with synthetic depth health.",
-      "specs": [
-        "depth_coordinate_v2_quantiles",
-        "depth_coordinate_v2_state_resolve"
-      ]
-    },
-    {
-      "name": "parallax_v2_coordinate_diagnostic",
-      "description": "Dump-only canonical-coordinate producer entry point.",
-      "specs": [
-        "depth_coordinate_v2_coordinate_diagnostic"
-      ]
+      "source_closure_sha256": "7867e88c672266b14c4dc95cfd57ebca33159403fa5a065e503a985b4239ed53"
     },
     {
       "name": "near_identical_detector",
-      "description": "Mandatory GPU reuse arbitration, finalization, and reuse-depth closure.",
+      "description": "Whether a picture keeps the last depth, decided on the card.",
       "specs": [
         "host_sbs_near_identical_resolve",
-        "host_sbs_near_identical_finalize",
-        "host_sbs_near_identical_reuse_depth"
+        "host_sbs_near_identical_finalize"
       ]
     },
     {
@@ -373,7 +635,7 @@
         "parallax_v2_live_renderer",
         "sbs_reprojection_vertex"
       ],
-      "source_closure_sha256": "2540435a165bf464d4a97359f0b0a2e688fbbb44a9f79578bce20fce37571301"
+      "source_closure_sha256": "1f5f080f8c690364de180271dd7991e881bcc4115e28ee95eaa78248be54cf78"
     },
     {
       "name": "parallax_v2_p010_y",
@@ -400,22 +662,28 @@
     },
     {
       "name": "text_group_planes",
-      "description": "Spatial text groups, signed depth quantiles and the conditioned per-eye scene field.",
+      "description": "The letters of subtitles, titles and logos: which belong together, how deep each text stands, and what the draw shows of it.",
       "specs": [
+        "host_sbs_letters_begin",
+        "host_sbs_group_rows",
+        "host_sbs_group_rows_unchecked",
         "host_sbs_group_seed",
-        "host_sbs_group_seed_large",
         "host_sbs_group_link",
         "host_sbs_group_flatten",
         "host_sbs_group_filter",
-        "host_sbs_group_draw_seed",
-        "host_sbs_group_draw_seed_large",
-        "host_sbs_group_draw_flatten",
-        "host_sbs_group_draw_filter",
-        "host_sbs_group_rows",
         "host_sbs_group_collect",
         "host_sbs_group_histogram",
         "host_sbs_group_quantiles",
-        "host_sbs_group_field"
+        "host_sbs_group_order",
+        "host_sbs_letters_list",
+        "host_sbs_letters_compare",
+        "host_sbs_letters_decide",
+        "host_sbs_letters_settle",
+        "host_sbs_letters_remember",
+        "host_sbs_letters_wipe",
+        "host_sbs_letters_edge",
+        "host_sbs_letters_fill",
+        "host_sbs_letters_fill_linear"
       ]
     },
     {

@@ -5,7 +5,7 @@
 #include "../tests_common.h"
 
 #include <array>
-#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -21,14 +21,17 @@
 #include <wrl/client.h>
 
 #include <src/depth_coordinate_v2.h>
+#include <src/host_sbs/eye_field.h>
 #include <src/host_sbs/shader_cache.h>
 #include <src/host_sbs/v2_geometry.h>
 #include <src/host_sbs/subtitle_render.h>
 #include <src/video_colorspace.h>
-#include <tests/fixtures/host_sbs_adaptive_camera_state.h>
+#include <tests/fixtures/host_sbs_depth_state.h>
+#include <tests/fixtures/host_sbs_draw_fields.h>
 
 namespace {
   using Microsoft::WRL::ComPtr;
+  using host_sbs_test::draw_fields_t;
   using models::host_sbs_v2_geometry_t;
 
   struct rgba16_bits_t {
@@ -52,26 +55,6 @@ namespace {
     text << "0x" << std::hex << std::uppercase
          << static_cast<std::uint32_t>(status);
     return text.str();
-  }
-
-  models::depth_coordinate_v2::state_words_t make_authenticated_state() {
-    namespace v2 = models::depth_coordinate_v2;
-    auto state = v2::state_initial_words;
-    state[v2::center] = std::bit_cast<std::uint32_t>(0.25f);
-    state[v2::inverse_scale] = std::bit_cast<std::uint32_t>(
-      1.0f / v2::model_calibrations.front().raw_coordinate_scale
-    );
-    state[v2::convergence_curve] =
-      std::bit_cast<std::uint32_t>(v2::convergence_curve_default);
-    state[v2::container_scale] = std::bit_cast<std::uint32_t>(1.0f);
-    state[v2::calibration_revision] = 1u;
-    state[v2::frame_valid] = std::bit_cast<std::uint32_t>(1.0f);
-    state[v2::contract_tag_bits] = v2::contract_tag;
-    state[v2::renderer_authorization_bits] = v2::contract_tag;
-    state[v2::joint_plane_mode_bits] = v2::adaptive_policy_id;
-    state[v2::mapping_state_reserved_2] = 0u;
-    host_sbs_test::seal_adaptive_camera(state);
-    return state;
   }
 
   class p010_y_mrt_fixture_t {
@@ -218,10 +201,7 @@ namespace {
       const UINT source_width,
       const UINT source_height,
       const std::vector<rgba16_bits_t> &source_pixels,
-      const UINT depth_width,
-      const UINT depth_height,
-      const std::vector<float> &parallax,
-      const models::depth_coordinate_v2::state_words_t &state,
+      const draw_fields_t &fields,
       const host_sbs_v2_geometry_t &geometry,
       const video::sunshine_colorspace_t &colorspace,
       std::vector<rgba16_bits_t> &reference_rgb,
@@ -231,16 +211,14 @@ namespace {
       std::string &error,
       const bool actual_p010 = false,
       bool *p010_unsupported = nullptr,
-      const bool native_glyph = false
+      const bool with_letters = false
     ) {
       if (p010_unsupported) {
         *p010_unsupported = false;
       }
       if (source_width == 0u || source_height == 0u ||
           source_pixels.size() !=
-            static_cast<std::size_t>(source_width) * source_height ||
-          parallax.size() !=
-            static_cast<std::size_t>(depth_width) * depth_height) {
+            static_cast<std::size_t>(source_width) * source_height) {
         error = "invalid P010-Y parity input";
         return false;
       }
@@ -260,71 +238,56 @@ namespace {
           )) {
         return false;
       }
-      ComPtr<ID3D11Texture2D> parallax_texture;
-      ComPtr<ID3D11ShaderResourceView> parallax_srv;
-      if (!create_immutable_texture_srv(
-            DXGI_FORMAT_R32_FLOAT,
-            depth_width,
-            depth_height,
-            sizeof(float),
-            parallax.data(),
-            parallax_texture,
-            parallax_srv,
-            error
-          )) {
+      ComPtr<ID3D11Texture2D> eyes_texture, rows_texture;
+      ComPtr<ID3D11ShaderResourceView> eyes_srv, rows_srv;
+      if (!create_immutable_texture_srv(DXGI_FORMAT_R32_FLOAT, fields.width, 2u * fields.height,
+            sizeof(float), fields.eyes.data(), eyes_texture, eyes_srv, error) ||
+          !create_immutable_texture_srv(DXGI_FORMAT_R32_FLOAT, fields.row_width, fields.row_height,
+            sizeof(float), fields.rows.data(), rows_texture, rows_srv, error)) {
         return false;
       }
 
       ComPtr<ID3D11Buffer> state_buffer;
       ComPtr<ID3D11ShaderResourceView> state_srv;
-      if (!create_state_srv(state, state_buffer, state_srv, error)) {
+      if (!create_state_srv(host_sbs_test::depth_state(), state_buffer, state_srv, error)) {
         return false;
       }
       ComPtr<ID3D11Buffer> geometry_buffer;
       if (!create_constant_buffer(geometry, geometry_buffer, error)) {
         return false;
       }
-      ComPtr<ID3D11Texture2D> glyph_texture, snapshot_texture;
-      ComPtr<ID3D11ShaderResourceView> glyph_srv, snapshot_srv, identity_srv;
-      ComPtr<ID3D11Buffer> identity_buffer, subtitle_buffer;
-      if (native_glyph) {
-        namespace v2 = models::depth_coordinate_v2;
+      // Text number one stands in the middle of both eyes and takes its letters from the left there.
+      std::array<ComPtr<ID3D11Texture2D>, 3> letter_textures;
+      std::array<ComPtr<ID3D11ShaderResourceView>, 4> letter_srvs;
+      ComPtr<ID3D11Buffer> shift_buffer, subtitle_buffer;
+      if (with_letters) {
         const auto count = static_cast<std::size_t>(source_width) * source_height;
-        const auto glyph = static_cast<std::size_t>(source_height / 2u) * source_width + source_width / 2u;
-        std::vector<std::uint32_t> mask(count);
-        mask[glyph] = 1u;
-        std::vector<rgba16_bits_t> snapshot(count, {0u, 0u, 0u, 0x3c00u});
-        snapshot[glyph] = {0x39e2u, 0x39e2u, 0x39e2u, 0x3c00u};
-        std::array<std::uint32_t, 32u> identity {};
-        identity[0] = v2::text_identity_schema; identity[1] = v2::text_identity_tag;
-        identity[2] = 1u; identity[3] = 0u;
-        identity[4] = 1u; identity[6] = 7u;
-        identity[8] = source_width; identity[9] = source_height; identity[11] = source_height;
-        identity[12] = depth_width; identity[13] = depth_height;
-        identity[18] = depth_width; identity[19] = depth_height;
-        identity[20] = state[v2::gain_last_observation_low];
-        identity[21] = state[v2::gain_last_observation_high];
-        identity[22] = v2::text_identity_recipe; identity[23] = 1u;
-        const auto words = [&](const auto &value, ComPtr<ID3D11Buffer> &buffer,
-                               ComPtr<ID3D11ShaderResourceView> &view) {
-          D3D11_BUFFER_DESC desc {};
-          desc.ByteWidth = static_cast<UINT>(sizeof(value)); desc.Usage = D3D11_USAGE_IMMUTABLE;
-          desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-          desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; desc.StructureByteStride = 4u;
-          const D3D11_SUBRESOURCE_DATA initial {value.data(), 0u, 0u};
-          return SUCCEEDED(device->CreateBuffer(&desc, &initial, &buffer)) &&
-            SUCCEEDED(device->CreateShaderResourceView(buffer.Get(), nullptr, &view));
-        };
+        std::vector<std::uint32_t> map(count / 2u);
+        std::vector<float> ink(count);
+        const std::vector<std::array<float, 4>> behind(count, {0.0f, 0.25f, 0.0f, 0.5f});
+        for (UINT index = 0u; index < count; ++index) {
+          const UINT x = index % source_width;
+          ink[index] = x < source_width / 4u ? 0.75f : 0.0f;
+          if (index < map.size()) {
+            map[index] = index % (source_width / 2u) >= source_width / 4u ? 1u : 0u;
+          }
+        }
+        const std::array shift {float(source_width / 2u), 0.0f, float(source_width / 2u), 0.0f};
+        const CD3D11_BUFFER_DESC desc {sizeof(shift), D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE, 0u, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, sizeof(shift)};
+        const D3D11_SUBRESOURCE_DATA initial {shift.data(), 0u, 0u};
         const models::host_sbs_subtitle_render_constants_t subtitle {
           1u, 2u, 7u, 0u, 0u, 0u, source_width, source_height,
         };
-        if (!create_immutable_texture_srv(DXGI_FORMAT_R32_UINT, source_width, source_height,
-              sizeof(std::uint32_t), mask.data(), glyph_texture, glyph_srv, error) ||
-            !create_immutable_texture_srv(DXGI_FORMAT_R16G16B16A16_FLOAT, source_width, source_height,
-              sizeof(rgba16_bits_t), snapshot.data(), snapshot_texture, snapshot_srv, error) ||
-            !words(identity, identity_buffer, identity_srv) ||
+        if (!create_immutable_texture_srv(DXGI_FORMAT_R32_UINT, source_width / 2u, source_height,
+              sizeof(std::uint32_t), map.data(), letter_textures[0], letter_srvs[0], error) ||
+            !create_immutable_texture_srv(DXGI_FORMAT_R32_FLOAT, source_width, source_height,
+              sizeof(float), ink.data(), letter_textures[1], letter_srvs[1], error) ||
+            !create_immutable_texture_srv(DXGI_FORMAT_R32G32B32A32_FLOAT, source_width, source_height,
+              sizeof(behind[0]), behind.data(), letter_textures[2], letter_srvs[2], error) ||
+            FAILED(device->CreateBuffer(&desc, &initial, &shift_buffer)) ||
+            FAILED(device->CreateShaderResourceView(shift_buffer.Get(), nullptr, &letter_srvs[3])) ||
             !create_constant_buffer(subtitle, subtitle_buffer, error)) {
-          error = "could not create active native glyph parity tuple: " + error;
+          error = "could not create the letters: " + error;
           return false;
         }
       }
@@ -437,12 +400,12 @@ namespace {
       context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
       context->RSSetViewports(1, &viewport);
 
-      ID3D11ShaderResourceView *live_srvs[] = {
-        source_srv.Get(),
-        parallax_srv.Get(),
-        state_srv.Get(),
-        glyph_srv.Get(), snapshot_srv.Get(), identity_srv.Get(),
-      };
+      std::array<ID3D11ShaderResourceView *, 16u> live_srvs {source_srv.Get(), nullptr, state_srv.Get()};
+      for (std::size_t index = 0u; index < letter_srvs.size(); ++index) {
+        live_srvs[8u + index] = letter_srvs[index].Get();
+      }
+      live_srvs[models::host_sbs_eye_field::rows_pixel_slot] = rows_srv.Get();
+      live_srvs[models::host_sbs_eye_field::eyes_pixel_slot] = eyes_srv.Get();
       ID3D11SamplerState *samplers[] = {linear_sampler.Get()};
       ID3D11Buffer *geometry_buffers[] = {geometry_buffer.Get()};
       ID3D11Buffer *subtitle_buffers[] = {subtitle_buffer.Get()};
@@ -453,8 +416,8 @@ namespace {
       context->PSSetShader(live_pixel_shader.Get(), nullptr, 0);
       context->PSSetShaderResources(
         0,
-        static_cast<UINT>(std::size(live_srvs)),
-        live_srvs
+        static_cast<UINT>(live_srvs.size()),
+        live_srvs.data()
       );
       context->PSSetSamplers(0, 1, samplers);
       context->PSSetConstantBuffers(2, 1, geometry_buffers);
@@ -489,8 +452,8 @@ namespace {
       context->PSSetShader(mrt_pixel_shader.Get(), nullptr, 0);
       context->PSSetShaderResources(
         0,
-        static_cast<UINT>(std::size(live_srvs)),
-        live_srvs
+        static_cast<UINT>(live_srvs.size()),
+        live_srvs.data()
       );
       context->PSSetSamplers(0, 1, samplers);
       context->PSSetConstantBuffers(0, 1, color_buffers);
@@ -650,8 +613,7 @@ namespace {
       buffer_desc.Usage = D3D11_USAGE_IMMUTABLE;
       buffer_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
       buffer_desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-      buffer_desc.StructureByteStride =
-        models::depth_coordinate_v2::state_vector_width * sizeof(float);
+      buffer_desc.StructureByteStride = sizeof(state);
       const D3D11_SUBRESOURCE_DATA data {state.data(), 0u, 0u};
       auto status = device->CreateBuffer(&buffer_desc, &data, &buffer);
       if (FAILED(status)) {
@@ -659,13 +621,7 @@ namespace {
           hresult_string(status);
         return false;
       }
-      D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc {};
-      srv_desc.Format = DXGI_FORMAT_UNKNOWN;
-      srv_desc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-      srv_desc.Buffer.FirstElement = 0u;
-      srv_desc.Buffer.NumElements =
-        models::depth_coordinate_v2::state_vector_count;
-      status = device->CreateShaderResourceView(buffer.Get(), &srv_desc, &srv);
+      status = device->CreateShaderResourceView(buffer.Get(), nullptr, &srv);
       if (FAILED(status)) {
         error = "could not create the authenticated state SRV: " +
           hresult_string(status);
@@ -887,7 +843,7 @@ namespace {
     void unbind_outputs_and_srvs() {
       std::array<ID3D11RenderTargetView *, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT>
         null_targets {};
-      std::array<ID3D11ShaderResourceView *, 6u> null_srvs {};
+      std::array<ID3D11ShaderResourceView *, 16u> null_srvs {};
       context->OMSetRenderTargets(
         static_cast<UINT>(null_targets.size()),
         null_targets.data(),
@@ -963,6 +919,21 @@ namespace {
     }
     return pixels;
   }
+
+  /** In front of the screen everywhere, a little further on one side, with rows that move. */
+  draw_fields_t make_spatial_fields(const UINT width, const UINT height) {
+    return host_sbs_test::make_draw_fields(
+      width,
+      height,
+      {0u, 0u, width, height},
+      [=](const unsigned x, const unsigned y, int) {
+        return 0.052f + 0.012f * ((float(x) + 0.5f) / float(width) - 0.5f) - 0.006f * ((float(y) + 0.5f) / float(height) - 0.5f);
+      },
+      [](const float u, const float v) {
+        return 0.1f * std::sin(5.0f * u) * std::sin(4.0f * v);
+      }
+    );
+  }
 }  // namespace
 
 TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
@@ -971,22 +942,8 @@ TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
   constexpr UINT depth_width = 8u;
   constexpr UINT depth_height = 6u;
   const auto source = make_hdr_source(source_width, source_height);
-  const auto state = make_authenticated_state();
-  const std::vector<float> zero_parallax(
-    static_cast<std::size_t>(depth_width) * depth_height,
-    0.0f
-  );
-  std::vector<float> spatial_parallax(zero_parallax.size());
-  for (UINT y = 0u; y < depth_height; ++y) {
-    for (UINT x = 0u; x < depth_width; ++x) {
-      const float u = (static_cast<float>(x) + 0.5f) /
-        static_cast<float>(depth_width);
-      const float v = (static_cast<float>(y) + 0.5f) /
-        static_cast<float>(depth_height);
-      spatial_parallax[static_cast<std::size_t>(y) * depth_width + x] =
-        0.052f + 0.012f * (u - 0.5f) - 0.006f * (v - 0.5f);
-    }
-  }
+  const auto zero = host_sbs_test::constant_draw_fields(depth_width, depth_height, 0.0f);
+  const auto spatial = make_spatial_fields(depth_width, depth_height);
 
   host_sbs_v2_geometry_t aspect_bars {};
   aspect_bars.content_scale_x = 0.75f;
@@ -1002,26 +959,26 @@ TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
 
   struct parity_case_t {
     const char *name;
-    const std::vector<float> *parallax;
+    const draw_fields_t *fields;
     host_sbs_v2_geometry_t geometry;
     bool full_range;
   };
   const std::array cases {
     parity_case_t {
-      "zero parallax limited range", &zero_parallax, {}, false
+      "flat picture limited range", &zero, {}, false
     },
     parity_case_t {
-      "authenticated spatial warp limited range", &spatial_parallax, {}, false
+      "moved picture limited range", &spatial, {}, false
     },
     parity_case_t {
-      "authenticated warp with aspect bars full range",
-      &spatial_parallax,
+      "moved picture with aspect bars full range",
+      &spatial,
       aspect_bars,
       true
     },
     parity_case_t {
-      "authenticated video ROI warp limited range",
-      &spatial_parallax,
+      "video in a page limited range",
+      &spatial,
       video_roi,
       false
     },
@@ -1030,6 +987,7 @@ TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
   p010_y_mrt_fixture_t fixture;
   std::string error;
   ASSERT_TRUE(fixture.initialize(error)) << error;
+  std::vector<rgba16_bits_t> flat_rgb;
 
   for (const auto &test_case : cases) {
     SCOPED_TRACE(test_case.name);
@@ -1041,10 +999,7 @@ TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
       source_width,
       source_height,
       source,
-      depth_width,
-      depth_height,
-      *test_case.parallax,
-      state,
+      *test_case.fields,
       test_case.geometry,
       {video::colorspace_e::bt2020, test_case.full_range, 10u},
       reference_rgb,
@@ -1056,6 +1011,11 @@ TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
     ASSERT_EQ(reference_rgb.size(), mrt_rgb.size());
     ASSERT_EQ(reference_y.size(), mrt_y.size());
     ASSERT_EQ(reference_rgb.size(), reference_y.size());
+    if (test_case.fields == &zero) {
+      flat_rgb = reference_rgb;
+    } else {
+      EXPECT_NE(reference_rgb, flat_rgb);
+    }
 
     bool observed_nonzero_luma = false;
     for (std::size_t index = 0u; index < reference_rgb.size(); ++index) {
@@ -1069,30 +1029,23 @@ TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
   }
 }
 
-TEST(HostSbsP010YMrtGpuTest, SubtitleBindingsLeaveOrdinaryPackedRgbAndLumaUnchanged) {
-  constexpr UINT width = 128u, height = 4u, depth_width = 16u, depth_height = 4u;
-  std::vector<rgba16_bits_t> source(width * height, {0u, 0u, 0u, 0x3c00u});
-  source[(height / 2u) * width + width / 2u] = {0x3c00u, 0x3c00u, 0x3c00u, 0x3c00u};
-  const std::vector<float> base(depth_width * depth_height, -2.0f / width);
+TEST(HostSbsP010YMrtGpuTest, LettersReachBothPlanesAlike) {
+  constexpr UINT width = 128u, height = 4u;
+  const auto source = make_hdr_source(width, height);
+  const auto fields = make_spatial_fields(16u, 4u);
   p010_y_mrt_fixture_t fixture;
   std::string error;
   ASSERT_TRUE(fixture.initialize(error)) << error;
-  std::vector<rgba16_bits_t> reference_rgb, mrt_rgb;
-  std::vector<std::uint16_t> reference_y, mrt_y;
-  ASSERT_TRUE(fixture.compare_paths(width, height, source, depth_width, depth_height,
-    base, make_authenticated_state(), {}, {video::colorspace_e::bt2020, false, 10u},
-    reference_rgb, mrt_rgb, reference_y, mrt_y, error, false, nullptr, true)) << error;
-  EXPECT_EQ(reference_rgb, mrt_rgb);
-  EXPECT_EQ(reference_y, mrt_y);
-  std::vector<rgba16_bits_t> base_rgb, base_mrt_rgb;
-  std::vector<std::uint16_t> base_y, base_mrt_y;
-  ASSERT_TRUE(fixture.compare_paths(width, height, source, depth_width, depth_height,
-    base, make_authenticated_state(), {}, {video::colorspace_e::bt2020, false, 10u},
-    base_rgb, base_mrt_rgb, base_y, base_mrt_y, error)) << error;
-  EXPECT_EQ(reference_rgb, base_rgb);
-  EXPECT_EQ(mrt_rgb, base_mrt_rgb);
-  EXPECT_EQ(reference_y, base_y);
-  EXPECT_EQ(mrt_y, base_mrt_y);
+  std::array<std::vector<rgba16_bits_t>, 2> reference_rgb, mrt_rgb;
+  std::array<std::vector<std::uint16_t>, 2> reference_y, mrt_y;
+  for (const bool letters : {false, true}) {
+    ASSERT_TRUE(fixture.compare_paths(width, height, source, fields, {}, {video::colorspace_e::bt2020, false, 10u},
+      reference_rgb[letters], mrt_rgb[letters], reference_y[letters], mrt_y[letters], error, false, nullptr, letters)) << error;
+    EXPECT_EQ(reference_rgb[letters], mrt_rgb[letters]);
+    EXPECT_EQ(reference_y[letters], mrt_y[letters]);
+  }
+  EXPECT_NE(mrt_rgb[0], mrt_rgb[1]);
+  EXPECT_NE(mrt_y[0], mrt_y[1]);
 }
 
 TEST(HostSbsP010YMrtGpuTest, ActualP010YPlaneMatchesAtProductionPackedWidth) {
@@ -1103,20 +1056,7 @@ TEST(HostSbsP010YMrtGpuTest, ActualP010YPlaneMatchesAtProductionPackedWidth) {
   constexpr UINT depth_width = 64u;
   constexpr UINT depth_height = 4u;
   const auto source = make_hdr_source(source_width, source_height);
-  const auto state = make_authenticated_state();
-  std::vector<float> parallax(
-    static_cast<std::size_t>(depth_width) * depth_height
-  );
-  for (UINT y = 0u; y < depth_height; ++y) {
-    for (UINT x = 0u; x < depth_width; ++x) {
-      const float u = (static_cast<float>(x) + 0.5f) /
-        static_cast<float>(depth_width);
-      const float v = (static_cast<float>(y) + 0.5f) /
-        static_cast<float>(depth_height);
-      parallax[static_cast<std::size_t>(y) * depth_width + x] =
-        0.018f + 0.009f * (u - 0.5f) + 0.004f * (v - 0.5f);
-    }
-  }
+  const auto fields = make_spatial_fields(depth_width, depth_height);
 
   p010_y_mrt_fixture_t fixture;
   std::string error;
@@ -1130,10 +1070,7 @@ TEST(HostSbsP010YMrtGpuTest, ActualP010YPlaneMatchesAtProductionPackedWidth) {
         source_width,
         source_height,
         source,
-        depth_width,
-        depth_height,
-        parallax,
-        state,
+        fields,
         {},
         {video::colorspace_e::bt2020, false, 10u},
         reference_rgb,

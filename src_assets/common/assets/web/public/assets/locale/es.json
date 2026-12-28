@@ -578,13 +578,6 @@
     "end_session_confirm": "¿Finalizar la sesión actual en este PC? El dispositivo conectado se desconectará."
   },
   "local_monitor_session": {
-    "strength_default": "Restablecer",
-    "closer": "Más cerca",
-    "farther": "Más lejos",
-    "less_depth": "Menos relieve",
-    "more_depth": "Más relieve",
-    "screen": "Pantalla",
-    "viewer": "Tú",
     "help": "Cómo funciona",
     "connect": "Conecta las gafas y selecciónalas como gafas AR en la pantalla local.",
     "other_displays": "Otras pantallas",
@@ -612,13 +605,6 @@
     "source_label": "Fuente 3D",
     "source_game_desc": "Muestra el estéreo propio del juego mediante ReShade con el complemento de Sunshine 3D. Sin un juego compatible, la imagen se ve plana.",
     "source_host_desc": "Convierte todo lo que hay en el escritorio con la canalización de IA de Sunshine.",
-    "strength_label": "Intensidad 3D",
-    "strength_desc": "Se aplica al instante, también mientras el 3D está en marcha. Cada pantalla local conserva su propia intensidad.",
-    "strength_game_desc": "Escala la intensidad ajustada en el panel del complemento Sunshine 3D del juego: 1.75 la deja como está. Se aplica al instante, también mientras el 3D está en marcha.",
-    "strength_failed": "No se pudo cambiar la intensidad 3D: {error}",
-    "placement_label": "Más cerca / más lejos",
-    "placement_desc": "Mueve toda la imagen hacia usted (positivo) o lejos de usted (negativo). Se aplica al instante, también mientras el 3D está en marcha. Cada pantalla local conserva su propia posición.",
-    "placement_failed": "No se pudo cambiar la posición del 3D: {error}",
     "starting": "Iniciando…",
     "start_3d": "Iniciar 3D",
     "returning": "Volviendo…",
@@ -895,6 +881,11 @@
     "third_party_notice": "Aviso de Terceros",
     "support": "Soporte",
     "project": "Proyecto"
+  },
+  "stereo_depth": {
+    "default": "Restablecer",
+    "screen": "Pantalla",
+    "viewer": "Tú"
   },
   "theme": {
     "light": "Claro",

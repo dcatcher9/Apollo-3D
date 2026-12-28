@@ -3,7 +3,10 @@
  * @brief The depth estimator on a real TensorRT engine: same-frame poll, text publication and the conditional wrapper.
  */
 #include "test_video_support.h"
+#include <bit>
 #include <fstream>
+#include <src/host_sbs/eye_field.h>
+#include <src/platform/windows/scheduling_win32.h>
 
 namespace {
   void expect_empty_depth_observation(const models::depth_observation_views_t &observation) {
@@ -12,7 +15,6 @@ namespace {
     EXPECT_FALSE(observation.raw_model_depth);
     EXPECT_FALSE(observation.raw_model_depth_snapshot);
     EXPECT_FALSE(observation.model_input_snapshot);
-    EXPECT_FALSE(observation.depth_frame_state);
     EXPECT_FALSE(observation.depth_health_state);
     EXPECT_FALSE(observation.final_parallax());
     EXPECT_FALSE(observation.v2_state);
@@ -95,7 +97,6 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets",
     config::video_t::sbs_t {},
     video::host_sbs_v2_depth_model(),
-    models::video_depth_estimator::normalized_depth_diagnostics_e::disabled,
   };
   ASSERT_TRUE(estimator.is_valid());
   const auto initially_idle = estimator.finish_pending_depth_for_evaluation();
@@ -126,9 +127,6 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     const auto warmed = estimator.finish_pending_depth_for_evaluation();
     ASSERT_TRUE(warmed.observation.completed_frame_valid);
     ASSERT_EQ(warmed.observation.completed_frame_id, warm_frame_id);
-    EXPECT_FALSE(warmed.observation.depth);
-    EXPECT_FALSE(warmed.observation.ema_motion_mask);
-    EXPECT_TRUE(warmed.observation.depth_frame_state);
     EXPECT_TRUE(warmed.observation.depth_health_state);
     (void) estimator.poll_publication_receipts();
   }
@@ -426,23 +424,23 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   ASSERT_TRUE(baseline_receipt);
   ASSERT_TRUE(baseline_receipt->depth_cache_authorized());
   ASSERT_EQ(baseline_receipt->depth_owner_frame_id, baseline_frame_id);
-  // A pad edit invalidates mapped pixels, not the model's raw tensor or its
-  // comparison owner. Exercise both axes, then return to the original field.
+  // A new depth setting lays the kept depth out again. The model's raw tensor and its
+  // comparison owner stay. Change both numbers, then return to the original setting.
   const auto &original = baseline_completed.observation;
   std::vector<std::uint32_t> raw, original_field, original_state;
   ASSERT_TRUE(read_words(original.raw_model_depth.Get(), raw));
   ASSERT_TRUE(read_words(original.final_parallax(), original_field));
   ASSERT_TRUE(read_words(original.v2_state.Get(), original_state));
+  ASSERT_EQ(original_state.size(), models::depth_coordinate_v2::state_word_count);
   auto prior_field = original_field;
-  auto prior_state = original_state;
   auto edit_id = baseline_frame_id;
-  for (const auto position : {
-         config::stereo_position_t {3.5f, 0.0f},
-         config::stereo_position_t {3.5f, 0.4f},
-         config::stereo_position_t {original.parallax_v2_requested_pop_strength, original.parallax_v2_zero_adjustment},
+  for (const auto setting : {
+         stereo_depth::setting_t {3.0f, 0.0f},
+         stereo_depth::setting_t {3.0f, 1.5f},
+         original.depth_setting,
        }) {
     ASSERT_TRUE(wait_until_reusable());
-    estimator.set_pop_strength(position.strength, position.zero_adjustment);
+    estimator.set_depth(setting, false);
     ++edit_id;
     const auto edit = estimator.estimate_depth(
       conditional_source.Get(), models::input_color_space::srgb, edit_id,
@@ -461,21 +459,18 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
     EXPECT_EQ(receipt->depth, models::host_sbs_gpu_completion_receipt::depth_disposition_e::reuse);
     EXPECT_EQ(receipt->depth_owner_frame_id, baseline_frame_id);
     EXPECT_EQ(receipt->subtitle_frame_id, edit_id);
-    EXPECT_EQ(obs.parallax_v2_requested_pop_strength, position.strength);
-    EXPECT_EQ(obs.parallax_v2_zero_adjustment, position.zero_adjustment);
+    EXPECT_EQ(obs.depth_setting, setting);
     std::vector<std::uint32_t> depth, field, state;
     ASSERT_TRUE(read_words(obs.raw_model_depth.Get(), depth));
     ASSERT_TRUE(read_words(obs.final_parallax(), field));
     ASSERT_TRUE(read_words(obs.v2_state.Get(), state));
     EXPECT_TRUE(depth == raw);
     EXPECT_TRUE(field != prior_field);
-    ASSERT_GE(state.size(), 16u);
-    EXPECT_EQ(state[12], original_state[12]);
-    EXPECT_EQ(state[13], original_state[13]);
-    if (position.zero_adjustment == 0.4f) {
-      EXPECT_EQ(state, prior_state);
-    }
-    prior_state = std::move(state);
+    // The scene's range, its clock and the count of pictures are those of the kept depth.
+    auto expected_state = original_state;
+    expected_state[models::depth_coordinate_v2::state_in_front] = std::bit_cast<std::uint32_t>(setting.front);
+    expected_state[models::depth_coordinate_v2::state_behind] = std::bit_cast<std::uint32_t>(setting.behind);
+    EXPECT_EQ(state, expected_state);
     prior_field = std::move(field);
   }
   EXPECT_TRUE(prior_field == original_field);
@@ -504,8 +499,6 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   const auto conditional_completed = estimator.finish_pending_depth_for_evaluation();
   ASSERT_TRUE(conditional_completed.observation.completed_frame_valid);
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(conditional_completed.observation));
-  EXPECT_FALSE(conditional_completed.observation.depth);
-  EXPECT_FALSE(conditional_completed.observation.ema_motion_mask);
   EXPECT_EQ(conditional_completed.observation.final_parallax(), conditional_completed.observation.v2_base_final_parallax.Get());
   EXPECT_FALSE(estimator.publication_is_current(baseline_completed.observation.publication));
   const auto conditional_receipt = wait_for_publication(conditional_completed.observation);
@@ -610,7 +603,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   ASSERT_TRUE(wait_until_reusable());
   const auto changed_frame_id = forced_frame_id + 1u;
   // A simultaneous edit cannot hide a real scene change from the detector.
-  estimator.set_pop_strength(3.0f, -0.1f);
+  estimator.set_depth({3.0f, 1.0f}, false);
   const auto changed = estimator.estimate_depth(
     changed_source.Get(),
     models::input_color_space::srgb,
@@ -633,8 +626,6 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   EXPECT_EQ(changed_completed.observation.completed_frame_id, changed_frame_id);
   EXPECT_TRUE(changed_completed.observation.gpu_undecided_completion);
   EXPECT_TRUE(models::parallax_v2_result_is_authenticated(changed_completed.observation));
-  EXPECT_FALSE(changed_completed.observation.depth);
-  EXPECT_FALSE(changed_completed.observation.ema_motion_mask);
   EXPECT_EQ(changed_completed.observation.final_parallax(), changed_completed.observation.v2_base_final_parallax.Get());
   const auto changed_receipt = wait_for_publication(changed_completed.observation);
   ASSERT_TRUE(changed_receipt);
@@ -1016,12 +1007,11 @@ TEST(TensorRtTextPublicationGpuTest, PipelinedAdmissionPreservesCompletedSevenVi
     }
     return true;
   };
-  using snapshots_t = std::array<payload_t, 3u>;
-  constexpr std::array<const char *, 3u> snapshot_names {"raw depth", "model input", "coordinate"};
+  using snapshots_t = std::array<payload_t, 2u>;
+  constexpr std::array<const char *, 2u> snapshot_names {"raw depth", "model input"};
   const auto read_snapshots = [&](const models::depth_observation_views_t &result, snapshots_t &out) {
     return read_view(result.raw_model_depth_snapshot.Get(), out[0]) &&
-           read_view(result.model_input_snapshot.Get(), out[1]) &&
-           read_view(result.v2_coordinate.Get(), out[2]);
+           read_view(result.model_input_snapshot.Get(), out[1]);
   };
   const auto wait_until_reusable = [](models::video_depth_estimator &estimator) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds {2};
@@ -1438,17 +1428,14 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
     UINT width = 0u, height = 0u, stride = 0u;
     std::vector<std::uint8_t> bytes;
   };
-  // Everything one completed observation publishes: depth, the scene's field with its
-  // intermediates, the camera, and the text protection of the same observation.
+  // Everything one completed observation publishes: depth, the scene's fields and their state,
+  // and the text protection of the same observation.
   enum view_e : std::size_t {
-    depth_view, depth_health_view, depth_frame_state_view, raw_model_depth_view, candidate_view,
-    vertical_majorant_view, vertical_conditioned_view, base_view, camera_view, frame_statistics_view,
+    depth_health_view, raw_model_depth_view, base_view, eyes_view, rows_view, state_view,
     identity_view, band_view, matte_view, view_count
   };
   constexpr std::array<const char *, view_count> names {
-    "depth", "depth health", "depth frame state", "raw model depth", "candidate", "vertical majorant",
-    "vertical conditioned", "Base", "camera", "frame statistics", "identity", "band",
-    "matte"
+    "depth health", "raw model depth", "Base", "eyes", "rows", "state", "identity", "band", "matte"
   };
   using tuple_t = std::array<payload_t, view_count>;
   const auto read_view = [&](ID3D11ShaderResourceView *view, payload_t &out) {
@@ -1500,13 +1487,11 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
     return true;
   };
   const auto read_tuple = [&](const models::depth_observation_views_t &result, tuple_t &out) {
+    const auto companions = models::host_sbs_eye_field::companions(result.final_parallax());
     const std::array<ID3D11ShaderResourceView *, view_count> views {
-      result.depth.Get(), result.depth_health_state.Get(), result.depth_frame_state.Get(), result.raw_model_depth.Get(),
-      result.v2_candidate_parallax.Get(), result.v2_vertical_majorant.Get(),
-      result.v2_vertical_conditioned.Get(), result.final_parallax(),
-      result.v2_state.Get(), result.v2_frame_stats.Get(),
-      result.text_identity.Get(),
-      result.text_band.Get(), result.text_matte.Get(),
+      result.depth_health_state.Get(), result.raw_model_depth.Get(),
+      result.final_parallax(), companions.eyes.Get(), companions.rows.Get(), result.v2_state.Get(),
+      result.text_identity.Get(), result.text_band.Get(), result.text_matte.Get(),
     };
     for (std::size_t i = 0u; i < views.size(); ++i) {
       if (!read_view(views[i], out[i]))
@@ -1721,7 +1706,7 @@ TEST(TensorRtTextPublicationGpuTest, FreshEligibleObservationsProtectTextHoldIdl
     ));
   };
   // The committed frame carries a subtitle. The mask network must protect it and the plane
-  // must hold it; a few fresh observations are allowed for the depth and its camera to settle.
+  // must hold it; a few fresh observations are allowed for the depth and its range to settle.
   bool acquired = false;
   for (unsigned observation = 0u; observation < 8u && !acquired; ++observation) {
     if (observation != 0u) {
@@ -2072,6 +2057,9 @@ TEST(TensorRtFocusGpuTest, JoinedDav2AndRvmAt90Hz) {
   using namespace std::chrono;
   using Clock = steady_clock;
   using Microsoft::WRL::ComPtr;
+  // As in a stream. With the default clock the driver's short waits take a whole tick of 15.6 ms.
+  const auto cpu_scheduling = platf::testing::acquire_presentation_cpu_scheduling_for_test();
+  ASSERT_TRUE(cpu_scheduling);
   d3d11_device_release_fixture::device_release_t release;
   ComPtr<ID3D11Device> device;
   ComPtr<ID3D11DeviceContext> context;
@@ -2107,7 +2095,6 @@ TEST(TensorRtFocusGpuTest, JoinedDav2AndRvmAt90Hz) {
   config::video_t::sbs_t cfg {};
   models::video_depth_estimator estimator {
     device, context, assets, cfg, video::host_sbs_v2_depth_model(),
-    models::video_depth_estimator::normalized_depth_diagnostics_e::disabled,
   };
   ASSERT_TRUE(estimator.is_valid());
   ASSERT_TRUE(estimator.set_focus_shader(input.Get()));

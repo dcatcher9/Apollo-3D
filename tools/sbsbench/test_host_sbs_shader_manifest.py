@@ -2,6 +2,7 @@
 import copy
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -90,12 +91,45 @@ class HostSbsShaderManifestTests(unittest.TestCase):
         orphaned = copy.deepcopy(manifest)
         orphaned["specs"].append({
             "name": "unreferenced_root",
-            "source_file": "buffer_to_tex_cs.hlsl",
-            "source_entrypoint": "main",
+            "source_file": "host_sbs_gpu_trace_cs.hlsl",
+            "source_entrypoint": "unreferenced_main",
             "source_target": "cs_5_0",
         })
         with self.assertRaisesRegex(ValueError, "unreferenced shader specs"):
             generator.validate_manifest(orphaned)
+
+    def test_every_listed_program_exists_in_its_sources(self):
+        for spec in generator.load_manifest()["specs"]:
+            with self.subTest(program=spec["name"]):
+                program = (spec["source_file"], spec["source_entrypoint"], spec["source_target"])
+                _, sources = generator.shader_source_closure(specs=(program,))
+                self.assertTrue(
+                    any(re.search(rf"\b{program[1]}\s*\(", source.read_text(encoding="utf-8")) for source in sources),
+                    f"{program[0]} has no {program[1]}")
+
+    def test_producer_group_lists_the_depth_fields_programs_in_their_order(self):
+        # The estimator loads the group by position, so the C++ table and the group must agree.
+        source = (generator.ROOT / "src" / "host_sbs" / "depth_field.h").read_text(encoding="utf-8")
+        names = re.search(r"enum program_e : std::size_t \{(.*?)\};", source, re.DOTALL).group(1)
+        names = [f"depth_field_{name}" for name in re.findall(r"\w+", names)[:-1]]
+        table = re.search(r"> programs \{\{(.*?)\}\};", source, re.DOTALL).group(1)
+        programs = re.findall(r'\{"(\w+\.hlsl)", "(\w+)"\}', table)
+        manifest = generator.load_manifest()
+        members = generator.closure_group(manifest, "parallax_v2_producer")["specs"]
+        self.assertEqual(
+            [name for name in members if name.startswith("depth_field_")], [*names, "depth_field_history"])
+        first = members.index(names[0])
+        self.assertEqual(
+            generator.group_specs(manifest, "parallax_v2_producer")[first:first + len(names)],
+            tuple((*program, "cs_5_0") for program in programs))
+
+    def test_letters_group_lists_the_stages_programs_in_their_order(self):
+        # The letters pass loads its group by position, and each stage has the name of its entry.
+        source = (generator.ROOT / "src" / "host_sbs" / "text_groups.h").read_text(encoding="utf-8")
+        stages = re.search(r"enum stage_e : unsigned \{(.*?)\};", source, re.DOTALL).group(1)
+        stages = re.findall(r"\w+", stages)[:-1]
+        programs = generator.group_specs(generator.load_manifest(), "text_group_planes")
+        self.assertEqual([entry for _, entry, _ in programs], [f"{stage}_main" for stage in stages])
 
     def test_generated_python_names_keep_specs_and_groups_distinct(self):
         manifest = generator.load_manifest()
@@ -251,7 +285,7 @@ class HostSbsShaderManifestWriteTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mtime_ns, before)
             self.assertFalse(generator._write_or_check(root / "missing" / "view.h", "expected\n", True))
             self.assertFalse((root / "missing").exists())
-            # Check mode has always compared decoded universal-newline text.
+            # Check mode compares decoded universal-newline text.
             self.assertTrue(generator._write_or_check(path, "old\n", True))
             self.assertEqual(path.stat().st_mtime_ns, before)
 

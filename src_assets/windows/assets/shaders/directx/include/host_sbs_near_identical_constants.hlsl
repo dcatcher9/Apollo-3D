@@ -1,15 +1,8 @@
 #ifndef HOST_SBS_NEAR_IDENTICAL_CONSTANTS_HLSL
 #define HOST_SBS_NEAR_IDENTICAL_CONSTANTS_HLSL
 
-// The detector owns these twenty words at b1.  The fused depth-coordinate producer reuses the
-// exact same upload at b2 because b1 is already the DVC constant buffer there.  Define
-// HOST_SBS_NEAR_IDENTICAL_CONSTANTS_REGISTER before including this file to select the latter
-// binding without cloning the ABI.
-#ifndef HOST_SBS_NEAR_IDENTICAL_CONSTANTS_REGISTER
-#define HOST_SBS_NEAR_IDENTICAL_CONSTANTS_REGISTER b1
-#endif
-
-cbuffer NearIdenticalConstants : register(HOST_SBS_NEAR_IDENTICAL_CONSTANTS_REGISTER) {
+// These twenty words sit at b1 of the detector and of the pass that writes the depth history.
+cbuffer NearIdenticalConstants : register(b1) {
     uint near_identical_request_flags;
     uint near_identical_tile_group_width;
     uint near_identical_tile_group_height;
@@ -22,7 +15,7 @@ cbuffer NearIdenticalConstants : register(HOST_SBS_NEAR_IDENTICAL_CONSTANTS_REGI
     uint near_identical_domain_tag_high;
     uint near_identical_request_token_low;
     uint near_identical_request_token_high;
-    uint near_identical_reduce_groups;
+    uint near_identical_reserved;
     uint near_identical_stream_frame_delta;
     uint near_identical_expected_work;
     uint near_identical_expected_work_cookie;

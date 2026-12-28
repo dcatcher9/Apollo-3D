@@ -5,7 +5,10 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from tools.sbsbench import isqoe_oracle
+try:
+    import isqoe_oracle
+except ImportError:  # Package discovery from the repository root.
+    from . import isqoe_oracle
 
 try:
     import torch

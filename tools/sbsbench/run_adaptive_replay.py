@@ -36,19 +36,25 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import run_eval  # noqa: E402
 import split_video  # noqa: E402
 import depth_coordinate_v2_contract  # noqa: E402
-import depth_coordinate_v2_dump_contract  # noqa: E402
+import dump_contract_schema  # noqa: E402
+import harness_contract  # noqa: E402
 import host_sbs_shader_manifest  # noqa: E402
+import whole_clip_raw_contract  # noqa: E402
+from dump_contract_capture import expected_capture_grid_for_source  # noqa: E402
+from dump_contract_network import validate_composite_runtime_provenance  # noqa: E402
+from dump_contract_subtitle import validate_subtitle_identity_words  # noqa: E402
+from sbsbench_io import load_scene_field, scene_field_layout  # noqa: E402
 
-CONTROL_HARNESS_SCHEMA = 31
-CONDITIONAL_HARNESS_SCHEMA = 30
-CONDITIONAL_METADATA_SCHEMA = 4
-TRACE_HEADER_WORDS = depth_coordinate_v2_dump_contract.GPU_TRACE_HEADER_WORD_COUNT
-TRACE_HEADER_RESERVED_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_HEADER_OFFSETS[
+CONTROL_HARNESS_SCHEMA = 32
+CONDITIONAL_HARNESS_SCHEMA = 31
+CONDITIONAL_METADATA_SCHEMA = 5
+TRACE_HEADER_WORDS = dump_contract_schema.GPU_TRACE_HEADER_WORD_COUNT
+TRACE_HEADER_RESERVED_BEGIN = dump_contract_schema.GPU_TRACE_HEADER_OFFSETS[
     "reserved_begin"]
-TRACE_RING_SCHEMA = depth_coordinate_v2_dump_contract.GPU_TRACE_RING_SCHEMA
-TRACE_RING_TAG = depth_coordinate_v2_dump_contract.GPU_TRACE_RING_TAG
-TRACE_RECORD_TAG = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_TAG
-TRACE_RECORD_WORDS = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_WORD_COUNT
+TRACE_RING_SCHEMA = dump_contract_schema.GPU_TRACE_RING_SCHEMA
+TRACE_RING_TAG = dump_contract_schema.GPU_TRACE_RING_TAG
+TRACE_RECORD_TAG = dump_contract_schema.GPU_TRACE_RECORD_TAG
+TRACE_RECORD_WORDS = dump_contract_schema.GPU_TRACE_RECORD_WORD_COUNT
 TRACE_RECORD_FRAME = 4
 TRACE_RECORD_SUBMISSION = 12
 TRACE_RECORD_DEPTH = 13
@@ -63,17 +69,17 @@ TRACE_RECORD_SOURCE_HEIGHT = 19
 TRACE_RECORD_FIELD_WIDTH = 20
 TRACE_RECORD_FIELD_HEIGHT = 21
 TRACE_RECORD_TRANSACTION_WORDS = 22
-TRACE_RECORD_RESERVED0 = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS["reserved0"]
-TRACE_RECORD_TRANSACTION_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
+TRACE_RECORD_RESERVED0 = dump_contract_schema.GPU_TRACE_RECORD_OFFSETS["reserved0"]
+TRACE_RECORD_TRANSACTION_BEGIN = dump_contract_schema.GPU_TRACE_RECORD_OFFSETS[
     "transaction_begin"]
-TRACE_TRANSACTION_WORDS = depth_coordinate_v2_dump_contract.GPU_TRACE_TRANSACTION_WORD_COUNT
-TRACE_IDENTITY_WORDS = depth_coordinate_v2_dump_contract.SUBTITLE_IDENTITY_WORD_COUNT
-TRACE_RECORD_IDENTITY_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS["identity_begin"]
-TRACE_RECORD_OBSERVATION_TIMESTAMP = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
+TRACE_TRANSACTION_WORDS = dump_contract_schema.GPU_TRACE_TRANSACTION_WORD_COUNT
+TRACE_IDENTITY_WORDS = dump_contract_schema.SUBTITLE_IDENTITY_WORD_COUNT
+TRACE_RECORD_IDENTITY_BEGIN = dump_contract_schema.GPU_TRACE_RECORD_OFFSETS["identity_begin"]
+TRACE_RECORD_OBSERVATION_TIMESTAMP = dump_contract_schema.GPU_TRACE_RECORD_OFFSETS[
     "observation_timestamp_low"]
-TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
+TRACE_RECORD_OBSERVATION_TIMESTAMP_HIGH = dump_contract_schema.GPU_TRACE_RECORD_OFFSETS[
     "observation_timestamp_high"]
-TRACE_RECORD_RESERVED_BEGIN = depth_coordinate_v2_dump_contract.GPU_TRACE_RECORD_OFFSETS[
+TRACE_RECORD_RESERVED_BEGIN = dump_contract_schema.GPU_TRACE_RECORD_OFFSETS[
     "reserved_begin"]
 TRACE_SUBMISSION_FORCE = 1
 TRACE_SUBMISSION_GPU_UNDECIDED = 2
@@ -91,7 +97,7 @@ TRACE_FLAG_INPUT_DOMAIN_RESET = 1 << 0
 TRACE_FLAG_TEXT_MASK_RECORD_SUBMITTED = 1 << 2
 TRACE_FLAG_SUBTITLE_SUPPRESSED = 1 << 3
 TRACE_FLAG_SUBTITLE_BRANCH_GATED = 1 << 5
-TRACE_KNOWN_FLAGS = depth_coordinate_v2_dump_contract.GPU_TRACE_KNOWN_FLAGS
+TRACE_KNOWN_FLAGS = dump_contract_schema.GPU_TRACE_KNOWN_FLAGS
 WORK_NONE = 0
 WORK_OPTIONAL_TEXT_MASK = 1
 WORK_SUBTITLE_OBSERVATION = 2
@@ -99,8 +105,7 @@ WORK_VALUES = {
     WORK_NONE, WORK_OPTIONAL_TEXT_MASK, WORK_SUBTITLE_OBSERVATION,
 }
 OPTIONAL_TEXT_MASK_RECEIPT_MAGIC = 0x52434F4F
-PARALLAX_CONTAINER = np.float32(0.04)
-MAX_TRACE_FRAMES = depth_coordinate_v2_dump_contract.GPU_TRACE_CAPACITY
+MAX_TRACE_FRAMES = dump_contract_schema.GPU_TRACE_CAPACITY
 UINT64_MAX = (1 << 64) - 1
 ADAPTIVE_REQUEST_POLICY_SCHEMA = 7
 FRAME_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp"}
@@ -117,10 +122,12 @@ TRACE_ROLE = "shared production estimator joint analysis refresh; offline ordere
 TRACE_FILENAME = "device_conditional_gpu_trace_ring.u32"
 METADATA_FILENAME = "device_conditional_replay.json"
 PER_FRAME_ARTIFACT_SCOPE = {
-    "current_output": "sbs_*.png and authenticated final_parallax_*.f32",
+    "current_output": (
+        "sbs_*.png with the fields it was drawn from: base_parallax_*.f32, eye_shifts_*.f32, "
+        "shown_rows_*.f32 and v2_state_*.json"),
     "branch_dependent": (
-        "depth/raw/structure/ema artifacts are branch-dependent/frozen: current on infer and "
-        "retained from the last infer on reuse"),
+        "depth_*.png and raw_*.f32 are current on infer and retained from the last infer on reuse; "
+        "the clock in v2_state_*.json is the observation time of the frame they belong to"),
     "do_not_interpret_as": (
         "current-frame DAV2 inference evidence without the authenticated trace disposition"),
 }
@@ -483,10 +490,8 @@ def common_contract_identity(contract: dict) -> dict:
     return {
         key: contract.get(key)
         for key in (
-            "model", "pop_strength", "cuda_graph", "cuda_graph_captured",
-            "raw_model_provenance", "parallax_v2_live",
-            "parallax_v2_render", "warp_mapping",
-            "adaptive_conditional", "final_parallax_field",
+            "model", "depth_setting", "cuda_graph_captured", "raw_model_provenance",
+            "parallax_v2_live", "warp_mask", "warp_mapping", "adaptive_conditional", "depth_fields",
         )
     }
 
@@ -651,7 +656,7 @@ def _validate_subtitle_record(record: dict, depth_owner_time: int) -> None:
     if _join_u64(*identity[24:26]) != record["observation_timestamp_us"]:
         raise EvidenceError("subtitle identity observation timestamp differs from the current frame")
     try:
-        depth_coordinate_v2_dump_contract.validate_subtitle_identity_words(
+        validate_subtitle_identity_words(
             struct.pack(f"<{TRACE_IDENTITY_WORDS}I", *identity), evidence_frame_id=frame_id,
             analysis_generation=record["analysis_generation"],
             source_width=record["source_width"], source_height=record["source_height"],
@@ -712,20 +717,10 @@ def _validate_contract_and_trace(control_dir: Path, treatment_dir: Path,
             treatment.get("observation_timeline") != timeline_descriptor):
         raise EvidenceError(
             "control/treatment contracts do not bind the exact observation timeline")
-    final_descriptor = control.get("final_parallax_field")
-    final_contract = depth_coordinate_v2_contract.FINAL_PARALLAX
-    if final_descriptor != {
-            "file_pattern": "final_parallax_<frame-id>.f32",
-            "dtype": "float32-le",
-            "layout": "row-major",
-            "authority": final_contract.authority,
-            "contract_schema": final_contract.schema,
-            "publication_policy": final_contract.publication_policy,
-            "reuse_policy": final_contract.reuse_policy,
-            "invalid_policy": final_contract.invalid_policy,
-            "current_rgb_policy": final_contract.current_rgb_policy,
-    }:
-        raise EvidenceError("adaptive final-parallax field contract is stale or incomplete")
+    try:
+        harness_contract.depth_field_layout(control)
+    except ValueError as exc:
+        raise EvidenceError(f"adaptive depth-field contract is stale or incomplete: {exc}") from exc
 
     descriptor = treatment.get("device_conditional_replay")
     expected_descriptor_keys = {
@@ -893,7 +888,7 @@ def _selected_runtime_composite(runtime_identity: dict) -> dict | None:
         key: runtime_composite[key] for key in CONTRACT_COMPOSITE_PROVENANCE_KEYS
     }
     try:
-        depth_coordinate_v2_dump_contract.validate_composite_runtime_provenance(
+        validate_composite_runtime_provenance(
             projected,
             expected_dav2_onnx_sha256=runtime_identity["onnx_sha256"],
             expected_preprocess_source_closure_sha256=runtime_identity["preprocess_source_closure_sha256"],
@@ -946,10 +941,8 @@ def _validated_adaptive_grid_identity(
     if len(calibrations) != 1:
         raise EvidenceError("adaptive raw producer has no unique calibrated identity")
 
-    coarse = depth_coordinate_v2_dump_contract.expected_capture_grid_for_source(
-        source_width, source_height, scale=1)
-    high = depth_coordinate_v2_dump_contract.expected_capture_grid_for_source(
-        source_width, source_height, scale=2)
+    coarse = expected_capture_grid_for_source(source_width, source_height, scale=1)
+    high = expected_capture_grid_for_source(source_width, source_height, scale=2)
     observed = provenance["raw_width"], provenance["raw_height"]
     if any("composite_runtime_provenance" not in contract for contract in contracts):
         raise EvidenceError("adaptive contracts omit explicit composite runtime provenance")
@@ -977,7 +970,7 @@ def _validated_adaptive_grid_identity(
                 "height": observed[1],
                 "dtype": "float32-le",
                 "layout": "row-major",
-                "stage": "raw model output before transform/normalization/EMA/curvature",
+                "stage": whole_clip_raw_contract.RAW_STAGE,
         }:
             raise EvidenceError("adaptive raw_shape.json disagrees with authenticated profile")
     for record in records:
@@ -1009,26 +1002,6 @@ def validate_contract_and_trace(
         raise EvidenceError(
             "adaptive trace metadata disagrees with the exact source/profile binding")
     return metadata, records
-
-
-def _load_parallax_field(path: Path, expected_values: int) -> np.ndarray:
-    data = path.read_bytes()
-    expected_bytes = expected_values * np.dtype("<f4").itemsize
-    if len(data) != expected_bytes:
-        raise EvidenceError(
-            f"misaligned parallax artifact {path}: {len(data)} bytes, "
-            f"expected {expected_bytes}")
-    values = np.frombuffer(data, dtype="<f4")
-    if not np.all(np.isfinite(values)):
-        raise EvidenceError(f"non-finite parallax artifact: {path}")
-    if np.any(np.abs(values) > PARALLAX_CONTAINER):
-        raise EvidenceError(f"out-of-container parallax artifact: {path}")
-    return values
-
-
-def _bit_exact(left: np.ndarray, right: np.ndarray) -> bool:
-    return left.shape == right.shape and np.array_equal(
-        left.view(np.uint32), right.view(np.uint32))
 
 
 def _authenticated_reuse_owner_ages(records: list[dict]) -> dict[int, int]:
@@ -1078,111 +1051,95 @@ def _transition_summary(rows: dict[str, list[float]]) -> dict:
 
 def validate_adaptive_artifacts(control_dir: Path, treatment_dir: Path,
                                 records: list[dict]) -> dict:
+    """Check the depth, the drawn fields and the map of both runs, frame by frame.
+
+    An inferred depth is the control's. A kept one is that of the frame before, and so are the
+    fields and the state made of it.
+    """
     reuse_owner_ages = _authenticated_reuse_owner_ages(records)
-    control = indexed_files(control_dir, "raw_", ".f32")
-    treatment = indexed_files(treatment_dir, "raw_", ".f32")
-    expected = {record["frame_id"] for record in records}
-    if set(control) != expected or set(treatment) != expected:
-        raise EvidenceError("raw depth artifacts do not cover the exact trace frame set")
-    control_final = indexed_files(control_dir, "final_parallax_", ".f32")
-    treatment_final = indexed_files(treatment_dir, "final_parallax_", ".f32")
-    if set(control_final) != expected or set(treatment_final) != expected:
-        raise EvidenceError("final-parallax artifacts do not cover the exact trace frame set")
+    contract = load_json(control_dir / "contract.json")
+    layout = width, height, _ = scene_field_layout(contract)
+    observations = {record["frame_id"]: record["observation_timestamp_us"] for record in records}
+    owners = {frame_id: observations[frame_id - reuse_owner_ages.get(frame_id, 0)] for frame_id in observations}
+    files = {}
+    for role, directory, depth_observations in (
+            ("control", control_dir, observations), ("treatment", treatment_dir, owners)):
+        try:
+            files[role] = harness_contract.frame_files(directory, harness_contract.FRAME_FILES, observations)
+            for path in files[role]["raw_"].values():
+                if Path(path).stat().st_size != width * height * 4:
+                    raise ValueError(f"{path} is not a depth of {width}x{height}")
+            map_shape = load_json(directory / "warp_map_shape.json")
+            harness_contract.validate_warp_map_shape(
+                map_shape, {(record["source_width"], record["source_height"]) for record in records},
+                run_eval.image_size_set(files[role]["sbs_"].values()),
+                run_eval.image_size_set(files[role]["warp_mask_"].values()))
+            harness_contract.check_drawn_frames(files[role], contract, map_shape, depth_observations)
+        except (OSError, ValueError) as exc:
+            raise EvidenceError(f"{role}: {exc}") from exc
 
-    control_contract = load_json(control_dir / "contract.json")
-    provenance = control_contract.get("raw_model_provenance")
-    if not isinstance(provenance, dict):
-        raise EvidenceError("control contract lacks raw field shape provenance")
-    width, height = provenance.get("raw_width"), provenance.get("raw_height")
-    if (not isinstance(width, int) or isinstance(width, bool) or width <= 0 or
-            not isinstance(height, int) or isinstance(height, bool) or height <= 0):
-        raise EvidenceError("control contract has invalid raw field dimensions")
-    expected_values = width * height
-    expected_bytes = expected_values * np.dtype("<f4").itemsize
-
-    infer_current_equal = 0
-    reuse_previous_equal = 0
-    previous_treatment_hash = None
-    previous_treatment_final = None
-    held_previous_final_equal = 0
+    kept_field_frames = 0
     transition_rows = {
-        role: {
-            "final_step_mae": [],
-            "final_jerk_mae": [],
-        }
-        for role in ("control", "treatment")
-    }
-    transition_state = {
-        role: {"final": None, "step": None}
-        for role in ("control", "treatment")
-    }
+        role: {"scene_step_mae": [], "scene_jerk_mae": []} for role in files}
+    previous_scene = dict.fromkeys(files)
+    previous_step = dict.fromkeys(files)
 
-    def record_transitions(role: str, final: np.ndarray) -> None:
-        state = transition_state[role]
-        if state["final"] is not None:
-            step = np.subtract(final, state["final"], dtype=np.float32)
-            transition_rows[role]["final_step_mae"].append(
+    def record_transitions(role: str, scene: np.ndarray) -> None:
+        if previous_scene[role] is not None:
+            step = np.subtract(scene, previous_scene[role], dtype=np.float32)
+            transition_rows[role]["scene_step_mae"].append(
                 float(np.mean(np.abs(step), dtype=np.float64)))
-            if state["step"] is not None:
-                jerk = np.subtract(step, state["step"], dtype=np.float32)
-                transition_rows[role]["final_jerk_mae"].append(
+            if previous_step[role] is not None:
+                jerk = np.subtract(step, previous_step[role], dtype=np.float32)
+                transition_rows[role]["scene_jerk_mae"].append(
                     float(np.mean(np.abs(jerk), dtype=np.float64)))
-            state["step"] = step
-        state["final"] = final
+            previous_step[role] = step
+        previous_scene[role] = scene
 
-    hashes = {}
+    raw_hashes = {}
+    previous_drawn = None
     for record in records:
         frame_id = record["frame_id"]
-        for path in (control[frame_id], treatment[frame_id]):
-            if path.stat().st_size != expected_bytes:
-                raise EvidenceError(
-                    f"raw depth artifact {path} is misaligned with {width}x{height}")
-        control_hash = sha256_file(control[frame_id])
-        treatment_hash = sha256_file(treatment[frame_id])
-        control_final_values = _load_parallax_field(
-            control_final[frame_id], expected_values)
-        treatment_final_values = _load_parallax_field(
-            treatment_final[frame_id], expected_values)
+        reused = record["depth"] == TRACE_DEPTH_REUSE
+        for role in files:
+            record_transitions(role, load_scene_field(files[role]["base_parallax_"][frame_id], layout))
 
-        if record["depth"] == TRACE_DEPTH_INFER:
-            if treatment_hash != control_hash:
+        raw_hashes[frame_id] = sha256_file(Path(files["treatment"]["raw_"][frame_id]))
+        drawn = {
+            prefix: sha256_file(Path(files["treatment"][prefix][frame_id]))
+            for prefix in harness_contract.DRAWN_FIELD_FILES}
+        if not reused:
+            if raw_hashes[frame_id] != sha256_file(Path(files["control"]["raw_"][frame_id])):
                 raise EvidenceError(f"infer frame {frame_id} raw depth differs from force control")
-            infer_current_equal += 1
         else:
-            if previous_treatment_hash is None or treatment_hash != previous_treatment_hash:
+            if raw_hashes[frame_id] != raw_hashes[frame_id - 1]:
                 raise EvidenceError(f"reuse frame {frame_id} did not retain previous raw depth")
-            reuse_previous_equal += 1
             # The text is observed again on a reuse (the trace check above holds every record
-            # to that); the scene's final field has no text in it and is kept with the depth.
-            if (previous_treatment_final is None or
-                    not _bit_exact(treatment_final_values, previous_treatment_final)):
+            # to that). The fields have no text in them and are kept with the depth.
+            changed = sorted(prefix for prefix in drawn if drawn[prefix] != previous_drawn[prefix])
+            if changed:
                 raise EvidenceError(
-                    f"held frame {frame_id} did not retain previous atomic final field")
-            held_previous_final_equal += 1
-
-        record_transitions("control", control_final_values)
-        record_transitions("treatment", treatment_final_values)
-        previous_treatment_hash = treatment_hash
-        previous_treatment_final = treatment_final_values
-        hashes[frame_id] = treatment_hash
+                    f"reuse frame {frame_id} did not retain the previous {', '.join(changed)}")
+            kept_field_frames += 1
+        previous_drawn = drawn
 
     transitions = {
         role: _transition_summary(rows) for role, rows in transition_rows.items()
     }
-    control_step = transitions["control"]["final_step_mae"]["p95"]
-    treatment_step = transitions["treatment"]["final_step_mae"]["p95"]
-    transitions["treatment_final_step_p95_vs_control"] = (
+    control_step = transitions["control"]["scene_step_mae"]["p95"]
+    treatment_step = transitions["treatment"]["scene_step_mae"]["p95"]
+    transitions["treatment_scene_step_p95_vs_control"] = (
         None if not control_step else treatment_step / control_step)
     return {
         "field_shape": {"width": width, "height": height, "dtype": "float32-le"},
-        "infer_current_raw_bit_exact_frames": infer_current_equal,
-        "reuse_previous_raw_bit_exact_frames": reuse_previous_equal,
-        "held_previous_final_parallax_bit_exact_frames": held_previous_final_equal,
+        "infer_current_raw_bit_exact_frames": len(records) - kept_field_frames,
+        "reuse_previous_raw_bit_exact_frames": kept_field_frames,
+        "reuse_previous_fields_bit_exact_frames": kept_field_frames,
         "authenticated_reuse_owner_ages": {
             str(frame_id): age for frame_id, age in reuse_owner_ages.items()
         },
         "transition_metrics": transitions,
-        "treatment_raw_sha256": hashes,
+        "treatment_raw_sha256": raw_hashes,
     }
 
 
@@ -1199,19 +1156,6 @@ def frame_summary(values: list[float]) -> dict:
         "p50": float(np.percentile(array, 50)),
         "p95": float(np.percentile(array, 95)),
         "max": float(np.max(array)),
-    }
-
-
-def final_field_gate(artifact_checks: dict) -> dict:
-    """Summarize the direct-render invariant already enforced while loading artifacts."""
-    reuse_ages = artifact_checks["authenticated_reuse_owner_ages"]
-    held = artifact_checks["held_previous_final_parallax_bit_exact_frames"]
-    if held != len(reuse_ages):
-        raise EvidenceError("final-field proof does not cover every authenticated depth reuse")
-    return {
-        "status": "pass",
-        "authenticated_reuse_frames": len(reuse_ages),
-        "bit_exact_atomic_final_holds": held,
     }
 
 
@@ -1320,7 +1264,6 @@ def html_report(payload: dict) -> str:
         summary = clip["comparison"]["summary"]
         checks = clip["adaptive_artifact_checks"]
         transitions = checks["transition_metrics"]["treatment"]
-        final_gate = clip["final_field_gate"]
         transaction_perf = clip["performance"]["stages"][
             "depth_conditional_transaction"]
 
@@ -1330,9 +1273,9 @@ def html_report(payload: dict) -> str:
             f"<td>{clip['frame_count']}</td>" +
             f"<td>{clip['dispositions']['infer']}</td>" +
             f"<td>{clip['dispositions']['reuse']}</td>" +
-            f"<td>{final_gate['bit_exact_atomic_final_holds']}</td>" +
-            f"<td>{number(transitions['final_step_mae']['p95'], 8)}</td>" +
-            f"<td>{number(transitions['final_jerk_mae']['p95'], 8)}</td>" +
+            f"<td>{checks['reuse_previous_fields_bit_exact_frames']}</td>" +
+            f"<td>{number(transitions['scene_step_mae']['p95'], 8)}</td>" +
+            f"<td>{number(transitions['scene_jerk_mae']['p95'], 8)}</td>" +
             f"<td>{number(transaction_perf['mean_delta_percent'], 2)}%</td>" +
             f"<td>{summary['scene_residual_delta_mae']['p95']:.4f}</td>" +
             f"<td>{summary['subtitle_band_residual_delta_mae']['p95']:.4f}</td>" +
@@ -1346,17 +1289,17 @@ th,td{border:1px solid #bbb;padding:.4rem;text-align:left}code{white-space:pre-w
 </style>
 <h1>Host SBS adaptive replay A/B</h1>
 <p><b>Verdict:</b> %s</p>
-<p>Every accepted depth reuse compares against the fixed last real-inference input and holds the depth
-and the scene's final field exactly; the frame's own text is observed again against the kept depth.
+<p>Every accepted depth reuse compares against the fixed last real-inference input and keeps the depth
+and the fields made of it bit for bit; the frame's own text is observed again against the kept depth.
 The detector alone decides reuse for an authenticated candidate; source age, the number of holds
 and text never force inference. Exact unchanged DDup deliveries submit no
-new observation. The atomic final field is sampled directly by the production renderer.
+new observation. The draw reads the fields as they were published.
 Image residuals are diagnostics; optional command-line bounds make them gates.</p>
 <table><thead><tr>
-<th>Clip</th><th>Frames</th><th>Infer</th><th>Reuse</th><th>Exact final holds</th>
-<th>Final step p95</th><th>Final jerk p95</th>
-<th>Transaction mean Î”</th>
-<th>Scene residual Î” p95</th><th>Subtitle-band residual Î” p95</th>
+<th>Clip</th><th>Frames</th><th>Infer</th><th>Reuse</th><th>Exactly kept fields</th>
+<th>Scene step p95</th><th>Scene jerk p95</th>
+<th>Transaction mean &Delta;</th>
+<th>Scene residual &Delta; p95</th><th>Subtitle-band residual &Delta; p95</th>
 <th>Control</th><th>Treatment</th></tr></thead><tbody>%s</tbody></table>
 <h2>Failures</h2><code>%s</code>""" % (
         html.escape(payload["verdict"]), "".join(rows),
@@ -1509,7 +1452,6 @@ def main(argv: list[str] | None = None) -> int:
                 source_shape, runtime_identity)
             artifact_checks = validate_adaptive_artifacts(
                 control_dir, treatment_dir, records)
-            final_gate = final_field_gate(artifact_checks)
             comparison = comparison_metrics(control_dir, treatment_dir, len(frames))
             performance = performance_comparison(control_dir, treatment_dir)
             dispositions = metadata["authenticated_device_dispositions"]
@@ -1540,7 +1482,6 @@ def main(argv: list[str] | None = None) -> int:
                 "dispositions": dispositions,
                 "subtitle_dispositions": metadata["authenticated_subtitle_dispositions"],
                 "adaptive_artifact_checks": artifact_checks,
-                "final_field_gate": final_gate,
                 "comparison": comparison,
                 "performance": performance,
                 "failures": clip_failures,

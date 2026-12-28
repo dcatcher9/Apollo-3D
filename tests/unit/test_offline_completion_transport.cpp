@@ -27,7 +27,8 @@ namespace {
       result.fields[index].type = sbs_adaptive_state::fields[index].json_type;
     }
     result.model = "owned-resolved-model";
-    result.pop_strength = 1.25;
+    result.depth_front = 4.5;
+    result.depth_behind = 1.2;
     result.depth_reuse_interval = 1;
     result.source_format = format;
     result.source_frame_count = count;
@@ -84,7 +85,8 @@ TEST(OfflineCompletionTransport, OwnsResolvedHeaderAndFrameEvidenceDespiteProduc
   produced_header.fields[0].name.clear();
   const auto received_header = channel.receive_header(0ms);
   EXPECT_EQ(received_header.model, "owned-resolved-model");
-  EXPECT_EQ(received_header.pop_strength, 1.25);
+  EXPECT_EQ(received_header.depth_front, 4.5);
+  EXPECT_EQ(received_header.depth_behind, 1.2);
   EXPECT_EQ(received_header.fields[0].name, sbs_adaptive_state::fields[0].name);
 
   auto produced_frame = frame();
@@ -133,14 +135,22 @@ TEST(OfflineCompletionTransport, AuthenticatesGeneratedHeaderIdentityLayoutAndRe
     {"missing model", [](auto &value) {
        value.model.clear();
      }},
-    {"nonfinite pop", [](auto &value) {
-       value.pop_strength = std::numeric_limits<double>::quiet_NaN();
+    {"nonfinite depth", [](auto &value) {
+       value.depth_front = std::numeric_limits<double>::quiet_NaN();
      }},
-    {"small pop", [](auto &value) {
-       value.pop_strength = 0.249;
+    {"negative depth", [](auto &value) {
+       value.depth_behind = -0.1;
      }},
-    {"large pop", [](auto &value) {
-       value.pop_strength = 2.501;
+    {"too much in front", [](auto &value) {
+       value.depth_front = 8.1;
+       value.depth_behind = 0.0;
+     }},
+    {"too much behind", [](auto &value) {
+       value.depth_behind = 3.2;
+     }},
+    {"too much together", [](auto &value) {
+       value.depth_front = 5.0;
+       value.depth_behind = 3.1;
      }},
     {"retired cadence", [](auto &value) {
        value.depth_reuse_interval = 2;
@@ -170,12 +180,15 @@ TEST(OfflineCompletionTransport, AuthenticatesGeneratedHeaderIdentityLayoutAndRe
     EXPECT_NO_THROW(channel.publish_header(header()));
     EXPECT_EQ(channel.receive_header(0ms).source_frame_count, 1u);
   }
-  for (const double boundary : {0.25, 2.5}) {
+  for (const auto &[front, behind] : {std::pair {0.0, 0.0}, {8.0, 0.0}, {4.9, 3.1}}) {
     completion_channel_t channel;
     auto valid = header();
-    valid.pop_strength = boundary;
+    valid.depth_front = front;
+    valid.depth_behind = behind;
     channel.publish_header(std::move(valid));
-    EXPECT_EQ(channel.receive_header(0ms).pop_strength, boundary);
+    const auto received = channel.receive_header(0ms);
+    EXPECT_EQ(received.depth_front, front);
+    EXPECT_EQ(received.depth_behind, behind);
   }
 }
 

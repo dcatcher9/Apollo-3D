@@ -578,13 +578,6 @@
     "end_session_confirm": "Bu bilgisayardaki geçerli oturum sonlandırılsın mı? Bağlı cihazın bağlantısı kesilecek."
   },
   "local_monitor_session": {
-    "strength_default": "Varsayılan",
-    "closer": "Yakına",
-    "farther": "Uzağa",
-    "less_depth": "Az derinlik",
-    "more_depth": "Çok derinlik",
-    "screen": "Ekran",
-    "viewer": "Siz",
     "help": "Nasıl çalışır",
     "connect": "Gözlüğü bağlayıp yerel ekran ayarlarında AR gözlüğü olarak seçin.",
     "other_displays": "Diğer ekranlar",
@@ -612,13 +605,6 @@
     "source_label": "3D kaynağı",
     "source_game_desc": "Oyunun kendi stereosunu Sunshine 3D eklentisiyle ReShade üzerinden gösterir. Uyumlu bir oyun olmadan görüntü düz kalır.",
     "source_host_desc": "Masaüstündeki her şeyi Sunshine'ın yapay zekâ işlem hattıyla dönüştürür.",
-    "strength_label": "3D gücü",
-    "strength_desc": "Hemen uygulanır, 3D çalışırken de. Her yerel ekran kendi gücünü korur.",
-    "strength_game_desc": "Oyundaki Sunshine 3D eklenti panelinde ayarlanan gücü ölçekler: 1.75 onu olduğu gibi bırakır. Hemen uygulanır, 3D çalışırken de.",
-    "strength_failed": "3D gücü değiştirilemedi: {error}",
-    "placement_label": "Daha yakın / daha uzak",
-    "placement_desc": "Tüm görüntüyü size doğru (pozitif) veya sizden uzağa (negatif) taşır. 3D çalışırken de hemen uygulanır. Her yerel ekran kendi konumunu korur.",
-    "placement_failed": "3D konumu değiştirilemedi: {error}",
     "starting": "Başlatılıyor…",
     "start_3d": "3D'yi başlat",
     "returning": "Dönülüyor…",
@@ -895,6 +881,11 @@
     "third_party_notice": "Üçüncü Taraf Bildirimi",
     "support": "Destek",
     "project": "Proje"
+  },
+  "stereo_depth": {
+    "default": "Varsayılan",
+    "screen": "Ekran",
+    "viewer": "Siz"
   },
   "theme": {
     "light": "Açık",

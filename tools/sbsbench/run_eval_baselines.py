@@ -7,7 +7,7 @@ import os
 import re
 from typing import Any, Collection, Iterable, Mapping
 
-from run_eval_schema import BASELINE_SNAPSHOT_SCHEMA, RETIRED_BASELINE_META_KEYS, sha256_json
+from run_eval_schema import BASELINE_SNAPSHOT_SCHEMA, sha256_json
 
 
 def _validate_baseline_manifest(
@@ -33,11 +33,6 @@ def _validate_baseline_manifest(
     if meta.get("git_dirty") is not False:
         raise ValueError(
             f"{clip}: committed baseline was produced from a dirty or unauthenticated worktree")
-    retired = sorted(RETIRED_BASELINE_META_KEYS.intersection(meta))
-    if retired:
-        raise ValueError(
-            f"{clip}: committed baseline still claims retired Host SBS V1 controls {retired}; "
-            "regenerate it with the canonical V2 evaluator")
     required = {**required_common, "clip_sha1": clip_hashes[clip]}
     mismatches = {}
     for key, value in required.items():
@@ -131,48 +126,11 @@ def baseline_required_context(candidate_meta: dict[str, Any]) -> dict[str, Any]:
         "depth_model_url": candidate_meta.get("depth_model_url"),
         "preprocess_source_closure_sha256":
             candidate_meta.get("preprocess_source_closure_sha256"),
-        "parallax_v2_source_closure_sha256":
-            candidate_meta.get("parallax_v2_source_closure_sha256"),
-        "parallax_v2_renderer_source_closure_sha256":
-            candidate_meta.get("parallax_v2_renderer_source_closure_sha256"),
+        "parallax_v2_live": candidate_meta.get("parallax_v2_live"),
         "eval_schema": candidate_meta.get("eval_schema"),
         "depth_step": candidate_meta.get("depth_step"),
-        "depth_compensation": candidate_meta.get("depth_compensation"),
-        # Inference-producing runs require the joined CUDA wrapper. Reference replays that run no
-        # TensorRT inference record false; those two provenance classes are not interchangeable.
-        "cuda_graph": candidate_meta.get("cuda_graph"),
-        "parallax_v2_render": candidate_meta.get("parallax_v2_render"),
-        "parallax_v2_live": candidate_meta.get("parallax_v2_live"),
         "conf_sha256": candidate_meta.get("conf_sha256"),
         "metric_sha256": candidate_meta.get("metric_sha256"),
         "metric_runtime": candidate_meta.get("metric_runtime"),
         "observation_timeline_artifacts": candidate_meta.get("observation_timeline_artifacts"),
     }
-
-
-_NO_CUDA_GRAPH_BASELINE = object()
-
-
-def validate_cuda_graph_execution_mode(
-        requested: Any,
-        captured: Any,
-        baseline_captured: Any = _NO_CUDA_GRAPH_BASELINE) -> bool:
-    """Fail closed when requested, observed, or baseline TensorRT launch modes differ."""
-    if not isinstance(requested, bool):
-        raise ValueError("cuda_graph request must be boolean")
-    if not isinstance(captured, bool):
-        raise ValueError("cuda_graph_captured must be a boolean harness result")
-    if captured != requested:
-        raise ValueError(
-            "CUDA graph execution did not match the requested mode "
-            f"(requested={requested}, captured={captured}); refusing to mix "
-            "joined-wrapper and no-inference/invalid execution provenance")
-    if baseline_captured is not _NO_CUDA_GRAPH_BASELINE:
-        if not isinstance(baseline_captured, bool):
-            raise ValueError(
-                "committed baseline cuda_graph_captured must be boolean")
-        if baseline_captured != captured:
-            raise ValueError(
-                "committed baseline CUDA graph execution mode differs from the "
-                f"candidate (baseline={baseline_captured}, candidate={captured})")
-    return captured

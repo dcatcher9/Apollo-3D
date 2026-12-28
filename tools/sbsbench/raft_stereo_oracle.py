@@ -28,8 +28,10 @@ from PIL import Image
 
 if __package__:
     from .oracle_common import repository_revision as _git_revision, sha256 as _sha256
+    from .sbsbench_io import load_warp_mapping
 else:
     from oracle_common import repository_revision as _git_revision, sha256 as _sha256
+    from sbsbench_io import load_warp_mapping
 
 
 SCHEMA = 1
@@ -173,8 +175,9 @@ def _vertical_correspondence(left: np.ndarray, right: np.ndarray, disparity: np.
 def exact_left_to_right_disparity(mapping: np.ndarray, shape: dict,
                                   monotonic_tolerance_pct: float = 1.0
                                   ) -> tuple[np.ndarray, np.ndarray]:
-    """Invert the exact right-eye source-U map onto left-eye output coordinates.
+    """Invert the source columns of the right eye's map onto left-eye output coordinates.
 
+    ``mapping`` has the columns only.  Both eyes show the same source row at the same source column.
     Only rows whose rendered right-eye map is overwhelmingly monotonic are used.  Clamped,
     folded, repeated, or off-source mappings are intentionally invalid: in those regions the
     rendered image has no unique correspondence and Apollo's exact topology metrics are the
@@ -414,12 +417,7 @@ def _mapping_for_sbs(path: Path) -> tuple[np.ndarray, dict] | tuple[None, None]:
     if not mapping_path.is_file() or not shape_path.is_file():
         return None, None
     shape = json.loads(shape_path.read_text(encoding="utf-8"))
-    expected = int(shape["height"]) * int(shape["width"])
-    mapping = np.fromfile(mapping_path, dtype="<f4")
-    if mapping.size != expected:
-        raise RuntimeError(
-            f"warp map has {mapping.size} floats, expected {expected}: {mapping_path}")
-    return mapping.reshape(int(shape["height"]), int(shape["width"])), shape
+    return load_warp_mapping(mapping_path, shape)[..., 0], shape
 
 
 def _iter_inputs(inputs: Iterable[Path]) -> list[Path]:

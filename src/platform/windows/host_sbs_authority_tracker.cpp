@@ -253,6 +253,7 @@ namespace platf::dxgi {
       (attribution.observed_authority.interactive_move_size || attribution.awaiting_browser_frame) && subtitle_context_.eligible();
     attribution.test_instance = test_context ? test_context->instance : 0u;
     attribution.subtitle_text_given = subtitle_context_.kind() == models::host_subtitle_context::kind_e::game_text;
+    attribution.video_player = subtitle_context_.kind() == models::host_subtitle_context::kind_e::registered_video_player;
     // A text game's text is positioned text like a video's: its frames need the Host path's
     // window region of the game, which is what keeps or revokes a completed result when the
     // game's picture moves.

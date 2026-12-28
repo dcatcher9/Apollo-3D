@@ -23,6 +23,7 @@
 
 // local includes
 #include "src/config.h"
+#include "src/stereo_depth.h"
 #include "src/video_depth_estimator.h"
 #include "sbs_debug_dump_border.h"
 
@@ -44,14 +45,17 @@ namespace platf::sbs_debug {
     std::uint64_t conversion_frame = 0, model_frame = 0, observation_us = 0;
     std::uint64_t context_address = 0, pixel_shader_address = 0;
     std::array<std::uint64_t, 4> colour_key {};
-    /// The source view and its resource, the per-eye field and the context.
+    /// The source view and its resource, the Base view and the context.
     std::array<std::uint64_t, 4> actual_role_pointers {};
     std::array<std::uint32_t, 4> analysis_source_rect {};
     std::string program = "not-observed", pixel_shader_closure;
     std::string unavailable_reason = "no successful attributable draw";
+    /// The completed mask of the picture's own text pixels, when the draw used it.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> matte;
     Microsoft::WRL::ComPtr<ID3D11Buffer> geometry_constants, subtitle_constants;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> eyes;
+    /// What the letters were drawn from, as bound at t8 to t11: LetterMap, LetterInk,
+    /// LetterBehind and LetterShift. All four or none: a picture without text binds none.
+    std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, 4> letters;
     bool focus_requested = false;
     std::string focus_text_context;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> focus_routes, focus_stats;
@@ -60,7 +64,9 @@ namespace platf::sbs_debug {
 
     void release_resources() noexcept {
       matte.Reset();
-      eyes.Reset();
+      for (auto &view : letters) {
+        view.Reset();
+      }
       focus_routes.Reset();
       focus_stats.Reset();
       game_original.Reset();
@@ -106,49 +112,34 @@ namespace platf::sbs_debug {
   }
 
   /**
-   * @brief One exact, completed Host-SBS frame and all optional diagnostic render passes that
-   *        belong to it.
+   * @brief One completed Host 3D picture, what its depth was made from, and what its draw used.
    *
-   * model_input and raw_depth are immutable estimator snapshots. warp_depth is a non-owning alias
-   * used only to prove that production V2 consumed v2_final_parallax; it is never staged or
-   * serialized separately. Geometry authority is that field plus the depth_input_region
-   * scale/outside-collar embedding for ROI-local source-U. The
-   * adaptive_state/depth_frame_state pair is optional comparison-only evidence from the retained
-   * depth-health state; it never authorizes a dump or controls live geometry. The immutable V2
-   * candidate feeds v2_vertical_majorant (the exact upper-envelope diagnostic) and
-   * v2_vertical_conditioned (the fixed 75/25 vertical share), then the row majorant produces
-   * v2_final_parallax, the scene's field. Text is never written into a field: the text mask
-   * marks the band pixels that are text, every marked pixel is protected by the draw, and the
-   * plane the draw holds them at comes from the scene under them. The subtitle members below are
-   * the records of that protection: the plane's state, the condition the draw reads, the
-   * identity of the observation the mask is of, and the band the mask was made from. The matte
-   * itself is recorded with the actual draw. In ROI mode the field remains crop-local and is not
-   * by itself a full-source position field.
-   * v2_coordinate is allocated and written only for this explicit
-   * dump; it is never a live resource. V2 supplies an exact fixed-point inverse warp_map when its
-   * matching dump-only
-   * shader is available. V2 has no internal owner/fill mask; warp_mask attributes only inverse
-   * samples outside the finite source interval that the live renderer clamps to the nearest
-   * boundary column.
+   * Everything belongs to one observation, matched_frame_id. Base is the scene's shift for one
+   * eye. The two fields the draw looks the picture up with travel with the Base view, and the
+   * dumper takes them from there (host_sbs_eye_field::companions). No field changes under a
+   * text: the mask only says which pixels are letters, and the pieces the draw laid over the
+   * scene are in actual_draw. Inside a video the fields are relative to the analysed rectangle
+   * of depth_input_region; the map and the mask picture always cover the whole output.
    */
   struct frame {
     ID3D11ShaderResourceView *source = nullptr;
-    /** Exact full-frame or whole-ROI color texture submitted to DAV2. */
+    /** The colour picture the depth network was given: the whole source or the video in it. */
     ID3D11ShaderResourceView *depth_input_source = nullptr;
     ID3D11ShaderResourceView *model_input = nullptr;
     ID3D11ShaderResourceView *raw_depth = nullptr;
-    ID3D11ShaderResourceView *warp_depth = nullptr;
+    /** Optional: how usable the network's answers were (DepthHealthState). No geometry reads it. */
     ID3D11ShaderResourceView *adaptive_state = nullptr;
-    ID3D11ShaderResourceView *depth_frame_state = nullptr;
+    /** The scene's shift for one eye (Base), with the eyes' field and the rows as companions. */
+    ID3D11ShaderResourceView *base_parallax = nullptr;
+    /** The Base view the draw had bound. A package is written only when it is base_parallax. */
+    ID3D11ShaderResourceView *drawn_base = nullptr;
+    /** The record the fields were made with: one DepthFieldState. */
+    ID3D11ShaderResourceView *v2_state = nullptr;
+    /** Where each output pixel looks into the source: R32G32_FLOAT, both 0 to 1 inside it. */
     ID3D11ShaderResourceView *warp_map = nullptr;
+    /** Red where an output pixel looks beside the source, green where letters cover the scene. */
     ID3D11ShaderResourceView *warp_mask = nullptr;
     ID3D11ShaderResourceView *sbs = nullptr;
-    ID3D11ShaderResourceView *v2_coordinate = nullptr;
-    ID3D11ShaderResourceView *v2_candidate_parallax = nullptr;
-    ID3D11ShaderResourceView *v2_vertical_majorant = nullptr;
-    ID3D11ShaderResourceView *v2_vertical_conditioned = nullptr;
-    /** The scene's parallax field after the limiter. Text is never written into it. */
-    ID3D11ShaderResourceView *v2_final_parallax = nullptr;
     /** The identity of the observation the text mask is of: 32 words. */
     ID3D11ShaderResourceView *text_identity = nullptr;
     /** The band the mask was made from, at native size, as display colour. */
@@ -161,8 +152,6 @@ namespace platf::sbs_debug {
     /** The mask network's picture of the frame, the trained shape it was read at; zero for a given mask. */
     std::uint32_t text_mask_width = 0u, text_mask_height = 0u;
     ID3D11ShaderResourceView *gpu_trace_ring = nullptr;
-    ID3D11ShaderResourceView *v2_state = nullptr;
-    ID3D11ShaderResourceView *v2_frame_stats = nullptr;
     std::shared_ptr<const models::raw_model_provenance_t> raw_model_provenance;
     std::shared_ptr<const models::composite_depth_runtime_provenance_t>
       composite_depth_runtime_provenance;
@@ -178,7 +167,10 @@ namespace platf::sbs_debug {
     int field_height = 0;
     models::depth_tensor_content_rect_t field_content {};
     std::uint64_t matched_frame_id = 0;
-    /** Source transaction time from the matched publication; reused geometry retains its own clock. */
+    /**
+     * Time of the picture shown. The state has the time of the picture its depth was made from,
+     * which is earlier when that depth was kept.
+     */
     std::uint64_t matched_observation_timestamp_us = 0;
     /** Exact authenticated analysis domain bound to every model/depth/parallax artifact. */
     models::depth_input_region_t depth_input_region {};
@@ -200,14 +192,9 @@ namespace platf::sbs_debug {
     bool parallax_v2_producer_active = false;
     bool parallax_v2_render_selected = false;
     std::string parallax_v2_live_renderer_source_closure_sha256;
-    float parallax_v2_raw_coordinate_scale = 0.0f;
-    float parallax_v2_requested_pop_strength = 0.0f;
-    float parallax_v2_requested_gain = 0.0f;
-    float parallax_v2_window_multiplier = 1.0f;
-    float parallax_v2_zero_adjustment = 0.0f;
-    bool parallax_v2_volume = false;
-    int parallax_v2_volume_percent = -1;
-    std::uint32_t parallax_v2_joint_plane_mode = models::depth_coordinate_v2::adaptive_policy_id;
+    /** The setting the fields were laid out with, and the multiplier of a video window. */
+    stereo_depth::setting_t depth_setting {};
+    float window_multiplier = 1.0f;
     models::input_color_space color_space {};
     std::string depth_model;
     actual_draw_evidence actual_draw;
@@ -262,10 +249,11 @@ namespace platf::sbs_debug {
      */
     void poll_pending_readback(ID3D11DeviceContext *ctx) noexcept;
 
-    /** Arm dump-only geometry for the requested matched frame.
+    /**
+     * @brief Arm dump-only geometry for the requested matched frame.
      *
-     * Camera validity is checked from the same staged V2 state bytes as the rest of the
-     * package. This preparation step deliberately performs no GPU readback or synchronization.
+     * This step does no GPU readback or synchronization: whether the state is valid is read from
+     * the same staged bytes that go into the package.
      */
     bool prepare_requested_v2_frame(std::uint64_t matched_frame_id) noexcept;
 
