@@ -50,13 +50,6 @@ float DepthFieldStep(float from, float to, float value) {
     return t * t * (3.0f - 2.0f * t);
 }
 
-// The pull-in goes on from the last picture's answer. After a cut or a large step of the setting
-// that is too far off, so the coarser grids are solved first.
-bool DepthFieldStartsAnew(DepthFieldState state) {
-    return state.restart != 0u ||
-        abs(in_front * window - state.in_front * state.window) + abs(behind * window - state.behind * state.window) > 0.25f;
-}
-
 // Where the far end stands, as a shift.
 float DepthFieldFarShift(float page) {
     return -behind * page * window / 200.0f;

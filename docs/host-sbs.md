@@ -100,8 +100,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 57 | `2d908f688fc84f146dd631f5018267f06a9f7f78ff6a37603efdb4d164db0059` |
-| `parallax_v2_live_renderer` | 2 | `1f5f080f8c690364de180271dd7991e881bcc4115e28ee95eaa78248be54cf78` |
+| `parallax_v2_producer` | 57 | `34e02bc186915b7fb5201627c0bff7aee70c400a49cd982c1d5cfb9ff1a8498c` |
+| `parallax_v2_live_renderer` | 2 | `84b758eb2a0e4b6cb85d51f3044b45d703149018b1707b61bf7d2fa340dc4f21` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -142,18 +142,25 @@ the shaders named here, each of which says at its head what it does.
 
 `B = In front + Behind`, `P = Behind`, both in percent of the picture's width between the two eyes.
 
-1. **Calm** (`depth_field_range_cs.hlsl`). The network's depth trembles. Where a neighbourhood
-   of about 24 cells hardly changes, the depth follows with a time constant of 0.4 s; where it
-   changes much, at once. A single place follows at once too where the picture has changed there
-   as well: more than 3 of 255 between the means over 4 x 4 cells of this picture and of the
-   last one with a depth of its own. The means are signed, so film grain cancels out. A thing that
-   moves therefore leaves nothing of its depth behind. At a cut the depth is simply taken. A
-   value that is not finite is replaced by the kept one, everything else is held to 0..50.
+1. **Calm** (`depth_field_range_cs.hlsl`). The network's depth trembles, so where the picture
+   stands still the depth follows with a time constant of 0.4 s. The kept depth belongs to a
+   picture: a small grey copy of it, means over 4 x 4 cells, is kept beside the depth and follows
+   as fast as the depth does. The more of the picture's structure in 32 x 32 cells and a little
+   around them is new against that copy, the faster both follow: from a share of 0.4 on, and at
+   once from 0.8. What moves therefore takes its relief along, and slow movement adds up until it
+   counts. Another light is nothing new: before the two are compared, the copy gets the offset and
+   the gain, up to 3, that fit best. Nor is film grain: it is unrelated from one mean to the next,
+   and what each has for itself, up to 2.5 of 255, does not count. The depth also follows at once
+   where it changes much over a neighbourhood of about 24 cells, and at a single place where both
+   the depth and the picture, by more than 3 of 255, have changed, so a moving outline leaves
+   nothing behind. Weaker changes of the depth are mostly tremble and count for less than their
+   share. No movement is estimated. At a cut the depth is simply taken. A value that is not finite
+   is replaced by the kept one, everything else is held to 0..50.
 2. **Cut** (`depth_field_cut_cs.hlsl`). The picture itself decides, not the depth, on about
    48 x 27 points. More than 0.3 of the picture finds no similar piece within five points of the
    picture before; this share and the change of the colours are both more than 1.5 times what they
    were in the last 0.3 s; and the pictures differ by more than 5 of 255 on average. A cut resets
-   the calming, the range and the pull-in in the same picture. The state counts the cuts, and the
+   the calming and the range in the same picture. The state counts the cuts, and the
    [letters](#letters) follow that count.
 3. **Range** (`depth_field_range_cs.hlsl`). One fixed stereo camera: `t = (depth - F) / N`.
    The far and the near tail are the means of the farthest and the nearest 5 % of every third
@@ -166,12 +173,15 @@ the shaders named here, each of which says at its head what it does.
    `y = t - 0.32 sin(2 pi t) / (2 pi)`, straight on beyond both ends: the middle of a scene gets a
    third more depth, its two ends a third less.
 5. **Shapes** (`depth_field_shape_cs.hlsl`, `depth_field_shape_solve_cs.hlsl`). A correction `c`,
-   solved over the whole picture, makes weak sideways slopes inside surfaces stronger. Outlines
-   hold it at zero on both sides, so rims and background stay where the curve puts them, and
-   nothing is asked for up and down, because that bends upright lines. `r c` is added with
-   `r = sqrt(5 / B)` between 0.5 and 2: roundness follows the setting more gently than depth does.
-   The near end approaches 1.25 exponentially. Below 0.02 the result becomes
-   `0.02 exp((y - 0.02) / 0.02)` so points beyond the far tail still respect **Behind**.
+   solved over the whole picture, makes weak slopes inside surfaces stronger, sideways and up and
+   down alike, so what is round stays round. Outlines hold it at zero on both sides, so rims and
+   background stay where the curve puts them. A floor or a ceiling is no shape: where all slopes up
+   and down within about 60 cells go the same way nothing is asked for, because what stands there
+   would be dragged along. `r c` is added with `r = sqrt(5 / B)` between 0.5 and 2: roundness
+   follows the setting more gently than depth does. The near end is approached, never reached: a
+   surface alone ends below 1.15, with the shapes on it below 1.25, so a face in front of
+   everything keeps its relief. Below 0.02 the result becomes `0.02 exp((y - 0.02) / 0.02)` so
+   points beyond the far tail still respect **Behind**.
 6. **Shift.** `d = B a y / 1.15 - P a` in percent for both eyes together, and
    `s = d * window / 200` for one eye as a share of the width. This is `Base`.
 
@@ -195,9 +205,17 @@ An output place looks into the source at `x = u -+ s + m(u, v)` and `y = v + n(u
 - `depth_field_height_cs.hlsl` solves `n`. Near things are drawn 4 to 5 % taller, each about its
   own middle, and what lies around gives way softly.
 
-Both are solved on every fourth cell; `m` goes on from the last picture's answer and is solved from
-nothing where a scene begins. `m` is then taken to every second and to every single cell with a few
-sweeps each, because a small error in it is seen as a step in the outline.
+Both are solved from nothing on every picture, so a thing that moves is drawn as large as one that
+stands still: first on a grid of a few hundred cells, then on finer and finer ones up to every
+fourth cell. `m` is then taken to every second and to every single cell with a few sweeps each,
+because a small error in it is seen as a step in the outline.
+
+Solving `m` afresh has a price: the depth beside an outline trembles, and the still surroundings
+would sway with it in both eyes alike, which no measure of the disparity shows. Before the finer
+grids `m` is therefore compared with the one used last, in means over 32 x 32 cells. Where it has
+moved by little it follows with a time constant of 0.4 s, and at once from 6 cells on. What is held
+back is smooth and at most about 1.5 cells, or 4 of 3840 pixels. After a cut and with another
+setting `m` is simply taken.
 
 ### The state record
 
@@ -2430,8 +2448,9 @@ profile. A transposed grid that disagrees with the selected domain fails authent
 - 98 % of 1200 clear cuts in 13 films are found in the very picture. A missed one leaves the depth
   0.1 to 0.4 % of the width off, and it settles within a second. A false one, about one in 37 s and
   almost always in flashes, lets the depth and the letters jump to their new place.
-- Thin things that move fast lose part of their depth for about two pictures, because the calming
-  looks at a neighbourhood of 24 cells.
+- The calming sees movement only in the picture. Where a surface and its surroundings have no
+  structure at all, its relief lags behind when it moves. So does the depth of a thin thing that is
+  as bright as what is behind it.
 - Flat drawings and patterns get less depth from the page factor.
 - The ROI route uses at most one current-output region. Chromium accessibility exposes a semantic
   element box, not exact composited visibility. When that route is unavailable, the generic

@@ -29,12 +29,9 @@ namespace models::host_sbs_depth_field {
     constexpr UINT colour_boxes = 216u;
     constexpr UINT tail_boxes = 2048u;
     constexpr UINT coarsest_cells = 512u;
-    constexpr UINT pull_rounds = 6u;
-    constexpr UINT pull_rounds_before_checking = 3u;  // then it is decided once more which outline links hold
+    constexpr UINT pull_rounds = 3u;  // on every fourth cell; before each it is decided which outline links hold
     constexpr UINT pull_smoothings = 2u;
     constexpr std::array<UINT, 2> pull_sweeps {4u, 6u};  // on the full grid, on every second cell
-    constexpr UINT pull_begin_rounds = 2u;  // on every coarser grid, where a scene begins
-    constexpr UINT extra_shape_rounds = 1u;
     constexpr UINT extra_height_rounds = 2u;
 
     constexpr UINT groups(UINT cells, UINT size = 8u) {
@@ -195,7 +192,9 @@ namespace models::host_sbs_depth_field {
     outputs_ = {};
 
     constexpr auto number = DXGI_FORMAT_R32_FLOAT;
+    constexpr auto two_numbers = DXGI_FORMAT_R32G32_FLOAT;
     constexpr auto four_numbers = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    constexpr auto two_halves = DXGI_FORMAT_R16G16_FLOAT;
     constexpr auto four_halves = DXGI_FORMAT_R16G16B16A16_FLOAT;
     const UINT w = area.width(), h = area.height();
     const UINT quarter_w = (w + 3u) / 4u, quarter_h = (h + 3u) / 4u;
@@ -213,7 +212,7 @@ namespace models::host_sbs_depth_field {
     rest_ = data(cut_point_limit, 4u, no_rest.data());
     tails_ = data(2u * tail_boxes + 2u, 4u, zeros.data());
     nearest_ = data(1u, 4u, zeros.data());
-    picture_before_ = data(quarter_w * quarter_h, 12u);
+    picture_kept_ = data(quarter_w * quarter_h, 4u);
     sizes_ = data(pass_limit, 16u);
     {
       D3D11_BUFFER_DESC desc {};
@@ -267,14 +266,20 @@ namespace models::host_sbs_depth_field {
 
     // --- range ---
     stage = stage_range;
-    const auto change = image(groups(w), groups(h), number, "change");
-    const auto moved = image(quarter_w, quarter_h, four_halves, "moved");
+    const auto small_picture = image(quarter_w, quarter_h, two_halves);
+    const auto structure = image(groups(w, 32u), groups(h, 32u), two_halves);
+    const auto change = image(groups(w), groups(h), two_halves, "change");
     const auto kept = image(w, h, number, "kept");
     kept_ = kept.uav;
     auto *const state = state_.srv.Get();
-    add(range_change, plain, {nullptr, nullptr, state, kept.srv.Get()}, {change.uav.Get()}, groups(change.width), groups(change.height), 0);
-    add(range_moved, plain, {nullptr, nullptr}, {nullptr, nullptr, nullptr, moved.uav.Get(), picture_before_.uav.Get()}, groups(quarter_w), groups(quarter_h), -1, 1);
-    add(range_calm, plain, {nullptr, nullptr, state, nullptr, change.srv.Get(), moved.srv.Get()}, {kept.uav.Get()}, groups(w), groups(h), 0);
+    add(range_picture, plain, {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, picture_kept_.srv.Get()},
+        {nullptr, nullptr, nullptr, small_picture.uav.Get()}, groups(quarter_w), groups(quarter_h), -1, 1);
+    add(range_structure, plain, {nullptr, nullptr, nullptr, nullptr, nullptr, small_picture.srv.Get()},
+        {nullptr, nullptr, nullptr, structure.uav.Get()}, structure.width, structure.height);
+    add(range_change, plain, {nullptr, nullptr, nullptr, kept.srv.Get(), nullptr, nullptr, structure.srv.Get()},
+        {nullptr, nullptr, nullptr, change.uav.Get()}, groups(change.width), groups(change.height), 0);
+    add(range_calm, plain, {nullptr, nullptr, state, nullptr, change.srv.Get(), small_picture.srv.Get()},
+        {kept.uav.Get(), nullptr, nullptr, nullptr, picture_kept_.uav.Get()}, groups(w), groups(h), 0);
     add(range_tails, plain, {nullptr, nullptr, nullptr, kept.srv.Get()}, {nullptr, tails_.uav.Get()}, groups((w + 2u) / 3u), groups((h + 2u) / 3u), 0, 1);
     add(range_state, plain, {}, {nullptr, tails_.uav.Get(), state_.uav.Get()}, 1u, 1u);
 
@@ -283,14 +288,14 @@ namespace models::host_sbs_depth_field {
     const auto slopes = image(w, h, four_halves, "slopes");
     const auto blurred = image(w, h, four_halves);
     const auto smooth = image(w, h, four_halves, "smooth");
-    std::array<image_t, 2> rims {image(quarter_w, quarter_h, number, "rims"), image(quarter_w, quarter_h, number)};
+    std::array<image_t, 2> rims {image(quarter_w, quarter_h, four_halves, "rims"), image(quarter_w, quarter_h, four_halves)};
     add(shape_slopes, plain, {kept.srv.Get(), state}, {slopes.uav.Get()}, groups(w), groups(h));
     add(shape_blur, grid(constants(full, {}, 0u, 0u)), {nullptr, nullptr, slopes.srv.Get()}, {blurred.uav.Get()}, groups(w), groups(h));
     add(shape_blur, grid(constants(full, {}, 0u, 1u)), {nullptr, nullptr, blurred.srv.Get()}, {smooth.uav.Get()}, groups(w), groups(h));
-    add(shape_rims, grid(constants(quarter)), {nullptr, nullptr, slopes.srv.Get()}, {nullptr, rims[0].uav.Get()}, groups(quarter_w), groups(quarter_h));
+    add(shape_rims, grid(constants(quarter)), {nullptr, nullptr, slopes.srv.Get()}, {rims[0].uav.Get()}, groups(quarter_w), groups(quarter_h));
     for (UINT mode = 0u; mode < 4u; ++mode) {
       add(shape_spread, grid(constants(quarter, {}, 0u, mode)), {nullptr, nullptr, nullptr, nullptr, rims[mode & 1u].srv.Get()},
-          {nullptr, rims[(mode + 1u) & 1u].uav.Get()}, groups(quarter_w), groups(quarter_h));
+          {rims[(mode + 1u) & 1u].uav.Get()}, groups(quarter_w), groups(quarter_h));
     }
 
     // Solves an equation from nothing: coarsest grid first, then finer and finer, then `extra` rounds.
@@ -301,7 +306,7 @@ namespace models::host_sbs_depth_field {
       std::vector<image_t> wish, start, x, left;
       std::vector<grid_constants_t> sizes;
     };
-    const auto solve = [&](const solver_t &solver, UINT extra) {
+    const auto solve = [&](const solver_t &solver, UINT extra = 0u) {
       const auto last = solver.levels.size() - 1u;
       const auto buffer = [&](std::size_t level, UINT parity, UINT mode) {
         auto values = solver.sizes[level];
@@ -370,8 +375,7 @@ namespace models::host_sbs_depth_field {
     solver_t shapes {shape_relax, shape_residual, shape_restrict, shape_restrict_wish, shape_small, shape_pair, levels_from(w, h)};
     prepare(shapes, "shapes", "shape_wish");
     {
-      // Up and down the picture hangs together four times as firmly: upright lines stay straight.
-      plain_links_t across {1.0, 1.0}, down {4.0, 4.0};
+      plain_links_t across {1.0, 1.0}, down {1.0, 1.0};
       plain_shares_t rows {1.0, 1.0}, columns {1.0, 1.0};
       std::vector<image_t> ties;
       for (std::size_t level = 0u; level < shapes.levels.size(); ++level) {
@@ -403,7 +407,7 @@ namespace models::host_sbs_depth_field {
         add(shape_coarsen, grid(shapes.sizes[level]), {ties[level].srv.Get()}, {nullptr, ties[level + 1u].uav.Get()}, groups(next.width), groups(next.height));
       }
     }
-    solve(shapes, extra_shape_rounds);
+    solve(shapes);
 
     // From here on the strength counts: these passes also run when only the setting has changed.
     runs = runs_e::also_new_setting;
@@ -422,7 +426,6 @@ namespace models::host_sbs_depth_field {
     const std::array<image_t, 3> sides {image(2u, h, number, "sides"), image(2u, second.height, number), image(2u, third.height, number)};
     const std::array<image_t, 3> equation {image(w, h, four_numbers, "equation"), image(second.width, second.height, four_numbers),
                                            image(third.width, third.height, four_numbers, "equation4")};
-    const auto held = image(third.width + 2u, third.height, number, "held");
     auto *const base_srv = base.srv.Get();
     auto *const nearest = nearest_.srv.Get();
     add(pull_gaps, plain, {base_srv, state, nearest}, {nullptr, nullptr, gaps.uav.Get()}, h, 1u);
@@ -483,58 +486,48 @@ namespace models::host_sbs_depth_field {
       }
     };
 
-    // Where a scene begins: the coarsest grid solved to the end, then finer and finer. The first
-    // link of each grid is the grid's own, so nothing leaks across an outline on the way.
-    runs = runs_e::always;
-    add(plan_begin, plain, {sizes_.srv.Get()}, {dispatches_uav_.Get(), nullptr, nullptr, state_.uav.Get()}, groups(pass_limit, 64u), 1u);
-    runs = runs_e::scene_begins;
-    std::vector<image_t> begin_equation {equation[2]}, begin_sides {sides[2]};
+    // The coarsest grid is solved to the end, then finer and finer ones. The first link of each grid
+    // is the grid's own, so nothing leaks across an outline on the way.
+    std::vector<image_t> equations {equation[2]}, edges {sides[2]};
     for (std::size_t level = 0u; level < last; ++level) {
       const auto next = levels[level + 1u];
-      begin_equation.push_back(image(next.width, next.height, four_numbers));
-      begin_sides.push_back(image(2u, next.height, number));
-      add(pull_coarser, pull_grid(level), {nullptr, nullptr, nullptr, nullptr, begin_sides[level].srv.Get(), begin_equation[level].srv.Get()},
-          {nullptr, begin_equation[level + 1u].uav.Get(), begin_sides[level + 1u].uav.Get()}, groups(next.width), groups(next.height));
+      equations.push_back(image(next.width, next.height, four_numbers));
+      edges.push_back(image(2u, next.height, number));
+      add(pull_coarser, pull_grid(level), {nullptr, nullptr, nullptr, nullptr, edges[level].srv.Get(), equations[level].srv.Get()},
+          {nullptr, equations[level + 1u].uav.Get(), edges[level + 1u].uav.Get()}, groups(next.width), groups(next.height));
     }
-    const auto raise = [&](std::size_t level) {
-      add(pull_raise, pull_grid(level, 0u, level == last ? 1u : 0u),
-          {nullptr, nullptr, nullptr, nullptr, begin_sides[level].srv.Get(), begin_equation[level].srv.Get(), nullptr, nullptr,
-           level < last ? answers[level + 1u].srv.Get() : nullptr},
-          {level < last ? answers[level].uav.Get() : nullptr, links[level].uav.Get(), wishes[level].uav.Get()}, groups(levels[level].width), groups(levels[level].height));
+    // An answer decides which outline links hold on a grid: the coarser grid's, which this grid then
+    // starts from, or this grid's own. Without one all of them hold.
+    const auto decide = [&](std::size_t level, const image_t *answer) {
+      const bool own = answer == &answers[level];
+      add(pull_system, pull_grid(level, 0u, !answer ? 1u : own ? 2u : 0u),
+          {nullptr, nullptr, nullptr, nullptr, edges[level].srv.Get(), equations[level].srv.Get(), nullptr, nullptr, answer ? answer->srv.Get() : nullptr},
+          {answer && !own ? answers[level].uav.Get() : nullptr, links[level].uav.Get(), wishes[level].uav.Get()},
+          groups(levels[level].width), groups(levels[level].height));
+      join(level);
     };
-    if (last > 0u) {
-      raise(last);
-      small();
-      for (std::size_t level = last - 1u; level > 0u; --level) {
-        raise(level);
-        join(level);
-        for (UINT turn = 0u; turn < pull_begin_rounds; ++turn) {
-          round(level);
-        }
-      }
-      raise(0u);
+    decide(last, nullptr);
+    small();
+    for (std::size_t level = last; level-- > 0u;) {
+      decide(level, &answers[level + 1u]);
+      round(level);
     }
-    runs = runs_e::also_new_setting;
-
-    for (UINT turn = 0u; turn < pull_rounds; ++turn) {
-      if (turn % pull_rounds_before_checking == 0u) {
-        add(pull_system, pull_grid(0u),
-            {nullptr, state, nullptr, nullptr, sides[2].srv.Get(), equation[2].srv.Get(), nullptr, nullptr, answers[0].srv.Get(), held.srv.Get()},
-            {nullptr, links[0].uav.Get(), wishes[0].uav.Get()}, groups(third.width), groups(third.height));
-        join(0u);
-      }
+    for (UINT turn = 1u; turn < pull_rounds; ++turn) {
+      decide(0u, &answers[0]);
       round(0u);
-      if ((turn + 1u) % pull_rounds_before_checking == 0u) {
-        add(pull_flags, pull_grid(0u),
-            {nullptr, nullptr, nullptr, nullptr, sides[2].srv.Get(), equation[2].srv.Get(), links[0].srv.Get(), nullptr, answers[0].srv.Get()},
-            {nullptr, nullptr, held.uav.Get()}, groups(third.width + 2u), groups(third.height));
-      }
     }
+    // The finer grids start from what follows the answer without its tremble.
+    const auto wide = image(groups(third.width), groups(third.height), number);
+    const auto steady = image(third.width, third.height, number, "steady");
+    add(pull_wide, pull_grid(0u), {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, steady.srv.Get(), answers[0].srv.Get()},
+        {nullptr, nullptr, wide.uav.Get()}, groups(wide.width), groups(wide.height));
+    add(pull_steady, pull_grid(0u), {nullptr, state, nullptr, nullptr, nullptr, nullptr, nullptr, wide.srv.Get(), answers[0].srv.Get()},
+        {steady.uav.Get()}, groups(third.width), groups(third.height));
     const std::array<image_t, 2> system {image(w, h, four_numbers), image(second.width, second.height, four_numbers)};
     const std::array<image_t, 2> finer {image(w, h, number, "pull"), image(second.width, second.height, number, "pull2")};
     for (std::size_t level = finer.size(); level-- > 0u;) {
       const auto size = level ? second : full;
-      const auto &coarser = level ? answers[0] : finer[1];
+      const auto &coarser = level ? steady : finer[1];
       add(pull_finish, grid(constants(size)),
           {nullptr, nullptr, nullptr, nullptr, sides[level].srv.Get(), equation[level].srv.Get(), nullptr, nullptr, coarser.srv.Get()},
           {finer[level].uav.Get(), system[level].uav.Get()}, groups(size.width), groups(size.height));
@@ -549,7 +542,7 @@ namespace models::host_sbs_depth_field {
 
     // --- height ---
     stage = stage_height;
-    const auto pooled = image(quarter_w, quarter_h, DXGI_FORMAT_R32G32_FLOAT);
+    const auto pooled = image(quarter_w, quarter_h, two_numbers);
     solver_t growth {height_relax, height_residual, height_restrict, height_restrict_wish, height_small, height_pair, levels_from(quarter_w, quarter_h)};
     prepare(growth, "growth", "height_wish");
     {
@@ -666,7 +659,7 @@ namespace models::host_sbs_depth_field {
         program = pass.program;
         context->CSSetShader(shaders_[program].Get(), nullptr, 0u);
       }
-      if (pass.runs == runs_e::scene_begins || (decision && pass.runs != runs_e::always)) {
+      if (decision) {
         context->DispatchIndirect(dispatches_.Get(), static_cast<UINT>(12u * index));
       } else {
         context->Dispatch(pass.x, pass.y, 1u);

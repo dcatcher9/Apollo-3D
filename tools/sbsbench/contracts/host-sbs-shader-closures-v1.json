@@ -23,15 +23,21 @@
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_field_range_change",
+      "name": "depth_field_range_picture",
       "source_file": "depth_field_range_cs.hlsl",
-      "source_entrypoint": "change_main",
+      "source_entrypoint": "picture_main",
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_field_range_moved",
+      "name": "depth_field_range_structure",
       "source_file": "depth_field_range_cs.hlsl",
-      "source_entrypoint": "moved_main",
+      "source_entrypoint": "structure_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_range_change",
+      "source_file": "depth_field_range_cs.hlsl",
+      "source_entrypoint": "change_main",
       "source_target": "cs_5_0"
     },
     {
@@ -161,12 +167,6 @@
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_field_pull_raise",
-      "source_file": "depth_field_pull_cs.hlsl",
-      "source_entrypoint": "raise_main",
-      "source_target": "cs_5_0"
-    },
-    {
       "name": "depth_field_pull_system",
       "source_file": "depth_field_pull_cs.hlsl",
       "source_entrypoint": "system_main",
@@ -203,9 +203,15 @@
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_field_pull_flags",
+      "name": "depth_field_pull_wide",
       "source_file": "depth_field_pull_cs.hlsl",
-      "source_entrypoint": "flags_main",
+      "source_entrypoint": "wide_main",
+      "source_target": "cs_5_0"
+    },
+    {
+      "name": "depth_field_pull_steady",
+      "source_file": "depth_field_pull_cs.hlsl",
+      "source_entrypoint": "steady_main",
       "source_target": "cs_5_0"
     },
     {
@@ -296,12 +302,6 @@
       "name": "depth_field_plan_dispatch",
       "source_file": "depth_field_plan_cs.hlsl",
       "source_entrypoint": "dispatch_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "depth_field_plan_begin",
-      "source_file": "depth_field_plan_cs.hlsl",
-      "source_entrypoint": "begin_main",
       "source_target": "cs_5_0"
     },
     {
@@ -558,8 +558,9 @@
         "depth_field_cut_picture",
         "depth_field_cut_match",
         "depth_field_cut_decide",
+        "depth_field_range_picture",
+        "depth_field_range_structure",
         "depth_field_range_change",
-        "depth_field_range_moved",
         "depth_field_range_calm",
         "depth_field_range_tails",
         "depth_field_range_state",
@@ -581,14 +582,14 @@
         "depth_field_pull_sides",
         "depth_field_pull_equation",
         "depth_field_pull_coarser",
-        "depth_field_pull_raise",
         "depth_field_pull_system",
         "depth_field_pull_add",
         "depth_field_pull_relax",
         "depth_field_pull_rest",
         "depth_field_pull_small",
         "depth_field_pull_pair",
-        "depth_field_pull_flags",
+        "depth_field_pull_wide",
+        "depth_field_pull_steady",
         "depth_field_pull_finish",
         "depth_field_pull_sweep",
         "depth_field_height_pool",
@@ -604,14 +605,13 @@
         "depth_field_height_pair",
         "depth_field_eyes",
         "depth_field_plan_dispatch",
-        "depth_field_plan_begin",
         "depth_field_plan_done",
         "depth_field_history",
         "host_sbs_text_mask_preprocess",
         "host_sbs_text_identity",
         "host_sbs_text_mask_resolve"
       ],
-      "source_closure_sha256": "2d908f688fc84f146dd631f5018267f06a9f7f78ff6a37603efdb4d164db0059"
+      "source_closure_sha256": "34e02bc186915b7fb5201627c0bff7aee70c400a49cd982c1d5cfb9ff1a8498c"
     },
     {
       "name": "near_identical_detector",
@@ -635,7 +635,7 @@
         "parallax_v2_live_renderer",
         "sbs_reprojection_vertex"
       ],
-      "source_closure_sha256": "1f5f080f8c690364de180271dd7991e881bcc4115e28ee95eaa78248be54cf78"
+      "source_closure_sha256": "84b758eb2a0e4b6cb85d51f3044b45d703149018b1707b61bf7d2fa340dc4f21"
     },
     {
       "name": "parallax_v2_p010_y",

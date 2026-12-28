@@ -160,7 +160,7 @@ STATE_FIELD_NAMES = (
     "clock_low",
     "clock_high",
     "fresh",
-    "restart",
+    "reserved_word",
     "far_end",
     "scale",
     "page",

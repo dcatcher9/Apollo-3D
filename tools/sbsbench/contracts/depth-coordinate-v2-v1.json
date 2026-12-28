@@ -234,12 +234,17 @@
       },
       {
         "source_file": "depth_field_range_cs.hlsl",
-        "source_entrypoint": "change_main",
+        "source_entrypoint": "picture_main",
         "source_target": "cs_5_0"
       },
       {
         "source_file": "depth_field_range_cs.hlsl",
-        "source_entrypoint": "moved_main",
+        "source_entrypoint": "structure_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_range_cs.hlsl",
+        "source_entrypoint": "change_main",
         "source_target": "cs_5_0"
       },
       {
@@ -349,11 +354,6 @@
       },
       {
         "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "raise_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
         "source_entrypoint": "system_main",
         "source_target": "cs_5_0"
       },
@@ -384,7 +384,12 @@
       },
       {
         "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "flags_main",
+        "source_entrypoint": "wide_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_pull_cs.hlsl",
+        "source_entrypoint": "steady_main",
         "source_target": "cs_5_0"
       },
       {
@@ -464,11 +469,6 @@
       },
       {
         "source_file": "depth_field_plan_cs.hlsl",
-        "source_entrypoint": "begin_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_plan_cs.hlsl",
         "source_entrypoint": "done_main",
         "source_target": "cs_5_0"
       },
@@ -493,7 +493,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "2d908f688fc84f146dd631f5018267f06a9f7f78ff6a37603efdb4d164db0059"
+    "source_closure_sha256": "34e02bc186915b7fb5201627c0bff7aee70c400a49cd982c1d5cfb9ff1a8498c"
   },
   "field_limits": {
     "shift_limit": 0.1125,
@@ -701,7 +701,7 @@
       },
       {
         "index": 7,
-        "name": "restart",
+        "name": "reserved_word",
         "type": "uint32",
         "gpu_encoding": "uint_bits",
         "initial": 0

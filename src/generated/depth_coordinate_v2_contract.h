@@ -13,9 +13,9 @@
 
 namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t contract_schema = 153u;
-  inline constexpr std::uint32_t contract_tag = 0xB3B1A1E4u;
-  inline constexpr std::string_view contract_canonical_sha256 = "db6771685a73e0a8a37a437a7036942508d1302c337b42aac3288268b0048ea5";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "b3b1a1e4bf115df65251906ff6bcf8e0583ca4a94a1680dfb4f26fdcccce08a6";
+  inline constexpr std::uint32_t contract_tag = 0xD79CBE50u;
+  inline constexpr std::string_view contract_canonical_sha256 = "e66d4e9e732595793bf70cf619671ffe0d30c04ae9825738e40b2a2ed7ad2c99";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "d79cbe504636acf0e24f35e81e999341796c7a02082f36ed0491f8ffd5c4897f";
   inline constexpr std::string_view v2_state_source = "depth_field_range_cs.DepthFieldState";
   inline constexpr std::string_view v2_state_capture = "after-every-complete-depth-field";
   inline constexpr std::uint32_t capture_provenance_schema = 3u;
@@ -274,7 +274,7 @@ namespace models::depth_coordinate_v2 {
     clock_low = 4u,
     clock_high = 5u,
     fresh = 6u,
-    restart = 7u,
+    reserved_word = 7u,
     far_end = 8u,
     scale = 9u,
     page = 10u,
@@ -305,7 +305,7 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::size_t state_clock_low = state_index(state_word_e::clock_low);
   inline constexpr std::size_t state_clock_high = state_index(state_word_e::clock_high);
   inline constexpr std::size_t state_fresh = state_index(state_word_e::fresh);
-  inline constexpr std::size_t state_restart = state_index(state_word_e::restart);
+  inline constexpr std::size_t state_reserved_word = state_index(state_word_e::reserved_word);
   inline constexpr std::size_t state_far_end = state_index(state_word_e::far_end);
   inline constexpr std::size_t state_scale = state_index(state_word_e::scale);
   inline constexpr std::size_t state_page = state_index(state_word_e::page);
@@ -343,7 +343,7 @@ namespace models::depth_coordinate_v2 {
     {state_word_e::clock_low, "clock_low", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::clock_high, "clock_high", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::fresh, "fresh", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::restart, "restart", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::reserved_word, "reserved_word", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::far_end, "far_end", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
     {state_word_e::scale, "scale", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
     {state_word_e::page, "page", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
@@ -370,7 +370,7 @@ namespace models::depth_coordinate_v2 {
     "clock_low",
     "clock_high",
     "fresh",
-    "restart",
+    "reserved_word",
     "far_end",
     "scale",
     "page",

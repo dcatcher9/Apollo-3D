@@ -4,7 +4,7 @@
 #define DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 
 #define V2_CONTRACT_SCHEMA 153u
-#define V2_CONTRACT_TAG 0xB3B1A1E4u
+#define V2_CONTRACT_TAG 0xD79CBE50u
 #define V2_STATE_WORD_COUNT 24u
 #define V2_STATE_BYTE_COUNT 96u
 #define V2_TEXT_IDENTITY_SCHEMA 6u
@@ -211,7 +211,7 @@ struct DepthFieldState {
     uint clock_low;
     uint clock_high;
     uint fresh;
-    uint restart;
+    uint reserved_word;
     float far_end;
     float scale;
     float page;

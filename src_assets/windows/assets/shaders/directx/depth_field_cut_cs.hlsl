@@ -162,7 +162,6 @@ void decide_main(uint thread : SV_GroupIndex) {
     bool cut = !begun || (no_match > 0.3f && no_match > 1.5f * max(no_match_held, 0.08f) &&
                           colour_change > 1.5f * max(colour_change_held, 0.05f) && picture_change > 5.0f);
     State[0].fresh = cut ? 1u : 0u;
-    State[0].restart = cut ? 1u : 0u;
     State[0].elapsed = elapsed;
     State[0].no_match = begun ? no_match : 0.0f;
     State[0].colour_change = begun ? colour_change : 0.0f;

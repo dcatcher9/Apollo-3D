@@ -12,9 +12,10 @@
  *   height   place up and down: near things taller
  *   eyes     one field per eye that the renderer looks up
  *
- * The passes are laid out once for a picture area and then only replayed. Shapes and height are
- * solved from nothing on every picture. What lives on is the kept depth, one state record, the
- * picture before on 48 x 27 points and the last pull-in, which the next one starts from.
+ * The passes are laid out once for a picture area and then only replayed. Shapes, pull and height
+ * are solved from nothing on every picture. What lives on is the kept depth with a small copy of the
+ * picture it belongs to, the pull that was used last on every fourth cell, one state record and the
+ * picture before on 48 x 27 points.
  */
 #pragma once
 
@@ -38,8 +39,9 @@ namespace models::host_sbs_depth_field {
     cut_picture,
     cut_match,
     cut_decide,
+    range_picture,
+    range_structure,
     range_change,
-    range_moved,
     range_calm,
     range_tails,
     range_state,
@@ -61,14 +63,14 @@ namespace models::host_sbs_depth_field {
     pull_sides,
     pull_equation,
     pull_coarser,
-    pull_raise,
     pull_system,
     pull_add,
     pull_relax,
     pull_rest,
     pull_small,
     pull_pair,
-    pull_flags,
+    pull_wide,
+    pull_steady,
     pull_finish,
     pull_sweep,
     height_pool,
@@ -84,7 +86,6 @@ namespace models::host_sbs_depth_field {
     height_pair,
     eyes,
     plan_dispatch,
-    plan_begin,
     plan_done,
     program_count
   };
@@ -98,8 +99,9 @@ namespace models::host_sbs_depth_field {
     {"depth_field_cut_cs.hlsl", "picture_main"},
     {"depth_field_cut_cs.hlsl", "match_main"},
     {"depth_field_cut_cs.hlsl", "decide_main"},
+    {"depth_field_range_cs.hlsl", "picture_main"},
+    {"depth_field_range_cs.hlsl", "structure_main"},
     {"depth_field_range_cs.hlsl", "change_main"},
-    {"depth_field_range_cs.hlsl", "moved_main"},
     {"depth_field_range_cs.hlsl", "calm_main"},
     {"depth_field_range_cs.hlsl", "tails_main"},
     {"depth_field_range_cs.hlsl", "state_main"},
@@ -121,14 +123,14 @@ namespace models::host_sbs_depth_field {
     {"depth_field_pull_cs.hlsl", "sides_main"},
     {"depth_field_pull_cs.hlsl", "equation_main"},
     {"depth_field_pull_cs.hlsl", "coarser_main"},
-    {"depth_field_pull_cs.hlsl", "raise_main"},
     {"depth_field_pull_cs.hlsl", "system_main"},
     {"depth_field_pull_cs.hlsl", "add_main"},
     {"depth_field_pull_cs.hlsl", "relax_main"},
     {"depth_field_pull_cs.hlsl", "rest_main"},
     {"depth_field_pull_cs.hlsl", "small_main"},
     {"depth_field_pull_cs.hlsl", "pair_main"},
-    {"depth_field_pull_cs.hlsl", "flags_main"},
+    {"depth_field_pull_cs.hlsl", "wide_main"},
+    {"depth_field_pull_cs.hlsl", "steady_main"},
     {"depth_field_pull_cs.hlsl", "finish_main"},
     {"depth_field_pull_cs.hlsl", "sweep_main"},
     {"depth_field_height_cs.hlsl", "pool_main"},
@@ -144,7 +146,6 @@ namespace models::host_sbs_depth_field {
     {"depth_field_height_solve_cs.hlsl", "pair_main"},
     {"depth_field_eyes_cs.hlsl", "main"},
     {"depth_field_plan_cs.hlsl", "dispatch_main"},
-    {"depth_field_plan_cs.hlsl", "begin_main"},
     {"depth_field_plan_cs.hlsl", "done_main"},
   }};
 
@@ -183,7 +184,7 @@ namespace models::host_sbs_depth_field {
   /** The GPU's record as the contract lays it out (depth_coordinate_v2::state_words_t). */
   struct state_t {
     std::uint32_t tag, authorised, pictures, cuts;
-    std::uint32_t clock_low, clock_high, fresh, restart;
+    std::uint32_t clock_low, clock_high, fresh, reserved_word;
     float far_end, scale, page, elapsed;
     float far_tail, near_tail, finite_share, reserved;
     float no_match, colour_change, picture_change, no_match_held;
@@ -275,15 +276,13 @@ namespace models::host_sbs_depth_field {
       UINT width, height;
     };
 
-    static constexpr std::size_t input_slots = 10u;
+    static constexpr std::size_t input_slots = 9u;
     static constexpr std::size_t output_slots = 5u;
 
     /** When a pass runs on a picture whose fate only the GPU knows. */
     enum class runs_e : UINT {
       new_depth,
       also_new_setting,  ///< again when only the setting has changed
-      scene_begins,  ///< only where a scene begins, which only the GPU knows
-      always,
     };
 
     struct pass_t {
@@ -335,7 +334,7 @@ namespace models::host_sbs_depth_field {
     std::vector<std::pair<std::string_view, ID3D11ShaderResourceView *>> names_;
     std::vector<grid_buffer_t> grids_;
     std::vector<pass_t> passes_;
-    data_t state_, now_, before_, colours_, rest_, tails_, picture_before_, nearest_, sizes_;
+    data_t state_, now_, before_, colours_, rest_, tails_, picture_kept_, nearest_, sizes_;
     ComPtr<ID3D11UnorderedAccessView> kept_;
     ComPtr<ID3D11Buffer> dispatches_;
     ComPtr<ID3D11UnorderedAccessView> dispatches_uav_;
