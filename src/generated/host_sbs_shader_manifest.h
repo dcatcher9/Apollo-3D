@@ -175,7 +175,7 @@ namespace models::host_sbs_shader_cache {
     host_sbs_text_mask_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "34e02bc186915b7fb5201627c0bff7aee70c400a49cd982c1d5cfb9ff1a8498c";
+    "9961a066316276e41f4c0a6260f97c3a57c8ed6372e2e49e6fa6c7fae355d7b6";
 
   inline constexpr std::array near_identical_detector_specs {
     host_sbs_near_identical_resolve,

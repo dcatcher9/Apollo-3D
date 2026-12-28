@@ -282,7 +282,7 @@ namespace {
    * picture. A second, nearer card holds the scene's range still. `distance` is the place of the card
    * between the far and the near end of the scene, `lift` how far the spot stands out of it.
    */
-  std::pair<values_t, values_t> spot_on_a_card(const int moved, const float distance, const float lift) {
+  std::pair<values_t, values_t> spot_on_a_card(const int moved, const float distance, const float lift, const float contrast = 1.0f) {
     const auto texture = colours(card_width, card_height, 1u);
     values_t depth(card_cells, 2.0f);
     auto picture = texture;
@@ -297,7 +297,9 @@ namespace {
         const auto here = from + moved;
         depth[here] += 6.0f * (distance + lift * spot * spot);
         for (std::size_t plane = 0; plane < 3u; ++plane) {
-          picture[plane * card_cells + here] = texture[plane * card_cells + from] + 0.7f + spot * spot;
+          constexpr float mean = (0.25f - 0.45f) / 0.225f + 0.7f;
+          const float value = texture[plane * card_cells + from] + 0.7f + spot * spot;
+          picture[plane * card_cells + here] = std::lerp(mean, value, contrast);
         }
       }
     }
@@ -659,6 +661,53 @@ TEST_F(DepthFieldGpuTest, MovingOutlineIsFollowedAtOnceWhereThePictureChangesToo
   EXPECT_GT(left_behind(false), 0.1) << "Without a change of the picture the depth's own change is not believed at once.";
 }
 
+TEST_F(DepthFieldGpuTest, NarrowOutlineCanMoveAndReturnWithinOneDepthTile) {
+  constexpr UINT width = 320u, height = 180u, count = width * height;
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(width, height)));
+  // The two halves of the 8 x 8 tile trade places. Their signed changes sum to zero.
+  // The stationary bars keep the neighbourhood stable. Only the local edge can respond.
+  for (UINT offset = 0u; offset < 4u; ++offset) {
+    chain.reset(context_.Get());
+    const UINT first = 96u * width + 128u + offset;
+    float original = 0.0f;
+    for (UINT frame = 0u; frame < 3u; ++frame) {
+      SCOPED_TRACE(testing::Message() << "offset " << offset << ", frame " << frame);
+      const bool moved = frame == 1u;
+      values_t depth(count, 2.0f), picture(3u * count);
+      for (UINT y = 0u; y < height; ++y) {
+        for (UINT x = 0u; x < width; ++x) {
+          const auto i = y * width + x;
+          const bool tile = x >= 128u && x < 136u && y >= 64u && y < 128u;
+          const bool stripe = tile && (x % 4u >= offset) && ((x < 132u) != moved);
+          if (stripe || x >= 256u) {
+            depth[i] = 8.0f;
+          }
+          const float bars = (x / 4u) % 2u ? 224.0f : 32.0f;
+          const float grey = tile ? (stripe ? 144.0f : 112.0f) : bars;
+          for (UINT plane = 0u; plane < 3u; ++plane) {
+            picture[i + plane * count] = (grey / 255.0f - 0.45f) / 0.225f;
+          }
+        }
+      }
+      ASSERT_TRUE(record(chain, depth, picture, frame / 60.0, 5.0f, 0.0f));
+      ASSERT_EQ(state(chain).fresh != 0u, frame == 0u);
+      const auto kept = read(chain.find("kept"));
+      EXPECT_NEAR(kept[first], depth[first], 0.02f);
+      EXPECT_NEAR(kept[first + 4u], depth[first + 4u], 0.02f);
+      const float shift = apart(read(chain.outputs().eyes), first);
+      if (frame == 0u) {
+        original = shift;
+      } else if (moved) {
+        EXPECT_LT(shift, original - 0.5f);
+      } else {
+        EXPECT_NEAR(shift, original, 0.02f);
+      }
+    }
+  }
+}
+
 TEST_F(DepthFieldGpuTest, MovingSurfaceKeepsTheReliefAndTheWidthItHasStandingStill) {
   field::chain_t chain;
   ASSERT_TRUE(create(chain));
@@ -689,6 +738,32 @@ TEST_F(DepthFieldGpuTest, MovingSurfaceKeepsTheReliefAndTheWidthItHasStandingSti
         EXPECT_NEAR(relief, still_relief, 0.1f * still_relief);
         // Up to 0.13 comes from where its edges lie on the grid of every fourth cell.
         EXPECT_NEAR(wider, still_width, 0.2f);
+      }
+    }
+  }
+}
+
+TEST_F(DepthFieldGpuTest, FaintTextureCarriesItsReliefThroughMotionAndTheStop) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  float reference = 0.0f;
+  for (int frame = 0; frame <= 12; ++frame) {
+    SCOPED_TRACE(frame);
+    const int moved = 12 * std::min(frame, 10);
+    const auto [depth, picture] = spot_on_a_card(moved, 1.0f, 0.04f, 0.15f);
+    ASSERT_TRUE(record(chain, depth, picture, frame / 90.0, 5.0f, 0.0f));
+    ASSERT_EQ(state(chain).fresh != 0u, frame == 0);
+    if (frame == 0 || frame == 5 || frame >= 10) {
+      const auto eyes = read(chain.outputs().eyes);
+      const auto centre = card_middle + moved;
+      // The spot has a radius of 40 cells. Lag lifts the flat surface behind it.
+      const float lift = apart(eyes, centre) - apart(eyes, centre - 48u);
+      if (frame == 0) {
+        reference = lift;
+        EXPECT_GT(reference, 0.4f);
+      } else {
+        EXPECT_NEAR(lift, reference, 0.15f * reference);
       }
     }
   }

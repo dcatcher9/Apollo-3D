@@ -43,7 +43,7 @@ static const float SAME_PICTURE = 0.4f;                     // as long as no lar
 static const float OTHER_PICTURE = 0.8f;                    // from here on the depth follows at once
 static const float SURROUNDINGS = 0.4f;                     // weight of the structure around beside a place's own
 static const float LEAST_STRUCTURE = 0.5f;                  // of 255: less is none
-static const float GRAIN = 2.5f;                            // of 255: film grain left in the small picture, at most
+static const float GRAIN = 1.75f;                            // of 255: film grain left in the small picture, at most
 static const float MOST_GAIN = 3.0f;                        // by which another light makes a picture stronger or weaker
 static const float3 GREY = float3(0.299f, 0.587f, 0.114f);
 static const float3 INPUT_MEAN = float3(123.675f, 116.28f, 103.53f);
@@ -154,6 +154,35 @@ void change_main(uint3 id : SV_DispatchThreadID) {
 }
 
 groupshared float2 around[9];
+groupshared float weights[64];
+
+float Calm(uint3 id, uint3 local) {
+    if (any(id.xy >= cells)) return 0.0f;
+    float kept = State[0].authorised == V2_CONTRACT_TAG ? Output[id.xy] : 0.0f;
+    float raw = Clean(RawDepth[FieldIndex(id.xy)], kept);
+    float follow = 1.0f;
+    if (State[0].fresh == 0u) {
+        float2 place = ((float2)local.xy + 0.5f) / 8.0f + 0.5f;
+        uint2 low = (uint2)place;
+        float2 part = place - (float2)low;
+        uint corner = low.y * 3u + low.x;
+        float2 change = lerp(lerp(around[corner], around[corner + 1u], part.x),
+                             lerp(around[corner + 3u], around[corner + 4u], part.x), part.y);
+        float full = FULL_CHANGE * State[0].scale;
+        float slow = 1.0f - exp(-State[0].elapsed / 0.4f);
+        follow = lerp(slow, 1.0f, max(DepthFieldStep(0.0f, full, change.x), change.y));
+
+        float picture = abs(Picture.SampleLevel(Linear, ((float2)id.xy + 0.5f) / (4.0f * (float2)SmallPicture()), 0.0f).y);
+        // Opposite edges can move inside a single 8 x 8 region and cancel
+        // under interpolation. Keep the evidence from this cell's own tile.
+        picture = max(picture, abs(Picture[id.xy / 4u].y));
+        float here = saturate(picture / PICTURE_CHANGE - 1.0f) * DepthFieldStep(0.0f, full, abs(raw - kept));
+        follow = max(follow, lerp(slow, 1.0f, here));
+        raw = lerp(kept, raw, follow);
+    }
+    Output[id.xy] = raw;
+    return follow;
+}
 
 [numthreads(8, 8, 1)]
 void calm_main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
@@ -174,27 +203,16 @@ void calm_main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 l
         around[index] = float2(sum / count, Change[tile].y);
     }
     GroupMemoryBarrierWithGroupSync();
-    if (any(id.xy >= cells)) return;
-    float kept = State[0].authorised == V2_CONTRACT_TAG ? Output[id.xy] : 0.0f;
-    float raw = Clean(RawDepth[FieldIndex(id.xy)], kept);
-    float follow = 1.0f;
-    if (State[0].fresh == 0u) {
-        float2 place = ((float2)local.xy + 0.5f) / 8.0f + 0.5f;
-        uint2 low = (uint2)place;
-        float2 part = place - (float2)low;
-        uint corner = low.y * 3u + low.x;
-        float2 change = lerp(lerp(around[corner], around[corner + 1u], part.x),
-                             lerp(around[corner + 3u], around[corner + 4u], part.x), part.y);
-        float full = FULL_CHANGE * State[0].scale;
-        float slow = 1.0f - exp(-State[0].elapsed / 0.4f);
-        follow = lerp(slow, 1.0f, max(DepthFieldStep(0.0f, full, change.x), change.y));
-
-        float picture = abs(Picture.SampleLevel(Linear, ((float2)id.xy + 0.5f) / (4.0f * (float2)SmallPicture()), 0.0f).y);
-        float here = saturate(picture / PICTURE_CHANGE - 1.0f) * DepthFieldStep(0.0f, full, abs(raw - kept));
-        raw = lerp(kept, raw, max(follow, lerp(slow, 1.0f, here)));
-    }
-    Output[id.xy] = raw;
-    if (all(id.xy % 4u == 0u)) {
+    // One grey sample represents all sixteen depths. If a narrow outline moves
+    // inside the tile and comes straight back, the retained picture must have
+    // followed the changed cells even when its top-left cell was stationary.
+    weights[index] = Calm(id, local);
+    GroupMemoryBarrierWithGroupSync();
+    if (all(id.xy < cells) && all(id.xy % 4u == 0u)) {
+        float follow = 0.0f;
+        [unroll] for (uint y = 0u; y < 4u; ++y) {
+            [unroll] for (uint x = 0u; x < 4u; ++x) follow = max(follow, weights[index + 8u * y + x]);
+        }
         uint2 tile = id.xy / 4u;
         uint small = SmallIndex(tile);
         float now = Picture[tile].x, before = PictureKeptOut[small];
