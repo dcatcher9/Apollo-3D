@@ -166,6 +166,7 @@ void depth_main(uint3 id : SV_DispatchThreadID) {
 
     // Nothing is ever cut flat, it only comes closer and closer to the ends.
     if (y > 1.0f) y = 1.0f + 0.25f * (1.0f - exp((1.0f - y) / 0.25f));
-    else if (y < -0.03f) y = -0.03f - 0.1f * (1.0f - exp((y + 0.03f) / 0.1f));
+    // The far tail is a mean. Approach zero from above so even deeper points respect Behind.
+    else if (y < 0.02f) y = 0.02f * exp((y - 0.02f) / 0.02f);
     Output[id.xy] = clamp((total * y / 1.15f - behind) * state.page * window / 200.0f, -V2_SHIFT_LIMIT, V2_SHIFT_LIMIT);
 }

@@ -189,6 +189,10 @@ void decide_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             uint pair = PairAt(number, other), entry = ENTRIES_BEFORE + ENTRY_WORDS * other;
             uint lay = Table[pair], kept = Table[pair + 1u];
             Table[pair] = Table[pair + 1u] = 0u;
+            // A gap can cross the deadline on the very picture where the text returns.
+            // A long frame on its own is not evidence that visible text went away.
+            float gone = Read(entry + ENTRY_GONE);
+            if (gone > 0.0f && gone + Read(STEP_SECONDS) > KEEP_SECONDS) continue;
             uint had = Table[entry + ENTRY_POINTS];
             uint smaller = max(1u, min(points, had)), larger = max(points, had);
             if (100u * kept >= SAME_PERCENT * smaller || 100u * lay >= INK_PERCENT * smaller) {
@@ -209,7 +213,7 @@ void decide_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 }
             }
             int4 stood = int4(Table[entry + ENTRY_BOX], Table[entry + ENTRY_BOX + 1u], Table[entry + ENTRY_BOX + 2u], Table[entry + ENTRY_BOX + 3u]);
-            if (Read(entry + ENTRY_STOOD) <= SHORT_SECONDS && Read(entry + ENTRY_GONE) == 0.0f && SamePlace(box, stood))
+            if (Read(entry + ENTRY_STOOD) <= SHORT_SECONDS && gone == 0.0f && SamePlace(box, stood))
                 mine.place_text = min(mine.place_text, other);
         }
     }

@@ -694,18 +694,33 @@ namespace sunshine_exporter {
       frame_decision_t frame;
       frame.depth_ready = true;
       frame.scene_source = {4, 7, 101, 9}; // A fresh capture of the same source.
-      require(hold_projection_scene(frame, previous, depth, 1100) && frame.scene.scale == 12.f &&
+      require(hold_projection_scene(frame, previous, depth, 1920, 1080, 1100) && frame.scene.scale == 12.f &&
           frame.scene.blend == .6f && frame.scene.projection == previous.scene.projection && frame.scene.projection_ms == 1000,
         "A capture without its own camera did not keep the projection scene");
       depth.width = depth.height = 100;
       depth.active_width = depth.active_height = 75;
-      require(hold_projection_scene(frame, previous, depth, 1100) && frame.scene.rect == std::array<float, 4>{0.f, 0.f, .75f, .75f},
+      require(hold_projection_scene(frame, previous, depth, 1920, 1080, 1100) && frame.scene.rect == std::array<float, 4>{0.f, 0.f, .75f, .75f},
         "A capture rendered at another resolution was read with the previous one's rectangle");
+      {
+        auto wide = previous;
+        wide.scene.bars = {0u, 140u};
+        auto current = depth;
+        current.provided.picture_aspect = 2.4f;
+        current.width = current.active_width = 960;
+        current.height = current.active_height = 540;
+        auto full = frame;
+        require(hold_projection_scene(full, wide, current, 1920, 1080, 1100) && full.scene.bars[1] == 0,
+          "A held projection kept the old bars on a full-height picture");
+        current.active_height = 400;
+        auto letterboxed = frame;
+        require(hold_projection_scene(letterboxed, full, current, 1920, 1080, 1100) && letterboxed.scene.bars[1] == 140,
+          "A held projection needs the current bars in output pixels, even at half resolution");
+      }
       const auto refused = [&](auto change, std::uint64_t now, const char *message) {
         auto f = frame; auto p = previous; auto d = depth;
         f.scene = {};
         change(f, p, d);
-        require(!hold_projection_scene(f, p, d, now) && !f.scene.ready, message);
+        require(!hold_projection_scene(f, p, d, 1920, 1080, now) && !f.scene.ready, message);
       };
       refused([](auto &, auto &, auto &d) { d.projection.supplied = true; }, 1100, "A capture with its own camera was held");
       refused([](auto &, auto &, auto &d) { d.projection.encoding = sunshine_scene_depth::depth_encoding::linear_distance; }, 1100,
@@ -716,7 +731,7 @@ namespace sunshine_exporter {
         // The hold admits its limit (<=, freshness.h).
         auto f = frame;
         f.scene = {};
-        require(hold_projection_scene(f, previous, depth, 1000 + sunshine_freshness::source_age_ms) && f.scene.ready,
+        require(hold_projection_scene(f, previous, depth, 1920, 1080, 1000 + sunshine_freshness::source_age_ms) && f.scene.ready,
           "A projection scene exactly the source age old was not held");
       }
       refused([](auto &, auto &p, auto &) { p.scene.projection_ms = 0; }, 1100, "A raw-placed scene was held");

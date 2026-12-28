@@ -213,7 +213,8 @@ namespace {
       const double seconds,
       const float in_front = 5.0f,
       const float behind = 2.0f,
-      const field::decision_t *gpu_decision = nullptr
+      const field::decision_t *gpu_decision = nullptr,
+      const float window = 1.0f
     ) {
       const auto raw = buffer(depth), input = buffer(colours);
       return chain.record(
@@ -224,6 +225,7 @@ namespace {
           .timestamp_us = static_cast<std::uint64_t>(1'000'000.0 + seconds * 1'000'000.0),
           .in_front = in_front,
           .behind = behind,
+          .window = window,
         },
         gpu_decision
       );
@@ -394,6 +396,82 @@ TEST_F(DepthFieldGpuTest, SettingPlacesTheNearestInFrontAndTheFarEndBehind) {
   EXPECT_GT(largest(ordinary.rows) - smallest(ordinary.rows), 0.004f);
   EXPECT_NEAR(largest(flat.rows), 0.0f, 1.0e-6f);
   EXPECT_NEAR(smallest(flat.rows), 0.0f, 1.0e-6f);
+}
+
+TEST_F(DepthFieldGpuTest, BehindBoundsBothEyesEvenPastTheAverageFarTail) {
+  constexpr UINT width = 640u, height = 360u, count = width * height;
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(width, height)));
+  const auto picture = colours(width, height, 1u);
+  values_t depth(count, 4.0f);
+  for (UINT i = 0; i < count; ++i) {
+    const UINT x = i % width, y = i / width;
+    if (x > 400u) depth[i] = 8.0f;
+    if (x >= 120u && x < 210u && y >= 150u && y < 210u) depth[i] = 2.0f;
+  }
+  for (const auto &[behind, fraction] : {std::pair {0.0f, 1.0f}, {1.7f, 1.0f}, {3.0f, 1.0f}, {1.7f, 0.5f}, {1.7f, 0.25f}}) {
+    SCOPED_TRACE(testing::Message() << behind << " at " << fraction);
+    const auto window = std::min(1.5f, std::sqrt(1.0f / fraction));
+    chain.reset(context_.Get());
+    ASSERT_TRUE(record(chain, depth, picture, 0.0, 5.0f, behind, nullptr, window));
+    const auto now = result(chain);
+    ASSERT_TRUE(authorised(now.state));
+    // The common magnification cancels in the signed sum of the two eye pulls.
+    float furthest = 0.0f;
+    for (UINT i = 0; i < count; ++i) {
+      furthest = std::min(furthest, 100.0f * (now.eyes[i] + now.eyes[i + count]));
+    }
+    EXPECT_NEAR(furthest, -behind * window, 1.0e-4f);
+    EXPECT_GE(furthest * fraction, -behind - 1.0e-4f);
+    EXPECT_GT(largest(now.base), 0.02f);
+  }
+}
+
+TEST_F(DepthFieldGpuTest, RejectedDepthNeitherAdvancesTimeNorSeedsTheNextPicture) {
+  constexpr UINT width = 160u, height = 90u, count = width * height;
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(width, height)));
+  const auto picture = colours(width, height, 1u), depth = scene(width, height);
+  auto recovery = depth;
+  recovery[count / 2] = std::numeric_limits<float>::quiet_NaN();
+  ASSERT_TRUE(record(chain, recovery, picture, 0.0));
+  const auto clean = result(chain);
+  ASSERT_TRUE(authorised(clean.state));
+  for (const bool started : {false, true}) {
+    SCOPED_TRACE(started);
+    chain.reset(context_.Get());
+    if (started) {
+      ASSERT_TRUE(record(chain, depth, picture, 0.0));
+    }
+    const auto before = result(chain).state;
+    values_t bad(count, std::numeric_limits<float>::quiet_NaN());
+    if (started) {
+      std::fill_n(bad.begin() + count / 2, count / 4, 80.0f);
+    }
+    ASSERT_TRUE(record(chain, bad, picture, 1.0 / 60.0));
+    const auto rejected = result(chain).state;
+    ASSERT_FALSE(authorised(rejected));
+    EXPECT_EQ(rejected.pictures, before.pictures);
+    EXPECT_EQ(rejected.cuts, before.cuts);
+    EXPECT_EQ(rejected.clock_low, before.clock_low);
+    EXPECT_EQ(rejected.clock_high, before.clock_high);
+    EXPECT_EQ(rejected.far_end, before.far_end);
+    if (started) {
+      EXPECT_EQ(rejected.scale, before.scale);
+    }
+
+    ASSERT_TRUE(record(chain, recovery, picture, 2.0 / 60.0));
+    const auto next = result(chain);
+    ASSERT_TRUE(authorised(next.state));
+    EXPECT_EQ(next.state.pictures, before.pictures + 1u);
+    EXPECT_EQ(next.state.cuts, before.cuts + 1u);
+    EXPECT_EQ(next.state.far_end, clean.state.far_end);
+    EXPECT_EQ(next.state.scale, clean.state.scale);
+    EXPECT_TRUE(next.kept == clean.kept);
+    EXPECT_TRUE(next.eyes == clean.eyes);
+  }
 }
 
 TEST_F(DepthFieldGpuTest, NearThingsReachTwoCellsAllRoundAndCloseNarrowGapsBetweenRows) {

@@ -101,7 +101,7 @@ void calm_main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 l
     }
     GroupMemoryBarrierWithGroupSync();
     if (any(id.xy >= cells)) return;
-    float kept = Output[id.xy];
+    float kept = State[0].authorised == V2_CONTRACT_TAG ? Output[id.xy] : 0.0f;
     float raw = Clean(RawDepth[FieldIndex(id.xy)], kept);
     if (State[0].fresh == 0u) {
         float2 place = ((float2)local.xy + 0.5f) / 8.0f + 0.5f;
@@ -201,7 +201,15 @@ void state_main(uint thread : SV_GroupIndex) {
     DepthFieldState state = StateOut[0];
     bool begun = state.tag == V2_CONTRACT_TAG && state.pictures != 0u;
     float finite_share = (float)numbers / (float)max(looked_at, 1u);
-    bool valid = looked_at != 0u && finite_share >= 0.5f;
+    state.finite_share = finite_share;
+    state.tag = V2_CONTRACT_TAG;
+    if (looked_at == 0u || finite_share < 0.5f) {
+        // Publish the rejection for health and reuse, without committing a new camera or clock.
+        state.authorised = 0u;
+        if (!begun) state.scale = LEAST_SCALE;
+        StateOut[0] = state;
+        return;
+    }
     if (total != 0u) {
         float2 sum = 0.0f;
         [loop] for (uint j = 0u; j < 256u; ++j) sum += own_tails[j];
@@ -215,22 +223,21 @@ void state_main(uint thread : SV_GroupIndex) {
         float page = max(saturate((1.5f - far_tail) / 0.5f), saturate((near_tail - far_tail - 1.5f) / 1.5f));
         // The first picture that shows anything after black ones is a beginning as well.
         bool first = state.fresh != 0u || !begun || state.near_tail == 0.0f;
-        float share = first ? 1.0f : 1.0f - exp(-state.elapsed);
-        state.far_end = lerp(state.far_end, far_end, share);
-        state.scale = lerp(state.scale, scale, share);
-        state.page = lerp(state.page, page, share);
+        float share = 1.0f - exp(-state.elapsed);
+        state.far_end = first ? far_end : lerp(state.far_end, far_end, share);
+        state.scale = first ? scale : lerp(state.scale, scale, share);
+        state.page = first ? page : lerp(state.page, page, share);
         state.far_tail = far_tail;
         state.near_tail = near_tail;
-    } else if (!begun) {
+    } else if (!begun || state.authorised != V2_CONTRACT_TAG) {
         state.far_end = 0.0f;
         state.scale = LEAST_SCALE;
         state.page = 0.0f;
         state.far_tail = 0.0f;
         state.near_tail = 0.0f;
     }
-    state.finite_share = finite_share;
-    state.tag = V2_CONTRACT_TAG;
-    state.authorised = valid ? V2_CONTRACT_TAG : 0u;
+    state.authorised = V2_CONTRACT_TAG;
+    state.cuts = (begun ? state.cuts : 0u) + state.fresh;
     state.pictures = min(begun ? state.pictures : 0u, 0xfffffffdu) + 1u;
     state.clock_low = clock.x;
     state.clock_high = clock.y;

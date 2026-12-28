@@ -91,5 +91,5 @@ namespace sunshine_exporter {
   // the camera: after a second pause the age runs to a Present that only
   // held it.
   bool hold_projection_scene(frame_decision_t &frame, const frame_decision_t &previous,
-      const sunshine_depth::frame_depth &depth, std::uint64_t now);
+      const sunshine_depth::frame_depth &depth, std::uint32_t width, std::uint32_t height, std::uint64_t now);
 }  // namespace sunshine_exporter

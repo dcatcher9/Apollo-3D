@@ -147,7 +147,8 @@ void decide_main(uint thread : SV_GroupIndex) {
     float colour_change = 0.5f * changed / (4.0f * (float)count);
     float picture_change = sum.z / (float)count;
 
-    bool begun = State[0].tag == V2_CONTRACT_TAG && State[0].pictures != 0u;
+    // A rejected observation left scratch pictures and depth behind. Never match against them.
+    bool begun = State[0].authorised == V2_CONTRACT_TAG && State[0].tag == V2_CONTRACT_TAG && State[0].pictures != 0u;
     uint2 last = uint2(State[0].clock_low, State[0].clock_high);
     float elapsed = 0.0f;
     if (begun && (clock.y > last.y || (clock.y == last.y && clock.x > last.x))) {
@@ -162,7 +163,6 @@ void decide_main(uint thread : SV_GroupIndex) {
                           colour_change > 1.5f * max(colour_change_held, 0.05f) && picture_change > 5.0f);
     State[0].fresh = cut ? 1u : 0u;
     State[0].restart = cut ? 1u : 0u;
-    State[0].cuts = (begun ? State[0].cuts : 0u) + (cut ? 1u : 0u);
     State[0].elapsed = elapsed;
     State[0].no_match = begun ? no_match : 0.0f;
     State[0].colour_change = begun ? colour_change : 0.0f;

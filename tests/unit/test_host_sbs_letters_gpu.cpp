@@ -863,6 +863,24 @@ namespace {
     }
   }
 
+  TEST_F(HostSbsLettersGpuTest, AnAbsenceCanExpireOnThePictureWhereTheTextReturns) {
+    const auto text = line(300, 400, 40);
+    for (const bool absent : {false, true}) {
+      SCOPED_TRACE(absent);
+      scene_t scene;
+      scene.cuts += absent ? 2u : 1u;
+      scene.texts = {text};
+      EXPECT_NEAR(show(scene).depth(), 2.0, 1e-3);
+      if (absent) {
+        scene.texts.clear();
+        ASSERT_TRUE(next(scene, 0.06).empty());
+        scene.texts = {text};
+      }
+      scene.depth = even(1.7);
+      EXPECT_NEAR(next(scene, 2.0).depth(), absent ? 1.7 : 2.0, 1e-3);
+    }
+  }
+
   TEST_F(HostSbsLettersGpuTest, AfterACutOrAnotherStartATextStandsRightAtOnce) {
     scene_t scene;
     scene.texts = {line(300, 400, 40)};

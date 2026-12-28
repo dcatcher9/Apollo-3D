@@ -34,10 +34,16 @@ namespace sunshine_exporter {
       return domain;
     }
 
-    // The part of the depth texture that the scene fills, as shares of it.
-    std::array<float, 4> active_rect(const sunshine_depth::frame_depth &depth) {
-      return {float(depth.x) / depth.width, float(depth.y) / depth.height,
+    // The active rectangle is relative to this depth copy. The bars are in swapchain pixels.
+    void set_view(scene_parameters_t &scene, const sunshine_depth::frame_depth &depth,
+        std::uint32_t width, std::uint32_t height) {
+      if (!depth.ready || !depth.width || !depth.height) return;
+      scene.rect = {float(depth.x) / depth.width, float(depth.y) / depth.height,
         float(depth.active_width) / depth.width, float(depth.active_height) / depth.height};
+      scene.bars = {};
+      if (width && height && depth.active_width && depth.active_height)
+        scene.bars = sunshine_scene_depth::view_bars(depth.provided,
+          {depth.x, depth.y, depth.active_width, depth.active_height}, width, height);
     }
   }
 
@@ -123,7 +129,7 @@ namespace sunshine_exporter {
   }
 
   bool hold_projection_scene(frame_decision_t &frame, const frame_decision_t &previous,
-      const sunshine_depth::frame_depth &depth, std::uint64_t now) {
+      const sunshine_depth::frame_depth &depth, std::uint32_t width, std::uint32_t height, std::uint64_t now) {
     const bool own_camera = depth.projection.supplied ||
       depth.projection.encoding == sunshine_scene_depth::depth_encoding::linear_distance;
     const auto held = previous.scene.projection_ms;
@@ -133,9 +139,8 @@ namespace sunshine_exporter {
         !sunshine_freshness::fresh_le(held, shown_until, sunshine_freshness::source_age_ms) || !frame.scene_source[0] ||
         !sunshine_game3d::depth_output::same_source_except_sequence(previous.scene_source, frame.scene_source)) return false;
     frame.scene = previous.scene;
-    // The placement is the previous frame's, the rectangle this copy's own: it
-    // changes with dynamic resolution.
-    if (depth.width && depth.height) frame.scene.rect = active_rect(depth);
+    // A camera hold must not hold the previous picture's aspect or resolution.
+    set_view(frame.scene, depth, width, height);
     return true;
   }
 
@@ -192,7 +197,7 @@ namespace sunshine_exporter {
     } else {
       const bool provided = sunshine_game3d::depth_input::provider_selected(runtime);
       const sunshine_game3d::slow_step step("scene placement");
-      if (provided && hold_projection_scene(frame, previous_frame, depth, now)) {
+      if (provided && hold_projection_scene(frame, previous_frame, depth, proof.width, proof.height, now)) {
         ++proof.camera_missing_holds;
         proof.reentry_heard = true; // The held scene, as for reused depth.
       } else frame.scene = resolve_raw_scene(runtime, proof, depth, shown, provided, now);
@@ -242,12 +247,7 @@ namespace sunshine_exporter {
     proof.provided_raw_policy.configure(budget);
     sunshine_depth::set_raw_scene_request(runtime, proof.raw_basis_epoch, !provided);
     using phase = sunshine_game3d::automatic_phase;
-    // The render constants always carry the active rectangle and the bars around its picture.
-    if (depth.ready && depth.width && depth.height) {
-      scene.rect = active_rect(depth);
-      scene.bars = sunshine_scene_depth::view_bars(depth.provided, {depth.x, depth.y, depth.active_width, depth.active_height},
-        proof.width, proof.height);
-    }
+    set_view(scene, depth, proof.width, proof.height);
     if (projection_provided) {
       // A raw encoding returning from here must see a fresh target first.
       proof.provided_raw_policy.leave();

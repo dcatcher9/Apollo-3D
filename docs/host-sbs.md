@@ -100,7 +100,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 57 | `7867e88c672266b14c4dc95cfd57ebca33159403fa5a065e503a985b4239ed53` |
+| `parallax_v2_producer` | 57 | `2d908f688fc84f146dd631f5018267f06a9f7f78ff6a37603efdb4d164db0059` |
 | `parallax_v2_live_renderer` | 2 | `1f5f080f8c690364de180271dd7991e881bcc4115e28ee95eaa78248be54cf78` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -170,12 +170,14 @@ the shaders named here, each of which says at its head what it does.
    hold it at zero on both sides, so rims and background stay where the curve puts them, and
    nothing is asked for up and down, because that bends upright lines. `r c` is added with
    `r = sqrt(5 / B)` between 0.5 and 2: roundness follows the setting more gently than depth does.
-   Beyond both ends the result closes in softly instead of being cut off.
+   The near end approaches 1.25 exponentially. Below 0.02 the result becomes
+   `0.02 exp((y - 0.02) / 0.02)` so points beyond the far tail still respect **Behind**.
 6. **Shift.** `d = B a y / 1.15 - P a` in percent for both eyes together, and
    `s = d * window / 200` for one eye as a share of the width. This is `Base`.
 
-A picture of which fewer than half of the looked-at points are finite keeps the last state,
-publishes `authorised = 0` and is drawn flat. The depth-health record counts it.
+When fewer than half the sampled depths are finite the picture publishes `authorised = 0`
+and is drawn flat. The depth-health record counts it. The range, picture and cut counts
+and the depth owner's clock stay unchanged. The next valid picture starts a fresh history.
 
 ### Near things larger, background pulled in
 
@@ -502,8 +504,9 @@ scene. No depth value enters this decision.
 
 Two texts are the same when at least 85 % of the smaller one's letters lie on letters again and
 kept their colour, or 95 % whatever the colour does. A text is remembered for 0.4 s after it
-vanished, so gaps in the mask do no harm. Depth and place are kept in the scene's own scale: when
-the setting changes, a line on the screen goes along at once.
+vanished. A returning line must still be within this interval at the time of matching.
+Continuously visible text keeps its match across a long frame interval. Depth and place
+stay in the scene's own scale and follow changes of the setting at once.
 
 **Place.** Exactly where the frame has the letters. Only where the depth under them is even do they
 go along with the scene's growth and pull-in, by the share `1 / (1 + D²)`, with `D` the 95 % point
