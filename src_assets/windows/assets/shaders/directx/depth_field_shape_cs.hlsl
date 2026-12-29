@@ -2,7 +2,8 @@
 //
 //   t = (depth - far end) / scale            one fixed camera: the scene keeps its scale
 //   y = t - 0.32 sin(2 pi t) / (2 pi)        the middle of the scene gets a third more depth
-//   y + r c                                  c: weak shapes inside surfaces made stronger
+//   y + r c                                  c: weak shapes inside surfaces made stronger,
+//                                            r: the more the shallower the setting
 //
 // c is the solution of one equation over the whole picture (depth_field_solve_cs.hlsl):
 // slopes inside a surface are to grow by a gain that is large for weak and small for strong ones,
@@ -34,9 +35,14 @@ static const float WEAKEST_GAIN = 12.0f;                    // of the weakest sl
 static const float SLOPE = 0.016f;                          // from one place to the next, two cells on
 static const float REACH = 20.0f;                           // shapes wider than this many places gain little
 static const float RIM_SHARE = 0.2f;                        // right beside an outline only this much is added
-static const float SHAPE_LIMIT = 0.25f;
-static const float NEAR_SURFACE = 0.15f;                    // beyond the near end a surface comes at most this much closer
-static const float NEAR_END = 0.25f;                        // and with its shapes at most this much
+static const float STRONG_SHAPE = 0.25f;                    // see Slower()
+static const float NEAR_SURFACE = 0.3f;                     // the same for a surface beyond the near end
+static const float NEAR_SHAPE = 0.4f;                       // and for the shapes on it
+
+// Goes on without an end, only ever more slowly: at `half_way` half as fast as at first.
+float Slower(float value, float half_way) {
+    return half_way * log(1.0f + value / half_way);
+}
 
 float Depth(int2 place) {
     place = clamp(place, 0, (int2)size - 1);
@@ -166,19 +172,19 @@ void depth_main(uint3 id : SV_DispatchThreadID) {
     float y = u - 0.32f / 6.2831853f * sin(6.2831853f * u) + 0.68f * (t - u);
 
     float shape = Shapes.SampleLevel(Linear, ((float2)id.xy + 0.5f) / (2.0f * (float2)size), 0.0f);
-    shape = sign(shape) * SHAPE_LIMIT * log(1.0f + abs(shape) / SHAPE_LIMIT);
+    shape = sign(shape) * Slower(abs(shape), STRONG_SHAPE);
     shape *= DepthFieldStep(0.0f, 0.3f, saturate(y));
+    // A body looks as round as its relief is deep against how far from the eyes it stands. That is
+    // nearly the same distance while the setting is small, so there the depth alone would be too little.
     float total = in_front + behind;
-    shape *= clamp(sqrt(5.0f / max(total, 0.1f)), 0.5f, 2.0f);
+    shape *= 0.5f + 2.5f / sqrt(1.0f + total * total);
 
-    // Nothing is ever cut flat, it only comes closer and closer to the ends. The surface alone never
-    // gets all the way to the near one: the rest is left to the shapes on it, so that a face in front
-    // of everything keeps its nose.
+    // Nothing is cut flat and nothing stops at the near end. The surface slows down by itself, and so
+    // do the shapes on it, so that a face in front of everything keeps its nose.
     float surface = 1.0f;
-    if (y > 1.0f) y = surface = 1.0f + NEAR_SURFACE * (1.0f - exp((1.0f - y) / NEAR_SURFACE));
+    if (y > 1.0f) y = surface = 1.0f + Slower(y - 1.0f, NEAR_SURFACE);
     y += shape;
-    float room = 1.0f + NEAR_END - surface;
-    if (y > surface) y = surface + room * tanh((y - surface) / room);
+    if (y > surface) y = surface + Slower(y - surface, NEAR_SHAPE);
     // The far tail is a mean. Approach zero from above so even deeper points respect Behind.
     else if (y < 0.02f) y = 0.02f * exp((y - 0.02f) / 0.02f);
     Output[id.xy] = clamp((total * y / 1.15f - behind) * state.page * window / 200.0f, -V2_SHIFT_LIMIT, V2_SHIFT_LIMIT);

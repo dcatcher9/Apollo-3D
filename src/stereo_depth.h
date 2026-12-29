@@ -25,7 +25,9 @@ namespace stereo_depth {
 
   inline constexpr std::array modes {mode_e::host, mode_e::game};
 
-  inline constexpr double total_maximum = 8.0;  ///< In front alone, and both ends together.
+  /// In front alone, and both ends together. On a screen of the reference width the nearest things then
+  /// stand at an eighth of its distance; closer than that no eyes follow.
+  inline constexpr double total_maximum = 12.0;
   inline constexpr double behind_maximum = 3.1;
   /// Behind the screen as long as nobody has said how wide the screen is.
   inline constexpr double behind_of_unknown_screen = 1.7;

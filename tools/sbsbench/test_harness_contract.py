@@ -65,8 +65,8 @@ class DepthSettingTests(unittest.TestCase):
                 ([], 5.0, 0.0),
                 (["--depth-front", "3"], 3.0, 0.0),
                 (["--depth-behind", "1.5"], 5.0, 1.5),
-                (["--limit", "4", "--depth-behind", "3.1", "--depth-front", "4.9"], 4.9, 3.1),
-                (["--depth-front", "2", "--depth-front", "8"], 8.0, 0.0),
+                (["--limit", "4", "--depth-behind", "3.1", "--depth-front", "8.9"], 8.9, 3.1),
+                (["--depth-front", "2", "--depth-front", "12"], 12.0, 0.0),
                 (["--depth-front", "0"], 0.0, 0.0)):
             with self.subTest(arguments=arguments):
                 self.assertEqual(harness.requested_depth_setting(arguments), {
@@ -79,10 +79,10 @@ class DepthSettingTests(unittest.TestCase):
                 harness.requested_depth_setting(arguments)
 
     def test_the_setting_stays_inside_the_hosts_range(self):
-        for front, behind in (("8.1", "0"), ("0", "3.2"), ("5", "3.1"), ("-0.1", "0"), ("1", "-0.1"),
+        for front, behind in (("12.1", "0"), ("0", "3.2"), ("9", "3.1"), ("-0.1", "0"), ("1", "-0.1"),
                               ("nan", "0"), ("1", "nan"), ("inf", "0")):
             with self.subTest(front=front, behind=behind), self.assertRaisesRegex(
-                    ValueError, r"behind 0 to 3\.1, both together 0 to 8\.0"):
+                    ValueError, r"behind 0 to 3\.1, both together 0 to 12\.0"):
                 harness.requested_depth_setting(["--depth-front", front, "--depth-behind", behind])
 
 

@@ -356,8 +356,9 @@ def exact_warp_mapping_metrics(
         if depth_ends is not None:
             in_front, behind = depth_ends
             width_pct = 100.0 / (scale_x * eye_width)
-            out["exact_beyond_setting_pct"] = max(
-                0.0, -lo_tail * width_pct - in_front, hi_tail * width_pct - behind)
+            # A share of the setting, so that one bound holds for a shallow one and for a deep one.
+            out["exact_beyond_setting_pct"] = 100.0 * max(
+                0.0, -lo_tail * width_pct - in_front, hi_tail * width_pct - behind) / max(in_front + behind, 1.0)
 
     # The raw binocular sign above is the standard left-to-right displacement xR-xL. What is near
     # moves right in the left eye and left in the right eye, so near-is-high ordering is positive

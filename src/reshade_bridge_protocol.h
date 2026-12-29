@@ -28,10 +28,10 @@ namespace reshade_bridge {
   // The consumer encodes HDR10 PQ: pack any HDR source, scRGB included, as R10G10B10A2 PQ.
   inline constexpr std::uint32_t consumer_stream_pq = 2u;
   // A consumer's 3D strength, in thousandths. The neutral value leaves the game's own strength
-  // as it is; another one in the range multiplies it by value / neutral.
-  inline constexpr std::uint32_t consumer_strength_minimum_milli = 1500;
+  // as it is; another one in the range multiplies it by value / neutral. The smallest one is flat.
+  inline constexpr std::uint32_t consumer_strength_minimum_milli = 1;
   inline constexpr std::uint32_t consumer_strength_neutral_milli = 1750;
-  inline constexpr std::uint32_t consumer_strength_maximum_milli = 3500;
+  inline constexpr std::uint32_t consumer_strength_maximum_milli = 4800;
 
   [[nodiscard]] constexpr bool valid_ui_parallax(float value) {
     // Ordered comparisons also reject NaN and either infinity.

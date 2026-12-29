@@ -23,6 +23,8 @@ namespace sunshine_game3d {
     bool source_alpha_ui = false;
 
     bool wants_stereo() const { return enabled && !depth_view && strength > 0.f; }
+    // The game's own strength ends at 100. What a consumer asks for multiplies it and may go beyond.
+    float scaled_strength(float scale) const { return std::isfinite(strength) ? std::clamp(strength, 0.f, 100.f) * scale : 0.f; }
   };
 
   // Present alpha is a game-specific convention, not an FG output contract.

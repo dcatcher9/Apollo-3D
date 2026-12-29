@@ -13,9 +13,9 @@
 
 namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t contract_schema = 153u;
-  inline constexpr std::uint32_t contract_tag = 0xF6157DFEu;
-  inline constexpr std::string_view contract_canonical_sha256 = "750b2edbc005beb139a29b8e6da2b261f5a007a65c5471f1418ea6c240ea5669";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "f6157dfe79dbbb2ef44061867598095b0fb1f43955b4b9b1fc87093751130e5b";
+  inline constexpr std::uint32_t contract_tag = 0x749DD58Cu;
+  inline constexpr std::string_view contract_canonical_sha256 = "860238e44192619414c55123525b5222c6225d8b55d63b419319160e6b6db1a7";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "749dd58c01b63fc5770bfdff342fc8094223866ae2739e9c7c33a639200206d5";
   inline constexpr std::string_view v2_state_source = "depth_field_range_cs.DepthFieldState";
   inline constexpr std::string_view v2_state_capture = "after-every-complete-depth-field";
   inline constexpr std::uint32_t capture_provenance_schema = 3u;
@@ -86,12 +86,12 @@ namespace models::depth_coordinate_v2 {
   inline constexpr auto &shader_source_specs =
     host_sbs_shader_cache::parallax_v2_producer_specs;
 
-  inline constexpr float shift_limit = 0.1125f;
+  inline constexpr float shift_limit = 0.18f;
   inline constexpr float seen_slope = 0.5f;
   inline constexpr float covered_slope = 1.0f;
   inline constexpr float vertical_shift_cells = 3.0f;
   inline constexpr float row_step_cells = 4.0f;
-  inline constexpr float setting_total_maximum = 8.0f;
+  inline constexpr float setting_total_maximum = 12.0f;
   inline constexpr float setting_behind_maximum = 3.1f;
   inline constexpr float window_multiplier_maximum = 1.5f;
   static_assert(seen_slope > 0.0f && seen_slope < 1.0f && covered_slope > seen_slope && covered_slope <= 1.0f);

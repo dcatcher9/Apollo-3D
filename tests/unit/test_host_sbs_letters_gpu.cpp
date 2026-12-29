@@ -1122,7 +1122,7 @@ namespace {
       };
     });
     expect_nothing("a scene beyond its limit", [&] {
-      scene.depth = even(23.0);
+      scene.depth = even(37.0);
     });
     expect_nothing("a scene whose move is no number", [&] {
       scene.across = std::numeric_limits<double>::quiet_NaN();

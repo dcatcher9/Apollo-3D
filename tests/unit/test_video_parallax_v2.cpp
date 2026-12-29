@@ -49,7 +49,7 @@ TEST(ParallaxV2ContractTest, OnlyACompleteStateRecordIsValid) {
   };
   rejects(v2::state_scale, 0.0f);
   rejects(v2::state_in_front, -0.1f);
-  rejects(v2::state_in_front, 7.1f);  // more than 8 % together with 1 % behind
+  rejects(v2::state_in_front, 11.1f);  // more than 12 % together with 1 % behind
   rejects(v2::state_behind, 3.2f);
   rejects(v2::state_window, 0.9f);
   rejects(v2::state_window, 1.6f);
@@ -808,7 +808,7 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_shader));
 
   auto wrong_setting = refined_result;
-  wrong_setting.depth_setting = {7.5f, 1.0f};
+  wrong_setting.depth_setting = {11.5f, 1.0f};
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_setting));
 
   for (const float multiplier : {0.9f, 1.6f, std::numeric_limits<float>::quiet_NaN()}) {

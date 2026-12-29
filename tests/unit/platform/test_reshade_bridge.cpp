@@ -200,17 +200,18 @@ TEST(ReShadeBridgeProtocol, CapabilitiesBindToTheNonceTheyWereWrittenWith) {
   EXPECT_EQ(answered_strength_scale(7, 7, 1750), 1.f);
   EXPECT_EQ(answered_strength_scale(7, 7, 3500), 2.f);
   EXPECT_EQ(answered_strength_scale(7, 7, 2000), 2000.f / 1750.f);
-  EXPECT_EQ(answered_strength_scale(7, 7, 1500), 1500.f / 1750.f);
-  for (const std::uint32_t outside : {0u, 1499u, 3501u}) {
+  EXPECT_EQ(answered_strength_scale(7, 7, 1), 1.f / 1750.f);
+  EXPECT_EQ(answered_strength_scale(7, 7, 4800), 4800.f / 1750.f);
+  for (const std::uint32_t outside : {0u, 4801u}) {
     EXPECT_EQ(answered_strength_scale(7, 7, outside), 1.f) << outside;
   }
   EXPECT_EQ(answered_strength_scale(7, 6, 2500), 1.f);
   EXPECT_EQ(answered_strength_scale(0, 0, 2500), 1.f);
   EXPECT_EQ(strength_as_milli(1.75f), 1750u);
-  EXPECT_EQ(strength_as_milli(1.5f), 1500u);
-  EXPECT_EQ(strength_as_milli(3.5f), 3500u);
-  EXPECT_EQ(strength_as_milli(1.49f), 0u);
-  EXPECT_EQ(strength_as_milli(3.51f), 0u);
+  EXPECT_EQ(strength_as_milli(0.001f), 1u);
+  EXPECT_EQ(strength_as_milli(4.8f), 4800u);
+  EXPECT_EQ(strength_as_milli(0.f), 0u);
+  EXPECT_EQ(strength_as_milli(4.81f), 0u);
   EXPECT_EQ(strength_as_milli(std::numeric_limits<float>::quiet_NaN()), 0u);
   EXPECT_EQ(answered_capabilities(7, 7, consumer_accepts_pq), consumer_accepts_pq);
   // The declared protocol binds to its nonce the same way: a producer answers only a consumer that
@@ -766,13 +767,13 @@ TEST_F(ReShadeBridgeGpu, WritesItsStrengthForItsOwnNonceAndFollowsAChangeWithout
   EXPECT_EQ(state->consumer_nonce, nonce);
   EXPECT_EQ(state->consumer_strength_milli, 2500u);
   EXPECT_EQ(protocol::answered_strength_scale(nonce, state->strength_nonce, state->consumer_strength_milli), 2500.f / 1750.f);
-  // Both ends count together. A small setting asks for the add-on's smallest strength: less than
-  // that would ask for nothing and show the game's own strength, which is more.
+  // Both ends count together, over the whole range. A flat setting asks for the smallest strength:
+  // zero would ask for nothing and show the game's own.
   struct {
     stereo_depth::setting_t setting;
     std::uint32_t milli;
   } const cases[] {
-    {{5.f, 0.f}, 2000u}, {{4.f, 1.f}, 2000u}, {{4.9f, 3.1f}, 3200u}, {{8.f, 0.f}, 3200u}, {{3.75f, 0.f}, 1500u}, {{0.f, 3.1f}, 1500u}, {{0.f, 0.f}, 1500u},
+    {{5.f, 0.f}, 2000u}, {{4.f, 1.f}, 2000u}, {{4.9f, 3.1f}, 3200u}, {{8.f, 0.f}, 3200u}, {{12.f, 0.f}, 4800u}, {{8.9f, 3.1f}, 4800u}, {{1.f, 0.f}, 400u}, {{0.f, 3.1f}, 1240u}, {{0.1f, 0.f}, 40u}, {{0.f, 0.f}, 1u},
   };
   for (const auto &[setting, milli] : cases) {
     bridge->set_depth(setting);

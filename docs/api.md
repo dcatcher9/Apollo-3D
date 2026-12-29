@@ -192,7 +192,7 @@ GET /api/local-monitor
     "behind": 0.0,
     "front_default": 5.0,
     "behind_default": 0.0,
-    "total_limit": 8.0,
+    "total_limit": 12.0,
     "behind_limit": 1.7,
     "behind_maximum": 3.1,
     "screen_width": 0.0,

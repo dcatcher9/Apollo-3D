@@ -99,14 +99,16 @@ The formula itself is not calculated a second time.
 | `image_integrity_pct` | At least 80% exact mapped-source texture integrity |
 | `source_coverage_worst_patch_bad_pct` | At most 20% bad area in the worst local patch |
 | `image_integrity_worst_patch_bad_pct` | At most 25% bad texture in the worst patch |
-| `exact_beyond_setting_pct` | The scene passes the setting's two ends by at most 1% of the picture's width |
+| `exact_beyond_setting_pct` | The scene passes the setting's two ends by at most 40% of In front and Behind together |
 | `exact_polarity_ok` | Correct global warp ordering |
 | `exact_local_polarity_component_pct` | Local polarity diagnostic |
 | `vmisalign_p99_pct` | At most 0.1% texture-supported vertical mismatch |
 
-The depth formula closes its two ends softly. Single places come nearer than the setting by up to
-9% of In front and Behind together, and lie farther by up to 11%, which is 0.9% of the width at the
-largest setting. Whatever goes beyond 1% is a fault.
+Nothing lies farther than Behind says, but the depth formula has no near end: what stands twice as
+near as the near things of a scene passes the setting by 25% of it, and shapes on it by some more.
+In real pictures the nearest thousandth passed it by up to 20% at the default setting and by up to 33%
+at the shallowest. It is a share of the setting because everything the formula does grows with the
+setting; below 1% in all, a share of 1%. Whatever goes beyond 40% is a fault.
 
 Conformance proves that the renderer reproduced its selected coordinate. It does not prove that
 the monocular depth or selected disparity is perceptually ideal.

@@ -139,7 +139,7 @@ namespace models::host_sbs_shader_cache {
     host_sbs_text_mask_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "f4f653107c340e18e19ca09394670674f0a1f21040b588a592cbd8401ba771a2";
+    "850daf4ae48c390cba6287bf5f1cc796c24b93787f808acc2fa2e2951744fc07";
 
   inline constexpr std::array near_identical_detector_specs {
     host_sbs_near_identical_resolve,
@@ -155,7 +155,7 @@ namespace models::host_sbs_shader_cache {
     sbs_reprojection_vertex,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "f9aecc50f63fd1d512de5a67f5efaa726f6a313991348fbc5dab3913c2d82aa6";
+    "1d58c19a1e58524c6467e6654fc4842ab318dab880c19584ee640dca89e788be";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,

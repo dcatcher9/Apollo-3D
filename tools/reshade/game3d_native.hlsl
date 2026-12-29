@@ -1424,9 +1424,10 @@ float SunshineBoundFinalParallax(float value)
 {
     // Reapply the same uniform interval after fixed-point conditioning so its
     // outward rounding cannot exceed the actual per-frame display budget.
+    // A consumer may ask for more than the game's full strength of 100.
     float limit = SunshineCameraFinite(Sunshine_DisparityLimitUv) && SunshineCameraFinite(Depth_Adjustment) ?
-        clamp(Sunshine_DisparityLimitUv, 0.0, SunshineHostContainer) *
-        clamp(Depth_Adjustment, 0.0, 100.0) * 0.01 * SunshineAutomaticStrengthBlend() : 0.0;
+        min(clamp(Sunshine_DisparityLimitUv, 0.0, SunshineHostContainer) *
+        max(Depth_Adjustment, 0.0) * 0.01 * SunshineAutomaticStrengthBlend(), SunshineHostContainer) : 0.0;
     return clamp(value, -limit, limit);
 }
 
@@ -1519,7 +1520,7 @@ void SunshineHostCandidateCS(uint3 id : SV_DispatchThreadID)
         precise float q = (raw - Sunshine_CameraProjection.x) * Sunshine_CameraProjection.y;
         bool validDepth = true;
         if (Sunshine_CameraCoordinateBasis == 2) validDepth = SunshineCameraInverseDistance(raw, q);
-        precise float strength = clamp(Depth_Adjustment, 0.0, 100.0) * 0.01 * SunshineAutomaticStrengthBlend();
+        precise float strength = max(Depth_Adjustment, 0.0) * 0.01 * SunshineAutomaticStrengthBlend();
         displayLimit = Sunshine_DisparityLimitUv * strength;
         precise float displacement = Sunshine_CameraConvergence.x * Sunshine_CameraDepthScale *
             (Sunshine_CameraConvergence.y - q) * strength;

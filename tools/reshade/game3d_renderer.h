@@ -152,10 +152,10 @@ namespace sunshine_game3d {
     if (!std::isfinite(p.strength) || !std::isfinite(p.strength_blend) ||
         !std::isfinite(p.disparity_limit_uv) || p.disparity_limit_uv <= 0.f || p.disparity_limit_uv > .04f)
       return 0.f;
-    float cap = p.disparity_limit_uv * std::clamp(p.strength, 0.f, 100.f);
+    float cap = p.disparity_limit_uv * std::max(p.strength, 0.f);
     cap *= .01f;
     cap *= std::clamp(p.strength_blend, 0.f, 1.f);
-    return cap;
+    return std::min(cap, .04f);
   }
 
   // Export-only conversion of an already admitted live scene and its consumed

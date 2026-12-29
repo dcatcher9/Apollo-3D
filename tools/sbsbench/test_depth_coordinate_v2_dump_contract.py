@@ -738,11 +738,11 @@ class ManifestTests(ReaderTestCase):
             return {**self.whole.manifest, "depth_setting": {
                 "in_front": in_front, "behind": behind, "window_multiplier": window}}
 
-        for setting in ((0.0, 0.0, 1.0), (8.0, 0.0, 1.5), (float32(4.9), float32(3.1), 1.25)):
+        for setting in ((0.0, 0.0, 1.0), (12.0, 0.0, 1.5), (float32(8.9), float32(3.1), 1.25)):
             with self.subTest(setting=setting):
                 checked = reader.validate_v2_dump_manifest_document(manifest(*setting))
                 self.assertEqual(checked["depth_setting"], setting)
-        for setting in ((-0.5, 0.0, 1.0), (0.0, -0.5, 1.0), (8.5, 0.0, 1.0), (0.0, 3.25, 1.0), (6.0, 2.5, 1.0),
+        for setting in ((-0.5, 0.0, 1.0), (0.0, -0.5, 1.0), (12.5, 0.0, 1.0), (0.0, 3.25, 1.0), (10.0, 2.5, 1.0),
                         (5.0, 0.0, 0.75), (5.0, 0.0, 1.75)):
             with self.subTest(setting=setting):
                 self.assertManifestFails(manifest(*setting), "outside the range of the depth setting")
@@ -1234,7 +1234,7 @@ class StateTests(unittest.TestCase):
             changed["named_values"].update(changes)
             with self.subTest(changes=changes):
                 self.assertRefused(changed, "not the record of a usable depth")
-        self.assertRefused(state_document(setting=(6.0, 2.5, 1.0)), "outside the range of the depth setting")
+        self.assertRefused(state_document(setting=(10.0, 2.5, 1.0)), "outside the range of the depth setting")
 
 
 class TextTests(ReaderTestCase):
@@ -1785,8 +1785,8 @@ class FieldTests(ReaderTestCase):
                 ("base_parallax.f32", set_at((5, 5), np.nan), "base_parallax.f32 contains non-finite values"),
                 ("eye_shifts.f32", set_at((1, 5, 5), np.inf), "eye_shifts.f32 contains non-finite values"),
                 ("shown_rows.f32", set_at((5, 5), np.nan), "shown_rows.f32 contains non-finite values"),
-                ("base_parallax.f32", set_at((5, 5), .1126), "base_parallax.f32 has a shift beyond the limit"),
-                ("eye_shifts.f32", set_at((0, 5, 5), -.1126), "eye_shifts.f32 has a shift beyond the limit"),
+                ("base_parallax.f32", set_at((5, 5), .1801), "base_parallax.f32 has a shift beyond the limit"),
+                ("eye_shifts.f32", set_at((0, 5, 5), -.1801), "eye_shifts.f32 has a shift beyond the limit"),
                 ("eye_shifts.f32", step(0, seen * 1.01), "changes too fast along a row"),
                 ("eye_shifts.f32", step(0, -covered * 1.01), "changes too fast along a row"),
                 ("eye_shifts.f32", step(1, covered * 1.01), "changes too fast along a row"),

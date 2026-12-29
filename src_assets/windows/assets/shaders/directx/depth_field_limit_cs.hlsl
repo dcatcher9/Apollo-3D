@@ -42,7 +42,7 @@ void main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
         most[kb] = max(near_rows, max(line_cells[1][max(row - 2, 0)], line_cells[1][min(row + 2, last)]));
         highest = max(highest, most[kb]);
     }
-    float nearness = saturate((highest - DepthFieldFarShift(State[0].page)) / NEAR_SHIFT);
+    float nearness = DepthFieldNearness(highest, DepthFieldFarShift(State[0].page));
     InterlockedMax(group_nearest, asuint(nearness));
     GroupMemoryBarrierWithGroupSync();
     if (thread == 0u) InterlockedMax(Nearest[0], group_nearest);

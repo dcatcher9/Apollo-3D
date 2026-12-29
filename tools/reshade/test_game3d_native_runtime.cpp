@@ -2333,12 +2333,13 @@ namespace {
       bool depth_ready = true, camera_ready = true;
       bool calibration_valid = true;
     };
-    const std::array<front_case, 15> front_tests {{
+    const std::array<front_case, 16> front_tests {{
       {"base", .25f, 8.f, .125f, 100.f, 1.f, .01f},
       {"depth-changed", .875f, 8.f, .125f, 100.f, 1.f, .01f},
       {"gain-changed", .875f, 128.f, .125f, 100.f, 1.f, .01f},
       {"zero-changed", .875f, 128.f, .75f, 100.f, 1.f, .01f},
       {"strength50", .875f, 128.f, .75f, 50.f, 1.f, .01f},
+      {"beyond-full-strength", .875f, 128.f, .75f, 274.f, 1.f, .01f},
       {"blend50", .875f, 128.f, .75f, 100.f, .5f, .01f},
       {"strength50-blend50", .875f, 128.f, .75f, 50.f, .5f, .01f},
       {"smaller-budget", .875f, 128.f, .75f, 100.f, 1.f, .003f},

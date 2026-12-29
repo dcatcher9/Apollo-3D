@@ -1529,7 +1529,7 @@ METRIC_DEFS = [
          "must remain above the evidence floor"),
     ("exact_beyond_setting_pct",
          "beyond_setting",
-         "How much farther the scene comes out of the screen, or goes back behind it, than the setting asks for, in percent of the picture's width. Compares the two tails of actual x_right - x_left with the run's own setting.",
+         "How much farther the scene comes out of the screen, or goes back behind it, than the setting asks for, in percent of In front and Behind together. Compares the two tails of actual x_right - x_left with the run's own setting.",
          "must stay below the formula's own bound"),
     ("exact_positive_disparity_pct",
          "disp_positive",

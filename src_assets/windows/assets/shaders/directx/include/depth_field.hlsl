@@ -32,11 +32,6 @@ cbuffer DepthFieldGrid : register(b1) {
     float stride;         // of a turn: 1 is as far as the equation says
 };
 
-// The pull-in and the growth measure nearness against this shift, whatever the setting.
-static const float NEAR_SHIFT = 0.019f;
-static const float FAR_SOFTNESS = 0.05f;           // how loose the background is against near things
-static const float GROWTH = 0.06f;                 // near things get this much larger
-
 // Written out because the compiler may drop isnan().
 bool DepthFieldNumber(float value) {
     return (asuint(value) & 0x7f800000u) != 0x7f800000u;
@@ -50,6 +45,12 @@ float DepthFieldStep(float from, float to, float value) {
 // Where the far end stands, as a shift.
 float DepthFieldFarShift(float page) {
     return -behind * page * window / 200.0f;
+}
+
+// 0 at the far end, 1 from where the near things of a scene stand. Measured against the setting, so
+// that a shallow and a deep one tell near from far alike.
+float DepthFieldNearness(float shift, float far_shift) {
+    return saturate((shift - far_shift) / (0.0038f * max((in_front + behind) * window, 0.1f)));
 }
 
 #endif

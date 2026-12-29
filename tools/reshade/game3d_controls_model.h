@@ -34,7 +34,7 @@ namespace sunshine_game3d {
     if (!std::isfinite(result.strength)) result.strength = default_strength;
     if (result.depth_view < 0 || result.depth_view > 2) result.depth_view = 0;
     // Preserve exact finite saved strength, including old off-range values.
-    // Rendering applies its 0..100 limit; opening the UI never rewrites config.
+    // render_settings::scaled_strength applies its 0..100 limit; opening the UI never rewrites config.
     return result;
   }
 

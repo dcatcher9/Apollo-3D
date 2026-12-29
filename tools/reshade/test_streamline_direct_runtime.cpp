@@ -1373,6 +1373,10 @@ RWTexture2D<float> depth : register(u0);
       const auto half_pixels=direct_native.exported();const auto half_shift=shifts(mono_pixels,half_pixels,"50");
       direct_native.set_strength(100);settle("strength-full");check_projection();
       const auto full_pixels=direct_native.exported();const auto full_shift=shifts(mono_pixels,full_pixels,"100");
+      // A streaming host may ask for more than the game's full strength.
+      direct_native.request_strength(2*reshade_bridge::consumer_strength_neutral_milli);settle("strength-asked-for");check_projection();
+      const auto asked_shift=shifts(mono_pixels,direct_native.exported(),"asked for 200");
+      direct_native.request_strength(0);settle("strength-full-again");check_projection();
       // Background q=.25 and the reset reference (gain L/Q, zero q0) give the
       // normalized separation .05*gain*(q0-.25). The per-eye budget is 100
       // pixels at 2160p.
@@ -1387,6 +1391,8 @@ RWTexture2D<float> depth : register(u0);
           "Increasing actual user strength did not increase measured stereo disparity");
         require(std::abs(full_shift[eye]-2.f*half_shift[eye])<=1.f,
           "Actual unsaturated constant-plane disparity is not proportional to user strength");
+        require(std::abs(asked_shift[eye]-2.f*direction*full_expected)<=1.f,
+          "A host's request for twice the full strength did not double the disparity");
       }
       for(unsigned y=0;y<height;++y)for(unsigned x=0;x<2*width;++x)for(unsigned c=0;c<4;++c)
         require(std::isfinite(channel(full_pixels,x,y,c)),"Projection HDR output has nonfinite RGBA");

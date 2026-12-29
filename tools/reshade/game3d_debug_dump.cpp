@@ -636,7 +636,7 @@ namespace sunshine_game3d {
       state["current_scale"] = scale.has_value() ? nlohmann::json(scale.value) : nlohmann::json(nullptr);
       state["target_scale"] = scale.has_target() ? nlohmann::json(scale.target_value) : nlohmann::json(nullptr);
       state["disparity_budget"] = {{"full_strength_per_eye_source_uv", p.disparity_limit_uv},
-        {"applied_per_eye_source_uv", p.disparity_limit_uv * std::clamp(p.strength, 0.f, 100.f) * .01f * std::clamp(p.strength_blend, 0.f, 1.f)},
+        {"applied_per_eye_source_uv", display_parallax_cap_uv(p)},
         {"note", "Current-pixel source-U constraint, enforced before and after spatial conditioning. It does not clip source depth or imply measured color/depth alignment."}};
       state["gain_reference"] = "Ktarget=L/Q: nearest decoded depth Q over every active pixel; L is the captured output multiplier; current-pixel displacement is bounded in the GPU independently";
       state["target_inverse_gain"] = scale.has_target() && scale.target_value > 0 ?

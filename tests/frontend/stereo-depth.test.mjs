@@ -123,10 +123,13 @@ test('the side view puts the two things and their grips where the numbers say', 
     ['mountains', 'screen', 'trees', 'person'],
   )
   assert.equal(flat.layers.at(-1).kind, 'screen')
-  assert.deepEqual(
-    deep.ticks.map(tick => tick.percent),
-    [2, 4, 6, 8],
-  )
+  const ticks = side => side.ticks.map(tick => tick.percent)
+  assert.deepEqual(ticks(deep), [2, 4, 6, 8])
+  // Host 3D goes further than Game 3D, on a floor of the same length.
+  const longer = sideView({ front: 12, behind: 0 }, { ...limits[0], total: 12 }, 640)
+  assert.deepEqual(ticks(longer), [2, 4, 6, 8, 10, 12])
+  near(longer.grips.front[0], longer.rail.x2)
+  assert.equal(longer.width, deep.width)
 })
 
 test('the amber part lies over the end of the rail and over the reach only beyond its mark', () => {
@@ -138,6 +141,14 @@ test('the amber part lies over the end of the rail and over the reach only beyon
   assert.equal(at(6, limits[0]).strongReach, null)
   assert.equal(at(8, limits[2]).strongRail, null)
   assert.equal(at(8, limits[2]).strongReach, null)
+})
+
+test('the numbers under the rail are not cut, however long the rail is', () => {
+  for (const total of [8, 12, 20]) {
+    const side = sideView({ front: 5, behind: 0 }, { ...limits[0], total }, 640)
+    const height = Number(side.viewBox.split(' ')[3])
+    assert.ok(side.ticks.every(tick => tick.at[1] + 37 <= height), `${total}`)
+  }
 })
 
 test('a narrow drawing keeps the size of its letters and everything inside', () => {

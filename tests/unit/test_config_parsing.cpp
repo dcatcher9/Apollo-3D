@@ -154,10 +154,10 @@ TEST(ConfigParsing, ADepthCountsOnlyWithBothItsNumbersAndInRange) {
   EXPECT_FALSE(saved.depth[1]);
   EXPECT_EQ(*saved.depth[0], (stereo_depth::setting_t {4.5f, 1.0f}));
   EXPECT_EQ(saved.width, 2.45);
-  for (const auto &[front, behind] : {std::pair {"0", "0"}, {"0.0", "3.1"}, {"8.0", "0.0"}, {"4.9", "3.1"}, {"\"5\"", "+1"}}) {
+  for (const auto &[front, behind] : {std::pair {"0", "0"}, {"0.0", "3.1"}, {"12.0", "0.0"}, {"8.9", "3.1"}, {"\"5\"", "+1"}}) {
     EXPECT_TRUE(parse(front, behind, "").depth[0]) << front << ", " << behind;
   }
-  for (const auto &[front, behind] : {std::pair {"", ""}, {"4.5", ""}, {"", "1.0"}, {"4,5", "1.0"}, {"4.5", "far"}, {"4.5 %", "1.0"}, {"nan", "1.0"}, {"inf", "0.0"}, {"-1.0", "0.0"}, {"8.1", "0.0"}, {"4.5", "3.2"}, {"4.5", "-0.1"}, {"5.0", "3.1"}}) {
+  for (const auto &[front, behind] : {std::pair {"", ""}, {"4.5", ""}, {"", "1.0"}, {"4,5", "1.0"}, {"4.5", "far"}, {"4.5 %", "1.0"}, {"nan", "1.0"}, {"inf", "0.0"}, {"-1.0", "0.0"}, {"12.1", "0.0"}, {"4.5", "3.2"}, {"4.5", "-0.1"}, {"9.0", "3.1"}}) {
     const auto refused = parse(front, behind, "2.4");
     EXPECT_FALSE(refused.depth[0]) << front << ", " << behind;
     // The width is a value of its own.

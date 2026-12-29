@@ -215,7 +215,7 @@ def ui_plane_uv(metadata):
     f32 = np.float32
     with np.errstate(all="ignore"):
         # SunshineBoundFinalParallax(SunshineHostContainer).
-        bound = f32(np.clip(limit_uv, 0, f32(0.04))) * f32(np.clip(strength, 0, 100)) * f32(0.01)
+        bound = f32(np.clip(limit_uv, 0, f32(0.04))) * f32(max(strength, 0)) * f32(0.01)
         bound = bound * f32(np.clip(blend, 0, 1))
         bound = min(f32(0.04), bound)
         if mode == 5:

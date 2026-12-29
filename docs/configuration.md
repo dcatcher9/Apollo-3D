@@ -1046,8 +1046,8 @@ does not start it; choose **Start 3D** in the web UI or tray, or press Ctrl+Alt+
     <tr>
         <td>Range</td>
         <td colspan="2">
-            <code>0.0</code>-<code>8.0</code> in steps of <code>0.1</code>, and at most
-            <code>8.0</code> together with the number behind the screen
+            <code>0.0</code>-<code>12.0</code> in steps of <code>0.1</code>, and at most
+            <code>12.0</code> together with the number behind the screen
         </td>
     </tr>
 </table>
@@ -1108,7 +1108,7 @@ which also keeps it. Offline conversion uses `5.0` and `0.0`.
     </tr>
     <tr>
         <td>Range</td>
-        <td colspan="2"><code>0.0</code>-<code>8.0</code> in steps of <code>0.1</code></td>
+        <td colspan="2"><code>0.0</code>-<code>12.0</code> in steps of <code>0.1</code></td>
     </tr>
 </table>
 
@@ -1211,7 +1211,7 @@ scanout; other monitors stay usable. See
     </tr>
     <tr>
         <td>Range</td>
-        <td colspan="2"><code>0.0</code>-<code>8.0</code> in steps of <code>0.1</code></td>
+        <td colspan="2"><code>0.0</code>-<code>12.0</code> in steps of <code>0.1</code></td>
     </tr>
 </table>
 
@@ -1254,7 +1254,7 @@ scanout; other monitors stay usable. See
     </tr>
     <tr>
         <td>Range</td>
-        <td colspan="2"><code>0.0</code>-<code>8.0</code> in steps of <code>0.1</code></td>
+        <td colspan="2"><code>0.0</code>-<code>12.0</code> in steps of <code>0.1</code></td>
     </tr>
 </table>
 

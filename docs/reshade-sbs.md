@@ -6144,17 +6144,19 @@ Disagreement with redundant scalar near/far/FOV/aspect metadata is reported as
 Scalar distance units and horizontal/vertical FOV conventions are not guessed.
 
 The native-depth signed input field is `0.05*K*(q0-q)`.
-The 0–100 strength slider multiplies that field once with
-`clamp(Depth_Adjustment,0,100)/100`. This restores the original maximum of 1 while retaining
-linear response and exact zero; the experimental 5x presentation-strength expansion is removed.
+The strength multiplies that field once with `max(Depth_Adjustment,0)/100`: the game's own
+0–100 slider gives at most 1, and what a streaming host asks for
+([Consumer strength](#protocol-and-consumer-declarations)) multiplies that and may go beyond.
+The response is linear with an exact zero.
 The `0.05` reference convergence in the field above is unchanged.
 `K` and `H` are retained internal names for the independent stereo gain; neither is derived
 from the current zero. Eye direction is supplied by the Sunshine inverse warp.
 The adapter bounds the strength-scaled field to `[-1.5,2.5]`,
 negates it and converts it to source-UV displacement using `(source_height/2160*100)/source_width`,
 then applies the Host displacement container and conditioning described above. A separate final
-Game3D limit bounds per-eye parallax to 1% of source-image width at full strength, scaled by
-the strength fraction and stereo reentry. It limits displacement, not decoded scene depth.
+Game3D limit bounds per-eye parallax to 1% of source-image width at a strength of 100, scaled by
+the strength and stereo reentry and never more than the container. It limits displacement, not
+decoded scene depth.
 
 Multiplying every distance by the same unit factor preserves the result when the same gain
 reference and zero are represented in those units. Moving the zero preserves separation between
@@ -6728,9 +6730,10 @@ Their combined foreground and background magnitudes are `F=min(1.5,0.04/c)` and
 `B=min(2.5,0.04/c)`. The shared `game3d_stereo_contract.h` supplies the full-strength per-eye
 source-UV limit `U=0.01`. `render_limits` derives `L=min(F,B,U/c)/0.05`; at 16:9, L is about
 7.68, independent of source resolution. This is an artistic display budget, not a recovered
-camera baseline or validated human comfort standard. At user strength
-`s=clamp(strength,0,100)/100`, the signed input is `0.05*K*s*(q0-q)`. The renderer limits final
-per-eye horizontal parallax to `[-U*s*b,+U*s*b]`, with b the stereo reentry blend. For example,
+camera baseline or validated human comfort standard. At a strength of
+`s=max(strength,0)/100`, which a streaming host's request may raise above 1, the signed input is
+`0.05*K*s*(q0-q)`. The renderer limits final per-eye horizontal parallax to `[-U*s*b,+U*s*b]`
+within the container, with b the stereo reentry blend. For example,
 50% strength allows at most 0.5% of source-image width per eye before any further reduction by
 reentry or reused-frame strength protection. The same clamp is reapplied after horizontal Q30
 conditioning so fixed-point rounding cannot exceed the final budget. The limit does not clip or
@@ -7879,20 +7882,21 @@ game's transition, per-frame cap, spatial limiters and UI protection. No extra t
 required. Sunshine always asks for 100.
 
 **Consumer strength.** A consumer may ask for a 3D strength while it is attached. It writes
-`consumer_strength_milli` (offset 168), a value in thousandths from 1500 to 3500, and with its
+`consumer_strength_milli` (offset 168), a value in thousandths from 1 to 4800, and with its
 declaration `strength_nonce` (offset 160) = its nonce. The receiver publishes the pair with a
 single aligned 128-bit exchange and changes the strength only while the same nonce owns it.
 The producer reads the pair atomically and skips a frame if the consumer changes between
 render and export.
 1750 leaves the game's own `Strength` as it is, and any other value multiplies it by
-value / 1750 before the 0 to 100 clamp. A producer honours the value only when `strength_nonce`
+value / 1750. The game's own strength ends at 100, the product does not: only the container of
+4% of the image width per eye bounds it. A producer honours the value only when `strength_nonce`
 equals the nonce it answers (`answered_strength_scale`): zero, a value outside the range, a
 consumer that never wrote the nonce and a replaced one all leave the game's strength alone. The
 two fields occupy what was padding, so the protocol version and every other offset are unchanged,
 and a host or an add-on from before them ignores them. Sunshine derives the strength from the
 [Game 3D depth](host-sbs.md#depth-setting) of the screen that shows the picture, in proportion
-to the sum of its two numbers: 2.0 at 5.0 percent. It never asks for less than 1.5, because a smaller
-value would ask for nothing and the game would show its own strength, which is more. The panel keeps
+to the sum of its two numbers: 2.0 at 5.0 percent, 4.8 at 12. At 0 it asks for 0.001, which is
+flat, because zero would ask for nothing and the game would show its own strength. The panel keeps
 showing and saving the game's own setting.
 
 **PQ wire transfer.** `transfer::pq` (3) is Rec.2020 primaries and SMPTE ST 2084 code values,

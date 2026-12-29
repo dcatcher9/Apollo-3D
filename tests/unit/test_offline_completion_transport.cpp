@@ -142,14 +142,14 @@ TEST(OfflineCompletionTransport, AuthenticatesGeneratedHeaderIdentityLayoutAndRe
        value.depth_behind = -0.1;
      }},
     {"too much in front", [](auto &value) {
-       value.depth_front = 8.1;
+       value.depth_front = 12.1;
        value.depth_behind = 0.0;
      }},
     {"too much behind", [](auto &value) {
        value.depth_behind = 3.2;
      }},
     {"too much together", [](auto &value) {
-       value.depth_front = 5.0;
+       value.depth_front = 9.0;
        value.depth_behind = 3.1;
      }},
     {"retired cadence", [](auto &value) {
@@ -180,7 +180,7 @@ TEST(OfflineCompletionTransport, AuthenticatesGeneratedHeaderIdentityLayoutAndRe
     EXPECT_NO_THROW(channel.publish_header(header()));
     EXPECT_EQ(channel.receive_header(0ms).source_frame_count, 1u);
   }
-  for (const auto &[front, behind] : {std::pair {0.0, 0.0}, {8.0, 0.0}, {4.9, 3.1}}) {
+  for (const auto &[front, behind] : {std::pair {0.0, 0.0}, {12.0, 0.0}, {8.9, 3.1}}) {
     completion_channel_t channel;
     auto valid = header();
     valid.depth_front = front;

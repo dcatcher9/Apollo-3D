@@ -1261,7 +1261,8 @@ This fixture exercises independent capture and
 projection-based rendering. It writes real R32_FLOAT UAV textures that never enter the generic
 depth-stencil inventory, preserves them through native command submission, and checks their
 spatial depth pattern against the consumed depth. It also checks rotating resources,
-a changed center that moves only the zero, explicit recentering, proportional strength,
+a changed center that moves only the zero, explicit recentering, proportional strength up to what
+a streaming host asks for beyond the game's own 100,
 failed, missing and refused evaluations (the newest completed copy held within its age bound, then
 current-color mono; one second of silence or of rejected evaluations releases the association),
 a hitch longer than the source age before a frame's evaluation and one between the evaluation and

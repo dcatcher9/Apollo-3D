@@ -100,8 +100,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 39 | `f4f653107c340e18e19ca09394670674f0a1f21040b588a592cbd8401ba771a2` |
-| `parallax_v2_live_renderer` | 2 | `f9aecc50f63fd1d512de5a67f5efaa726f6a313991348fbc5dab3913c2d82aa6` |
+| `parallax_v2_producer` | 39 | `850daf4ae48c390cba6287bf5f1cc796c24b93787f808acc2fa2e2951744fc07` |
+| `parallax_v2_live_renderer` | 2 | `1d58c19a1e58524c6467e6654fc4842ab318dab880c19584ee640dca89e788be` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -113,10 +113,10 @@ The contract admits the following production calibration:
 | Production composite | `prod_dav2_zipdepth_c2x_high_opset18` |
 | Internal DAV2 output shapes | 12 landscape shapes, their portrait transposes and one square in [Authenticated resolution fitting](#authenticated-resolution-fitting). The [Q1920 hybrid](host-sbs-prod-zipdepth-convex2x.md#q1920) resizes the fused image to a patch-aligned 0.6875× ViT input. |
 | Fused public/analysis/live shapes | Exactly twice each internal width and height |
-| Shift of one eye | at most `0.1125` of the picture's width |
+| Shift of one eye | at most `0.18` of the picture's width |
 | Horizontal slope per cell | `1.0` on the covered side, `0.5` on the uncovered side |
 | Two rows of an eye's field | blended evenly up to `4.0` cells apart, from `8.0` on the closer one alone |
-| [Depth setting](#depth-setting) | In front `0` to `8.0`, Behind `0` to `3.1`, together at most `8.0` |
+| [Depth setting](#depth-setting) | In front `0` to `12.0`, Behind `0` to `3.1`, together at most `12.0` |
 
 The embedded DAV2 bytes and calibration, composite ONNX bytes, ZipDepth checkpoint, engine recipe,
 preprocessing profile and shader closure, internal/public tensor relation, ordered producer closure,
@@ -180,11 +180,13 @@ the shaders named here, each of which says at its head what it does.
    down alike, so what is round stays round. Outlines hold it at zero on both sides, so rims and
    background stay where the curve puts them. A floor or a ceiling is no shape: where all slopes up
    and down within about 60 cells go the same way nothing is asked for, because what stands there
-   would be dragged along. `r c` is added with `r = sqrt(5 / B)` between 0.5 and 2: roundness
-   follows the setting more gently than depth does. The near end is approached, never reached: a
-   surface alone ends below 1.15, with the shapes on it below 1.25, so a face in front of
-   everything keeps its relief. Below 0.02 the result becomes `0.02 exp((y - 0.02) / 0.02)` so
-   points beyond the far tail still respect **Behind**.
+   would be dragged along. `r c` is added with `r = 0.5 + 2.5 / sqrt(1 + B^2)`: the nearer a body
+   stands, the rounder the same relief looks, so roundness follows the setting more gently than
+   depth does. There is no near end. What comes nearer than 1 goes on coming nearer, only ever more
+   slowly: a surface `x` beyond it stands at `1 + 0.3 ln(1 + x / 0.3)`, and shapes that stand out
+   from it by `x` by `0.4 ln(1 + x / 0.4)`, so a face in front of everything keeps its relief.
+   Below 0.02 the result becomes `0.02 exp((y - 0.02) / 0.02)` so points beyond the far tail still
+   respect **Behind**.
 6. **Shift.** `d = B a y / 1.15 - P a` in percent for both eyes together, and
    `s = d * window / 200` for one eye as a share of the width. This is `Base`.
 
@@ -197,16 +199,19 @@ and the depth owner's clock stay unchanged. The next valid picture starts a fres
 An output place looks into the source at `x = u -+ s + m(u, v)` and `y = v + n(u, v)`, with `m` and
 `n` the same in both eyes. They are always on and grow with the setting.
 
-- `depth_field_pull_cs.hlsl` solves `m`. Near things are drawn 2 to 7 % wider, narrow ones most.
-  At an outline the background comes in by as much as the eyes would otherwise uncover beside it,
-  but from each side by at most half the width of the thing in front, so that the two sides do not
-  cross behind something thin. Everything nearer than the middle of the depths within 8 cells counts
-  as that thing. An outline is a step of about one cell in shift from one cell to the next (0.6 to
-  1.2); the steep rim of a round thing is none.
+- `depth_field_pull_cs.hlsl` solves `m`. A surface asks to be 1.4 % wider for every percent it
+  stands in front of the far end, and gets a little more than half of that, narrow things more.
+  At an outline the background comes in by a share of what the eyes would otherwise uncover beside
+  it. The share is `(1 + a^4 + b^4)^(-1/4)`. `b` is that step against half the width of the thing in
+  front, because the two sides must not cross behind something thin; everything nearer than the
+  middle of the depths within 8 cells counts as that thing. `a` is what both sides of a gap between
+  two near things ask for against a quarter of the gap. So nothing is cut off: an outline that asks
+  for more and more comes closer and closer to all there is. An outline is a step of about one cell
+  in shift from one cell to the next (0.6 to 1.2); the steep rim of a round thing is none.
   Inside surfaces a cell keeps its width. At the picture's own sides `m` keeps both eyes filled,
   which is why a flat picture with something Behind is moved by up to half a percent there.
-- `depth_field_height_cs.hlsl` solves `n`. Near things are drawn 4 to 5 % taller, each about its
-  own middle, and what lies around gives way softly.
+- `depth_field_height_cs.hlsl` solves `n`. Near things are drawn about 1 % taller for every percent
+  of depth from the far end, each about its own middle, and what lies around gives way softly.
 
 Solving `m` and `n` afresh has a price: the depth beside an outline trembles, and the still
 surroundings would sway with it in both eyes alike, which no measure of the disparity shows. Both
@@ -637,22 +642,32 @@ its far end lies. The scene's shape between them is fixed. 0 and 0 is the untouc
 
 | | Range | Default |
 |---|---|---|
-| In front | 0 to 8.0 in steps of 0.1 | 5.0; on a screen wider than 3.56 m `5.0 * 3.56 / width` |
+| In front | 0 to 12.0 in steps of 0.1 | 5.0; on a screen wider than 3.56 m `5.0 * 3.56 / width` |
 | Behind | 0 to 6.3 % divided by the screen's width in metres, at most 3.1 | 0 |
 
-Both together are at most 8. The far limit is the distance between two eyes on the real screen:
-beyond it they would have to turn outwards. While the width is unknown Behind ends at 1.7. The
-limit is a rule for what a control offers and for what a picture uses, not for what is stored.
+Both together are at most 12: on a screen 3.56 m wide the nearest things then stand at an eighth of
+the way from the eyes to the screen, and nearer than that eyes do not follow. The far limit is the
+distance between two eyes on the real screen: beyond it they would have to turn outwards. While the
+width is unknown Behind ends at 1.7. The limits are rules for what a control offers and for what a
+picture uses, not for what is stored.
 
-How a scene follows the two numbers, mean of nine scenes, percent of the width between the eyes:
+Four things grow with the setting: depth, the size of near things, how far the background comes in
+beside them, and roundness. At no setting may one of them run ahead of the others or stand still.
+How a scene follows, mean of 24 pictures. Depth is in percent of the width between the eyes.
+Covered is the share of what the eyes would uncover beside a near thing that the background covers.
+Relief is what stands out of a near surface within 49 cells, as felt on a 3.56 m screen from 2 m
+against 5 / 0: the nearer a body stands, the rounder the same relief looks.
 
-| In front / Behind | far | middle | near | near things larger, wide / high |
-|---|---|---|---|---|
-| 1 / 0 | 0.03 | 0.45 | 0.90 | 1.1 / 0.8 % |
-| 3 / 0 | 0.08 | 1.35 | 2.66 | 3.0 / 2.8 % |
-| 5 / 0 | 0.14 | 2.25 | 4.39 | 3.9 / 4.0 % |
-| 8 / 0 | 0.23 | 3.59 | 6.98 | 5.2 / 4.0 % |
-| 5 / 1.7 | -1.51 | 1.31 | 4.16 | 4.4 / 4.0 % |
+| In front / Behind | far | middle | near | near things larger, wide / high | covered | relief |
+|---|---|---|---|---|---|---|
+| 1 / 0 | 0.05 | 0.45 | 0.89 | 0.6 / 0.9 % | 38 % | 0.82 |
+| 2 / 0 | 0.11 | 0.90 | 1.76 | 1.3 / 1.7 % | 35 % | 0.97 |
+| 3.5 / 0 | 0.22 | 1.58 | 3.06 | 2.2 / 3.0 % | 35 % | 1.00 |
+| 5 / 0 | 0.35 | 2.28 | 4.36 | 3.2 / 4.2 % | 40 % | 1 |
+| 8 / 0 | 0.68 | 3.72 | 6.96 | 5.1 / 6.8 % | 42 % | 0.99 |
+| 12 / 0 | 1.24 | 5.71 | 10.43 | 7.6 / 10.1 % | 41 % | 0.97 |
+
+With Behind the same scene stands farther back, and the rest is that of the same sum.
 
 Every screen has one pair for Host 3D and one for Game 3D. Whoever presents a live conversion owns
 them and may change them while the conversion runs.
@@ -677,9 +692,10 @@ player or of a Game 3D text game, the depth is multiplied by
 so also an ordinary game or program in a window: nothing says that its window shows a picture.
 
 A Game 3D export keeps its own 3D. The add-on is given `2.0 * (In front + Behind) / 5.0` as its
-strength, held to the 1.5 to 3.5 the add-on accepts, so the default setting asks for `2.0` and a
-game never becomes flat through the setting. A text game converted by this pipeline uses the
-setting like any other picture.
+[strength](reshade-sbs.md#protocol-and-consumer-declarations), over the whole range of the setting: it
+multiplies the strength set in the game, the default asks for `2.0`, and 0 and 0 is flat. The two
+numbers are therefore no percent of the picture's width in a game. A text game converted by this
+pipeline uses the setting like any other picture.
 
 Changing the setting asks for a new depth root even on a paused capture or an unchanged video
 region, but never for a new inference. While the estimator is busy the latest value stays
@@ -699,15 +715,16 @@ something or inventing missing pixels. Sunshine 3D invents nothing. Five rules b
 
 | Rule | Value |
 |---|---|
-| Shift of one eye | 0.1125 of the picture's width |
+| Shift of one eye | 0.18 of the picture's width |
 | Reach of a near thing's shift beyond it | 2 cells all round |
 | Gap above or below that goes along with near things | up to 12 rows between two of them, up to 6 between one and the picture's edge |
 | Slope per cell beside a near thing | 1 where it covers the background, 0.5 where background is uncovered |
 | Between two rows of an eye's field | even up to 4 cells apart, from 8 cells on the closer row alone |
 
-The first is a guard and one fixed number in every program: a full picture uses at most 0.077
-of it, a picture in a small window up to 0.108. It does not flatten the setting's upper end. In
-steps of 0.5 from 0 to 8 no scene of a 35-scene set stopped responding.
+The first is a guard and one fixed number in every program: a full picture uses at most 0.106
+of it, a picture in a small window up to 0.158. It does not flatten the setting's upper end: in
+steps of 0.5 from 0.5 to 12 the depth, the size and the relief of near and middle things went on
+growing in each of 24 pictures.
 
 The reach is there because the network's outline often lies a little inside the thing. More of it
 carries a strip of background along that is seen as a second edge. A narrow gap between near things

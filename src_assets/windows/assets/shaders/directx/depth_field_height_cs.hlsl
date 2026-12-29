@@ -40,9 +40,8 @@ void pool_main(uint3 id : SV_DispatchThreadID) {
                     if (r >= k && r <= k + 8) most = max(most, rows[r]);
                 }
                 if (begin.y + k < end.y) {
-                    float nearness = Nearness(most, far_shift);
-                    float firm = Firmness(nearness, top);
-                    sum += float2(firm, firm * GROWTH * nearness);
+                    float firm = Firmness(DepthFieldNearness(most, far_shift), top);
+                    sum += float2(firm, firm * Larger(most, far_shift));
                     count += 1.0f;
                 }
             }

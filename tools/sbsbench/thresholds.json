@@ -29,10 +29,10 @@
       "requires": "exact_binocular_support_count",
       "better": "lower",
       "rel_tol": 0.0,
-      "abs_floor": 0.1,
-      "hard_max": 1.0,
-      "trigger": 1.0,
-      "note": "In percent of the picture's width. The depth formula lets single places come nearer than the setting by 9 % of its two ends together, and lie farther by 11 %: 0.9 at the largest setting."
+      "abs_floor": 2.0,
+      "hard_max": 40.0,
+      "trigger": 40.0,
+      "note": "In percent of In front and Behind together. The depth formula has no near end: what stands twice as near as the near things of a scene passes the setting by 25, and shapes on it by some more. In real pictures it was up to 20 at the default setting and 33 at the shallowest."
     },
     "exact_positive_disparity_pct": {
       "scope": "perceptual",

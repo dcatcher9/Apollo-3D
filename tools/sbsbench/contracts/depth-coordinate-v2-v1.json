@@ -403,15 +403,15 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "f4f653107c340e18e19ca09394670674f0a1f21040b588a592cbd8401ba771a2"
+    "source_closure_sha256": "850daf4ae48c390cba6287bf5f1cc796c24b93787f808acc2fa2e2951744fc07"
   },
   "field_limits": {
-    "shift_limit": 0.1125,
+    "shift_limit": 0.18,
     "seen_slope": 0.5,
     "covered_slope": 1.0,
     "vertical_shift_cells": 3.0,
     "row_step_cells": 4.0,
-    "setting_total_maximum": 8.0,
+    "setting_total_maximum": 12.0,
     "setting_behind_maximum": 3.1,
     "window_multiplier_maximum": 1.5
   },

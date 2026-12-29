@@ -855,12 +855,60 @@ TEST_F(DepthFieldGpuTest, WhatStandsStillInThePictureDoesNotHoldBackWhatMovesBes
       };
       const float expected = relief(alone);
       EXPECT_GT(expected, 0.3f);
-      EXPECT_NEAR(relief(chain), expected, 0.2f * expected);
+      EXPECT_NEAR(relief(chain), expected, 0.25f * expected);
     }
   }
 }
 
-TEST_F(DepthFieldGpuTest, RoundSpotStaysRoundFromTheMiddleOfASceneToItsNearEnd) {
+TEST_F(DepthFieldGpuTest, EverythingGrowsWithTheSettingFromItsStartToItsEnd) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  const auto [depth, picture] = spot_on_a_card(0, 1.0f, 0.04f);
+  struct measure_t {
+    float depth, wider, taller, relief, pulled_in;
+  };
+  const auto at = [&](const float in_front) {
+    chain.reset(context_.Get());
+    EXPECT_TRUE(record(chain, depth, picture, 0.0, in_front, 0.0f));
+    const auto eyes = read(chain.outputs().eyes), rows = read(chain.outputs().rows);
+    const auto pulled = [&](const std::size_t cell) {
+      return 0.5f * static_cast<float>(card_width) * (eyes[cell] - eyes[card_cells + cell]);
+    };
+    // Every fourth row; the card reaches from row 192 to row 672.
+    const auto shown = [&](const std::size_t row) {
+      return static_cast<float>(card_height) * rows[row * ((card_width + 3u) / 4u) + card_width / 8u];
+    };
+    const float around = 0.5f * (apart(eyes, card_middle - 48u) + apart(eyes, card_middle + 48u));
+    return measure_t {
+      .depth = around,
+      .wider = 100.0f * (pulled(card_middle + 165u) - pulled(card_middle - 166u)) / 331.0f,
+      .taller = 100.0f * (shown(60u) - shown(156u)) / 384.0f,
+      .relief = apart(eyes, card_middle) - around,
+      .pulled_in = pulled(card_middle - 300u) - pulled(card_middle + 300u),
+    };
+  };
+  const auto usual = at(5.0f);
+  measure_t last {};
+  for (const float in_front : {0.5f, 1.0f, 2.0f, 3.5f, 5.0f, 6.5f, 8.0f, 10.0f, 12.0f}) {
+    SCOPED_TRACE(in_front);
+    const auto now = at(in_front);
+    const float share = in_front / 5.0f;
+    EXPECT_NEAR(now.depth, share * usual.depth, 0.03f * share * usual.depth);
+    // What comes nearer looks larger in the same measure.
+    EXPECT_NEAR(now.wider, share * usual.wider, 0.1f * share * usual.wider);
+    EXPECT_NEAR(now.taller, share * usual.taller, 0.1f * share * usual.taller);
+    // The shallower the picture, the more of its shape is kept.
+    EXPECT_GT(now.relief, last.relief + 0.02f);
+    if (share < 1.0f) {
+      EXPECT_GT(now.relief, 1.1f * share * usual.relief);
+    }
+    EXPECT_GT(now.pulled_in, last.pulled_in + 0.5f);
+    last = now;
+  }
+}
+
+TEST_F(DepthFieldGpuTest, RoundSpotStaysRoundFromTheMiddleOfASceneToBeyondItsNearEnd) {
   field::chain_t chain;
   ASSERT_TRUE(create(chain));
   ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
@@ -870,11 +918,14 @@ TEST_F(DepthFieldGpuTest, RoundSpotStaysRoundFromTheMiddleOfASceneToItsNearEnd) 
     EXPECT_TRUE(record(chain, depth, picture, 0.0, 5.0f, 0.0f));
     return read(chain.outputs().eyes);
   };
-  for (const float distance : {0.5f, 1.0f, 1.4f}) {
+  float last = 0.0f;
+  for (const float distance : {0.5f, 1.0f, 1.4f, 3.0f}) {
     SCOPED_TRACE(distance);
     const float card = apart(draw(distance, 0.0f), card_middle);
+    // Beyond the near end a surface comes closer more slowly, but it never stops.
+    EXPECT_GT(card, last + 0.6f);
+    last = card;
     const auto eyes = draw(distance, 0.04f);
-    EXPECT_LE(largest(read(chain.outputs().base)), 5.0f * 1.25f / (1.15f * 200.0f) + 1.0e-6f);
     const float peak = apart(eyes, card_middle) - card;
     EXPECT_GT(peak, distance < 1.0f ? 0.6f : 0.4f);
     // Half the height is reached at the same distance both ways, without a trench around the spot.

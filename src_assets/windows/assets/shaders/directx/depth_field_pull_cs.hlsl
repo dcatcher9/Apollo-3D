@@ -14,8 +14,8 @@
 // alike. So where the answer has moved by less than a few cells over a wide place it follows
 // slowly; where it has moved further it follows at once. The place up and down goes the same way.
 //
-//   gaps_main       in a gap between two near things at most a quarter of its width may be pulled
-//                   away, and behind a thing no more than what it hides
+//   gaps_main       which share of its strip an outline gets: of a gap between two near things a
+//                   quarter can be pulled away, and behind a thing lies no more than what it hides
 //   sides_main      how far the picture has to reach beyond its own two sides
 //   equation_main   link right (-1: outline), link down, wanted step right, tie
 //   coarser_main    the same on a grid half as fine
@@ -36,7 +36,7 @@ RWTexture2D<float4> EquationOut : register(u1);
 RWTexture2D<float> Output : register(u2);
 
 static const float REACH = 130.0f;                          // what is pulled in comes from about this far
-static const float KEPT_OF_A_GAP = 0.75f;
+static const float OF_A_GAP = 0.25f;                        // of its width, from both sides together
 static const float SLACK = 0.02f;                           // a link lets go beyond this
 static const float LOOSE = 1.0e-4f;
 static const float WIDE_CHANGE = 6.0f;                      // cells: from here on the answer is followed at once
@@ -58,7 +58,7 @@ static const int BESIDE = 8;                                // how far around an
 static const float NOTHING = -1.0e6f;
 // A row and above it the larger of every two, of every four and so on.
 groupshared float tree[2 * LINE_LIMIT + 16];
-groupshared float allowed[LINE_LIMIT];
+groupshared float asked[LINE_LIMIT];
 
 struct TreeShape {
     uint begin[TREE_LEVELS];
@@ -130,6 +130,13 @@ float HighestFrom(uint place, bool leftwards, uint count) {
     return highest;
 }
 
+// What an outline asks for against what there is. In the fourth power: little of it changes nothing,
+// and an outline that asks for more and more comes closer and closer to all there is.
+float Asked(float strip, float most) {
+    float share = strip / most;
+    return share * share * share * share;
+}
+
 [numthreads(LINE_THREADS, 1, 1)]
 void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
     int y = (int)group.x;
@@ -137,8 +144,8 @@ void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
     uint count = shape.count[0];
     PlantTree(thread, shape, y, 1.0f);
     EACH_CELL(c, count) {
-        float share = 1.0f;
-        // Only outlines ask for this, and they look three cells around.
+        asked[c] = 0.0f;
+        // Only outlines ask, and they look three cells around.
         bool outline = false;
         [unroll] for (int k = -4; k < 4; ++k) {
             int i = (int)c + k;
@@ -151,10 +158,9 @@ void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
             if (left >= 0 && right >= 0) {
                 float gap = (float)(right - left - 1);
                 float depth = max(min(HighestFrom((uint)left, true, count), HighestFrom((uint)right, false, count)) - height, NEARER);
-                share = saturate((1.0f - KEPT_OF_A_GAP) * gap / (2.0f * depth));
+                asked[c] = Asked(2.0f * depth, OF_A_GAP * max(gap, 1.0f));
             }
         }
-        allowed[c] = share;
     }
     GroupMemoryBarrierWithGroupSync();
     // What lies behind a thing is as wide as the thing. When both sides have come in by half of
@@ -171,17 +177,17 @@ void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
         [branch] if (jump > OUTLINE_FROM && tree[e] < middle) {
             int left = NextHigher(shape, e, middle, true);
             int right = NextHigher(shape, e, middle, false);
-            if (left >= 0 && right >= 0) allowed[e] = min(allowed[e], saturate(0.5f * (float)(right - left - 1) / jump));
+            if (left >= 0 && right >= 0) asked[e] += Asked(jump, 0.5f * max((float)(right - left - 1), 1.0f));
         }
     }
     GroupMemoryBarrierWithGroupSync();
     EACH_CELL(d, count) {
-        float least = 1.0f;
+        float most = 0.0f;
         [unroll] for (int k = -3; k <= 3; ++k) {
             int i = (int)d + k;
-            if (i >= 0 && i < (int)count) least = min(least, allowed[i]);
+            if (i >= 0 && i < (int)count) most = max(most, asked[i]);
         }
-        Output[uint2(d, y)] = least;
+        Output[uint2(d, y)] = rsqrt(sqrt(1.0f + most));
     }
 }
 
@@ -230,9 +236,7 @@ void equation_main(uint3 id : SV_DispatchThreadID) {
     float far_shift = DepthFieldFarShift(State[0].page);
     float top = FirmnessTop();
     float here = Widened(p), right = Widened(p + int2(1, 0)), below = Widened(p + int2(0, 1));
-    float near_here = Nearness(here, far_shift);
-    float near_right = Nearness(right, far_shift);
-    float firm = Firmness(near_here, top);
+    float firm = Firmness(DepthFieldNearness(here, far_shift), top);
 
     float4 e = 0.0f;
     if (has_right) {
@@ -240,12 +244,12 @@ void equation_main(uint3 id : SV_DispatchThreadID) {
         float outline = DepthFieldStep(OUTLINE_FROM, OUTLINE_TO, jump);
         float strip = jump * outline * min(Gaps[p], Gaps[p + int2(1, 0)]);
         bool one_sided = strip > 0.2f;
-        e.x = one_sided ? -1.0f : 0.5f * (firm + Firmness(near_right, top));
-        e.z = one_sided ? -strip : 0.5f * GROWTH * (near_here + near_right) * (1.0f - outline) - strip;
+        e.x = one_sided ? -1.0f : 0.5f * (firm + Firmness(DepthFieldNearness(right, far_shift), top));
+        e.z = one_sided ? -strip : 0.5f * (Larger(here, far_shift) + Larger(right, far_shift)) * (1.0f - outline) - strip;
     }
     if (has_down) {
         float jump = abs(below - here) * (float)cells.x;
-        e.y = max(1.0f - DepthFieldStep(1.2f, 2.4f, jump), 0.002f) * 0.5f * (firm + Firmness(Nearness(below, far_shift), top));
+        e.y = max(1.0f - DepthFieldStep(1.2f, 2.4f, jump), 0.002f) * 0.5f * (firm + Firmness(DepthFieldNearness(below, far_shift), top));
     }
     e.w = firm / (REACH * REACH);
     EquationOut[p] = e;
