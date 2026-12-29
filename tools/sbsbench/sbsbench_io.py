@@ -98,11 +98,11 @@ def scene_field_layout(contract: dict[str, Any]) -> tuple[int, int, tuple[int, i
 def depth_ends(contract: dict[str, Any]) -> tuple[float, float]:
     """How far in front of and behind the screen a run asked its scenes to reach, in percent of their width."""
     setting = contract.get("depth_setting") or {}
-    numbers = [setting.get(key) for key in ("in_front", "behind", "window_multiplier")]
+    numbers = [setting.get(key) for key in ("in_front", "behind")]
     if any(type(number) not in (int, float) or not 0.0 <= number < np.inf for number in numbers):
         raise ValueError("contract.json does not name the depth setting")
-    in_front, behind, window_multiplier = numbers
-    return in_front * window_multiplier, behind * window_multiplier
+    in_front, behind = numbers
+    return in_front, behind
 
 
 def load_scene_field(

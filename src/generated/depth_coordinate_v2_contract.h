@@ -12,10 +12,10 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 153u;
-  inline constexpr std::uint32_t contract_tag = 0x749DD58Cu;
-  inline constexpr std::string_view contract_canonical_sha256 = "d2889c11f17f49521174600c822662982a23b362a2ec2d09428474e5a01264b9";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "749dd58c01b63fc5770bfdff342fc8094223866ae2739e9c7c33a639200206d5";
+  inline constexpr std::uint32_t contract_schema = 154u;
+  inline constexpr std::uint32_t contract_tag = 0xAA7D35B9u;
+  inline constexpr std::string_view contract_canonical_sha256 = "0f87619daca4fba91a1c5f5a508d2fb6a27b40979d4eb5e1a38e3b961d3074bf";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "aa7d35b9c212e94436c9397221c79bf37422bcc28a4e471c9f3efdee10e657da";
   inline constexpr std::string_view v2_state_source = "depth_field_range_cs.DepthFieldState";
   inline constexpr std::string_view v2_state_capture = "after-every-complete-depth-field";
   inline constexpr std::uint32_t capture_provenance_schema = 3u;
@@ -93,7 +93,6 @@ namespace models::depth_coordinate_v2 {
   inline constexpr float row_step_cells = 4.0f;
   inline constexpr float setting_total_maximum = 12.0f;
   inline constexpr float setting_behind_maximum = 3.1f;
-  inline constexpr float window_multiplier_maximum = 1.5f;
   static_assert(seen_slope > 0.0f && seen_slope < 1.0f && covered_slope > seen_slope && covered_slope <= 1.0f);
   static_assert(shift_limit > 0.0f && shift_limit < 0.5f);
 
@@ -290,8 +289,7 @@ namespace models::depth_coordinate_v2 {
     colour_change_held = 20u,
     in_front = 21u,
     behind = 22u,
-    window = 23u,
-    count = 24u,
+    count = 23u,
   };
 
   constexpr std::size_t state_index(const state_word_e word) {
@@ -321,7 +319,6 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::size_t state_colour_change_held = state_index(state_word_e::colour_change_held);
   inline constexpr std::size_t state_in_front = state_index(state_word_e::in_front);
   inline constexpr std::size_t state_behind = state_index(state_word_e::behind);
-  inline constexpr std::size_t state_window = state_index(state_word_e::window);
 
   inline constexpr std::size_t state_word_count =
     state_index(state_word_e::count);
@@ -335,7 +332,7 @@ namespace models::depth_coordinate_v2 {
     std::uint32_t initial_word;
   };
 
-  inline constexpr std::array<state_field_descriptor_t, 24> state_fields {{
+  inline constexpr std::array<state_field_descriptor_t, 23> state_fields {{
     {state_word_e::tag, "tag", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::authorised, "authorised", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::pictures, "pictures", "uint32", state_gpu_encoding_e::uint_bits, 0u},
@@ -359,7 +356,6 @@ namespace models::depth_coordinate_v2 {
     {state_word_e::colour_change_held, "colour_change_held", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
     {state_word_e::in_front, "in_front", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
     {state_word_e::behind, "behind", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::window, "window", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
   }};
 
   inline constexpr std::array<const char *, state_word_count> state_field_names {{
@@ -386,7 +382,6 @@ namespace models::depth_coordinate_v2 {
     "colour_change_held",
     "in_front",
     "behind",
-    "window",
   }};
 
   inline constexpr state_words_t state_initial_words {{
@@ -398,7 +393,6 @@ namespace models::depth_coordinate_v2 {
     0u,
     0u,
     0u,
-    std::bit_cast<std::uint32_t>(0.0f),
     std::bit_cast<std::uint32_t>(0.0f),
     std::bit_cast<std::uint32_t>(0.0f),
     std::bit_cast<std::uint32_t>(0.0f),

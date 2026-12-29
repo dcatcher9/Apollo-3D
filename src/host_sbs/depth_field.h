@@ -151,7 +151,7 @@ namespace models::host_sbs_depth_field {
     float far_end, scale, page, elapsed;
     float far_tail, near_tail, finite_share, reserved;
     float no_match, colour_change, picture_change, no_match_held;
-    float colour_change_held, in_front, behind, window;
+    float colour_change_held, in_front, behind;
   };
   static_assert(sizeof(state_t) == sizeof(depth_coordinate_v2::state_words_t));
   inline constexpr UINT pass_limit = 1024u;
@@ -162,7 +162,6 @@ namespace models::host_sbs_depth_field {
     std::uint64_t timestamp_us = 0;
     float in_front = 5.0f;  ///< % of the picture's width, both eyes together
     float behind = 0.0f;
-    float window = 1.0f;  ///< depth of a picture in a window, times this
   };
 
   /** A picture whose fate only the GPU knows. Both views are of buffers with the near-identical layout. */

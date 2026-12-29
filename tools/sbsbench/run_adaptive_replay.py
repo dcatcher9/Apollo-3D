@@ -45,8 +45,8 @@ from dump_contract_network import validate_composite_runtime_provenance  # noqa:
 from dump_contract_subtitle import validate_subtitle_identity_words  # noqa: E402
 from sbsbench_io import load_scene_field, scene_field_layout  # noqa: E402
 
-CONTROL_HARNESS_SCHEMA = 32
-CONDITIONAL_HARNESS_SCHEMA = 31
+CONTROL_HARNESS_SCHEMA = 34
+CONDITIONAL_HARNESS_SCHEMA = 33
 CONDITIONAL_METADATA_SCHEMA = 5
 TRACE_HEADER_WORDS = dump_contract_schema.GPU_TRACE_HEADER_WORD_COUNT
 TRACE_HEADER_RESERVED_BEGIN = dump_contract_schema.GPU_TRACE_HEADER_OFFSETS[

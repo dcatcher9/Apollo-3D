@@ -521,18 +521,6 @@ namespace models {
     }
   };
 
-  // Compensate only a verified browser video, or the client area of a window known to show a
-  // picture: a registered video player's or a Game 3D text game's.
-  // Measure the captured rectangle, independent of model padding and packed eye size.
-  [[nodiscard]] inline float window_parallax_multiplier(const depth_input_region_t &region, bool picture_window) noexcept {
-    const bool eligible = region.authority == depth_analysis_authority_e::chromium_video ||
-      (picture_window && region.authority == depth_analysis_authority_e::foreground_client);
-    if (!eligible || !region.valid() || region.width() == region.source_width) {
-      return 1.0f;
-    }
-    return (std::min)(1.5f, std::sqrt(static_cast<float>(region.source_width) / region.width()));
-  }
-
   /** Stable semantic identity used to assign an ROI analysis generation.
    *
    * Authority kind participates in identity so a Chromium video and a foreground client can never
@@ -975,7 +963,6 @@ namespace models {
     host_sbs_gpu_completion_receipt::expected_t publication {};
     bool parallax_v2_producer_active = false;  ///< All production V2 producer shaders/resources are active.
     stereo_depth::setting_t depth_setting {};  ///< The setting of this observation at its root's admission.
-    float window_multiplier = 1.0f;  ///< Depth of a picture in a window, times this (window_parallax_multiplier()).
     depth_input_region_t input_region {};  ///< Exact source domain that owns this completion.
     input_color_space color_space = input_color_space::srgb;  ///< Exact transfer domain used for this completion.
     bool subtitle_work_suppressed = false;  ///< This completion published Base without a subtitle observation.
@@ -1301,11 +1288,10 @@ namespace models {
      *
      * A picture that keeps its depth is laid out again with a changed setting, without the
      * network. A completed observation reports the setting it was laid out with. A setting out of
-     * range is ignored. `picture_window`: a window's client area as input region counts as a picture
-     * in a window, as a video player's and a text game's does. The offline pass and the evaluator do not call this: theirs is the
+     * range is ignored. The offline pass and the evaluator do not call this: theirs is the
      * constructor's.
      */
-    void set_depth(stereo_depth::setting_t setting, bool picture_window = false);
+    void set_depth(stereo_depth::setting_t setting);
 
     /** True after CUDA/TensorRT reports a non-recoverable execution/interoperability error. */
     bool has_terminal_failure() const;

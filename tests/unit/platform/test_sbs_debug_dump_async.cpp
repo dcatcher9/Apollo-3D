@@ -65,8 +65,7 @@ namespace {
   // What the card writes for a usable depth of this very picture, laid out with the setting that
   // the publication names.
   v2::state_words_t usable_depth_state(const platf::sbs_debug::frame &completed) {
-    return host_sbs_test::depth_state(
-      completed.depth_setting, completed.matched_observation_timestamp_us, completed.window_multiplier);
+    return host_sbs_test::depth_state(completed.depth_setting, completed.matched_observation_timestamp_us);
   }
 
   platf::sbs_debug::frame subtitle_frame(
@@ -1625,7 +1624,6 @@ namespace {
   TEST(SbsDebugDumpFieldsTest, DepthStateIsUsableAndMadeWithThePublicationsSetting) {
     auto frame = gpu_trace_frame();
     frame.depth_setting = {4.5f, 1.2f};
-    frame.window_multiplier = 1.25f;
     const auto good = usable_depth_state(frame);
     EXPECT_EQ(dump_detail::depth_state_error(good, frame), "");
 
@@ -1634,7 +1632,7 @@ namespace {
     const auto cut_short = dump_detail::captured_state_words({bytes.begin(), bytes.end() - 4});
     EXPECT_NE(dump_detail::depth_state_error(cut_short, frame), "");
 
-    for (const auto &[word, value] : std::array<std::pair<std::size_t, std::uint32_t>, 8u> {{
+    for (const auto &[word, value] : std::array<std::pair<std::size_t, std::uint32_t>, 7u> {{
            {v2::state_tag, v2::contract_tag ^ 1u},
            {v2::state_authorised, 0u},
            {v2::state_authorised, 1u},
@@ -1642,7 +1640,6 @@ namespace {
            {v2::state_scale, float_word(0.0f)},
            {v2::state_in_front, float_word(4.6f)},
            {v2::state_behind, float_word(1.1f)},
-           {v2::state_window, float_word(1.0f)},
          }}) {
       auto state = good;
       state[word] = value;
@@ -1885,8 +1882,8 @@ namespace {
       return nlohmann::json::parse(std::ifstream(result.published_path / name));
     };
     const auto manifest = read("dump_manifest.json");
-    EXPECT_EQ(manifest["schema"], 56);
-    EXPECT_EQ(manifest["depth_setting"], (nlohmann::json {{"in_front", 4.5}, {"behind", 1.25}, {"window_multiplier", 1.0}}));
+    EXPECT_EQ(manifest["schema"], 57);
+    EXPECT_EQ(manifest["depth_setting"], (nlohmann::json {{"in_front", 4.5}, {"behind", 1.25}}));
     EXPECT_EQ(manifest["depth_state"],
               (nlohmann::json {{"artifact", "v2_state.json"}, {"observation_timestamp_us", 1'000'041}, {"kept", false}}));
 
@@ -1973,7 +1970,6 @@ namespace {
     scoped_dump_trigger_environment directory;
     ASSERT_TRUE(directory.ready());
     auto frame = portrait_video_frame();
-    frame.window_multiplier = 1.5f;
     auto job = package_job(std::getenv("APOLLO_SBS_DUMP"), frame);
     const auto result = dump_detail::publish_captured_dump(job);
     ASSERT_TRUE(result.success) << result.error;
@@ -1981,7 +1977,6 @@ namespace {
       return nlohmann::json::parse(std::ifstream(result.published_path / name));
     };
     const auto manifest = read("dump_manifest.json");
-    EXPECT_EQ(manifest["depth_setting"]["window_multiplier"], 1.5);
     for (const auto *name : {"warp_map.f32", "warp_mask.png", "window_region.json", "depth_input_region.json"}) {
       EXPECT_EQ(manifest["artifacts"][name]["required"], true) << name;
       EXPECT_EQ(manifest["artifacts"][name]["sha256"], models::file_sha256_hex(result.published_path / name)) << name;

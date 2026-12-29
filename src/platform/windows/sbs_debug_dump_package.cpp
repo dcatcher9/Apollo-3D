@@ -2382,7 +2382,7 @@ namespace platf::sbs_debug {
         auto selected_map = nlohmann::json::parse(models::depth_coordinate_v2::selected_map_contract_json);
         selected_map["render_enabled"] = ctx.completed.subtitle_render_enabled;
         nlohmann::json manifest {
-          {"schema", 56},
+          {"schema", 57},
           {"capture", "one matched, completed Host-SBS frame"},
           {"capture_status", "complete"},
           {"published_atomically", true},
@@ -2394,7 +2394,6 @@ namespace platf::sbs_debug {
           {"depth_setting", {
             {"in_front", ctx.completed.depth_setting.front},
             {"behind", ctx.completed.depth_setting.behind},
-            {"window_multiplier", ctx.completed.window_multiplier},
           }},
           {"composite_runtime_provenance", ctx.composite_runtime_provenance},
           {"color_mode", ctx.color_mode},
@@ -2533,7 +2532,6 @@ namespace platf::sbs_debug {
              << "depth_input_bottom=" << ctx.completed.depth_input_region.bottom << '\n'
              << "depth_in_front=" << ctx.completed.depth_setting.front << '\n'
              << "depth_behind=" << ctx.completed.depth_setting.behind << '\n'
-             << "depth_window_multiplier=" << ctx.completed.window_multiplier << '\n'
              << "depth_observation_timestamp_us=" << ctx.depth_clock << '\n'
              << "matched_observation_timestamp_us="
              << ctx.completed.matched_observation_timestamp_us << '\n'

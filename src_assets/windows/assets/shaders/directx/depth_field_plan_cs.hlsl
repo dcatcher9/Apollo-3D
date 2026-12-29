@@ -28,6 +28,5 @@ void dispatch_main(uint3 id : SV_DispatchThreadID) {
 void done_main() {
     State[0].in_front = in_front;
     State[0].behind = behind;
-    State[0].window = window;
     Nearest[0] = 0u;
 }

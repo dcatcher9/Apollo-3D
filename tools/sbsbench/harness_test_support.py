@@ -18,9 +18,9 @@ import generate_depth_coordinate_v2_contract as generator
 import host_sbs_shader_manifest as shader_manifest
 import prod_zipdepth_convex2x as convex2x
 
-# The source time of a picture, and the default setting: in front, behind, small window.
+# The source time of a picture, and the default setting: in front, behind.
 TIME = 1_000_001
-SETTING = (5.0, 0.0, 1.0)
+SETTING = (5.0, 0.0)
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -47,17 +47,17 @@ def composite_provenance() -> dict[str, Any]:
     }
 
 
-def state_document(*, clock: int = TIME, setting: tuple[float, float, float] = SETTING) -> dict[str, Any]:
+def state_document(*, clock: int = TIME, setting: tuple[float, float] = SETTING) -> dict[str, Any]:
     """The record of a usable depth of the picture at ``clock``."""
     contract = coordinate.load_contract()
     tag = generator.contract_tag(contract)
     shader = coordinate.SHADER_IMPLEMENTATION
     values = {field["name"]: 0 if field["type"] == "uint32" else 0.0 for field in contract["v2_state"]["fields"]}
-    in_front, behind, window = (float(np.float32(value)) for value in setting)
+    in_front, behind = (float(np.float32(value)) for value in setting)
     values.update(tag=tag, authorised=tag, clock_low=clock & 0xFFFFFFFF, clock_high=clock >> 32, scale=0.5,
-                  in_front=in_front, behind=behind, window=window)
+                  in_front=in_front, behind=behind)
     return {
-        "schema": 21,
+        "schema": 22,
         "coordinate_contract": {
             "schema": coordinate.CONTRACT_SCHEMA, "tag": tag,
             "state_word_count": len(values),
@@ -73,18 +73,18 @@ def state_document(*, clock: int = TIME, setting: tuple[float, float, float] = S
 
 def contract_document(
         width: int, height: int, *, content: tuple[int, int, int, int] | None = None,
-        setting: tuple[float, float, float] = SETTING, **changes: Any) -> dict[str, Any]:
+        setting: tuple[float, float] = SETTING, **changes: Any) -> dict[str, Any]:
     """``contract.json`` of an evaluation whose network gives a depth of this size."""
     calibration = coordinate.MODEL_CALIBRATIONS[0]
     final = coordinate.FINAL_PARALLAX
     left, top, right, bottom = content = content or (0, 0, width, height)
-    in_front, behind, window = (float(np.float32(value)) for value in setting)
+    in_front, behind = (float(np.float32(value)) for value in setting)
     return {
-        "schema": 23,
+        "schema": 24,
         "model": calibration.depth_model,
         "depth_step": "current-once",
         "depth_reuse_interval": 1,
-        "depth_setting": {"in_front": in_front, "behind": behind, "window_multiplier": window},
+        "depth_setting": {"in_front": in_front, "behind": behind},
         "raw_model_provenance": {
             "schema": 1,
             "model": calibration.depth_model,
@@ -117,7 +117,7 @@ def contract_document(
                 "file_pattern": "shown_rows_<frame-id>.f32",
                 "size": [(right - left + 3) // 4, (bottom - top + 3) // 4],
                 "meaning": "the row that is shown less the row it is shown at"},
-            "v2_state": {"file_pattern": "v2_state_<frame-id>.json", "state_dump_schema": 21},
+            "v2_state": {"file_pattern": "v2_state_<frame-id>.json", "state_dump_schema": 22},
         },
         "parallax_v2_live": {
             "producer_source_closure_sha256": coordinate.SHADER_IMPLEMENTATION.source_closure_sha256,
@@ -260,7 +260,7 @@ def drawn_map(
 def write_drawn_frame(
         folder: Path, name: str, width: int, height: int, *, scene: Any = 0.0,
         content: tuple[int, int, int, int] | None = None, clock: int = TIME,
-        setting: tuple[float, float, float] = SETTING, shape: dict[str, Any] | None = None) -> None:
+        setting: tuple[float, float] = SETTING, shape: dict[str, Any] | None = None) -> None:
     """What the picture ``name`` was drawn from: ``scene`` for both eyes, every row in its place.
 
     With ``shape``, a ``warp_map_shape``, its map and mask are written too.

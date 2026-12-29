@@ -18,8 +18,6 @@ cbuffer DepthFieldPicture : register(b0) {
     uint2 clock;          // time of this picture in microseconds, low and high word
     float in_front;       // nearest things in front of the screen, % of the width, both eyes together
     float behind;         // far end behind the screen, % of the width, both eyes together
-    float window;         // a picture in a window gets its depth times this
-    float3 picture_reserved;
 };
 
 // Mirrors depth_field::grid_constants_t.
@@ -44,13 +42,13 @@ float DepthFieldStep(float from, float to, float value) {
 
 // Where the far end stands, as a shift.
 float DepthFieldFarShift(float page) {
-    return -behind * page * window / 200.0f;
+    return -behind * page / 200.0f;
 }
 
 // 0 at the far end, 1 from where the near things of a scene stand. Measured against the setting, so
 // that a shallow and a deep one tell near from far alike.
 float DepthFieldNearness(float shift, float far_shift) {
-    return saturate((shift - far_shift) / (0.0038f * max((in_front + behind) * window, 0.1f)));
+    return saturate((shift - far_shift) / (0.0038f * max(in_front + behind, 0.1f)));
 }
 
 #endif

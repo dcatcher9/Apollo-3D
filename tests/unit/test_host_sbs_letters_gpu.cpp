@@ -94,7 +94,7 @@ namespace {
     std::uint64_t clock_us = 1'000'000u;
     std::uint32_t cuts = 0u, pictures = 1u;
     stereo_depth::setting_t setting {5.0f, 0.0f};
-    float window = 1.0f, page = 1.0f;  ///< a video's window, and how far the scene is no flat page
+    float page = 1.0f;  ///< how far the scene is no flat page
     bool authorised = true;
     models::input_color_space colours = models::input_color_space::srgb;
   };
@@ -350,7 +350,7 @@ namespace {
       const auto band_view = texture(DXGI_FORMAT_R32G32B32A32_FLOAT, scene.width, rows, whole(band));
       EXPECT_TRUE(models::host_sbs_eye_field::attach(base_view.Get(), eyes_view.Get(), rows_view.Get()));
 
-      auto state = host_sbs_test::depth_state(scene.setting, scene.clock_us, scene.window, scene.page);
+      auto state = host_sbs_test::depth_state(scene.setting, scene.clock_us, scene.page);
       state[v2::state_cuts] = scene.cuts;
       state[v2::state_pictures] = scene.pictures;
       if (!scene.authorised) {
@@ -943,21 +943,20 @@ namespace {
   TEST_F(HostSbsLettersGpuTest, ATextIsScaledTogetherWithTheScene) {
     // A page of text lies on the screen whatever the numbers are, and half a page half way there.
     for (const float page : {0.0f, 0.5f, 1.0f}) {
-      const auto at = [page](const double place, const stereo_depth::setting_t setting, const float window) {
-        return (place * (setting.front + setting.behind) - setting.behind) * window * page;
+      const auto at = [page](const double place, const stereo_depth::setting_t setting) {
+        return (place * (setting.front + setting.behind) - setting.behind) * page;
       };
       scene_t scene;
       scene.page = page;
       scene.cuts = std::uint32_t(10.0f * page);
       scene.texts = {line(300, 400, 40)};
-      scene.depth = even(at(0.4, scene.setting, scene.window));
-      EXPECT_NEAR(show(scene).depth(), at(0.4, scene.setting, scene.window), 1e-3) << page;
+      scene.depth = even(at(0.4, scene.setting));
+      EXPECT_NEAR(show(scene).depth(), at(0.4, scene.setting), 1e-3) << page;
       // The scene has gone back a little since, but not so much that the text would follow.
-      for (const auto &[setting, window] : {std::pair {stereo_depth::setting_t {4.0f, 0.0f}, 1.0f}, {{4.0f, 1.0f}, 1.0f}, {{4.0f, 1.0f}, 1.5f}, {{2.0f, 2.0f}, 1.5f}, {{5.0f, 0.0f}, 1.0f}}) {
+      for (const auto setting : {stereo_depth::setting_t {4.0f, 0.0f}, {4.0f, 1.0f}, {2.0f, 2.0f}, {8.0f, 3.0f}, {5.0f, 0.0f}}) {
         scene.setting = setting;
-        scene.window = window;
-        scene.depth = even(at(0.38, setting, window));
-        EXPECT_NEAR(next(scene).depth(), at(0.4, setting, window), 1e-3) << setting.front << ' ' << setting.behind << ' ' << window << ' ' << page;
+        scene.depth = even(at(0.38, setting));
+        EXPECT_NEAR(next(scene).depth(), at(0.4, setting), 1e-3) << setting.front << ' ' << setting.behind << ' ' << page;
       }
     }
   }

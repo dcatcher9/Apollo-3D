@@ -379,7 +379,7 @@ void steady_main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= size)) return;
     float held = 0.0f;
     DepthFieldState last = State[0];
-    [branch] if (last.fresh == 0u && last.in_front == in_front && last.behind == behind && last.window == window) {
+    [branch] if (last.fresh == 0u && last.in_front == in_front && last.behind == behind) {
         float2 tiles = (float2)((size + 7u) / 8u);
         float change = Used.SampleLevel(Linear, ((float2)id.xy + 0.5f) / (8.0f * tiles), 0.0f);
         if (DepthFieldNumber(change)) held = change * exp(-last.elapsed / 0.4f) * (1.0f - DepthFieldStep(0.0f, WIDE_CHANGE, abs(change)));

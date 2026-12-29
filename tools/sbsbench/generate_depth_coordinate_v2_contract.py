@@ -44,7 +44,6 @@ FIELD_LIMIT_NAMES = (
     "row_step_cells",
     "setting_total_maximum",
     "setting_behind_maximum",
-    "window_multiplier_maximum",
 )
 EXPECTED_MODEL_CALIBRATION_KEYS = {
     "calibration_id", "depth_model", "depth_model_url", "onnx_sha256",
@@ -176,7 +175,6 @@ STATE_FIELD_NAMES = (
     "colour_change_held",
     "in_front",
     "behind",
-    "window",
 )
 SHADER_MANIFEST = shader_manifest_generator.load_manifest()
 PREPROCESS_SHADER_ROOT = shader_manifest_generator.SHADER_ROOT
@@ -334,8 +332,6 @@ def validate_contract(
         raise ValueError("field_limits.shift_limit must be below half of the picture")
     if limits["setting_behind_maximum"] > limits["setting_total_maximum"]:
         raise ValueError("field_limits.setting_behind_maximum cannot exceed setting_total_maximum")
-    if limits["window_multiplier_maximum"] < 1.0:
-        raise ValueError("field_limits.window_multiplier_maximum cannot be below one")
 
     calibrations = contract.get("model_calibrations")
     if not isinstance(calibrations, list) or not calibrations:

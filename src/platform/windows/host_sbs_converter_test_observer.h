@@ -37,7 +37,6 @@ namespace platf::dxgi::converter_test_observer {
     ID3D11Texture2D *packed_texture = nullptr;
     // What the completed fields were laid out with.
     stereo_depth::setting_t depth_setting {};
-    float window_multiplier = 1.f;
     bool current_capture_key = false, prior_capture_key = false;
     bool cached_current_colour = false;
     bool packed_valid = false, query_observed = false, gate_entered = false, gate_released = false;

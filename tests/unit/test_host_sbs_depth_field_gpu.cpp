@@ -214,8 +214,7 @@ namespace {
       const double seconds,
       const float in_front = 5.0f,
       const float behind = 2.0f,
-      const field::decision_t *gpu_decision = nullptr,
-      const float window = 1.0f
+      const field::decision_t *gpu_decision = nullptr
     ) {
       const auto raw = buffer(depth), input = buffer(colours);
       return chain.record(
@@ -226,7 +225,6 @@ namespace {
           .timestamp_us = static_cast<std::uint64_t>(1'000'000.0 + seconds * 1'000'000.0),
           .in_front = in_front,
           .behind = behind,
-          .window = window,
         },
         gpu_decision
       );
@@ -455,11 +453,10 @@ TEST_F(DepthFieldGpuTest, BehindBoundsBothEyesEvenPastTheAverageFarTail) {
     if (x > 400u) depth[i] = 8.0f;
     if (x >= 120u && x < 210u && y >= 150u && y < 210u) depth[i] = 2.0f;
   }
-  for (const auto &[behind, fraction] : {std::pair {0.0f, 1.0f}, {1.7f, 1.0f}, {3.0f, 1.0f}, {1.7f, 0.5f}, {1.7f, 0.25f}}) {
-    SCOPED_TRACE(testing::Message() << behind << " at " << fraction);
-    const auto window = std::min(1.5f, std::sqrt(1.0f / fraction));
+  for (const float behind : {0.0f, 1.7f, 3.0f}) {
+    SCOPED_TRACE(behind);
     chain.reset(context_.Get());
-    ASSERT_TRUE(record(chain, depth, picture, 0.0, 5.0f, behind, nullptr, window));
+    ASSERT_TRUE(record(chain, depth, picture, 0.0, 5.0f, behind));
     const auto now = result(chain);
     ASSERT_TRUE(authorised(now.state));
     // The common magnification cancels in the signed sum of the two eye pulls.
@@ -467,8 +464,7 @@ TEST_F(DepthFieldGpuTest, BehindBoundsBothEyesEvenPastTheAverageFarTail) {
     for (UINT i = 0; i < count; ++i) {
       furthest = std::min(furthest, 100.0f * (now.eyes[i] + now.eyes[i + count]));
     }
-    EXPECT_NEAR(furthest, -behind * window, 1.0e-4f);
-    EXPECT_GE(furthest * fraction, -behind - 1.0e-4f);
+    EXPECT_NEAR(furthest, -behind, 1.0e-4f);
     EXPECT_GT(largest(now.base), 0.02f);
   }
 }

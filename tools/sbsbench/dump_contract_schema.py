@@ -17,7 +17,7 @@ except ImportError:  # Direct script/module loading from tools/sbsbench.
     import host_sbs_shader_manifest as shader_manifest  # type: ignore
     import prod_zipdepth_convex2x as convex2x_contract  # type: ignore
 
-DUMP_MANIFEST_SCHEMA = 56
+DUMP_MANIFEST_SCHEMA = 57
 GPU_TRACE_RING_SCHEMA = 6
 GPU_TRACE_CONTRACT_SCHEMA = 8
 GPU_TRACE_DECODED_SCHEMA = 10
@@ -86,7 +86,7 @@ _SUBTITLE_BAND_MAX_EXTENT = _SUBTITLE_IDENTITY_LAYOUT["band_max_extent"]
 DEPTH_INPUT_REGION_SCHEMA = 5
 WINDOW_REGION_SCHEMA = 1
 WINDOW_REGION_AUTHORITY_KINDS = frozenset({"chromium-video", "foreground-client"})
-V2_STATE_DUMP_SCHEMA = 21
+V2_STATE_DUMP_SCHEMA = 22
 WARP_MAP_CONTRACT_SCHEMA = 4
 CONFIG_SCHEMA = 4
 ACTUAL_DRAW_EVIDENCE_SCHEMA = 4

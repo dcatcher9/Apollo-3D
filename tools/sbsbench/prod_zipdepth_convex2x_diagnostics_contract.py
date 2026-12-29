@@ -25,7 +25,7 @@ except ImportError:  # Direct execution from tools/sbsbench.
 
 
 EVALUATOR_SCHEMA = 40
-HARNESS_CONTRACT_SCHEMA = 23
+HARNESS_CONTRACT_SCHEMA = 24
 SIDECAR_SCHEMA = 2
 MANIFEST_SCHEMA = 2
 BINDING = (

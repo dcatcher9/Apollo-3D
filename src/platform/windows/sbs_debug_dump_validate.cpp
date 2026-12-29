@@ -295,8 +295,7 @@ namespace platf::sbs_debug {
         return std::bit_cast<float>(state[index]);
       };
       if (number(state_in_front) != completed.depth_setting.front ||
-          number(state_behind) != completed.depth_setting.behind ||
-          number(state_window) != completed.window_multiplier) {
+          number(state_behind) != completed.depth_setting.behind) {
         return "the depth state was made with another setting than the publication's";
       }
       const auto clock = state_clock(state);

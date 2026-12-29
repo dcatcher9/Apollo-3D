@@ -11,7 +11,6 @@ namespace host_sbs_test {
   inline models::depth_coordinate_v2::state_words_t depth_state(
     const stereo_depth::setting_t setting = {},
     const std::uint64_t clock_us = 1u,
-    const float window = 1.0f,
     const float page = 1.0f
   ) {
     namespace v2 = models::depth_coordinate_v2;
@@ -30,7 +29,6 @@ namespace host_sbs_test {
     put(v2::state_finite_share, 1.0f);
     put(v2::state_in_front, setting.front);
     put(v2::state_behind, setting.behind);
-    put(v2::state_window, window);
     put(v2::state_page, page);
     return words;
   }

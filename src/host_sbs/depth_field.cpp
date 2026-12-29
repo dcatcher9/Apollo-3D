@@ -20,10 +20,8 @@ namespace models::host_sbs_depth_field {
       UINT clock[2];
       float in_front;
       float behind;
-      float window;
-      float reserved[3];
     };
-    static_assert(sizeof(picture_constants_t) == 64u);
+    static_assert(sizeof(picture_constants_t) == 48u);
 
     constexpr UINT cut_points = 1296u;  // 48 x 27 for a 16:9 picture
     constexpr UINT cut_point_limit = 1365u;
@@ -538,8 +536,6 @@ namespace models::host_sbs_depth_field {
       {static_cast<UINT>(picture.timestamp_us), static_cast<UINT>(picture.timestamp_us >> 32u)},
       picture.in_front,
       picture.behind,
-      picture.window,
-      {},
     };
     context->UpdateSubresource(picture_constants_.Get(), 0u, nullptr, &constants, 0u, 0u);
     context->CSSetConstantBuffers(0u, 1u, picture_constants_.GetAddressOf());

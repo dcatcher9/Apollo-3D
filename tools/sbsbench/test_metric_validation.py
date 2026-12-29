@@ -396,14 +396,13 @@ class ExactGeometryMetricTests(unittest.TestCase):
                 self.assertTrue(sbsbench.metric_gate_failed(0.0, self.beyond_setting(nearer_pct, ends), spec))
         self.assertFalse(sbsbench.metric_gate_failed(0.0, self.beyond_setting(6.2, (5.0, 0.0)), spec))
 
-    def test_the_asked_depth_is_the_setting_times_the_window(self):
+    def test_the_asked_depth_is_the_setting(self):
         def contract(**setting):
-            return {"depth_setting": {"in_front": 4.0, "behind": 1.0, "window_multiplier": 1.0, **setting}}
+            return {"depth_setting": {"in_front": 4.0, "behind": 1.0, **setting}}
 
         self.assertEqual(sbsbench.depth_ends(contract()), (4.0, 1.0))
-        self.assertEqual(sbsbench.depth_ends(contract(window_multiplier=1.5)), (6.0, 1.5))
         for wrong in ({}, {"depth_setting": None}, contract(behind=None), contract(in_front=-1.0),
-                      contract(in_front=True), contract(behind=float("nan")), contract(window_multiplier="1")):
+                      contract(in_front=True), contract(behind=float("nan")), contract(behind="1")):
             with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "depth setting"):
                 sbsbench.depth_ends(wrong)
 
@@ -1135,7 +1134,7 @@ class LabelProvenanceTests(unittest.TestCase):
             "preprocess_source_closure_sha256": "preprocess-sha",
             "extra_args": ["--depth-front", "4.0"],
             "depth_step": "current-once",
-            "depth_setting": {"in_front": 4.0, "behind": 0.0, "window_multiplier": 1.0},
+            "depth_setting": {"in_front": 4.0, "behind": 0.0},
             "parallax_v2_live": {"contract_schema": 1},
             "metric_runtime": {"python": "3.x", "numpy": "2.x", "pillow": "11.x"},
             "scored_artifact_sha256": {"clip": "artifacts"},
@@ -1152,7 +1151,7 @@ class LabelProvenanceTests(unittest.TestCase):
                 ("training_label_gate", {"passed": False}),
                 ("model", "different-model"),
                 ("preprocess_source_closure_sha256", "different-preprocess-sha"),
-                ("depth_setting", {"in_front": 4.5, "behind": 0.0, "window_multiplier": 1.0}),
+                ("depth_setting", {"in_front": 4.5, "behind": 0.0}),
                 ("parallax_v2_live", {"contract_schema": 2}),
                 ("extra_args", ["--depth-front", "4.5"])):
             with self.subTest(key=key):

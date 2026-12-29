@@ -125,9 +125,7 @@ namespace models {
       static_cast<std::uint32_t>(calibrated_dav2_shape.width),
       static_cast<std::uint32_t>(calibrated_dav2_shape.height)
     );
-    if (!calibration || !stereo_depth::valid(result.depth_setting) ||
-        !(result.window_multiplier >= 1.0f &&
-          result.window_multiplier <= depth_coordinate_v2::window_multiplier_maximum)) {
+    if (!calibration || !stereo_depth::valid(result.depth_setting)) {
       return false;
     }
     const auto &composite = *result.composite_depth_runtime_provenance;

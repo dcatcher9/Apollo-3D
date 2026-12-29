@@ -1,5 +1,5 @@
 {
-  "schema": 153,
+  "schema": 154,
   "capture_provenance": {
     "schema": 3,
     "manifest_key": "raw_model_provenance",
@@ -403,7 +403,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "d2c0f0fe97c219ddca93322fc82b11fe2adf7db29efa463a727e25374c06f563"
+    "source_closure_sha256": "62a5ca6c7c7c9e213596758e3a6a41563b43607432c4ccde699dbb20763598bb"
   },
   "field_limits": {
     "shift_limit": 0.18,
@@ -412,8 +412,7 @@
     "vertical_shift_cells": 3.0,
     "row_step_cells": 4.0,
     "setting_total_maximum": 12.0,
-    "setting_behind_maximum": 3.1,
-    "window_multiplier_maximum": 1.5
+    "setting_behind_maximum": 3.1
   },
   "model_calibrations": [
     {
@@ -717,13 +716,6 @@
       {
         "index": 22,
         "name": "behind",
-        "type": "float32",
-        "gpu_encoding": "float",
-        "initial": 0.0
-      },
-      {
-        "index": 23,
-        "name": "window",
         "type": "float32",
         "gpu_encoding": "float",
         "initial": 0.0

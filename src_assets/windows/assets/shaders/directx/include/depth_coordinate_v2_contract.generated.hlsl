@@ -3,10 +3,10 @@
 #ifndef DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 #define DEPTH_COORDINATE_V2_CONTRACT_GENERATED_HLSL
 
-#define V2_CONTRACT_SCHEMA 153u
-#define V2_CONTRACT_TAG 0x749DD58Cu
-#define V2_STATE_WORD_COUNT 24u
-#define V2_STATE_BYTE_COUNT 96u
+#define V2_CONTRACT_SCHEMA 154u
+#define V2_CONTRACT_TAG 0xAA7D35B9u
+#define V2_STATE_WORD_COUNT 23u
+#define V2_STATE_BYTE_COUNT 92u
 #define V2_TEXT_IDENTITY_SCHEMA 6u
 #define V2_TEXT_IDENTITY_RECIPE 28u
 #define V2_TEXT_IDENTITY_TAG 0x36544353u
@@ -131,7 +131,6 @@
 #define V2_ROW_STEP_CELLS 4.0f
 #define V2_SETTING_TOTAL_MAXIMUM 12.0f
 #define V2_SETTING_BEHIND_MAXIMUM 3.1f
-#define V2_WINDOW_MULTIPLIER_MAXIMUM 1.5f
 
 uint V2TextMaskFieldCellScale(uint field_width, uint field_height) {
     if ((field_width == V2_MODEL_CALIBRATED_SHAPE_WIDTH_0 && field_height == V2_MODEL_CALIBRATED_SHAPE_HEIGHT_0) ||
@@ -227,7 +226,6 @@ struct DepthFieldState {
     float colour_change_held;
     float in_front;
     float behind;
-    float window;
 };
 
 #endif

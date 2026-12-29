@@ -100,8 +100,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 39 | `d2c0f0fe97c219ddca93322fc82b11fe2adf7db29efa463a727e25374c06f563` |
-| `parallax_v2_live_renderer` | 2 | `79f6aed773ceb141c2508cec3b4a2ce85271b0485c218c4a9965a94be36faec1` |
+| `parallax_v2_producer` | 39 | `62a5ca6c7c7c9e213596758e3a6a41563b43607432c4ccde699dbb20763598bb` |
+| `parallax_v2_live_renderer` | 2 | `7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -190,7 +190,7 @@ the shaders named here, each of which says at its head what it does.
    Below 0.02 the result becomes `0.02 exp((y - 0.02) / 0.02)` so points beyond the far tail still
    respect **Behind**.
 6. **Shift.** `d = B a y / 1.15 - P a` in percent for both eyes together, and
-   `s = d * window / 200` for one eye as a share of the width. This is `Base`.
+   `s = d / 200` for one eye as a share of the width. This is `Base`.
 
 When fewer than half the sampled depths are finite the picture publishes `authorised = 0`
 and is drawn flat. The depth-health record counts it. The range, picture and cut counts
@@ -239,9 +239,9 @@ one pass. Within a stage the passes that do not need each other stand side by si
 
 ### The state record
 
-`ParallaxState` holds 24 words (`DepthFieldState`): the contract tag, `authorised`, the pictures and
+`ParallaxState` holds 23 words (`DepthFieldState`): the contract tag, `authorised`, the pictures and
 cuts seen, the time of the picture this depth is of, far end, scale and page factor, the raw tails and
-the figures of the cut test, and the setting and window multiplier the fields were made with. A
+the figures of the cut test, and the setting the fields were made with. A
 picture whose depth is reused keeps the fields and the state of the picture the depth was made
 from, so the state's clock names the depth's owner. When only the setting changed, the fields are
 made again and the clock stays.
@@ -696,10 +696,8 @@ them and may change them while the conversion runs.
 - Convert Video uses 5.0 and 0. The evaluator uses the same unless `--depth-front` and
   `--depth-behind` say otherwise.
 
-For an authenticated Chromium video rectangle, and for the client rectangle of a registered video
-player or of a Game 3D text game, the depth is multiplied by
-`min(1.5, sqrt(source_width / ROI_width))`, taken from the captured frame. All other inputs use 1,
-so also an ordinary game or program in a window: nothing says that its window shows a picture.
+The numbers are percent of the analysed picture's own width. So a video in a window looks exactly
+like the same video on the whole screen, only smaller, and its depth on the screen is smaller with it.
 
 A Game 3D export keeps its own 3D. The add-on is given `2.0 * (In front + Behind) / 5.0` as its
 [strength](reshade-sbs.md#protocol-and-consumer-declarations), over the whole range of the setting: it
@@ -940,8 +938,8 @@ diagnostic mask reports that source-boundary condition rather than internal diso
 The fields of an ROI remain local to the selected window-region analysis rectangle. Its integer
 tensor-content rectangle maps back to the complete uncropped source ROI, and the renderer converts
 the field to source units by multiplying it by `ROI_width / source_width`. A half-width video has
-about 71% of the full-width depth, because the setting is multiplied for smaller regions. Color is
-always sampled from the original full captured frame; the crop is never stretched back over it.
+half of the full-width depth, as it has half of the size. Color is always sampled from the original
+full captured frame; the crop is never stretched back over it.
 
 Renderer geometry is mode-scoped after common state, mode, and reserved-word authentication. The
 full-source path ignores dormant ROI floats and tensor-content words and does not query the depth
@@ -1289,7 +1287,7 @@ stream flat; it never hides a broken wrapper by replaying the source graph.
 The GPU selects the depth branch without a CPU decision fence. Once CUDA has completed the joined
 root and unmaps, D3D submits the complete depth, history and subtitle publication. Only after that unit does the host enqueue a compact completion snapshot. The existing
 CBRG/RQST transaction, history-owner record, SCT6 identity, V2 state and depth-frame
-state share a 146-word/584-byte receipt. One D3D event covers it. SCT6 starts at
+state share a 145-word/580-byte receipt. One D3D event covers it. SCT6 starts at
 word 74 and ParallaxState at word 106. An 8-word tagged depth-health section
 (`DepthHealthState`) is copied on every publication. An eight-word cumulative-outcome
 section is copied when the diagnostics-enabled outcome buffer exists. There is no additional shader,
@@ -1533,7 +1531,7 @@ matching the actual engine artifact/SHA and active-engine manifest; missing/null
 legacy downgrade is rejected. Canonical trace and metadata filenames, exact keys and schemas,
 timeline hash, analysis generation, domain tag, and the near-identical and GPU-trace source
 closures are also authenticated. Verification failures print their specific reason to stderr and exit nonzero.
-The current harness schemas are control `32`, treatment `31`; fused single-high diagnostics use
+The current harness schemas are control `34`, treatment `33`; fused single-high diagnostics use
 schema `2`.
 
 Ring schema 6, contract schema 8 and decoded trace schema 10 bind the 122-word record.

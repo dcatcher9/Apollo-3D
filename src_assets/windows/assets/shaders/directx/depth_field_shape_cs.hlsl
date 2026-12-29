@@ -187,5 +187,5 @@ void depth_main(uint3 id : SV_DispatchThreadID) {
     if (y > surface) y = surface + Slower(y - surface, NEAR_SHAPE);
     // The far tail is a mean. Approach zero from above so even deeper points respect Behind.
     else if (y < 0.02f) y = 0.02f * exp((y - 0.02f) / 0.02f);
-    Output[id.xy] = clamp((total * y / 1.15f - behind) * state.page * window / 200.0f, -V2_SHIFT_LIMIT, V2_SHIFT_LIMIT);
+    Output[id.xy] = clamp((total * y / 1.15f - behind) * state.page / 200.0f, -V2_SHIFT_LIMIT, V2_SHIFT_LIMIT);
 }

@@ -233,10 +233,8 @@ namespace models {
     }
     // The setting may change while the stream runs. An admitted root takes the newest wish.
     stereo_depth::setting_t requested_setting;
-    bool requested_picture_window = false;
     // What the last admitted root was given.
     stereo_depth::setting_t depth_setting;
-    float window_multiplier = 1.0f;
     // The field in hand was laid out with other values. Survives a rejected submission: the depth
     // that is kept still needs its new places.
     bool setting_pending = false;
@@ -943,7 +941,6 @@ namespace models {
       bool dump_forced;
       bool remap_on_reuse;
       stereo_depth::setting_t depth_setting;
-      float window_multiplier;
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> submitted_source;
       // The frame's mask is a given one, made at submission for these rows of the analysed picture.
       bool text_given;
@@ -3850,7 +3847,6 @@ namespace models {
           static_cast<std::uint32_t>(field_w), static_cast<std::uint32_t>(field_h),
           content.left, content.top, content.right, content.bottom},
         .depth_setting = pending_root->depth_setting,
-        .window_multiplier = pending_root->window_multiplier,
         .expected_work = cuda_conditional_graph::work_flags_value(pending_root->subtitle_work),
         .submission_class = gpu_undecided_postprocess_pending() ?
                               publication_receipt::submission_class_e::gpu_undecided :
@@ -4014,7 +4010,6 @@ namespace models {
       // What the observation's field was laid out with. The estimator's own setting may already
       // be the next root's by the time the observation is handed on.
       stereo_depth::setting_t depth_setting {};
-      float window_multiplier = 1.0f;
     };
 
     // Both completion paths call this only after ordered postprocess, receipt and debug copies.
@@ -4033,7 +4028,6 @@ namespace models {
         .gpu_undecided = gpu_undecided_postprocess_pending(),
         .snapshots = snapshots,
         .depth_setting = pending_root->depth_setting,
-        .window_multiplier = pending_root->window_multiplier,
       };
       focus_rvm.publish(context.Get(), completed);
       if (diagnostics_enabled && completed.focus_coefficients) {
@@ -4144,7 +4138,6 @@ namespace models {
         }
         r.parallax_v2_producer_active = true;
         r.depth_setting = completed.depth_setting;
-        r.window_multiplier = completed.window_multiplier;
       }
       r.raw_width = target_w;
       r.raw_height = target_h;
@@ -4735,7 +4728,6 @@ namespace models {
               .timestamp_us = pending_root->observation_timestamp_us,
               .in_front = pending_root->depth_setting.front,
               .behind = pending_root->depth_setting.behind,
-              .window = pending_root->window_multiplier,
             },
             gpu_undecided_postprocess_pending() ? &decision : nullptr,
             marks
@@ -5352,15 +5344,8 @@ namespace models {
         accepted_optional_work == depth_optional_work_mode_e::disable_subtitle && !snapshot_raw_model_depth;
       // A changed setting never needs the network again: a picture that keeps its depth only lays
       // that depth out anew, after its receipt has decided so.
-      const float multiplier = window_parallax_multiplier(input_region, requested_picture_window);
-      if (multiplier != window_multiplier) {
-        BOOST_LOG(info) << "Host SBS window compensation " << multiplier << "x, width "
-                        << input_region.width() << "/" << input_region.source_width
-                        << ", frame " << frame_id;
-      }
-      if (requested_setting != depth_setting || multiplier != window_multiplier) {
+      if (requested_setting != depth_setting) {
         depth_setting = requested_setting;
-        window_multiplier = multiplier;
         setting_pending = true;
       }
       // The CPU may only classify a frame as GPU-undecided from host-owned facts. The wrapper is
@@ -6145,7 +6130,6 @@ namespace models {
           .dump_forced = snapshot_raw_model_depth,
           .remap_on_reuse = setting_pending && accepted_submission_class == submission_class_e::gpu_undecided,
           .depth_setting = depth_setting,
-          .window_multiplier = window_multiplier,
           .submitted_source = {},
           .text_given = given_mask.has_value(),
           .text_given_top = given_mask ? given_mask->top : 0u,
@@ -6306,10 +6290,9 @@ namespace models {
     return pimpl && pimpl->can_accept();
   }
 
-  void video_depth_estimator::set_depth(const stereo_depth::setting_t setting, const bool picture_window) {
+  void video_depth_estimator::set_depth(const stereo_depth::setting_t setting) {
     if (pimpl && stereo_depth::valid(setting)) {
       pimpl->requested_setting = setting;
-      pimpl->requested_picture_window = picture_window;
     }
   }
 
