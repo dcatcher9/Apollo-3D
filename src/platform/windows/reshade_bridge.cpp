@@ -36,7 +36,7 @@ namespace platf::reshade_bridge {
     }
 
     // What the add-on is asked for at a depth setting. Zero would ask for nothing, and the game
-    // would show its own strength. A flat setting therefore asks for the smallest there is.
+    // would show its own strength. The smallest there is means flat.
     constexpr float strength_per_percent = 2.0f / 5.0f;
     static_assert(stereo_depth::total_maximum * strength_per_percent * 1000.0 < wire::consumer_strength_maximum_milli + 0.5, "The add-on takes the whole depth setting");
     constexpr int volume_percent = 100;

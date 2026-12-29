@@ -1376,6 +1376,9 @@ RWTexture2D<float> depth : register(u0);
       // A streaming host may ask for more than the game's full strength.
       direct_native.request_strength(2*reshade_bridge::consumer_strength_neutral_milli);settle("strength-asked-for");check_projection();
       const auto asked_shift=shifts(mono_pixels,direct_native.exported(),"asked for 200");
+      // The smallest request is exactly flat, and the picture goes on being exported.
+      direct_native.request_strength(reshade_bridge::consumer_strength_minimum_milli);for(unsigned i=0;i<4;++i)tick("strength-asked-flat");
+      check_exported_mono();
       direct_native.request_strength(0);settle("strength-full-again");check_projection();
       // Background q=.25 and the reset reference (gain L/Q, zero q0) give the
       // normalized separation .05*gain*(q0-.25). The per-eye budget is 100

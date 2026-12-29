@@ -2043,13 +2043,13 @@ namespace sunshine_exporter {
       source.color = {api::color_space::scrgb, wire::transfer::scrgb};
       export_ring::set_source(metadata, source);
       require(metadata.color_transfer == wire::transfer::scrgb && metadata.dxgi_format == 10, "explicit scRGB metadata lost its transfer");
-      require(metadata.protocol_version == wire::version, "an FP16 export left protocol 4");
+      require(metadata.protocol_version == wire::version, "an FP16 export left this protocol");
       // The 10-bit PQ export (docs/reshade-sbs.md, PQ wire transfer): the same protocol, R10G10B10A2 only.
       source.color = {api::color_space::hdr10_pq, wire::transfer::pq};
       source.format = DXGI_FORMAT_R10G10B10A2_UNORM;
       export_ring::set_source(metadata, source);
       require(metadata.color_transfer == wire::transfer::pq && metadata.dxgi_format == 24 &&
-          metadata.protocol_version == wire::version, "a PQ export is not protocol 4 R10G10B10A2 PQ");
+          metadata.protocol_version == wire::version, "a PQ export is not R10G10B10A2 PQ of this protocol");
       require(wire::supported_format(metadata.dxgi_format, metadata.color_transfer) &&
           !wire::supported_format(10, wire::transfer::pq), "the PQ transfer accepted FP16");
       // Capabilities and the declared protocol count only for the nonce they
@@ -2076,7 +2076,9 @@ namespace sunshine_exporter {
       require(read_strength_scale(shared, 42) == 1.f && read_strength_scale(shared, 0) == 1.f,
         "a replaced or absent consumer's strength was applied");
       shared.consumer_strength_milli = 1;
-      require(read_strength_scale(shared, 41) == 1.f / 1750.f, "the lowest strength was not applied");
+      require(read_strength_scale(shared, 41) == 0.f, "the smallest strength was not flat");
+      shared.consumer_strength_milli = 2;
+      require(read_strength_scale(shared, 41) == 2.f / 1750.f, "a strength just above flat was not applied");
       shared.consumer_strength_milli = 4800;
       require(read_strength_scale(shared, 41) == 4800.f / 1750.f, "the highest strength was not applied");
       shared.consumer_strength_milli = 1750;
@@ -2093,7 +2095,7 @@ namespace sunshine_exporter {
       shared.strength_nonce = 0;
       shared.consumer_strength_milli = 0;
       // The export transfer per source and capabilities: an HDR10 source
-      // always packs PQ (every protocol 4 consumer accepts it), native scRGB
+      // always packs PQ (every consumer accepts it), native scRGB
       // only for a consumer that encodes HDR10 PQ (consumer_stream_pq).
       using cs = api::color_space;
       const auto both = wire::consumer_accepts_pq | wire::consumer_stream_pq;
@@ -2164,7 +2166,7 @@ namespace sunshine_exporter {
         shared.consumer_nonce = nonce;
       };
       request(7, wire::version - 1);
-      require(!publisher.ring_.consumer_speaks_protocol(owner(), 7) && publisher.ring_.refused_nonce_ == 7, "a host of protocol 3 was answered or not named");
+      require(!publisher.ring_.consumer_speaks_protocol(owner(), 7) && publisher.ring_.refused_nonce_ == 7, "a host of another protocol was answered or not named");
       require(!publisher.ring_.shared_->metadata.generation, "a refused host kept the published generation");
       require(!publisher.ring_.consumer_speaks_protocol(owner(), 7) && publisher.ring_.refused_nonce_ == 7, "a refused host was answered on its next Present");
       request(8, 0);
@@ -2172,7 +2174,7 @@ namespace sunshine_exporter {
       request(9, wire::version);
       require(publisher.ring_.consumer_speaks_protocol(owner(), 9), "a host of this protocol was refused");
       require(!publisher.ring_.consumer_speaks_protocol(owner(), 10), "another request's declaration was answered");
-      std::puts("PASS export protocol: only a host declaring protocol 4 is answered; another is refused by name, once per request");
+      std::puts("PASS export protocol: only a host declaring this protocol is answered; another is refused by name, once per request");
     }
 
     // What the host is told about the game's own 3D: by phase and settings, only by the runtime in

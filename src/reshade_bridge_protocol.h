@@ -9,11 +9,14 @@
 // layout, not a C++ object ABI: use Interlocked operations for ownership/control fields.
 namespace reshade_bridge {
   inline constexpr std::uint64_t magic = 0x3153425353485353ULL;
-  // Protocol 4: four export slots (a 448-byte shared state with 128-byte metadata) and every
-  // transfer, PQ included. Protocols 1-3 had three slots (384 and 120 bytes). Producer and
-  // consumer accept exactly this version and layout and refuse any other by name: the add-on and
-  // the host are installed together, and neither may read the other's layout of another release.
-  inline constexpr std::uint32_t version = 4;
+  // Protocol 5: four export slots (a 448-byte shared state with 128-byte metadata), every
+  // transfer, PQ included, and a strength from flat to 4800. Protocol 4 has the same bytes, but
+  // its releases take other ranges of the strength, none of them exactly flat. Protocols 1-3 had
+  // three slots (384 and 120 bytes). Producer and consumer accept exactly this version and layout
+  // and refuse any other by name: the add-on and the host are installed together, and neither may
+  // misread the layout or a value of another release. So a change of what a value means raises the
+  // version too.
+  inline constexpr std::uint32_t version = 5;
   inline constexpr std::uint32_t slot_count = 4;
   inline constexpr wchar_t mapping_prefix[] = L"Local\\Sunshine3D.ReShade.SBS.";
   inline constexpr std::uint32_t max_source_width = 8192;
@@ -28,7 +31,8 @@ namespace reshade_bridge {
   // The consumer encodes HDR10 PQ: pack any HDR source, scRGB included, as R10G10B10A2 PQ.
   inline constexpr std::uint32_t consumer_stream_pq = 2u;
   // A consumer's 3D strength, in thousandths. The neutral value leaves the game's own strength
-  // as it is; another one in the range multiplies it by value / neutral. The smallest one is flat.
+  // as it is and the smallest one is exactly flat; any other in the range multiplies the game's
+  // own by value / neutral.
   inline constexpr std::uint32_t consumer_strength_minimum_milli = 1;
   inline constexpr std::uint32_t consumer_strength_neutral_milli = 1750;
   inline constexpr std::uint32_t consumer_strength_maximum_milli = 4800;
@@ -73,7 +77,7 @@ namespace reshade_bridge {
 
   // What the add-on says about the game's own 3D (docs/reshade-sbs.md, A game without 3D of its own).
   enum class own_stereo_e : std::uint32_t {
-    unsaid = 0,  // An add-on that does not know this word; also any value its reader does not know.
+    unsaid = 0,  // Nothing yet; also any value its reader does not know.
     no_picture = 1,  // The add-on runs, but has seen no Direct3D 11 or 12 picture of the game.
     no_3d = 2,  // It sees pictures, but shows no 3D at full strength now, for any reason.
     too_large = 3,  // The picture is wider or taller than Game 3D renders.
@@ -150,8 +154,7 @@ namespace reshade_bridge {
     // A consumer's live request for a 3D strength. It writes strength_nonce = its nonce with its
     // declaration and may write consumer_strength_milli at any time while it is attached. A
     // producer honours the value only when strength_nonce equals the nonce it answers, so a
-    // consumer that never wrote these fields, and a replaced one, ask for nothing. They occupy
-    // what was padding: every other offset and the protocol version are unchanged.
+    // consumer that never wrote these fields, and a replaced one, ask for nothing.
     std::uint64_t strength_nonce = 0;
     std::uint32_t consumer_strength_milli = 0;
     // The consumer's Volume, exchanged together with the two fields above (reshade_bridge_strength.h).
@@ -170,11 +173,13 @@ namespace reshade_bridge {
              0u;
   }
 
-  // What the game's own strength is multiplied by for the consumer of `answered_nonce`.
+  // What the game's own strength is multiplied by for the consumer of `answered_nonce`: one
+  // where it asks for nothing, and zero, no depth at all, for the smallest request.
   [[nodiscard]] constexpr float answered_strength_scale(std::uint64_t answered_nonce, std::uint64_t strength_nonce, std::uint32_t milli) {
-    return answered_nonce != 0 && strength_nonce == answered_nonce && milli >= consumer_strength_minimum_milli && milli <= consumer_strength_maximum_milli ?
-             static_cast<float>(milli) / static_cast<float>(consumer_strength_neutral_milli) :
-             1.f;
+    if (answered_nonce == 0 || strength_nonce != answered_nonce || milli < consumer_strength_minimum_milli || milli > consumer_strength_maximum_milli) {
+      return 1.f;
+    }
+    return milli == consumer_strength_minimum_milli ? 0.f : static_cast<float>(milli) / static_cast<float>(consumer_strength_neutral_milli);
   }
 
   // The capabilities a producer may use while answering `answered_nonce`.
@@ -187,7 +192,7 @@ namespace reshade_bridge {
     return answered_nonce != 0 && capability_nonce == answered_nonce ? protocol : 0u;
   }
 
-  // Every protocol, 1 to 4, begins with the same header: shared_bytes, then the metadata's
+  // Every protocol begins with the same header: shared_bytes, then the metadata's
   // signature, protocol_version and metadata_bytes. A consumer reads it before anything else and
   // refuses any other layout or version by name.
   [[nodiscard]] constexpr bool same_protocol(std::uint32_t shared_bytes, std::uint64_t signature, std::uint32_t protocol, std::uint32_t metadata_bytes) {

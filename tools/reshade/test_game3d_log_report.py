@@ -150,7 +150,7 @@ E33_DEPTH_LOSS = [
     '13:47:09:062 [40860] | INFO  | [Sunshine 3D] Sunshine Streamline frame generation: viewport=1 mode=1 '
     'generated_frames=3 supported=1 success=1',
     '13:47:09:353 [40860] | INFO  | [Sunshine 3D] Sunshine SBS: generation 2, 7680x2160 full SBS, DXGI 24, D3D12, '
-    'sRGB, protocol 4 (source color 1)',
+    'sRGB, protocol 5 (source color 1)',
     '13:47:14:412 [40860] | INFO  | [Sunshine 3D] Sunshine SBS output: published=1343 fg=1343 scene_flat=266 '
     'scene_fading=128 published_fresh_depth=336 published_reused_depth=1007 published_depth_missing=0 (unavailable=0 '
     'reuse_after_gap=0 reuse_other_source=0) runtime=0x2df57f5f5a0 generation=2 dropped=0 overwritten_unconsumed=898; '
@@ -233,7 +233,7 @@ E33B_TITLE = [
     '14:35:09:015 [42172] | INFO  | [Sunshine 3D] Sunshine Game 3D: add-on GPU renderer ready (built off the present '
     'thread in 22 ms, longest step SunshineApplyUICS 4.5 ms; present-thread adoption 0.002 ms; 3840x2160, colour 1)',
     '14:35:09:246 [41592] | INFO  | [Sunshine 3D] Sunshine SBS: generation 1, 7680x2160 full SBS, DXGI 24, D3D12, '
-    'sRGB, protocol 4 (source color 1)',
+    'sRGB, protocol 5 (source color 1)',
     '14:35:10:016 [41592] | INFO  | [Sunshine 3D] Sunshine 3D raw automation: calibrating; source=1; samples=0 '
     'stereo_scale=0 target_scale=0 t0=0 target_t0=0 reference_Q=0 normalization_L=7.67999971 reference_valid=0 '
     'plane_state=holding_stereo_controls; uncalibrated relative raw basis; depth_path=NGX feedback_revision=3',
@@ -315,7 +315,7 @@ E33B_RENDER_HITCH = [
 ]
 
 E33B_HOST_STALLS = [
-    '[2026-10-22 14:35:09.251]: Info: ReShade SBS connected: process 46096, 7680x2160, sRGB SDR, protocol 4, '
+    '[2026-10-22 14:35:09.251]: Info: ReShade SBS connected: process 46096, 7680x2160, sRGB SDR, protocol 5, '
     'generation 1.',
     '[2026-10-22 14:35:58.793]: Warning: NvEnc: frame 5931 exceeded the 100 ms completion wait; its input is still '
     "being produced, so the encoder's 250 ms budget starts when the input completes (2000 ms at most); "
@@ -571,7 +571,7 @@ class ReadinessReport(unittest.TestCase):
         # step's unlogged repeats too; beside one that the present thread built it is that build.
         def generation(t, number, where):
             return line(t, f'[Sunshine 3D] Sunshine SBS: generation {number}, 7680x2160 full SBS, DXGI 24, D3D12, '
-                        f'sRGB, protocol 4 (source color 1), built {where} the present thread in 43.1 ms')
+                        f'sRGB, protocol 5 (source color 1), built {where} the present thread in 43.1 ms')
 
         def overlay(t, where):
             built = f'[Sunshine 3D] Sunshine SBS: stereo overlay built {where} the present thread in 38.0 ms'
@@ -2016,7 +2016,7 @@ class ReadinessReport(unittest.TestCase):
             '00:27:11:511 [50588] | INFO  | [Sunshine 3D] Sunshine Game 3D: add-on GPU renderer ready (no FX file '
             'required)',
             '00:27:11:932 [69628] | INFO  | [Sunshine 3D] Sunshine SBS: generation 1, 7680x2160 full SBS, DXGI 24, '
-            'D3D12, PQ HDR10, protocol 4 (source color 3)',
+            'D3D12, PQ HDR10, protocol 5 (source color 3)',
             timing('00:29:16:357', 912, 547, 0, 5, '0.0', 10000),
             '00:29:19:747 [69628] | INFO  | [Sunshine 3D] Sunshine UI layer: every live copy is offered, held or still '
             'being read; skipping a layer copy, the offered copy stays offered (logged once; the timing line counts '
