@@ -398,6 +398,7 @@ class ExactGeometryMetricTests(unittest.TestCase):
 
     def test_a_single_spot_fails_where_there_is_only_rounding_to_allow_for(self):
         # Two pixels at its top and 171 of 230400 points: too few for any share of the area to show.
+        # In front it passes for that reason, even where it goes farther than the allowance.
         with open(os.path.join(SCRIPT_DIR, "thresholds.json"), encoding="utf-8") as stream:
             spec = json.load(stream)["metrics"]["exact_beyond_setting_pct"]
         shape = mapping_shape(640, 360)
@@ -406,7 +407,7 @@ class ExactGeometryMetricTests(unittest.TestCase):
         for farther_px, ends, fails in (
                 (2.0, (0.0, 0.0), True), (-2.0, (0.0, 0.0), True), (2.0, (5.0, 0.0), True),
                 (0.03, (12.0, 0.0), True), (0.01, (12.0, 0.0), False), (2.0, (5.0, 0.3), True),
-                (2.0, (5.0, 1.0), False), (-2.0, (5.0, 0.0), False), (-2.0, (0.0, 1.0), False)):
+                (2.0, (5.0, 1.0), False), (-2.0, (0.1, 0.0), False), (-2.0, (0.0, 1.0), False)):
             with self.subTest(farther_px=farther_px, ends=ends):
                 mapping = identity_mapping(shape)
                 mapping[:, 640:, 0] -= farther_px * spot / 640.0

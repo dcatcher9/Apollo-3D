@@ -1650,7 +1650,7 @@ METRIC_DEFS = [
          "must remain above the evidence floor"),
     ("exact_beyond_setting_pct",
          "beyond_setting",
-         "How much of its allowance the scene uses where it goes farther than the setting asks for: next to nothing is allowed behind the screen, some room in front of it, where the depth formula has no end. Compares the two tails of actual x_right - x_left with the run's own setting.",
+         "How much of its allowance the scene uses where it goes farther than the setting asks for: next to nothing is allowed behind the screen, some room in front of it, where the depth formula has no end. Compares actual x_right - x_left with the run's own setting: behind, and on both sides at 0 and 0, the single farthest point, in front all but the nearest thousandth of the area.",
          "at most 100, the whole allowance"),
     ("exact_positive_disparity_pct",
          "disp_positive",
