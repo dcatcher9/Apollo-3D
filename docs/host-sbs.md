@@ -668,7 +668,8 @@ beside them, and roundness. Each has a curve of its own, because they differ in 
 what they cost, and no one of them may spoil the picture while the others still have something to give.
 Towards the top it is the depth that tears outlines and smears the sides, and things hardly look nearer
 for it, so it slows down. The background that comes in is bent, so its share falls. Size gives the most
-nearness for the least damage and goes on evenly. Roundness costs next to nothing and comes early.
+nearness for the least damage and goes on evenly. Roundness comes early and harms no still picture. In
+motion the network's own errors inside a body grow with it, which is why there is no more of it.
 How a scene follows, mean of 24 pictures. Depth is in percent of the width between the eyes.
 Covered is the share of what the eyes would uncover beside a near thing that the background covers.
 Relief is what stands out of a near surface within 49 cells, as felt on a 3.56 m screen from 2 m
