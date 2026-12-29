@@ -721,8 +721,8 @@ something or inventing missing pixels. Sunshine 3D invents nothing. Five rules b
 | Slope per cell beside a near thing | 1 where it covers the background, 0.5 where background is uncovered |
 | Between two rows of an eye's field | even up to 4 cells apart, from 8 cells on the closer row alone |
 
-The first is a guard and one fixed number in every program: a full picture uses at most 0.106
-of it, a picture in a small window up to 0.158. It does not flatten the setting's upper end: in
+The first is a guard and one fixed number in every program: a full picture uses at most 0.109
+of it, a picture in a small window up to 0.164. It does not flatten the setting's upper end: in
 steps of 0.5 from 0.5 to 12 the depth, the size and the relief of near and middle things went on
 growing in each of 24 pictures.
 
