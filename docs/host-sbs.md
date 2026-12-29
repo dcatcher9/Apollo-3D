@@ -193,7 +193,9 @@ with `A = B / 1.15` (`include/scene_depth.hlsl`): 96 % of `A` at 5, 92 % at 8 an
    On a broad convex surface the steeper sides can otherwise gain more depth than the shallow
    middle. To carry relief across the middle, the solver's interior weight towards zero is
    `min(1, 0.01 + (s / 0.004)²) / 20²`, where `s` is the length of the smoothed slope on this grid.
-   The small minimum anchors flat areas. Outlines keep their full weight on both sides.
+   The small minimum anchors flat areas. Full weight from half that slope on would let wide
+   surfaces sway less, but dig a trench twice as deep around a small bump. Outlines keep their
+   full weight on both sides.
    Where all vertical slopes within about 60 cells go the same way, a floor or ceiling asks for
    no vertical correction. To limit changes in strong relief as objects move, the magnitude of
    `c` becomes `0.125 ln(1 + |c| / 0.125)`, keeping its sign. The correction fades in at the far end.
@@ -685,12 +687,12 @@ against 5 / 0: the nearer a body stands, the rounder the same relief looks.
 
 | In front / Behind | far | middle | near | near things larger, wide / high | covered | relief |
 |---|---|---|---|---|---|---|
-| 1 / 0 | 0.05 | 0.45 | 0.89 | 0.8 / 1.3 % | 38 % | 0.77 |
-| 2 / 0 | 0.11 | 0.89 | 1.75 | 1.6 / 2.5 % | 34 % | 0.93 |
-| 3.5 / 0 | 0.22 | 1.55 | 3.01 | 2.8 / 4.4 % | 33 % | 0.99 |
-| 5 / 0 | 0.33 | 2.20 | 4.22 | 4.0 / 6.2 % | 37 % | 1 |
-| 8 / 0 | 0.58 | 3.39 | 6.40 | 6.2 / 9.9 % | 35 % | 1.00 |
-| 12 / 0 | 0.91 | 4.71 | 8.76 | 8.9 / 14.9 % | 33 % | 0.99 |
+| 1 / 0 | 0.05 | 0.45 | 0.90 | 0.8 / 1.3 % | 38 % | 0.75 |
+| 2 / 0 | 0.11 | 0.90 | 1.78 | 1.6 / 2.5 % | 34 % | 0.92 |
+| 3.5 / 0 | 0.21 | 1.56 | 3.05 | 2.9 / 4.4 % | 34 % | 0.98 |
+| 5 / 0 | 0.33 | 2.21 | 4.27 | 4.1 / 6.3 % | 38 % | 1 |
+| 8 / 0 | 0.57 | 3.40 | 6.46 | 6.3 / 10.0 % | 36 % | 1.01 |
+| 12 / 0 | 0.91 | 4.73 | 8.84 | 9.0 / 15.0 % | 33 % | 1.00 |
 
 With Behind the same scene stands farther back, and the rest is that of the same sum.
 
