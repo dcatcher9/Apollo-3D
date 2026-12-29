@@ -396,6 +396,23 @@ class ExactGeometryMetricTests(unittest.TestCase):
                 self.assertTrue(sbsbench.metric_gate_failed(0.0, self.beyond_setting(nearer_pct, ends), spec))
         self.assertFalse(sbsbench.metric_gate_failed(0.0, self.beyond_setting(6.2, (5.0, 0.0)), spec))
 
+    def test_a_single_spot_fails_where_there_is_only_rounding_to_allow_for(self):
+        # Two pixels at its top and 171 of 230400 points: too few for any share of the area to show.
+        with open(os.path.join(SCRIPT_DIR, "thresholds.json"), encoding="utf-8") as stream:
+            spec = json.load(stream)["metrics"]["exact_beyond_setting_pct"]
+        shape = mapping_shape(640, 360)
+        x, y = np.arange(640), np.arange(360)[:, None]
+        spot = np.maximum(0.0, 1.0 - np.abs(x - 320) / 10.0) * np.maximum(0.0, 1.0 - np.abs(y - 180) / 5.0)
+        for farther_px, ends, fails in (
+                (2.0, (0.0, 0.0), True), (-2.0, (0.0, 0.0), True), (2.0, (5.0, 0.0), True),
+                (0.03, (12.0, 0.0), True), (0.01, (12.0, 0.0), False), (2.0, (5.0, 0.3), True),
+                (2.0, (5.0, 1.0), False), (-2.0, (5.0, 0.0), False), (-2.0, (0.0, 1.0), False)):
+            with self.subTest(farther_px=farther_px, ends=ends):
+                mapping = identity_mapping(shape)
+                mapping[:, 640:, 0] -= farther_px * spot / 640.0
+                beyond = exact_metrics(mapping, shape, depth_ends=ends)["exact_beyond_setting_pct"]
+                self.assertEqual(sbsbench.metric_gate_failed(0.0, beyond, spec), fails)
+
     def test_the_asked_depth_is_the_setting(self):
         def contract(**setting):
             return {"depth_setting": {"in_front": 4.0, "behind": 1.0, **setting}}

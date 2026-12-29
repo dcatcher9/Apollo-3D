@@ -357,12 +357,15 @@ def exact_warp_mapping_metrics(
         if depth_ends is not None:
             in_front, behind = depth_ends
             asked, width_pct = in_front + behind, 100.0 / (scale_x * eye_width)
-            # Behind there is only rounding to allow for. The depth formula has no end in front, so
-            # there the nearest things have room of their own; METRICS.md says how much and why.
+            # Behind there is only rounding to allow for, so a single point too far fails. The depth
+            # formula has no end in front, so there the nearest things have room of their own and
+            # the last thousandth of the area does not count; METRICS.md says how much and why.
             rounding = 0.02 * width_pct
             room = max(0.22 * asked + 0.25 * min(asked, 1.0), rounding)
+            nearest = -lo_tail if asked > 0.0 else -float(signed.min())
             out["exact_beyond_setting_pct"] = 100.0 * max(
-                0.0, (-lo_tail * width_pct - in_front) / room, (hi_tail * width_pct - behind) / rounding)
+                0.0, (nearest * width_pct - in_front) / room,
+                (float(signed.max()) * width_pct - behind) / rounding)
 
     # The raw binocular sign above is the standard left-to-right displacement xR-xL. What is near
     # moves right in the left eye and left in the right eye, so near-is-high ordering is positive
