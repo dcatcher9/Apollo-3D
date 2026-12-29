@@ -174,10 +174,10 @@ void depth_main(uint3 id : SV_DispatchThreadID) {
     float shape = Shapes.SampleLevel(Linear, ((float2)id.xy + 0.5f) / (2.0f * (float2)size), 0.0f);
     shape = sign(shape) * Slower(abs(shape), STRONG_SHAPE);
     shape *= DepthFieldStep(0.0f, 0.3f, saturate(y));
-    // A body looks as round as its relief is deep against how far from the eyes it stands. That is
-    // nearly the same distance while the setting is small, so there the depth alone would be too little.
-    float total = in_front + behind;
-    shape *= 0.5f + 2.5f / sqrt(1.0f + total * total);
+    // A body looks as round as its relief is deep against how far from the eyes it stands, and it
+    // comes nearer more slowly the higher the setting is. So does its relief, by a curve of its own.
+    float depth = SceneDepth(in_front + behind);
+    shape *= 4.5f * log(1.0f + 0.6f * (in_front + behind)) / max(depth, 1.0e-4f);
 
     // Nothing is cut flat and nothing stops at the near end. The surface slows down by itself, and so
     // do the shapes on it, so that a face in front of everything keeps its nose.
@@ -187,5 +187,5 @@ void depth_main(uint3 id : SV_DispatchThreadID) {
     if (y > surface) y = surface + Slower(y - surface, NEAR_SHAPE);
     // The far tail is a mean. Approach zero from above so even deeper points respect Behind.
     else if (y < 0.02f) y = 0.02f * exp((y - 0.02f) / 0.02f);
-    Output[id.xy] = clamp((total * y / 1.15f - behind) * state.page / 200.0f, -V2_SHIFT_LIMIT, V2_SHIFT_LIMIT);
+    Output[id.xy] = clamp((depth * y - behind) * state.page / 200.0f, -V2_SHIFT_LIMIT, V2_SHIFT_LIMIT);
 }

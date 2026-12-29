@@ -15,6 +15,7 @@
 #include "include/sbs_reprojection_v2_common.hlsl"
 #include "include/host_sbs_shared_text_matte.hlsl"
 #include "include/host_sbs_text_groups_common.hlsl"
+#include "include/scene_depth.hlsl"
 
 // One point per Point() pixels: number + 1 of the text whose letter is in its middle, and above the
 // low 8 bits the colour that was seen there.
@@ -70,8 +71,9 @@ void begin_main(uint lane : SV_GroupIndex) {
             float2 old = float2(Read(STEP_SETTING), Read(STEP_SETTING + 1u));
             if (!first && any(setting != old)) {
                 if (old.x > 0.0f) {
-                    along.x = along.z = setting.x / old.x;
+                    along.x = SceneDepth(setting.x) / SceneDepth(old.x);
                     along.y = (old.y * along.x - setting.y) / 200.0f * ParallaxState[0].page;
+                    along.z = setting.x / old.x;  // sizes go on evenly with the setting
                 } else cut = true;
             }
             Table[STEP_STARTED] = 1u;

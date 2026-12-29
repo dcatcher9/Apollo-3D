@@ -23,6 +23,7 @@
 #include <src/depth_coordinate_v2.h>
 #include <src/host_sbs/depth_field.h>
 #include <src/video_depth_estimator.h>
+#include <tests/fixtures/host_sbs_depth_state.h>
 
 namespace {
   using Microsoft::WRL::ComPtr;
@@ -428,7 +429,7 @@ TEST_F(DepthFieldGpuTest, SettingPlacesTheNearestInFrontAndTheFarEndBehind) {
   const auto ordinary = run(5.0f, 0.0f), strong = run(8.0f, 0.0f), behind = run(5.0f, 2.0f), flat = run(0.0f, 0.0f);
   EXPECT_NEAR(largest(ordinary.base), 0.025f, 0.004f);
   EXPECT_GT(smallest(ordinary.base), -0.001f);
-  EXPECT_NEAR(largest(strong.base) / largest(ordinary.base), 8.0f / 5.0f, 0.08f);
+  EXPECT_NEAR(largest(strong.base) / largest(ordinary.base), host_sbs_test::scene_depth(8.0f) / host_sbs_test::scene_depth(5.0f), 0.05f);
   EXPECT_NEAR(smallest(behind.base), -0.010f, 0.002f);
   EXPECT_NEAR(largest(behind.base), largest(ordinary.base), 0.004f);
   EXPECT_NEAR(largest(flat.base), 0.0f, 1.0e-6f);
@@ -465,7 +466,7 @@ TEST_F(DepthFieldGpuTest, BehindBoundsBothEyesEvenPastTheAverageFarTail) {
       furthest = std::min(furthest, 100.0f * (now.eyes[i] + now.eyes[i + count]));
     }
     EXPECT_NEAR(furthest, -behind, 1.0e-4f);
-    EXPECT_GT(largest(now.base), 0.02f);
+    EXPECT_GT(largest(now.base), 0.018f);
   }
 }
 
@@ -771,7 +772,7 @@ TEST_F(DepthFieldGpuTest, MovingSurfaceKeepsTheReliefAndTheWidthItHasStandingSti
         still_relief = relief;
         still_width = wider;
         EXPECT_GT(relief, 0.3f);
-        EXPECT_NEAR(wider, 4.5f, 0.35f);
+        EXPECT_NEAR(wider, 6.0f, 0.35f);
       } else {
         // Its texture is as fine as grain but stronger, so it has to count.
         EXPECT_NEAR(relief, still_relief, 0.02f * still_relief);
@@ -918,7 +919,8 @@ TEST_F(DepthFieldGpuTest, EverythingGrowsWithTheSettingFromItsStartToItsEnd) {
       .wider = 100.0f * (pulled(card_middle + 165u) - pulled(card_middle - 166u)) / 331.0f,
       .taller = 100.0f * (shown(60u) - shown(156u)) / 384.0f,
       .relief = apart(eyes, card_middle) - around,
-      .pulled_in = pulled(card_middle - 300u) - pulled(card_middle + 300u),
+      // Against the card's own outlines, which move outwards.
+      .pulled_in = pulled(card_middle - 300u) - pulled(card_middle - 166u) + pulled(card_middle + 165u) - pulled(card_middle + 300u),
     };
   };
   const auto usual = at(5.0f);
@@ -926,9 +928,9 @@ TEST_F(DepthFieldGpuTest, EverythingGrowsWithTheSettingFromItsStartToItsEnd) {
   for (const float in_front : {0.5f, 1.0f, 2.0f, 3.5f, 5.0f, 6.5f, 8.0f, 10.0f, 12.0f}) {
     SCOPED_TRACE(in_front);
     const auto now = at(in_front);
-    const float share = in_front / 5.0f;
-    EXPECT_NEAR(now.depth, share * usual.depth, 0.03f * share * usual.depth);
-    // What comes nearer looks larger in the same measure.
+    const float share = in_front / 5.0f, deeper = host_sbs_test::scene_depth(in_front) / host_sbs_test::scene_depth(5.0f);
+    // Depth slows down towards the top, size goes on evenly.
+    EXPECT_NEAR(now.depth, deeper * usual.depth, 0.03f * deeper * usual.depth);
     EXPECT_NEAR(now.wider, share * usual.wider, 0.1f * share * usual.wider);
     EXPECT_NEAR(now.taller, share * usual.taller, 0.1f * share * usual.taller);
     // The shallower the picture, the more of its shape is kept.

@@ -8,6 +8,7 @@
 
 // DepthFieldState, the contract's tag and the limits the renderer relies on.
 #include "include/depth_coordinate_v2_contract.generated.hlsl"
+#include "include/scene_depth.hlsl"
 
 // Mirrors depth_field::picture_constants_t.
 cbuffer DepthFieldPicture : register(b0) {
@@ -48,7 +49,7 @@ float DepthFieldFarShift(float page) {
 // 0 at the far end, 1 from where the near things of a scene stand. Measured against the setting, so
 // that a shallow and a deep one tell near from far alike.
 float DepthFieldNearness(float shift, float far_shift) {
-    return saturate((shift - far_shift) / (0.0038f * max(in_front + behind, 0.1f)));
+    return saturate((shift - far_shift) / (0.0044f * max(SceneDepth(in_front + behind), 0.1f)));
 }
 
 #endif

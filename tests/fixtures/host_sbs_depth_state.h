@@ -1,11 +1,18 @@
 #pragma once
 
 #include <bit>
+#include <cmath>
 #include <cstdint>
 
 #include <src/depth_coordinate_v2.h>
 
 namespace host_sbs_test {
+  /** What include/scene_depth.hlsl makes of In front + Behind, in the same unit. */
+  inline float scene_depth(const float total) {
+    const float asked = total / 1.15f;
+    return asked / std::hypot(1.0f, asked / 16.0f);
+  }
+
   /** The record that the producer's passes leave for a picture of an ordinary scene. Tests that only
    * draw or authenticate use it without running the producer. */
   inline models::depth_coordinate_v2::state_words_t depth_state(

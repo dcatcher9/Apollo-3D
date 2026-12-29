@@ -359,7 +359,7 @@ def exact_warp_mapping_metrics(
             # Behind there is only rounding to allow for. The depth formula has no end in front, so
             # there the nearest things have room of their own; METRICS.md says how much and why.
             rounding = 0.02 * width_pct
-            room = max(0.22 * asked + 0.16 * min(asked, 1.0), rounding)
+            room = max(0.22 * asked + 0.25 * min(asked, 1.0), rounding)
             out["exact_beyond_setting_pct"] = 100.0 * max(
                 0.0, (-lo_tail * width_pct - in_front) / room, (hi_tail * width_pct - behind) / rounding)
 

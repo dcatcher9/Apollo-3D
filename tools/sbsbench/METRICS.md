@@ -108,11 +108,11 @@ Each end of the setting has its own allowance, so that the room that only near t
 hide a fault at the far end. Nothing lies farther than Behind says: there the allowance is 0.02
 pixels of one eye, for rounding. With 0 and 0 the picture is flat and has no more than that to either
 side. The depth formula has no near end, what comes nearer only gains less and less. So the nearest
-thousandth of a picture may pass In front by `0.22 B + 0.16 min(B, 1)` percent of the picture's
+thousandth of a picture may pass In front by `0.22 B + 0.25 min(B, 1)` percent of the picture's
 width, where `B` is In front and Behind together. It grows with `B` because everything the formula
 does grows with it, and the second part is there because shapes are rounder at a shallow setting.
-In 24 real pictures at settings from 1 to 12 the nearest things used up to 84% of it; what needs more
-than all of it is a fault. `B` is the sum because the scene has the same shape however the setting is
+In 24 real pictures the nearest things used up to 81% of it, at settings from 2 to 3.5, and next to
+nothing at 12, where the depth has slowed down; what needs more than all of it is a fault. `B` is the sum because the scene has the same shape however the setting is
 shared out. So with 0 in front and something behind, the very nearest things may still stand slightly
 in front of the screen.
 

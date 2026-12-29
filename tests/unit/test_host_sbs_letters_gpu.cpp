@@ -944,7 +944,7 @@ namespace {
     // A page of text lies on the screen whatever the numbers are, and half a page half way there.
     for (const float page : {0.0f, 0.5f, 1.0f}) {
       const auto at = [page](const double place, const stereo_depth::setting_t setting) {
-        return (place * (setting.front + setting.behind) - setting.behind) * page;
+        return (place * host_sbs_test::scene_depth(setting.front + setting.behind) - setting.behind) * page;
       };
       scene_t scene;
       scene.page = page;

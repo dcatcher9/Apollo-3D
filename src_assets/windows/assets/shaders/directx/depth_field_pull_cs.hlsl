@@ -37,6 +37,7 @@ RWTexture2D<float> Output : register(u2);
 
 static const float REACH = 130.0f;                          // what is pulled in comes from about this far
 static const float OF_A_GAP = 0.25f;                        // of its width, from both sides together
+static const float PULLED_BY = 6.0f;                        // % of the width: more bends what lies behind too much
 static const float SLACK = 0.02f;                           // a link lets go beyond this
 static const float LOOSE = 1.0e-4f;
 static const float WIDE_CHANGE = 6.0f;                      // cells: from here on the answer is followed at once
@@ -181,13 +182,14 @@ void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
         }
     }
     GroupMemoryBarrierWithGroupSync();
+    float deep = Asked(SceneDepth(in_front + behind), PULLED_BY);
     EACH_CELL(d, count) {
         float most = 0.0f;
         [unroll] for (int k = -3; k <= 3; ++k) {
             int i = (int)d + k;
             if (i >= 0 && i < (int)count) most = max(most, asked[i]);
         }
-        Output[uint2(d, y)] = rsqrt(sqrt(1.0f + most));
+        Output[uint2(d, y)] = rsqrt(sqrt(1.0f + most + deep));
     }
 }
 

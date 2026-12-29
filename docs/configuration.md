@@ -1029,8 +1029,9 @@ does not start it; choose **Start 3D** in the web UI or tray, or press Ctrl+Alt+
         <td>Description</td>
         <td colspan="2">
             How far the nearest things come out of the screen on <strong>AR glasses connected to this PC</strong>
-            when their source is <strong>Host 3D</strong>. The number is the distance between the left and
-            the right picture, in percent of the picture's width. It counts only together with
+            when their source is <strong>Host 3D</strong>. The number is about the distance between the
+            left and the right picture, in percent of the picture's width; towards the top the depth
+            grows more slowly. It counts only together with
             <a href="#local_ar_host_depth_behind">local_ar_host_depth_behind</a>: when one of the two is
             missing or out of range, both have their default. <code>0.0</code> for both is the ordinary
             flat picture.
