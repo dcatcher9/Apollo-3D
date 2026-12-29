@@ -680,9 +680,12 @@ them and may change them while the conversion runs.
   encrypted control message `0x300E`, version 4, has six bytes: the version, the mode (0 for Host
   3D, 1 for Game 3D) and two little-endian `u16`, In front and Behind in tenths of a percent. A
   client sends both modes when it connects and one at every change; the host does not answer. It
-  announces the message as `a=x-ss-video.hostSbsDepthLayoutVersion:1`. Earlier versions carried
-  other quantities and are ignored; the older announcements stay because released clients offer
-  Focus only when they see them.
+  announces the message as `a=x-ss-video.hostSbsDepthLayoutVersion:1` and, in tenths of a percent,
+  how far both depths go together as `a=x-ss-video.hostSbsDepthTotalMax:120`. It drops a message
+  beyond that, so a client shows and sends no more than the host names, and no more than 8.0 where
+  it names nothing. The number has its own line because released clients take only version 1.
+  Earlier versions of the message carried other quantities and are ignored; the older announcements
+  stay because released clients offer Focus only when they see them.
 - Convert Video uses 5.0 and 0. The evaluator uses the same unless `--depth-front` and
   `--depth-behind` say otherwise.
 

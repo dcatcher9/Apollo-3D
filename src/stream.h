@@ -321,8 +321,12 @@ namespace stream {
   // Host AI 3D and Game 3D and sends each when a stream starts and at every change.
   constexpr std::uint8_t HOST_SBS_DEPTH_VERSION = 4;
   constexpr std::size_t HOST_SBS_DEPTH_PAYLOAD_SIZE = 6;
-  /** The session description announces the request above under this number. */
+  /** The session description announces the request above under this number. Released clients take no
+   * other one, so it stays and what they do not know is announced beside it. */
   constexpr int HOST_SBS_DEPTH_LAYOUT_VERSION = 1;
+  /** Announced beside it: how far both depths go together, in the request's own unit. A client ends
+   * there, because a request beyond it is dropped without an answer, and at 80 without this number. */
+  constexpr int HOST_SBS_DEPTH_TOTAL_MAX = static_cast<int>(stereo_depth::total_maximum * 10.0 + 0.5);
   /** Announced as well: there are clients that offer Focus only when they see it. The 0x300E
    * requests they send have an earlier version and are ignored. */
   constexpr int HOST_SBS_STRENGTH_VERSION = 1;

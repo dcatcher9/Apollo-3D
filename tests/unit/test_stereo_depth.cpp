@@ -170,6 +170,10 @@ TEST(StereoDepthRequest, CarriesTenthsOfAPercent) {
       }
     }
   }
+  // What the session description announces is exactly how far a request goes.
+  EXPECT_EQ(stream::HOST_SBS_DEPTH_TOTAL_MAX, 120);
+  EXPECT_EQ(stream::decode_host_sbs_depth_payload(depth_request(stream::HOST_SBS_DEPTH_TOTAL_MAX, 0), request), stream::host_sbs_depth_decode_e::ok);
+  EXPECT_EQ(stream::decode_host_sbs_depth_payload(depth_request(stream::HOST_SBS_DEPTH_TOTAL_MAX + 1, 0), request), stream::host_sbs_depth_decode_e::invalid);
   // Both bytes of a number count.
   EXPECT_EQ(stream::decode_host_sbs_depth_payload(depth_request(256, 0), request), stream::host_sbs_depth_decode_e::invalid);
   EXPECT_EQ(stream::decode_host_sbs_depth_payload(depth_request(0, 256), request), stream::host_sbs_depth_decode_e::invalid);
