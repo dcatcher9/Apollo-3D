@@ -865,14 +865,15 @@ TEST_F(DepthFieldGpuTest, WhatStandsStillInThePictureDoesNotHoldBackWhatMovesBes
   ASSERT_TRUE(create(chain) && create(alone));
   ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
   ASSERT_TRUE(alone.configure(context_.Get(), whole(card_width, card_height)));
-  // A film's black bar that ends 19 cells above the spot, three rows into a tile of four, or letters
-  // 12 cells below it. The surface itself has far less contrast than either of them.
-  for (const bool letters : {false, true}) {
+  // A film's black bar that ends 19 to 22 cells above the spot, after each row of a tile of four, or
+  // letters 12 cells below it (0). The surface itself has far less contrast than either of them.
+  for (const UINT bar : {372u, 373u, 374u, 375u, 0u}) {
+    const bool letters = bar == 0u;
     for (int index = 0; index < 7; ++index) {
-      SCOPED_TRACE(testing::Message() << (letters ? "letters" : "bar") << ", picture " << index);
+      SCOPED_TRACE(testing::Message() << (letters ? "letters" : "bar of ") << bar << ", picture " << index);
       const int moved = 8 * index;
       auto [depth, picture] = spot_on_a_card(moved, 1.0f, 0.04f, letters ? 0.5f : 0.25f);
-      const UINT first = letters ? 486u : 0u, end = letters ? 522u : 375u;
+      const UINT first = letters ? 486u : 0u, end = letters ? 522u : bar;
       for (UINT y = first; y < end; ++y) {
         for (UINT x = 0u; x < card_width; ++x) {
           const auto cell = std::size_t {y} * card_width + x;
