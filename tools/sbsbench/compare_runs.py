@@ -199,6 +199,15 @@ def main():
                 repr(metric) for metric in unknown), file=sys.stderr)
             return 2
 
+    for metric in wanted:
+        spec = specs[metric]
+        for clip in clips:
+            if (usable(metric, spec, cc[clip]) and usable(metric, spec, tc[clip])
+                    and sbsbench.near_mid_frame_mismatch(
+                        spec, cc[clip]["aggregate"], tc[clip]["aggregate"])):
+                print(f"REFUSING: unmatched frames for {clip} / {metric}", file=sys.stderr)
+                return 2
+
     print(f"control  : {args.control}")
     print(f"treatment: {args.treatment}")
     print(f"suite    : {ctrl['meta'].get('suite')}  schema {ctrl['meta'].get('eval_schema')}")
@@ -216,7 +225,8 @@ def main():
             continue
         better = spec.get("better")
         skipped = len(clips) - len(pairs)
-        head = f"{metric}  [{spec.get('role')}, better={better}]"
+        direction = "loss only" if spec.get("regression_only") else f"better={better}"
+        head = f"{metric}  [{spec.get('role')}, {direction}]"
         if skipped:
             head += f"   ({skipped} clip(s) without applicable evidence in both runs)"
         print(head)

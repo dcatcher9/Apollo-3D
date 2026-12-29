@@ -127,6 +127,11 @@ def build_frame_records(
         if isinstance(spec.get("requires"), str)
     }
     serialized_names = policy_names | evidence_names
+    # Retain the two transition measurements alongside their support. The clip P95
+    # alone cannot identify the frames where an object moved or came to rest.
+    for name in ("near_mid_motion_p95", "near_mid_stop_p95"):
+        if name in policy_names:
+            serialized_names.add(_TEMPORAL_AGGREGATE_FRAME_METRICS[name])
     records = []
     for position, row in enumerate(rows):
         numeric = {key: float(value) for key, value in row.items()
@@ -183,6 +188,8 @@ def summarize_frame_labels(frame_records: list[dict[str, Any]], thresholds: dict
 
 
 _TEMPORAL_AGGREGATE_FRAME_METRICS = {
+    "near_mid_motion_p95": "near_mid_motion",
+    "near_mid_stop_p95": "near_mid_stop",
     "static_jitter_p95": "static_jitter",
     "flow_temporal_p95": "flow_temporal",
     "depth_gt_lag_f1_p95": "depth_gt_lag_f1",
@@ -220,6 +227,8 @@ def primary_evidence_failures(
                 missing.append(f"baseline_{baseline_state}")
             elif not sbsbench.metric_value_valid(baseline, metric):
                 missing.append("baseline")
+            elif sbsbench.near_mid_frame_mismatch(spec, baseline, current):
+                missing.append("unmatched_frames")
         if current_state != "applicable":
             missing.append(f"current_{current_state}")
         elif not sbsbench.metric_value_valid(current, metric):

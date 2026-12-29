@@ -131,6 +131,22 @@ class EvalContractTests(unittest.TestCase):
             for path in paths:
                 os.unlink(path)
 
+    def test_reset_state_invalidates_recorded_evidence_and_cached_measurements(self):
+        with tempfile.TemporaryDirectory() as run:
+            root = Path(run)
+            (root / "sbs_00001.png").write_bytes(b"same image")
+            state = harness_run.state_document()
+            path = root / "v2_state_00001.json"
+            state["named_values"]["fresh"] = 0
+            harness_run.write_json(path, state)
+            scored, numeric = run_eval.scored_artifact_digests(root)
+
+            state["named_values"]["fresh"] = 1
+            harness_run.write_json(path, state)
+            rescored, remeasured = run_eval.scored_artifact_digests(root)
+            self.assertNotEqual(numeric, remeasured)
+            self.assertNotEqual(scored, rescored)
+
     def test_scored_artifact_hash_ignores_reports_and_optional_oracles(self):
         with tempfile.TemporaryDirectory() as run:
             with open(os.path.join(run, "sbs_00001.png"), "wb") as stream:
@@ -364,6 +380,7 @@ class EvalContractTests(unittest.TestCase):
         self.assertEqual(names, {
             "sbsbench.py", "sbsbench_io.py", "sbsbench_image_ops.py", "sbsbench_exact_metrics.py",
             "sbsbench_depth_ground_truth.py", "sbsbench_decision.py", "sbs_interocular_metrics.py",
+            "sbs_near_mid_metrics.py", "sbs_near_mid_motion.py",
             "sbs_interocular_phase_chroma.py",
             "sbs_interocular_photometric_rivalry.py", "sbs_stereo_window_metrics.py",
             "sbs_subtitle_metrics.py", "sbs_warp_shear_metrics.py",

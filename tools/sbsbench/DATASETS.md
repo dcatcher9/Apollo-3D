@@ -26,6 +26,7 @@ iteration and contains real/curated content plus deterministic failure-mode prob
 | `subtitle_bilingual_tall_stack` | Unusually tall four-line CJK/English subtitle stacks |
 | `subtitle_top_bottom_disjoint` | A note at the top and dialogue at the bottom of the same picture |
 | `subtitle_cjk_highres_transitions` | 1440p thin CJK strokes plus subtitle transitions and a true scene cut |
+| `near_mid_stop_return` | Two rounded subjects at different distances move, pause and retrace the same poses |
 | `nested_occlusion` | A far and a near sphere crossing in front of a pole: nested hiding and uncovering |
 | `hide_and_reveal` | A near sphere that walks, pauses, walks on and walks back: uncovered background seen before versus never |
 | `static_grain_flicker` | A static scene with new film grain on every frame: depth and both eyes must hold still |
@@ -37,6 +38,43 @@ Generate the deterministic fixtures with:
 ```powershell
 & $SbsbenchPython tools/sbsbench/make_synth_clips.py
 ```
+
+### Near and middle distances
+
+`near_mid_stop_return` keeps two equal-size textured spheres fully visible throughout 24 frames.
+The red sphere is closer to the camera. Both travel the same distance in the scene on each step,
+which projects to 12 pixels for the near sphere and 8 for the blue sphere at middle distance.
+The `near_mid_motion_contract` in `meta.json` lists the step index of every frame and the signed
+horizontal increments. The reference rasters give the actual depth and motion at each pixel.
+
+| Frames, one-based | Motion | What to compare |
+|---|---|---|
+| 1–4 | Initial hold | Depth across each sphere from rim to center |
+| 5–10 | Move toward each other | Whether the relief follows the surface |
+| 11–14 | Hold the pose reached on frame 10 | Drift on the first three stationary transitions |
+| 15–20 | Return along the same paths | Equal poses in opposite directions, e.g. frames 6 and 18 |
+| 21–24 | Hold the initial pose again | Recovery after stopping and any remaining difference from frame 4 |
+
+To regenerate just this fixture, run the following from the repository root.
+
+```powershell
+& $SbsbenchPython tools/sbsbench/make_synth_clips.py near_mid_stop_return
+```
+
+The six rendered stress clips share a checkered floor, shading and contact shadows. Each provides
+exact disparity (`gt_depth`) and previous-to-current flow (`gt_flow`) valid where the same surface
+remains visible. These are the only core clips with flow truth. To regenerate all six together, run
+
+```powershell
+& $SbsbenchPython tools/sbsbench/make_synth_clips.py near_mid_stop_return nested_occlusion `
+  hide_and_reveal static_grain_flicker thin_and_group_motion motion_frame_drop
+```
+
+For [focused comparisons](README.md#near-and-middle-distance-comparisons), pair these known shapes
+with the registered Bonn captures from the extended suite. Keep `fast_motion` for the rapid movement
+of a flat block. It provides no curved surface for checking internal relief.
+
+### Subtitle fixtures
 
 The four subtitle fixtures can be regenerated without rewriting any older fixture:
 
@@ -121,18 +159,6 @@ Bonn derivatives remain local because its official page requests citation withou
 redistribution. TartanAir V2 and Spring are CC BY 4.0. Large Spring and Sintel archives use pinned
 HTTP byte ranges and decoded-evidence hashes so changed remote content fails before a prepared
 directory is published.
-
-The five rendered stress clips (`nested_occlusion`, `hide_and_reveal`, `static_grain_flicker`,
-`thin_and_group_motion`, `motion_frame_drop`) show shaded spheres and poles on a checkered floor
-under a sky, so a monocular estimator has perspective, shading, contact shadows and occlusion to
-read. Their renderer writes exact disparity (`gt_depth`) and exact previous-to-current flow
-(`gt_flow`, valid where the same surface is still on top); they are the core suite's only clips
-with flow truth. Regenerate them with:
-
-```powershell
-& $SbsbenchPython tools/sbsbench/make_synth_clips.py nested_occlusion hide_and_reveal `
-  static_grain_flicker thin_and_group_motion motion_frame_drop
-```
 
 ## Clip layout and identity
 

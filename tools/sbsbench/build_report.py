@@ -47,6 +47,7 @@ def _report_scoring_jobs(argv, environ):
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import sbsbench  # noqa: E402
+import sbs_near_mid_metrics  # noqa: E402
 import sbs_interocular_phase_chroma  # noqa: E402
 import sbs_interocular_photometric_rivalry  # noqa: E402
 import sbs_stereo_window_metrics  # noqa: E402
@@ -149,6 +150,12 @@ def _validate_authoritative_results(
 # separate report axes. Metrics omitted here are intentionally not presented as SBS quality.
 # metric, header, worse-is-higher, always-show, notable-threshold
 COLS = [
+    ("near_mid_order_pct", "interior_order", False, True, 0),
+    ("near_mid_relief_error_pct", "relief_error", True, True, 0),
+    ("near_mid_relief_pct", "retained_relief", False, True, 0),
+    ("near_mid_motion_p95", "moving_disparity", True, True, 0),
+    ("near_mid_stop_p95", "stopped_disparity", True, True, 0),
+    ("near_mid_reset_count", "history_resets", True, True, 0),
     ("exact_visible_pop_spread_pct", "visible_pop", False, True, 0),
     ("exact_binocular_support_pct", "binocular_support", False, True, 0),
     ("exact_beyond_setting_pct", "beyond_setting", True, True, 0),
@@ -964,6 +971,59 @@ def flow_temporal_evidence(clip, idx):
                  for a in (source_rgb, ctrl_heat, treat_heat, signed_heat))
 
 
+def _matched_disparity(run, clip, idx, width, height):
+    mapping_path = artifact_path(run, clip, "warp_map_", idx)
+    mask_path = artifact_path(run, clip, "warp_mask_", idx)
+    shape_path = os.path.join(run, clip, "warp_map_shape.json")
+    if not mapping_path or not os.path.isfile(shape_path):
+        return None
+    shape = _read_json(shape_path)
+    mapping = sbsbench.load_warp_mapping(mapping_path, shape)
+    coverage = None
+    if mask_path:
+        with Image.open(mask_path) as mask:
+            coverage = np.asarray(mask.convert("RGB").getchannel("R")) < 128
+    # The geometry retains the full eye width even when only a subregion carries content.
+    geometry = sbsbench._exact_binocular_geometry(mapping, shape, coverage)
+    return sbs_near_mid_metrics.source_disparity(geometry, width, height)
+
+
+def near_mid_evidence(clip, idx, metric):
+    """Show exact binocular disparity on the reference grid at one scale across runs and time."""
+    frames = [idx]
+    if metric in ("near_mid_motion_p95", "near_mid_stop_p95"):
+        previous = sbsbench.predecessor_frame_id(source_files(clip), idx)
+        if previous is None:
+            return None
+        frames.insert(0, previous)
+    sources, control, treatment = [], [], []
+    for frame in frames:
+        image_path = source_path(clip, frame)
+        reference = gt_depth_path(clip, frame)
+        if not image_path or not reference:
+            return None
+        height, width = load_depth(reference).shape
+        with Image.open(image_path) as source:
+            sources.append(np.asarray(source.convert("RGB").resize((width, height))))
+        for run, fields in ((ctrl_dir, control), (treat_dir, treatment)):
+            field = _matched_disparity(run, clip, frame, width, height)
+            if field is None or not np.isfinite(field).any():
+                return None
+            fields.append(field)
+    low = min(float(np.nanmin(field)) for field in control + treatment)
+    high = max(float(np.nanmax(field)) for field in control + treatment)
+
+    def render(fields):
+        field = np.vstack(fields)
+        level = (np.nan_to_num(field, nan=low) - low) / max(high - low, 1e-6)
+        rgb = np.repeat((16 + 230 * level).astype(np.uint8)[..., None], 3, axis=2)
+        rgb[~np.isfinite(field)] = (42, 80, 160)
+        return durl(Image.fromarray(rgb), w=480)
+
+    EVIDENCE_METADATA[(clip, idx, metric)] = {"low": low, "high": high, "frames": frames}
+    return durl(Image.fromarray(np.vstack(sources)), w=480), render(control), render(treatment)
+
+
 def visual_evidence_images(clip, idx, metric=None):
     """Matched control/treatment crops plus an amplified RGB difference heatmap.
 
@@ -971,6 +1031,9 @@ def visual_evidence_images(clip, idx, metric=None):
     source region.  The heatmap is deliberately labelled as amplified: it is evidence of where
     the renderers differ, while the adjacent metric supplies the direction of the change.
     """
+    if metric in ("near_mid_order_pct", "near_mid_relief_error_pct", "near_mid_relief_pct",
+                  "near_mid_motion_p95", "near_mid_stop_p95"):
+        return near_mid_evidence(clip, idx, metric)
     if metric in ("source_coverage_pct", "image_integrity_pct",
                   "exact_mapping_stretch_pct", "exact_mapping_fold_pct",
                   ):
@@ -1056,6 +1119,9 @@ def _metric_state_value(run, clip, key):
 
 def _metric_value(run, clip, key):
     """Finite aggregate value only when independent evidence is applicable."""
+    if key.startswith("near_mid_") and sbsbench.near_mid_frame_mismatch(
+            THR[key], CTRL["clips"][clip]["aggregate"], TREAT["clips"][clip]["aggregate"]):
+        return None
     return _metric_state_value(run, clip, key)[1]
 
 
@@ -1074,6 +1140,11 @@ def expected_flat(run, clip):
 # shared radar scale. Primary/style dumbbells normalize only by configured noise; hard bullets
 # retain raw engineering bounds; the heatmap exposes the per-clip events behind the summary.
 PRIMARY_STYLE_AXES = (
+    ("near_mid_order_pct", "Interior depth order", "primary · near and middle", "%"),
+    ("near_mid_relief_error_pct", "Surface relief error", "primary · near and middle", "%"),
+    ("near_mid_relief_pct", "Retained relief", "primary · loss only", "%"),
+    ("near_mid_motion_p95", "Disparity drift in motion P95", "primary · moving surface", "%"),
+    ("near_mid_stop_p95", "Disparity drift after stopping P95", "primary · first 3 transitions", "%"),
     ("exact_visible_pop_spread_pct", "Visible stereo relief", "style objective", "%"),
     ("depth_gt_affine_nrmse_pct", "GT depth accuracy", "primary · depth", "%"),
     ("depth_gt_edge_f1", "GT depth boundaries", "primary · depth edge", "%"),
@@ -1107,6 +1178,7 @@ HARD_SUPPORT_KEYS = {
 }
 
 SUPPORTING_HEATMAP_AXES = (
+    ("near_mid_reset_count", "history resets"),
     ("exact_mapping_stretch_pct", "stretch"),
     ("exact_mapping_fold_pct", "fold"),
     ("exact_local_polarity_component_pct", "local polarity"),
@@ -1149,12 +1221,21 @@ def _paired_aggregate(key, clips=None):
             if control is not None and treatment is not None]
 
 
+def _paired_states(clip, key):
+    """One unsupported primary side cannot be compared with a supported side."""
+    states = tuple(_metric_state_value(run, clip, key)[0] for run in (CTRL, TREAT))
+    if states == ("applicable", "applicable") and sbsbench.near_mid_frame_mismatch(
+            THR[key], CTRL["clips"][clip]["aggregate"], TREAT["clips"][clip]["aggregate"]):
+        return "missing", "missing"
+    if THR[key].get("role") == "primary" and set(states) == {"unsupported", "applicable"}:
+        return tuple("missing" if state == "unsupported" else state for state in states)
+    return states
+
+
 def _metric_missing_clips(key, clips=None):
     """Clips where either side is missing required evidence, not legitimately unsupported."""
     clips = DECISION_CLIPS if clips is None else clips
-    return [clip for clip in clips
-            if "missing" in (_metric_state_value(CTRL, clip, key)[0],
-                             _metric_state_value(TREAT, clip, key)[0])]
+    return [clip for clip in clips if "missing" in _paired_states(clip, key)]
 
 
 def _metric_reportable(key, clips=None):
@@ -1189,6 +1270,14 @@ def _display_value(value, unit=""):
     return "n/a" if value is None else f"{value:.2f}{unit}"
 
 
+def _metric_text(key, value):
+    if key in ("near_mid_motion_p95", "near_mid_stop_p95", "near_mid_relief_pct"):
+        return f"{value:.4f}"
+    if key == "near_mid_reset_count":
+        return f"{value:.0f}"
+    return f"{value:.2f}"
+
+
 def _dumbbell_rows():
     rows = []
     for key, label, role, unit in PRIMARY_STYLE_AXES:
@@ -1219,9 +1308,13 @@ def _dumbbell_rows():
         movement_class = {"improved": "is-good", "regressed": "is-bad"}.get(
             movement, "is-noise")
         direction = "higher is better" if spec.get("better") == "higher" else "lower is better"
+        if spec.get("regression_only"):
+            direction = "only losses count"
         effect_text = ("within noise" if movement == "noise" else
                        f'{abs(effect):.1f}× noise toward '
                        f'{"treatment" if movement == "improved" else "control"}')
+        if spec.get("regression_only") and treatment > control:
+            effect_text = "no loss"
         tooltip = html.escape(
             f'{label}: {CTRL_TAG} {control:.4f} to {TREAT_TAG} {treatment:.4f}; '
             f'noise tolerance {noise:.4f}; {direction}', quote=True)
@@ -1237,9 +1330,9 @@ def _dumbbell_rows():
             f'<i class="dumbbell-dot dot-treatment" style="left:{treatment_pos:.1f}%"></i>'
             f'</div><div class="dumbbell-direction"><span>control-favoured</span>'
             f'<span>± noise</span><span>treatment-favoured</span></div></div>'
-            f'<div class="dumbbell-values"><code>{_display_value(control, unit)}</code>'
-            f'<span>→</span><code>{_display_value(treatment, unit)}</code>'
-            f'<small class="{movement_class}">{effect_text} · ±{noise:.2f}{unit}</small></div></div>')
+            f'<div class="dumbbell-values"><code>{_metric_text(key, control)}{unit}</code>'
+            f'<span>→</span><code>{_metric_text(key, treatment)}{unit}</code>'
+            f'<small class="{movement_class}">{effect_text} · ±{_metric_text(key, noise)}{unit}</small></div></div>')
     return "".join(rows)
 
 
@@ -1356,21 +1449,31 @@ def _hard_bullet_rows():
 
 
 def _heatmap_cell(clip, key):
-    control_state, control = _metric_state_value(CTRL, clip, key)
-    treatment_state, treatment = _metric_state_value(TREAT, clip, key)
+    control_state, treatment_state = _paired_states(clip, key)
     label = SHORT.get(key, key)
+    spec = THR[key]
+    support = ""
+    if key.startswith("near_mid_") and key != "near_mid_reset_count":
+        field = spec["requires"]
+        counts = [run["clips"][clip]["aggregate"].get(field, "n/a") for run in (CTRL, TREAT)]
+        unit = "pairs per frame" if field == "near_mid_pair_count" else "tracks per transition"
+        support = f' · peak {unit} {counts[0]} → {counts[1]}'
     if "missing" in (control_state, treatment_state):
         missing_sides = "/".join(
             tag for tag, state in ((CTRL_TAG, control_state), (TREAT_TAG, treatment_state))
             if state == "missing")
         title = html.escape(
-            f'{name(clip)} · {label}: required evidence missing for {missing_sides}',
+            f'{name(clip)} · {label}: required evidence missing for {missing_sides}{support}',
             quote=True)
         return f'<td class="heat-missing" title="{title}">missing</td>'
-    if control is None or treatment is None:
-        title = html.escape(f'{name(clip)} · {label}: unsupported authenticated evidence', quote=True)
+    if "unsupported" in (control_state, treatment_state):
+        title = html.escape(f'{name(clip)} · {label}: unsupported authenticated evidence{support}', quote=True)
         return f'<td class="heat-unsupported" title="{title}">n/a</td>'
-    spec = THR[key]
+    control, treatment = (_metric_value(run, clip, key) for run in (CTRL, TREAT))
+    if key == "near_mid_reset_count":
+        counts = f"{control:.0f} → {treatment:.0f}"
+        title = html.escape(f"{name(clip)} · history resets {counts}", quote=True)
+        return f'<td class="heat-noise" title="{title}">{counts}</td>'
     noise = _metric_noise(key, control)
     signed_delta = treatment - control
     improvement_delta = signed_delta if spec.get("better") == "higher" else -signed_delta
@@ -1385,7 +1488,7 @@ def _heatmap_cell(clip, key):
         cell_text = f'{"+" if movement == "improved" else "−"}{abs(effect):.1f}×'
     title = html.escape(
         f'{name(clip)} · {label}: {CTRL_TAG} {control:.4f} to {TREAT_TAG} {treatment:.4f}; '
-        f'{movement}; {abs(effect):.2f} times configured noise', quote=True)
+        f'{movement}; {abs(effect):.2f} times configured noise{support}', quote=True)
     return f'<td class="{cell_class}" title="{title}">{cell_text}</td>'
 
 
@@ -1419,15 +1522,16 @@ def _heatmap():
             f'<span class="heat-noise">≈</span> within noise '
             f'<span class="heat-unsupported">n/a</span> unsupported '
             f'<span class="heat-missing">missing</span> fail-closed evidence · '
-            f'number = multiples of noise</div>')
+            f'number = multiples of noise · history resets show counts per clip</div>')
 
 
 def grouped_quality_section():
     hard_rows, hard_count = _hard_bullet_rows()
     axes_card = (f'<article class="decision-card decision-axes"><div class="decision-head">'
                  f'<h3>Primary and style movement</h3><span>matched means · tolerance-normalized</span>'
-                 f'</div><p>Control is fixed at the centre. Treatment moves right when favoured and '
-                 f'left when control is favoured; the shaded centre is the configured noise band.</p>'
+                 f'</div><p>Read the first four rows together. Check interior depth and relief '
+                 f'while watching for drift in motion and after stopping. Drift is measured as '
+                 f'a percentage of one eye’s width. Right favours treatment. The centre marks the noise band.</p>'
                  f'<div class="dumbbell-list">{_dumbbell_rows()}</div>{_runtime_strip()}</article>')
     hard_card = (f'<article class="decision-card decision-hard"><div class="decision-head">'
                  f'<h3>Hard gate · all {hard_count} constraints</h3><span>worst raw clip value</span>'
@@ -1456,8 +1560,7 @@ def scorecard_charts():
         rows = []
         for c, a, b in values:
             if a is None or b is None:
-                control_state = _metric_state_value(CTRL, c, metric)[0]
-                treatment_state = _metric_state_value(TREAT, c, metric)[0]
+                control_state, treatment_state = _paired_states(c, metric)
                 missing = "missing" in (control_state, treatment_state)
                 state_label = "missing required evidence" if missing else "not applicable"
                 state_class = "bar-missing" if missing else "bar-na"
@@ -1485,9 +1588,9 @@ def scorecard_charts():
                 f'<div class="bar-row"><div class="bar-scene" title="{c}">{name(c)}</div>'
                 f'<div class="bar-pair"><div class="bar-line"><span class="bar-tag">{CTRL_TAG}</span>'
                 f'<span class="bar-track"><i class="bar-fill bar-control" style="width:{aw:.1f}%"></i></span>'
-                f'<b>{a:.2f}</b></div><div class="bar-line"><span class="bar-tag">{TREAT_TAG}</span>'
+                f'<b>{_metric_text(metric, a)}</b></div><div class="bar-line"><span class="bar-tag">{TREAT_TAG}</span>'
                 f'<span class="bar-track"><i class="bar-fill {move_cls}" style="width:{bw:.1f}%"></i></span>'
-                f'<b>{b:.2f}</b></div></div><span class="bar-delta {move_cls}">{delta_text}</span></div>')
+                f'<b>{_metric_text(metric, b)}</b></div></div><span class="bar-delta {move_cls}">{delta_text}</span></div>')
         spec = THR[metric]
         role_note = ("diagnostic only · " if spec.get("role") == "diagnostic" else
                      "hard bound · " if spec.get("role") == "hard" else "")
@@ -1499,6 +1602,24 @@ def scorecard_charts():
 
 # metric -> (short header, what it measures, direction). Only the ones that appear render.
 METRIC_DEFS = [
+    ("near_mid_order_pct", "interior_order",
+         "Agreement between the displayed depth order and reference depth within near and middle surfaces. Each eligible centre is compared with the more distinct endpoint. A tie scores half.",
+         "higher = more local orders preserved"),
+    ("near_mid_relief_error_pct", "relief_error",
+         "Relative error in the centre's rise above a line joining two points on one surface. Reference depth and binocular disparity are each normalized by scene range. A flattened bump has 100% error.",
+         "lower = closer to reference relief"),
+    ("near_mid_relief_pct", "retained_relief",
+         "Mean correctly directed local rise in percent of eye width, capped at the normalized reference rise. Loss is a cost. Extra amplitude earns no win.",
+         "guard against flattening"),
+    ("near_mid_motion_p95", "moving_disparity",
+         "For each transition, measure P95 absolute disparity change on matched moving points at constant reference depth, as a percentage of one eye's width. Report the P95 across eligible transitions.",
+         "lower = steadier moving surfaces"),
+    ("near_mid_stop_p95", "stopped_disparity",
+         "For each transition, measure P95 absolute disparity change on points in their first three transitions after stopping, as a percentage of one eye's width. Report the P95 across eligible transitions.",
+         "lower = less drift after stopping"),
+    ("near_mid_reset_count", "history_resets",
+         "Number of fresh depth histories after the initial frame. Check resets separately when comparing continuous movement or settling.",
+         "diagnostic only"),
     ("exact_disparity_plateau_far_pct",
          "plateau_far",
          "Share of the binocular field rendering at exactly the minimum disparity. Places of different depth that a limit pins to one end of the range render as a flat plane with no relief. exact_visible_pop_spread_pct cannot see this: it is a p0.5..p99.5 spread, so pinning pixels onto the extremes places those percentiles inside the plateaus and rewards clipping.",
@@ -1706,6 +1827,8 @@ def conclusion_section():
         # cannot turn a treatment into a winner by sheer metric count.
         if THR.get(k, {}).get("role") != "primary":
             continue
+        if _metric_missing_clips(k):
+            continue
         a, b = _paired_mean_aggregate(k)
         if a is None or b is None:
             continue
@@ -1718,10 +1841,17 @@ def conclusion_section():
         # In a coequal comparison neither direction is "better/worse" globally (it's a tradeoff);
         # split by which run each metric favors instead.
         favors_treat = movement == "improved"
-        txt = f"{mtip(k, '<b>' + h + '</b>')} {CTRL_TAG} {a:.2f} → {TREAT_TAG} {b:.2f} ({pct:+.0f}%)"
+        txt = (f"{mtip(k, '<b>' + h + '</b>')} {CTRL_TAG} {_metric_text(k, a)} → "
+               f"{TREAT_TAG} {_metric_text(k, b)} ({pct:+.0f}%)")
         (wins if favors_treat else costs).append(txt)
     li = ""
     decision = AB_DECISION
+    for abstention in decision.get("diagnostic_abstentions", []):
+        clip = html.escape(abstention["clip"])
+        reason = html.escape(str(abstention["missing"]).replace("_", " "))
+        li += (f'<li class="c-score"><b>Diagnostic abstention</b> · <code>{clip}</code> · '
+               f'depth polarity ({reason}). Insufficient support for a paired polarity check. '
+               f'Supported polarity measurements and all other checks still apply.</li>')
     if IS_TRADEOFF_CMP:
         if wins:
             li += f'<li class="c-win">{TREAT_NAME} is better on: {" · ".join(wins)}</li>'
@@ -1900,7 +2030,15 @@ def _evidence_card(item, kind, axis=None):
                           f'selected {metadata.get("selected_run", "run")}')
     elif metric == "static_jitter_p95":
         analysis_label = "analysis mask (not source content) &middot; cyan = static support"
-    if is_gt_lag and len(imgs) == 4:
+    if metric.startswith("near_mid_") and "frames" in metadata:
+        frames = " then ".join(str(i) for i in metadata["frames"])
+        panels = (f'<div class="triplet"><figure><span class="tag">Source</span><img src="{imgs[0]}"></figure>'
+                  f'<figure><span class="tag">{CTRL_TAG} · disparity</span><img src="{imgs[1]}"></figure>'
+                  f'<figure><span class="tag t-treat">{TREAT_TAG} · disparity</span><img src="{imgs[2]}"></figure></div>'
+                  f'<p class="sub">Frame {frames} · shared scale {metadata["low"]:.4f} to '
+                  f'{metadata["high"]:.4f}% of one eye’s width. Brighter is nearer. Blue marks '
+                  f'unmatched pixels. The score summarizes the clip.</p>')
+    elif is_gt_lag and len(imgs) == 4:
         panels = (f'<div class="quad"><figure><span class="tag">previous ground-truth depth</span>'
                   f'<img src="{imgs[0]}"></figure><figure><span class="tag">current ground-truth depth</span>'
                   f'<img src="{imgs[1]}"></figure><figure><span class="tag">{CTRL_TAG} &middot; aligned depth</span>'
@@ -1920,7 +2058,8 @@ def _evidence_card(item, kind, axis=None):
     return (f'<article class="evidence-card {cls}"><div class="ic-head">{axis_label}'
             f'<span class="clipname">{name(c)}</span><span class="pill">{badge}</span>'
             f'<span class="metricval">{mtip(metric, SHORT.get(metric, metric))}: '
-            f'<b>{a:.2f}</b> &rarr; {b:.2f} ({pct:+.0f}%) &middot; frame {frame}</span></div>'
+            f'<b>{_metric_text(metric, a)}</b> &rarr; {_metric_text(metric, b)} '
+            f'({pct:+.0f}%) &middot; frame {frame}</span></div>'
             f'{panels}</article>')
 
 
@@ -1939,18 +2078,19 @@ def _strongest_change(metric, clips=None):
 
 
 def _change_kind(item):
-    _, delta, metric, _, a, _ = item
-    spec = THR[metric]
-    significant = abs(delta) > max(spec.get("abs_floor", 0.0), abs(a) * spec.get("rel_tol", 0.0))
-    if not significant:
-        return "within_noise"
-    improved = delta > 0 if spec.get("better") == "higher" else delta < 0
-    return "improvement" if improved else "regression"
+    _, _, metric, _, a, b = item
+    movement = sbsbench.metric_delta_class(a, b, THR[metric])
+    if THR[metric].get("regression_only") and b > a:
+        return "no_loss"
+    return {"noise": "within_noise", "improved": "improvement", "regressed": "regression"}[movement]
 
 
 def visual_evidence_section():
     """Show one representative example for every quality and reference axis."""
-    axes = (("Stereo volume", ("exact_visible_pop_spread_pct",)),
+    axes = (("Near and middle shape", ("near_mid_order_pct", "near_mid_relief_error_pct", "near_mid_relief_pct")),
+            ("In motion", ("near_mid_motion_p95",)),
+            ("After stopping", ("near_mid_stop_p95",)),
+            ("Stereo volume", ("exact_visible_pop_spread_pct",)),
             ("Warp geometry", ("exact_mapping_stretch_pct", "exact_mapping_fold_pct",
                                "warp_cross_row_shear_severity_pct")),
             ("Perceptual artifacts", (
@@ -2344,7 +2484,8 @@ def main(argv=None):
     # ad-hoc script) from accidentally passing the per-clip wrapper instead of its `aggregate` member.
     AB_METRIC_DECISION = sbsbench.evaluate_ab_decision(
         ctrl_agg, treat_agg, DECISION_CLIPS, THR, hard_clip_ids=CLIPS,
-        clip_meta={clip: TREAT["clips"][clip].get("meta", {}) for clip in CLIPS})
+        clip_meta={clip: TREAT["clips"][clip].get("meta", {}) for clip in CLIPS},
+        source_digests=CTRL["meta"].get("clip_set_sha1"))
     AB_DECISION = sbsbench.gate_ab_decision(AB_METRIC_DECISION, CTRL, TREAT)
     colmax = {
         key: max((abs(value) for clip in CLIPS for value in

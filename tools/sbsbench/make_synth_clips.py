@@ -10,6 +10,9 @@ changing a clip's design, and regenerate baselines in the same commit.
                pipeline shimmer on static input (flicker floor).
   fast_motion  a textured block crossing a textured background at a KNOWN 30 px/frame --
                the async-depth ghost scenario (and the anchor for a future ghost metric).
+  near_mid_stop_return
+               two shaded spheres at different distances move, stop, retrace their paths
+               and settle, with exact disparity and flow throughout.
   scene_cut    a hard cut spliced from two committed clips (c841 bright/calm -> c647 dark/crowd)
                -- depth-normalization swim across an abrupt scene replacement.
   exposure_flash_strobe
@@ -176,6 +179,9 @@ LATIN_5X7 = {
 
 # name + description written to each clip's meta.json (self-describing; the report labels by name).
 DESC = {
+    "near_mid_stop_return": (
+        "Near and mid-distance textured spheres move towards each other, pause, return "
+        "and settle. Both stay visible so motion and recovery can be compared at the same pose."),
     "nested_occlusion": (
         "Rendered far and near spheres crossing in front of a pole on a checkered floor: "
         "each hides and uncovers what is behind it."),
@@ -850,6 +856,10 @@ STRESS_STALL_FRAMES = (17, 19)  # one-based: these repeat frame 16
 STRESS_GRAIN_SIGMA = 6.0
 STRESS_LIGHT = np.array((-0.45, 0.75, -0.48)) / np.linalg.norm((-0.45, 0.75, -0.48))
 
+# One step corresponds to the same sideways travel in the scene. The camera sees
+# 12 px at z=4 and 8 px at z=6. Each held pose repeats for four frames after arrival.
+STOP_RETURN_STEPS = (0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 6, 6, 6, 6, 5, 4, 3, 2, 1, 0, 0, 0, 0, 0)
+
 
 def _stress_sphere(z, radius, color, path):
     """A sphere resting on the floor at depth z; `path(i)` is its centre column on frame i."""
@@ -978,6 +988,14 @@ def nested_occlusion():
     ])
 
 
+def near_mid_stop_return():
+    """Equal-size spheres on separate paths, with exactly matched outward and return poses."""
+    _stress_clip("near_mid_stop_return", [
+        _stress_sphere(4.0, 0.7, STRESS_RED, lambda i: 200 + 12 * STOP_RETURN_STEPS[i]),
+        _stress_sphere(6.0, 0.7, STRESS_BLUE, lambda i: 650 - 8 * STOP_RETURN_STEPS[i]),
+    ], frame_count=len(STOP_RETURN_STEPS))
+
+
 def _hide_reveal_x(i):
     pause_first, pause_last = (frame - 1 for frame in STRESS_HIDE_REVEAL_PAUSE_FRAMES)
     back_first = STRESS_HIDE_REVEAL_RETURN_FRAME - 1
@@ -1045,6 +1063,13 @@ def motion_frame_drop():
 
 
 STRESS_CLIP_METADATA = {
+    "near_mid_stop_return": {
+        "near_mid_motion_contract": {
+            "steps_by_frame": list(STOP_RETURN_STEPS),
+            "near_dx_per_step_px": 12,
+            "mid_dx_per_step_px": -8,
+        },
+    },
     "nested_occlusion": {},
     "hide_and_reveal": {
         "hide_and_reveal_contract": {
@@ -1141,6 +1166,7 @@ GENERATORS = {
     "subtitle_top_bottom_disjoint": subtitle_top_bottom_disjoint,
     "subtitle_cjk_highres_transitions": subtitle_cjk_highres_transitions,
     "nested_occlusion": nested_occlusion,
+    "near_mid_stop_return": near_mid_stop_return,
     "hide_and_reveal": hide_and_reveal,
     "static_grain_flicker": static_grain_flicker,
     "thin_and_group_motion": thin_and_group_motion,

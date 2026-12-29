@@ -63,6 +63,17 @@ class CompareRunsTests(unittest.TestCase):
         self.assertIn("real-capture(1)", stdout)
         self.assertIn("exact_binocular_support_pct", stdout)
 
+    def test_different_near_mid_frames_are_not_averaged(self):
+        a, b = self._run(), self._run()
+        for item, frame in ((a, 10), (b, 11)):
+            entry = item["clips"]["clip"]
+            entry["meta"]["required_gt_depth"] = True
+            entry["aggregate"].update(near_mid_pair_count=800, near_mid_order_pct=90,
+                                      _near_mid_pair_count_frames=[frame])
+        status, _, error = self._main(a, b, "--metrics", "near_mid_order_pct")
+        self.assertEqual(status, 2)
+        self.assertIn("unmatched frames", error)
+
     def test_equal_but_stale_provenance_is_rejected(self):
         for key, stale in (
                 ("eval_schema", compare_runs.run_eval.EVAL_SCHEMA - 1),

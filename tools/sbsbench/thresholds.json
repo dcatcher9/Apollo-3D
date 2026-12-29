@@ -3,6 +3,61 @@
   "_scope_note": "perceptual risk metrics may become DA-V2 augmentation labels after controlled-corruption and headset validation. Stereo volume is a style descriptor, not an unbounded reward: select the strongest scale only after independent safety/coherence/artifact constraints pass. conformance metrics catch renderer/transport contract bugs and are never perceptual labels. gt-only metrics require authenticated reference depth/disparity or an authored subtitle region. temporal-only metrics evaluate sequences and are not single-frame policy labels.",
   "_comfort_note": "Disparity percentages are normalized image disparity, not retinal angle. How far a scene reaches out of the screen is the viewer's setting; exact_beyond_setting_pct holds every picture to it. The two tails and the area beyond 3% describe that depth and decide nothing until they are calibrated for a fixed display FOV and by a headset study.",
   "metrics": {
+    "near_mid_order_pct": {
+      "scope": "gt-only",
+      "role": "primary",
+      "axis": "near-mid-shape",
+      "requires": "near_mid_pair_count",
+      "better": "higher",
+      "rel_tol": 0.0,
+      "abs_floor": 1.0
+    },
+    "near_mid_relief_error_pct": {
+      "scope": "gt-only",
+      "role": "primary",
+      "axis": "near-mid-shape",
+      "requires": "near_mid_pair_count",
+      "better": "lower",
+      "rel_tol": 0.0,
+      "abs_floor": 2.0
+    },
+    "near_mid_relief_pct": {
+      "scope": "gt-only",
+      "role": "primary",
+      "axis": "near-mid-shape",
+      "requires": "near_mid_pair_count",
+      "better": "higher",
+      "regression_only": true,
+      "rel_tol": 0.15,
+      "abs_floor": 0.002
+    },
+    "near_mid_motion_p95": {
+      "scope": "temporal-only",
+      "role": "primary",
+      "axis": "near-mid-motion",
+      "requires": "near_mid_motion_count",
+      "better": "lower",
+      "rel_tol": 0.1,
+      "abs_floor": 0.01
+    },
+    "near_mid_stop_p95": {
+      "scope": "temporal-only",
+      "role": "primary",
+      "axis": "near-mid-recovery",
+      "requires": "near_mid_stop_count",
+      "better": "lower",
+      "rel_tol": 0.1,
+      "abs_floor": 0.01
+    },
+    "near_mid_reset_count": {
+      "scope": "temporal-only",
+      "role": "diagnostic",
+      "axis": "near-mid-recovery",
+      "requires": "multi_frame",
+      "better": "lower",
+      "rel_tol": 0.0,
+      "abs_floor": 0.0
+    },
     "exact_visible_pop_spread_pct": {
       "scope": "style",
       "role": "diagnostic",

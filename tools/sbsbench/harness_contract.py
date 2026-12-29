@@ -30,6 +30,8 @@ DEPTH_BEHIND_DEFAULT = 0.0
 # One file of each kind for every picture. The measures read the scored ones.
 SCORED_FRAME_FILES = {
     "sbs_": ".png", "depth_": ".png", "warp_mask_": ".png", "warp_map_": ".f32", "base_parallax_": ".f32",
+    # The reset diagnostic reads the state even when both eyes are pixel-identical.
+    "v2_state_": ".json",
 }
 # What the draw read of the scene, and the state it belongs to.
 DRAWN_FIELD_FILES = {"base_parallax_": ".f32", "eye_shifts_": ".f32", "shown_rows_": ".f32", "v2_state_": ".json"}

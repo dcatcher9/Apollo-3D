@@ -1073,6 +1073,8 @@ class LabelProvenanceTests(unittest.TestCase):
                 "sbsbench_io.py": "metric-io-v1\n",
                 "sbsbench_image_ops.py": "metric-image-ops-v1\n",
                 "sbsbench_exact_metrics.py": "metric-exact-v1\n",
+                "sbs_near_mid_metrics.py": "metric-local-shape-v1\n",
+                "sbs_near_mid_motion.py": "metric-local-motion-v1\n",
                 "sbsbench_depth_ground_truth.py": "metric-depth-gt-v1\n",
                 "sbsbench_decision.py": "metric-decision-v1\n",
                 "sbs_interocular_metrics.py": "registration-v1\n",

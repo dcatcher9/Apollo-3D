@@ -57,6 +57,8 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
 import depth_coordinate_v2_contract as coordinate_contract  # noqa: E402
+import sbs_near_mid_metrics  # noqa: E402
+import sbs_near_mid_motion  # noqa: E402
 import sbs_interocular_metrics  # noqa: E402,F401
 import sbs_interocular_phase_chroma  # noqa: E402
 import sbs_interocular_photometric_rivalry  # noqa: E402
@@ -88,6 +90,7 @@ from sbsbench_decision import (  # noqa: E402,F401
     EVIDENCE_SUPPORT_REQUIREMENTS, GT_EDGE_MIN_SUPPORT_PCT, HARD_MAX_AGG, HARD_MIN_AGG, SUM_AGG,
     TEMPORAL_MIN_SUPPORT, _comparison_values, aggregate, canonical_run_gate, evaluate_ab_decision,
     frame_label_evidence, gate_ab_decision, metric_delta_class, metric_evidence_applicable,
+    near_mid_frame_mismatch,
     metric_evidence_state, metric_gate_failed, metric_value_valid, worst_hard_metric,
 )
 VERTICAL_MISALIGNMENT_QUANTILE = 0.99
@@ -1026,6 +1029,11 @@ def measure_seq_frame(
                 depth, gt_depth, gt_depth_kind, gt_depth_valid)
             if gt_metrics:
                 out.update(gt_metrics)
+    if binocular_geometry is not None and gt_depth is not None:
+        truth = sbs_near_mid_metrics.reference_nearness(gt_depth, gt_depth_kind, gt_depth_valid)
+        shown = sbs_near_mid_metrics.source_disparity(
+            binocular_geometry, truth.shape[1], truth.shape[0])
+        out.update(sbs_near_mid_metrics.near_mid_shape(shown, truth))
     if src_gray is not None:
         if warp_mapping is not None:
             expected_left = _exact_expected_source_luma(
@@ -1507,6 +1515,11 @@ def measure_sequence(
         "gt_depth_transition_count": 0,
         "gt_depth_lag_measured_transition_count": 0,
     }
+    track_surfaces = bool(gt_by_id and flow_by_id and mapping_by_id)
+    previous_field = previous_truth = settling = None
+    state_by_id = indexed_files(os.path.join(seq_dir, "v2_state_*.json"), "v2_state_")
+    if state_by_id and set(state_by_id) != set(frame_ids):
+        raise ValueError("depth-state/SBS frame-id mismatch")
     prev_left = prev_right = prev_src = prev_gt_depth = prev_gt_valid = prev_mapping = None
     if len(frame_ids) > 1:
         for row, frame_id in zip(rows, frame_ids):
@@ -1526,6 +1539,21 @@ def measure_sequence(
             if frame_id in gt_valid_by_id:
                 with Image.open(gt_valid_by_id[frame_id]) as valid_image:
                     gt_valid = np.asarray(valid_image.convert("L"), dtype=np.uint8) >= 128
+            if state_by_id:
+                with open(state_by_id[frame_id], encoding="utf-8") as state_file:
+                    fresh = json.load(state_file)["named_values"]["fresh"]
+                row["near_mid_reset_count"] = float(prev_left is not None and fresh != 0)
+            if track_surfaces:
+                # Reconstruct only on flow clips. Keep two source fields, never the full sequence
+                # of binocular rasters in worker results. A reset remains visible in the score.
+                coverage = None
+                if frame_id in mask_by_id:
+                    with Image.open(mask_by_id[frame_id]) as mask:
+                        coverage = np.asarray(mask.convert("RGB").getchannel("R")) < 128
+                truth = sbs_near_mid_metrics.reference_nearness(gt_depth, gt_kind, gt_valid)
+                field = sbs_near_mid_metrics.source_disparity(
+                    _exact_binocular_geometry(mapping, mapping_shape, coverage),
+                    truth.shape[1], truth.shape[0])
             if prev_left is not None:
                 if src is not None and prev_src is not None:
                     transition_counts["source_temporal_transition_count"] += 1
@@ -1549,6 +1577,11 @@ def measure_sequence(
                     # Canonical temporal metrics use authenticated dataset flow only; ordinary
                     # clips abstain and may be inspected by the separately versioned oracle.
                     if reference_flow is not None:
+                        if track_surfaces:
+                            tracked, settling = sbs_near_mid_motion.measure_transition(
+                                previous_field, field, previous_truth, truth, reference_flow,
+                                reference_valid, settling)
+                            row.update(tracked)
                         flow_temporal, _flow_depth_diagnostic, flow_support = (
                             flow_temporal_metrics(
                                 left, right, prev_left, prev_right, src, prev_src,
@@ -1575,7 +1608,13 @@ def measure_sequence(
             prev_mapping = mapping
             prev_src, prev_gt_depth = src, gt_depth
             prev_gt_valid = gt_valid
+            if track_surfaces:
+                previous_field, previous_truth = field, truth
     agg = aggregate(rows)
+    for metric in ("near_mid_motion", "near_mid_stop"):
+        values = [row[metric] for row in rows if metric in row]
+        if values:
+            agg[metric + "_p95"] = float(np.percentile(values, 95))
     agg.update({key: float(value) for key, value in transition_counts.items()})
     if (transition_counts["static_measured_transition_count"] !=
             transition_counts["static_applicable_transition_count"]):
@@ -1651,6 +1690,19 @@ def filter_aggregate_by_evidence(
         key: value for key, value in aggregate_metrics.items()
         if key in retained or key.startswith("_") or key.endswith("_transition_count")
     }
+    # A clip maximum proves the detector fired at least once, but cannot tell
+    # whether a difficult transition vanished on just one side of a comparison.
+    for key in ("near_mid_pair_count", "near_mid_motion_count", "near_mid_stop_count"):
+        if key in filtered:
+            filtered["_" + key + "_frames"] = [
+                row.get("_frame_id", i) for i, row in enumerate(rows)
+                if metric_evidence_state(key, {"requires": key}, row, clip_meta) == "applicable"]
+    spread = "exact_visible_pop_spread_pct"
+    if (clip_meta and clip_meta.get("name") == "fast_motion" and len(rows) == 24
+            and spread in metric_specs and all(
+                metric_evidence_state(spread, metric_specs[spread], row, clip_meta) == "applicable"
+                and metric_value_valid(row, spread) and row[spread] >= 0 for row in rows)):
+        filtered["_max_visible_pop_spread_pct"] = max(row[spread] for row in rows)
     for metric, spec in metric_specs.items():
         if not any(metric in row for row in rows):
             continue
@@ -1671,6 +1723,8 @@ def filter_aggregate_by_evidence(
 
 FMT = ["vmisalign_p99_pct", "source_coverage_pct", "image_integrity_pct"]
 SEQ_FMT = [
+    "near_mid_order_pct", "near_mid_relief_error_pct", "near_mid_relief_pct",
+    "near_mid_motion_p95", "near_mid_stop_p95", "near_mid_reset_count",
     "exact_visible_pop_spread_pct",
     "exact_positive_disparity_pct", "exact_negative_disparity_pct",
     "exact_beyond_setting_pct", "exact_polarity_ok",
@@ -1690,6 +1744,7 @@ SEQ_FMT = [
     "depth_gt_affine_nrmse_pct", "depth_gt_edge_f1",
 ]
 TEMPORAL_KEYS = [
+    "near_mid_motion_p95", "near_mid_stop_p95",
     "static_jitter_p95", "flow_temporal_p95",
     "depth_gt_lag_f1_p95",
 ]

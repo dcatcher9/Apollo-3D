@@ -198,6 +198,7 @@ def _exact_binocular_geometry(
             jacobians[0][common], jacobians[1][common])
 
     return {
+        "eye_width": eye_width,
         "target_u": target_u,
         "output_v": straight_v,
         "source_v": source_v,

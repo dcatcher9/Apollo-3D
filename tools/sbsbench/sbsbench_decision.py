@@ -7,6 +7,8 @@ from typing import Any, Collection, Iterable
 import numpy as np
 
 import sbs_subtitle_metrics
+from sbs_near_mid_metrics import MIN_PAIRS
+from sbs_near_mid_motion import MIN_TRACKS
 
 TEMPORAL_MIN_SUPPORT = 0.1
 # Minimum GT boundary support (percent of valid pixels) for depth_gt_edge_f1 to gate.
@@ -15,6 +17,9 @@ GT_EDGE_MIN_SUPPORT_PCT = 1.0
 # is not automatically enough. Percentage/fraction supports use a strict positive threshold because
 # their producing metric already enforces its own statistical minimum.
 EVIDENCE_SUPPORT_REQUIREMENTS = {
+    "near_mid_pair_count": float(MIN_PAIRS),
+    "near_mid_motion_count": float(MIN_TRACKS),
+    "near_mid_stop_count": float(MIN_TRACKS),
     "source_fidelity_support_pct": 1e-12,
     "image_integrity_support": 0.1,
     "exact_mapping_support_pct": 1e-12,
@@ -41,6 +46,7 @@ EVIDENCE_SUPPORT_REQUIREMENTS = {
     "subtitle_glyph_authored_count": 1.0,
 }
 HARD_MAX_AGG = {
+    "near_mid_pair_count", "near_mid_motion_count", "near_mid_stop_count",
     # A single eligible transition makes the clip's measured temporal percentile applicable.
     "static_support",
     "exact_beyond_setting_pct",
@@ -71,6 +77,7 @@ HARD_MIN_AGG = {
     "subtitle_glyph_soft_plane_inlier_pct",
 }
 SUM_AGG = {
+    "near_mid_reset_count",
     # Region support is clip evidence: empty no-subtitle frames legitimately contribute zero.
     "subtitle_region_support_count",
     "subtitle_region_authored_count",
@@ -84,7 +91,7 @@ def metric_delta_class(base: float, new: float, spec: dict[str, Any]) -> str:
     tolerance = max(spec.get("abs_floor", 0.0), abs(base) * spec.get("rel_tol", 0.0))
     improvement = new - base if spec.get("better") == "higher" else base - new
     if improvement > tolerance:
-        return "improved"
+        return "noise" if spec.get("regression_only") else "improved"
     if improvement < -tolerance:
         return "regressed"
     return "noise"
@@ -117,6 +124,16 @@ def metric_evidence_state(
     """
     clip_meta = clip_meta or {}
     requirement = spec.get("requires", "always")
+    # Either registered depth or the joint depth/flow geometry of a rendered fixture.
+    # Do not promote opportunistic or reference-only sidecars into a primary measurement.
+    if requirement in {"near_mid_pair_count", "near_mid_motion_count", "near_mid_stop_count"}:
+        if requirement != "near_mid_pair_count" and clip_meta.get("source_frame_count") == 1:
+            return "unsupported"
+        tracking = (clip_meta.get("required_gt_flow") is True and
+                    bool(clip_meta.get("gt_depth_kind")))
+        if not tracking and (requirement != "near_mid_pair_count" or
+                             clip_meta.get("required_gt_depth") is not True):
+            return "unsupported"
     # A synthetic sidecar can be useful for temporal boundary lag without being a fair monocular
     # depth-accuracy target. Only clips that explicitly authenticate required GT depth may make
     # global accuracy/polarity metrics applicable. Resolve this from provenance before looking at
@@ -325,6 +342,15 @@ def gate_ab_decision(
     return result
 
 
+def near_mid_frame_mismatch(spec, control, treatment):
+    """Check the exact supported frame IDs, including clips with equal support counts."""
+    key = spec.get("requires")
+    if key not in {"near_mid_pair_count", "near_mid_motion_count", "near_mid_stop_count"}:
+        return False
+    field = "_" + key + "_frames"
+    return control.get(field) != treatment.get(field)
+
+
 def _comparison_values(
         metric: str,
         spec: dict[str, Any],
@@ -351,7 +377,31 @@ def _comparison_values(
         missing_evidence.append({"clip": clip, "metric": metric,
                                  "missing": "+".join(invalid_sides)})
         return None
+    if near_mid_frame_mismatch(spec, ca, ta):
+        missing_evidence.append({"clip": clip, "metric": metric, "missing": "unmatched_frames"})
+        return None
     return ca.get(metric), ta.get(metric)
+
+
+# Source identity (including GT) of the 24-frame planar speed probe. A different or
+# regenerated stimulus must be reviewed again before it can receive this treatment.
+FAST_MOTION_SOURCE = "502edfd9695d"
+
+
+def _planar_speed_probe(
+        clip: str, metadata: dict[str, Any], source_digests: dict[str, str] | None,
+        control: dict[str, Any], treatment: dict[str, Any]) -> bool:
+    """The tiny tail of a nearly flat drawing cannot establish depth direction."""
+    peak = "_max_visible_pop_spread_pct"
+    return (clip == "fast_motion" and metadata.get("name") == clip
+            and metadata.get("content_type") == "synthetic"
+            and metadata.get("gt_depth_kind") == "disparity"
+            and metadata.get("source_frame_count") == 24
+            and (source_digests or {}).get(clip) == FAST_MOTION_SOURCE
+            and all(metric_value_valid(side, peak)
+                    and metric_value_valid(side, "exact_visible_pop_spread_pct")
+                    and 0 <= side["exact_visible_pop_spread_pct"] <= side[peak] <= 0.01
+                    for side in (control, treatment)))
 
 
 def evaluate_ab_decision(
@@ -360,7 +410,8 @@ def evaluate_ab_decision(
         clip_ids: Collection[str],
         metric_specs: dict[str, dict[str, Any]],
         hard_clip_ids: Iterable[str] | None = None,
-        clip_meta: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+        clip_meta: dict[str, dict[str, Any]] | None = None, *,
+        source_digests: dict[str, str] | None = None) -> dict[str, Any]:
     """Evaluate a feature A/B without collapsing perceptual axes into one score.
 
     `control` and `treatment` map clip id -> aggregate metrics. Metric specs declare one of:
@@ -376,15 +427,33 @@ def evaluate_ab_decision(
     """
     hard_failures = []
     missing_evidence = []
+    diagnostic_abstentions = []
     axes = {}
     for clip in hard_clip_ids if hard_clip_ids is not None else clip_ids:
         for metric, spec in metric_specs.items():
             if spec.get("role", "diagnostic") != "hard":
                 continue
-            values = _comparison_values(metric, spec, clip, control, treatment, clip_meta, missing_evidence)
-            if values is None:
-                continue
-            before, after = values
+            metadata = (clip_meta or {}).get(clip, {})
+            ca, ta = control.get(clip, {}), treatment.get(clip, {})
+            if metric == "exact_polarity_ok" and _planar_speed_probe(
+                    clip, metadata, source_digests, ca, ta):
+                # Only measured lack of support is diagnostic. A supported treatment
+                # still has to pass the absolute hard bound even if the control abstains.
+                for side, row in (("control", ca), ("treatment", ta)):
+                    state = metric_evidence_state(metric, spec, row, metadata)
+                    if state == "unsupported":
+                        diagnostic_abstentions.append({
+                            "clip": clip, "metric": metric, "missing": side + "_unsupported"})
+                    elif state == "missing" or not metric_value_valid(row, metric):
+                        missing_evidence.append({"clip": clip, "metric": metric, "missing": side})
+                if metric_evidence_state(metric, spec, ta, metadata) != "applicable" or not metric_value_valid(ta, metric):
+                    continue
+                after = ta[metric]
+            else:
+                values = _comparison_values(metric, spec, clip, control, treatment, clip_meta, missing_evidence)
+                if values is None:
+                    continue
+                _, after = values
             hard_min = spec.get("hard_min")
             hard_max = spec.get("hard_max")
             if ((hard_min is not None and after < hard_min)
@@ -442,6 +511,7 @@ def evaluate_ab_decision(
             "perceptual_bound_failures": [item for item in hard_failures
                                           if item.get("scope") != "conformance"],
             "missing_evidence": missing_evidence, "axes": axes,
+            "diagnostic_abstentions": diagnostic_abstentions,
             "improved": improved, "regressed": regressed,
             "perceptual_qualification": perceptual_qualification,
             "experimental_perceptual_metrics": experimental_perceptual}

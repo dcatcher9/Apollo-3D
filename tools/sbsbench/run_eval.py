@@ -405,6 +405,8 @@ def metric_contract_files() -> list[str]:
         os.path.join(SCRIPT_DIR, "sbsbench_image_ops.py"),
         os.path.join(SCRIPT_DIR, "sbsbench_exact_metrics.py"),
         os.path.join(SCRIPT_DIR, "sbsbench_depth_ground_truth.py"),
+        os.path.join(SCRIPT_DIR, "sbs_near_mid_metrics.py"),
+        os.path.join(SCRIPT_DIR, "sbs_near_mid_motion.py"),
         os.path.join(SCRIPT_DIR, "sbsbench_decision.py"),
         os.path.join(SCRIPT_DIR, "sbs_interocular_metrics.py"),
         os.path.join(SCRIPT_DIR, "sbs_interocular_phase_chroma.py"),

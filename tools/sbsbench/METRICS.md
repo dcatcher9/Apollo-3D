@@ -23,8 +23,8 @@ Every entry in [thresholds.json](thresholds.json) has one scope and one role:
 | `role: primary` | Independent quality axis used in a decision |
 | `role: diagnostic` | Supports interpretation but cannot decide alone |
 
-The current compact policy exposes 41 metrics: ten hard constraints, four primary axes, and 27
-diagnostics. There are no qualified training labels. A metric must explicitly declare both a
+The current compact policy exposes 47 metrics across ten hard constraints, nine primary measures
+and 28 diagnostics. There are no qualified training labels. A metric must explicitly declare both a
 training label and `label_status: qualified`; all current perceptual candidates remain
 experimental, so label export abstains.
 
@@ -42,10 +42,92 @@ correspondences. What belongs to such a place in the source, its depth or a text
 the row that the maps name. Output-Jacobian weighting prevents a collapsed or expanded interval
 from voting like ordinary area.
 
-Disparities are percentages of the image in a 5120x2160 reference aspect. The
+The existing `exact_*` disparity metrics use a 5120x2160 reference aspect. The
 [depth setting](../../docs/host-sbs.md#depth-setting) is a percentage of the picture's own width:
 5 % there are 3.75 % here for a 16:9 picture. Neither is a retinal angle. Headset FOV, display
 geometry, and user calibration are required before a percentage can become a claim about comfort.
+
+## Near and middle distances
+
+Start with the shape of the subject, then look at how the same surface moves and settles.
+The [focused runs](README.md#near-and-middle-distance-comparisons) exercise both a known
+round shape and people with registered sensor depth. Compare both eyes on matching frames.
+For a visual review keep the same disparity scale across variants and time. Inspect the
+interior as well as the boundary. A strong silhouette can hide a flat face.
+
+| Primary measure | Interpretation | Initial tolerance |
+|---|---|---|
+| `near_mid_order_pct` | Share of local depth orders preserved, higher is better | 1 percentage point |
+| `near_mid_relief_error_pct` | Error in relative curvature, lower is better | 2 percentage points |
+| `near_mid_relief_pct` | Amount of correctly directed curvature actually delivered, loss only | Larger of 15% of control or 0.002% of eye width |
+| `near_mid_motion_p95` | Disparity change on moving points, lower is better | Larger of 10% of control or 0.01% of eye width |
+| `near_mid_stop_p95` | Disparity change during the first three stationary transitions, lower is better | Same as motion |
+
+The tolerances are provisional engineering choices. They have no headset calibration. A loss
+of absolute relief counts as a cost even if reducing disparity made the moving image steadier.
+Increasing absolute relief earns no win by itself. When shape and stability disagree, keep the
+tradeoff visible. The existing transport, geometry and image-integrity checks still apply.
+
+### What is measured
+
+Use valid binocular correspondences from the final host warp, before video encoding, client
+processing and headset display. Map the shared source coordinate back to the reference raster.
+For these measures, nearer is positive and disparity is `100 * (x_left - x_right) / eye_width`.
+Two adjacent samples on a strictly increasing source column can land in one source pixel under
+enlargement. Select the sample closest to its center once. Leave unmatched pixels, repeated
+coordinates and disconnected overlaps empty.
+
+Use reference disparity or reciprocal metric depth, respecting the validity mask. Measure the
+nearer two thirds of the reference P1–P99 range. The selection depends on scene geometry.
+It does not segment people or assign distances in meters. Only declared depth ground truth
+or a rendered depth fixture with required flow enables shape comparisons.
+
+### Surface shape
+
+Normalize reference nearness and measured disparity separately by their scene P1–P99 spans.
+Use horizontal and vertical chords with radii of 1/60, 1/30, 1/15 and 1/8 of the shorter
+dimension. Require continuous support throughout each chord. Break at an adjacent reference
+jump of at least 4% of scene range. Require the center to differ from the mean of its endpoints
+by at least 1% of reference range. This excludes planes and uniform slopes.
+
+For each chord, compare the center with the endpoint that differs more in the reference.
+Correct order earns one vote and a tie earns half. With reference rise `r` and measured
+rise `d`, the relative error is `100 * abs(d - r) / max(abs(d), abs(r))`. Flattening
+scores 100% error and a full reversal of equal strength scores 200%. A constant output on
+a curved reference remains measurable. For absolute relief, average
+`clip(sign(r) * d, 0, abs(r))` and multiply by the measured disparity span in eye-width
+percent. This caps the contribution of overshoot. Clip results average eligible frames.
+
+### Moving surfaces and recovery
+
+Motion requires reference depth and authenticated previous-to-current flow. Track the same
+surface point using its source vector and a consistent nearest-pixel tie rule. Exclude invalid
+samples, collisions, out-of-bounds destinations and reference depth changes above 1% of the
+previous range. This isolates lateral motion at almost constant depth. Real movement toward
+the camera needs separate visual review. The Bonn captures have no ground-truth flow.
+
+Points moving at least 0.75 source pixels per frame enter the motion set. Follow each mover
+independently for up to three consecutive transitions at or below 0.25 pixels per frame.
+Initial stillness and unrelated stationary backgrounds do not count as settling. Take P95
+of absolute disparity change across points for each transition, then P95 of those values
+across the clip. Keep `near_mid_motion` and `near_mid_stop` in the frame records. Count
+`fresh` depth states after the first frame in `near_mid_reset_count`. Include the affected
+transitions and inspect their frame IDs separately.
+The scored artifact digest and measurement cache both cover `v2_state_*.json`.
+Recapture both sides if the old run recorded hashes without those state files.
+
+Require 256 chords per frame or 256 tracks per transition. The reported support count is
+the peak across the clip. A/B and baseline checks also compare the exact eligible frame IDs.
+Both sides unsupported gives no score. Losing frames on one side blocks a comparison.
+
+### Flat speed probe
+
+The 24-frame synthetic `fast_motion` clip tests a translating flat block. In paired reports,
+allow a diagnostic abstention only for insufficient `exact_polarity_ok` support on this
+verified source (`clip_set_sha1` entry `502edfd9695d`). Require valid visible spread on
+every frame in both runs and a maximum of 0.01% in the reference aspect. The report records
+each affected side in `diagnostic_abstentions`. Missing measurements still block comparison.
+Any supported treatment reversal remains a hard failure. No other check or clip is exempt.
 
 ## Spatial style and risk metrics
 

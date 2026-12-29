@@ -85,6 +85,57 @@ cadence, or the evaluator explicitly authors 30 Hz when it is absent. Neither pa
 or inference speed. These authored stimuli do not recover original video timing or qualify
 long-form temporal behavior.
 
+## Near and middle distance comparisons
+
+Start with the shape inside a person or object. Compare depth order and surface relief in the
+matched left and right views, then check how closely the depth follows the moving subject and
+how quickly it settles. Use the [stop and return fixture](DATASETS.md#near-and-middle-distances)
+for controlled motion. Check the same questions on real people in a separate
+[`extended-v4` run](DATASETS.md#public-extended-suite). The Bonn clips have registered depth
+for shape checks. Their motion and stops need visual review because they lack flow truth.
+
+After an evaluator or fixture change, rerun both renderer versions with the same updated metric
+code, thresholds, clips and settings. Use the [same validated interpreter](#required-evaluation-loop)
+and verify its fingerprint before each stage. Start a fresh pair of labels for each comparison.
+If the two Bonn clips are not prepared locally, prepare them once.
+
+```powershell
+& $SbsbenchPython tools/sbsbench/prepare_public_datasets.py --clips bonn_person_walk bonn_person_close
+```
+
+Run both controls from the control repository root with the default build directory.
+
+```powershell
+$pair = Get-Date -Format 'yyyyMMdd-HHmmss'
+$controlRoot = Join-Path $PWD 'cmake-build-relwithdebinfo/sbs_eval'
+$coreClips = 'near_mid_stop_return', 'hide_and_reveal', 'static_grain_flicker'
+$bonnClips = 'bonn_person_walk', 'bonn_person_close'
+& $SbsbenchPython tools/sbsbench/run_eval.py --suite core --comparison-only `
+  --label "core-$pair-control" --clips $coreClips
+& $SbsbenchPython tools/sbsbench/run_eval.py --suite extended --comparison-only `
+  --label "bonn-$pair-control" --clips $bonnClips
+```
+
+Once both controls complete, use the treatment repository root in the same PowerShell session.
+Keep the controls intact. Each treatment below produces its own report and `decision.json`.
+
+```powershell
+& $SbsbenchPython tools/sbsbench/run_eval.py --suite core --comparison-only `
+  --label "core-$pair-treatment" --report-control "$controlRoot/core-$pair-control" `
+  --report-allow-executable-diff --clips $coreClips
+& $SbsbenchPython tools/sbsbench/run_eval.py --suite extended --comparison-only `
+  --label "bonn-$pair-treatment" --report-control "$controlRoot/bonn-$pair-control" `
+  --report-allow-executable-diff --clips $bonnClips
+```
+
+Read `near_mid_order_pct` (higher) and `near_mid_relief_error_pct` (lower) together. A strong
+silhouette can hide a flat face. Check whether the absolute relief (`near_mid_relief_pct`)
+fell while drift decreased. Compare `near_mid_motion_p95` and `near_mid_stop_p95` separately
+where there is flow support, and note any depth-history resets. Inspect corresponding frames with
+the same disparity scale, including the first three transitions after stopping. A missing score
+does not mean zero error. These focused runs cover the named clips only. Keep the broader
+[regression checks](METRICS.md) and record whether a headset review was performed.
+
 ## Text mask qualification
 
 The metric images of `run_eval.py` show the scene alone, without letters, and it passes no text
