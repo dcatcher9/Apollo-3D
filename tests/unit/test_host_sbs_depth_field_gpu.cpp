@@ -817,14 +817,14 @@ TEST_F(DepthFieldGpuTest, WhatStandsStillInThePictureDoesNotHoldBackWhatMovesBes
   ASSERT_TRUE(create(chain) && create(alone));
   ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
   ASSERT_TRUE(alone.configure(context_.Get(), whole(card_width, card_height)));
-  // A film's black bar that ends 20 cells above the spot, or letters 12 cells below it. The surface
-  // itself has far less contrast than either of them.
+  // A film's black bar that ends 19 cells above the spot, three rows into a tile of four, or letters
+  // 12 cells below it. The surface itself has far less contrast than either of them.
   for (const bool letters : {false, true}) {
     for (int index = 0; index < 7; ++index) {
       SCOPED_TRACE(testing::Message() << (letters ? "letters" : "bar") << ", picture " << index);
       const int moved = 8 * index;
       auto [depth, picture] = spot_on_a_card(moved, 1.0f, 0.04f, letters ? 0.5f : 0.25f);
-      const UINT first = letters ? 486u : 0u, end = letters ? 522u : 374u;
+      const UINT first = letters ? 486u : 0u, end = letters ? 522u : 375u;
       for (UINT y = first; y < end; ++y) {
         for (UINT x = 0u; x < card_width; ++x) {
           const auto cell = std::size_t {y} * card_width + x;
@@ -855,8 +855,45 @@ TEST_F(DepthFieldGpuTest, WhatStandsStillInThePictureDoesNotHoldBackWhatMovesBes
       };
       const float expected = relief(alone);
       EXPECT_GT(expected, 0.3f);
-      EXPECT_NEAR(relief(chain), expected, 0.25f * expected);
+      EXPECT_NEAR(relief(chain), expected, 0.2f * expected);
     }
+  }
+}
+
+TEST_F(DepthFieldGpuTest, LettersThatMoveOnBlackTakeTheirDepthAlong) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  // A film's credits beside a near thing. The strokes are so thin that black lies beside every tile
+  // they touch.
+  constexpr float ground = 2.0f, lift = 0.5f;
+  const auto texture = colours(card_width, card_height, 1u);
+  for (UINT index = 0u; index < 8u; ++index) {
+    SCOPED_TRACE(testing::Message() << "picture " << index);
+    values_t depth(card_cells, ground), picture(3u * card_cells);
+    std::vector<std::size_t> letters;
+    for (UINT y = 0u; y < card_height; ++y) {
+      for (UINT x = 0u; x < card_width; ++x) {
+        const auto cell = std::size_t {y} * card_width + x;
+        const bool thing = x >= 1360u;
+        const bool letter = x >= 400u && x < 1000u && x % 18u < 6u && (y + 4u * index) % 90u < 36u;
+        depth[cell] += thing ? near_depth : (letter ? lift : 0.0f);
+        for (std::size_t plane = 0; plane < 3u; ++plane) {
+          const auto value = plane * card_cells + cell;
+          picture[value] = thing ? texture[value] : seen_grey(letter ? 235.0f : 0.0f, plane);
+        }
+        if (letter) {
+          letters.push_back(cell);
+        }
+      }
+    }
+    ASSERT_TRUE(record(chain, depth, picture, index / 60.0));
+    const auto kept = read(chain.find("kept"));
+    float missing = 0.0f;
+    for (const auto cell : letters) {
+      missing += std::abs(kept[cell] - depth[cell]);
+    }
+    EXPECT_LT(missing / static_cast<float>(letters.size()), 0.1f * lift);
   }
 }
 

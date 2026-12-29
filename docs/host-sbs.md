@@ -100,7 +100,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 39 | `850daf4ae48c390cba6287bf5f1cc796c24b93787f808acc2fa2e2951744fc07` |
+| `parallax_v2_producer` | 39 | `d2c0f0fe97c219ddca93322fc82b11fe2adf7db29efa463a727e25374c06f563` |
 | `parallax_v2_live_renderer` | 2 | `79f6aed773ceb141c2508cec3b4a2ce85271b0485c218c4a9965a94be36faec1` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -152,8 +152,10 @@ the shaders named here, each of which says at its head what it does.
    How alike they are is measured on products of grey values beside each other, less their mean, so
    neither another light nor film grain, which is every value's own, is another picture. What a
    value has for itself counts only beyond what grain can be, about 5 of 255: then it is a fine
-   texture. Strong structure hardly counts more than moderate one, and black values do not count: a
-   subtitle or a film's bar stands still and must not hold back what moves beside it.
+   texture. A subtitle or a film's bar stands still and must not hold back what moves beside it: so
+   strong structure hardly counts more than moderate one, and black values do not count. A bar may
+   end inside the 4 x 4 cells of a value, so the values beside black ones count only where there is
+   nothing else, as in letters on black.
    The depth also follows at once where it changes much over a neighbourhood of about 24 cells, and
    at a single place where the picture has changed with it. There another light does count: from 3
    of 255 on, fully at 6. Weaker changes of the depth are mostly tremble and count for less than

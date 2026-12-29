@@ -41,6 +41,7 @@ static const float GRAIN = 25.0f;                           // and up to this wh
 static const float SURROUNDINGS = 0.4f;                     // weight of the structure around beside a place's own
 static const float PICTURE_CHANGE = 3.0f;                   // of 255: more is a change at a single place, twice as much a full one
 static const float BLACK = 5.0f;                            // of 255: a bar or a black picture, where nothing is seen
+static const float BESIDE_BLACK = 0.001f;                   // weight of a tile where a bar may end
 static const float3 GREY = float3(0.299f, 0.587f, 0.114f);
 static const float3 INPUT_MEAN = float3(123.675f, 116.28f, 103.53f);
 static const float3 INPUT_SPREAD = float3(58.395f, 57.12f, 57.375f);
@@ -87,21 +88,32 @@ void picture_main(uint3 id : SV_DispatchThreadID) {
     Tiles[id.xy] = float4(grey, grey - PictureKept[SmallIndex(id.xy)], change / count, most);
 }
 
+static const int2 CROSS[5] = {int2(0, 0), int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
+
+// In both pictures.
+bool Black(int2 tile) {
+    float2 grey = Picture[tile].xy;
+    return max(grey.x, grey.x - grey.y) <= BLACK;
+}
+
 // Each tile is multiplied with the ones beside it: a picture goes on from one tile to the next, while
 // grain is every tile's own and drops out. What a tile has for itself counts only beyond what grain
 // can be: then it is a fine texture. The mean light drops out as well, and black tiles do not count:
-// a film's bar stands still.
+// a film's bar stands still. It may end inside a tile, so the ones beside black tiles say something
+// only where there is nothing else, as in letters on black.
 [numthreads(8, 8, 1)]
 void structure_main(uint3 id : SV_DispatchThreadID) {
     if (any(32u * id.xy >= cells)) return;
-    float3 seen[64], sum = 0.0f;                            // now, kept, 1 where there is something to see
+    float3 seen[64], sum = 0.0f;                            // now, kept, weight
     [unroll] for (uint i = 0u; i < 64u; ++i) {
-        float2 grey = Picture[8u * id.xy + uint2(i % 8u, i / 8u)].xy;
-        grey.y = grey.x - grey.y;
-        seen[i] = any(grey > BLACK) ? float3(grey, 1.0f) : 0.0f;
-        sum += seen[i];
+        int2 tile = 8 * (int2)id.xy + int2(i % 8u, i / 8u);
+        bool edge = false;
+        [unroll] for (uint n = 1u; n < 5u; ++n) edge = edge || Black(clamp(tile + CROSS[n], 0, (int2)SmallPicture() - 1));
+        float2 grey = Picture[tile].xy;
+        seen[i] = float3(grey.x, grey.x - grey.y, Black(tile) ? 0.0f : edge ? BESIDE_BLACK : 1.0f);
+        sum += seen[i].z * float3(seen[i].xy, 1.0f);
     }
-    float2 mean = sum.xy / max(sum.z, 1.0f);
+    float2 mean = sum.xy / max(sum.z, 1e-9f);
     float4 joint = 0.0f;                                    // now, kept, both; pairs
     float3 whole = 0.0f;
     [unroll] for (uint k = 0u; k < 64u; ++k) {
@@ -114,8 +126,8 @@ void structure_main(uint3 id : SV_DispatchThreadID) {
             joint += seen[k].z * next.z * float4(here * beside, 0.5f * dot(here, beside.yx), 1.0f);
         }
     }
-    joint /= max(joint.w, 1.0f);
-    float3 alone = whole / max(sum.z, 1.0f) - joint.xyz;
+    joint /= max(joint.w, 1e-9f);
+    float3 alone = whole / max(sum.z, 1e-9f) - joint.xyz;
     float3 products = joint.xyz + (1.0f - GRAIN / max(max(alone.x, alone.y), GRAIN)) * alone;
     products.xy = max(products.xy, 0.0f);
     float most = sqrt(products.x * products.y);             // both cannot share more than each has
@@ -142,8 +154,6 @@ void change_main(uint3 id : SV_DispatchThreadID) {
     float alike = structure.z / sqrt(structure.x * structure.y);
     Tiles[id.xy] = abs(depth) / (9.0f * FULL_CHANGE * State[0].scale) + max(1.0f - alike, 0.0f) / OTHER_PICTURE;
 }
-
-static const int2 CROSS[5] = {int2(0, 0), int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
 
 // The sixteen depths of a tile and their grey value follow by one weight: none of them is left behind
 // without the picture that says so.
