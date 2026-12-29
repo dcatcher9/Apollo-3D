@@ -281,10 +281,10 @@ float Shift(uint2 cell) {
     float shape = Shapes.SampleLevel(Linear, ((float2)cell + 0.5f) / (2.0f * (float2)size), 0.0f);
     shape = sign(shape) * Slower(abs(shape), STRONG_SHAPE);
     shape *= DepthFieldStep(0.0f, 0.3f, saturate(y));
-    // A body looks as round as its relief is deep against how far from the eyes it stands, and it
-    // comes nearer more slowly the higher the setting is. So does its relief, by a curve of its own.
-    float percent = SceneDepth(in_front + behind);
-    shape *= 4.5f * log(1.0f + 0.6f * (in_front + behind)) / max(percent, 1.0e-4f);
+    // The nearer a body stands, the rounder the same relief looks. So relief takes a larger part of a
+    // shallow setting than of a deep one.
+    float total = in_front + behind, percent = SceneDepth(total);
+    shape *= 0.75f + 2.4f * rsqrt(1.0f + total * total);
 
     // Nothing is cut flat and nothing stops at the near end. The surface slows down by itself, and so
     // do the shapes on it, so that a face in front of everything keeps its nose.

@@ -195,8 +195,8 @@ The depth formula has no near end, what comes nearer only gains less and less. S
 nearest thousandth of the area may pass In front by `0.22 B + 0.25 min(B, 1)` percent of the picture's
 width, where `B` is In front and Behind together. It grows with `B` because everything the formula
 does grows with it, and the second part is there because shapes are rounder at a shallow setting.
-In 24 real pictures the nearest things used up to 81% of it, at settings from 2 to 3.5, and next to
-nothing at 12, where the depth has slowed down; what needs more than all of it is a fault. `B` is the
+In 24 real pictures the nearest things used up to 87% of it, at a setting of 2, and nothing at 12,
+where the depth has slowed down; what needs more than all of it is a fault. `B` is the
 sum because the scene has the same shape however the setting is shared out. So with 0 in front and
 something behind, the very nearest things may still stand slightly in front of the screen.
 

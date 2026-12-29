@@ -100,7 +100,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 39 | `cd51cca05d503cdb8aa637c6efaf356a4c16d26e3a000829b2c2e0fe58a98286` |
+| `parallax_v2_producer` | 39 | `ac21c8ca8e5f5728d89fbab9091dfbcf274299c6f1e12036ab670f9cbeacbd1e` |
 | `parallax_v2_live_renderer` | 2 | `7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -190,7 +190,7 @@ with `A = B / 1.15` (`include/scene_depth.hlsl`): 96 % of `A` at 5, 92 % at 8 an
    down alike, so what is round stays round. Outlines hold it at zero on both sides, so rims and
    background stay where the curve puts them. A floor or a ceiling is no shape: where all slopes up
    and down within about 60 cells go the same way nothing is asked for, because what stands there
-   would be dragged along. `r c` is added with `r = 4.5 ln(1 + 0.6 B) / D`: the nearer a body
+   would be dragged along. `r c` is added with `r = 0.75 + 2.4 / sqrt(1 + B²)`: the nearer a body
    stands, the rounder the same relief looks, so roundness follows the setting more gently than
    depth does. There is no near end. What comes nearer than 1 goes on coming nearer, only ever more
    slowly: a surface `x` beyond it stands at `1 + 0.3 ln(1 + x / 0.3)`, and shapes that stand out
@@ -668,8 +668,9 @@ beside them, and roundness. Each has a curve of its own, because they differ in 
 what they cost, and no one of them may spoil the picture while the others still have something to give.
 Towards the top it is the depth that tears outlines and smears the sides, and things hardly look nearer
 for it, so it slows down. The background that comes in is bent, so its share falls. Size gives the most
-nearness for the least damage and goes on evenly. Roundness comes early and harms no still picture. In
-motion the network's own errors inside a body grow with it, which is why there is no more of it.
+nearness for the least damage and goes on evenly. Roundness comes early and then keeps up with the
+nearness, so bodies look as round at the top as in the middle. It harms no still picture, but in motion
+the network's own errors inside a body grow with it, which is why there is no more of it.
 How a scene follows, mean of 24 pictures. Depth is in percent of the width between the eyes.
 Covered is the share of what the eyes would uncover beside a near thing that the background covers.
 Relief is what stands out of a near surface within 49 cells, as felt on a 3.56 m screen from 2 m
@@ -677,12 +678,12 @@ against 5 / 0: the nearer a body stands, the rounder the same relief looks.
 
 | In front / Behind | far | middle | near | near things larger, wide / high | covered | relief |
 |---|---|---|---|---|---|---|
-| 1 / 0 | 0.05 | 0.45 | 0.89 | 0.8 / 1.3 % | 38 % | 0.67 |
-| 2 / 0 | 0.11 | 0.89 | 1.76 | 1.6 / 2.5 % | 34 % | 0.89 |
-| 3.5 / 0 | 0.22 | 1.56 | 3.02 | 2.9 / 4.4 % | 33 % | 0.99 |
-| 5 / 0 | 0.33 | 2.20 | 4.23 | 4.0 / 6.2 % | 37 % | 1 |
-| 8 / 0 | 0.58 | 3.39 | 6.42 | 6.2 / 10.0 % | 35 % | 0.98 |
-| 12 / 0 | 0.91 | 4.71 | 8.78 | 8.9 / 14.9 % | 33 % | 0.94 |
+| 1 / 0 | 0.05 | 0.45 | 0.89 | 0.8 / 1.3 % | 38 % | 0.77 |
+| 2 / 0 | 0.11 | 0.89 | 1.75 | 1.6 / 2.5 % | 34 % | 0.93 |
+| 3.5 / 0 | 0.22 | 1.55 | 3.01 | 2.8 / 4.4 % | 33 % | 0.99 |
+| 5 / 0 | 0.33 | 2.20 | 4.22 | 4.0 / 6.2 % | 37 % | 1 |
+| 8 / 0 | 0.58 | 3.39 | 6.40 | 6.2 / 9.9 % | 35 % | 1.00 |
+| 12 / 0 | 0.91 | 4.71 | 8.76 | 8.9 / 14.9 % | 33 % | 0.99 |
 
 With Behind the same scene stands farther back, and the rest is that of the same sum.
 
