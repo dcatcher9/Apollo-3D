@@ -100,7 +100,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 39 | `db7d7df811cde1f375f4ceb4e0c0d3196326086e8ed9fec9641311bb96d96c9c` |
+| `parallax_v2_producer` | 39 | `af716fe256fc24418782cec1ef6f841f8f6f3bec9319c1d619d6109b4dc04d60` |
 | `parallax_v2_live_renderer` | 2 | `f9aecc50f63fd1d512de5a67f5efaa726f6a313991348fbc5dab3913c2d82aa6` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -150,9 +150,10 @@ the shaders named here, each of which says at its head what it does.
    around them, the faster both follow, and at once from 0.4 less than fully alike. What moves
    therefore takes its relief along, and slow movement adds up until it counts.
    How alike they are is measured on products of grey values beside each other, less their mean, so
-   neither another light nor film grain, which is every value's own, is another picture. Strong
-   structure hardly counts more than moderate one, and black cells do not count: a subtitle or the
-   edge of a film's bar stands still and must not hold back what moves beside it.
+   neither another light nor film grain, which is every value's own, is another picture. What a
+   value has for itself counts only beyond what grain can be, about 5 of 255: then it is a fine
+   texture. Strong structure hardly counts more than moderate one, and black cells do not count: a
+   subtitle or the edge of a film's bar stands still and must not hold back what moves beside it.
    The depth also follows at once where it changes much over a neighbourhood of about 24 cells, and
    at a single place where the picture has changed with it. There another light does count: from 3
    of 255 on, fully at 6. Weaker changes of the depth are mostly tremble and count for less than

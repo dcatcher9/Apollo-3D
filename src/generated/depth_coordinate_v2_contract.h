@@ -14,7 +14,7 @@
 namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t contract_schema = 153u;
   inline constexpr std::uint32_t contract_tag = 0xF6157DFEu;
-  inline constexpr std::string_view contract_canonical_sha256 = "7f44fa95d015bc76ab4955fa68b03cdc9577638c3c00c8d497a33ed124bb3a0e";
+  inline constexpr std::string_view contract_canonical_sha256 = "24117ef6993aa8cd7aa34bda53f17f10f6bfaab5fda06483c7c650b71745294d";
   inline constexpr std::string_view contract_tag_semantic_sha256 = "f6157dfe79dbbb2ef44061867598095b0fb1f43955b4b9b1fc87093751130e5b";
   inline constexpr std::string_view v2_state_source = "depth_field_range_cs.DepthFieldState";
   inline constexpr std::string_view v2_state_capture = "after-every-complete-depth-field";

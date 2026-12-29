@@ -37,6 +37,7 @@ static const float FULL_CHANGE = 0.2f;                      // of the scale: so 
 static const float OTHER_PICTURE = 0.4f;                    // and so much less than fully alike
 static const float FAINT = 5.0f;                            // of 255, squared: weaker structure says little,
 static const float STRONG = 400.0f;                         // stronger one no more than this
+static const float GRAIN = 25.0f;                           // and up to this what a tile has for itself may be grain
 static const float SURROUNDINGS = 0.4f;                     // weight of the structure around beside a place's own
 static const float PICTURE_CHANGE = 3.0f;                   // of 255: more is a change at a single place, twice as much a full one
 static const float BLACK = 5.0f;                            // of 255: a bar or a black picture, where nothing is seen
@@ -91,8 +92,9 @@ void picture_main(uint3 id : SV_DispatchThreadID) {
     Tiles[id.xy] = float4(grey, grey - PictureKept[SmallIndex(id.xy)], change / (float)(part.x * part.y), most);
 }
 
-// Each tile is multiplied with the ones beside it, never with itself: grain is every tile's own and
-// drops out, while a picture goes on from one tile to the next. The mean light drops out as well.
+// Each tile is multiplied with the ones beside it: a picture goes on from one tile to the next, while
+// grain is every tile's own and drops out. What a tile has for itself counts only beyond what grain
+// can be: then it is a fine texture. The mean light drops out as well.
 [numthreads(8, 8, 1)]
 void structure_main(uint3 id : SV_DispatchThreadID) {
     if (any(32u * id.xy >= cells)) return;
@@ -104,19 +106,24 @@ void structure_main(uint3 id : SV_DispatchThreadID) {
         sum += seen[i];
     }
     float2 mean = sum.xy / max(sum.z, 1.0f);
-    float4 products = 0.0f;                                 // now, kept, both; pairs
+    float4 joint = 0.0f;                                    // now, kept, both; pairs
+    float3 whole = 0.0f;
     [unroll] for (uint k = 0u; k < 64u; ++k) {
+        float2 here = seen[k].xy - mean;
+        whole += seen[k].z * float3(here * here, here.x * here.y);
         [unroll] for (uint way = 0u; way < 2u; ++way) {     // to the right, down
             if (way == 0u ? k % 8u == 7u : k >= 56u) continue;
             float3 next = seen[k + (way == 0u ? 1u : 8u)];
-            float2 here = seen[k].xy - mean, beside = next.xy - mean;
-            products += seen[k].z * next.z * float4(here * beside, 0.5f * dot(here, beside.yx), 1.0f);
+            float2 beside = next.xy - mean;
+            joint += seen[k].z * next.z * float4(here * beside, 0.5f * dot(here, beside.yx), 1.0f);
         }
     }
-    products /= max(products.w, 1.0f);
+    joint /= max(joint.w, 1.0f);
+    float3 alone = whole / max(sum.z, 1.0f) - joint.xyz;
+    float3 products = joint.xyz + (1.0f - GRAIN / max(max(alone.x, alone.y), GRAIN)) * alone;
     products.xy = max(products.xy, 0.0f);
     // A subtitle that stands still does not hold back all that moves around it.
-    Tiles[id.xy] = products / (1.0f + sqrt(products.x * products.y) / STRONG);
+    Tiles[id.xy] = float4(products / (1.0f + sqrt(products.x * products.y) / STRONG), 0.0f);
 }
 
 [numthreads(8, 8, 1)]

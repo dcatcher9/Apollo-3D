@@ -713,7 +713,7 @@ TEST_F(DepthFieldGpuTest, MovingSurfaceKeepsTheReliefAndTheWidthItHasStandingSti
   ASSERT_TRUE(create(chain));
   ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
   // It moves by so many cells from picture to picture, and then it stops.
-  for (const int speed : {2, 12}) {
+  for (const int speed : {2, 6, 12}) {
     chain.reset(context_.Get());
     float still_relief = 0.0f, still_width = 0.0f;
     for (int index = 0; index < 8; ++index) {
@@ -735,9 +735,10 @@ TEST_F(DepthFieldGpuTest, MovingSurfaceKeepsTheReliefAndTheWidthItHasStandingSti
         EXPECT_GT(relief, 0.3f);
         EXPECT_NEAR(wider, 4.5f, 0.35f);
       } else {
-        EXPECT_NEAR(relief, still_relief, 0.1f * still_relief);
-        // Up to 0.13 comes from where its edges lie on the grid of every fourth cell.
-        EXPECT_NEAR(wider, still_width, 0.2f);
+        // Its texture is as fine as grain but stronger, so it has to count.
+        EXPECT_NEAR(relief, still_relief, 0.02f * still_relief);
+        // Up to 0.3, one cell of 331, comes from where its edges lie on the grid of every fourth cell.
+        EXPECT_NEAR(wider, still_width, 0.35f);
       }
     }
   }
