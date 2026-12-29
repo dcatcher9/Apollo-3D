@@ -67,34 +67,30 @@ float Clean(float raw, float kept) {
     return DepthFieldNumber(raw) ? clamp(raw, 0.0f, DEPTH_LIMIT) : kept;
 }
 
-// Black cells do not count: the edge of a film's bar would look like structure that stands still.
 [numthreads(8, 8, 1)]
 void picture_main(uint3 id : SV_DispatchThreadID) {
     uint2 begin = 4u * id.xy;
     if (any(begin >= cells)) return;
-    uint2 end = min(begin + 4u, cells);
-    float grey = 0.0f, seen = 0.0f, change = 0.0f, most = 0.0f;
+    uint2 end = min(begin + 4u, cells), part = end - begin;
+    float grey = 0.0f, change = 0.0f, most = 0.0f;
     [loop] for (uint y = begin.y; y < end.y; ++y) {
         [loop] for (uint x = begin.x; x < end.x; ++x) {
             uint index = FieldIndex(uint2(x, y));
-            float3 colour = Colour(index);
-            if (any(colour > BLACK)) {
-                grey += dot(colour, GREY);
-                seen += 1.0f;
-            }
+            grey += dot(Colour(index), GREY);
             float kept = KeptIn[uint2(x, y)], more = Clean(RawDepth[index], kept) - kept;
             change += more;
             most = max(most, abs(more));
         }
     }
-    grey /= max(seen, 1.0f);
-    uint2 part = end - begin;
-    Tiles[id.xy] = float4(grey, grey - PictureKept[SmallIndex(id.xy)], change / (float)(part.x * part.y), most);
+    float count = (float)(part.x * part.y);
+    grey /= count;
+    Tiles[id.xy] = float4(grey, grey - PictureKept[SmallIndex(id.xy)], change / count, most);
 }
 
 // Each tile is multiplied with the ones beside it: a picture goes on from one tile to the next, while
 // grain is every tile's own and drops out. What a tile has for itself counts only beyond what grain
-// can be: then it is a fine texture. The mean light drops out as well.
+// can be: then it is a fine texture. The mean light drops out as well, and black tiles do not count:
+// a film's bar stands still.
 [numthreads(8, 8, 1)]
 void structure_main(uint3 id : SV_DispatchThreadID) {
     if (any(32u * id.xy >= cells)) return;
@@ -122,8 +118,10 @@ void structure_main(uint3 id : SV_DispatchThreadID) {
     float3 alone = whole / max(sum.z, 1.0f) - joint.xyz;
     float3 products = joint.xyz + (1.0f - GRAIN / max(max(alone.x, alone.y), GRAIN)) * alone;
     products.xy = max(products.xy, 0.0f);
+    float most = sqrt(products.x * products.y);             // both cannot share more than each has
+    products.z = clamp(products.z, -most, most);
     // A subtitle that stands still does not hold back all that moves around it.
-    Tiles[id.xy] = float4(products / (1.0f + sqrt(products.x * products.y) / STRONG), 0.0f);
+    Tiles[id.xy] = float4(products / (1.0f + most / STRONG), 0.0f);
 }
 
 [numthreads(8, 8, 1)]
@@ -147,7 +145,7 @@ void change_main(uint3 id : SV_DispatchThreadID) {
 
 static const int2 CROSS[5] = {int2(0, 0), int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
 
-// The sixteen depths of a tile and their grey value follow together: none of them is left behind
+// The sixteen depths of a tile and their grey value follow by one weight: none of them is left behind
 // without the picture that says so.
 [numthreads(8, 8, 1)]
 void calm_main(uint3 id : SV_DispatchThreadID) {
@@ -156,7 +154,7 @@ void calm_main(uint3 id : SV_DispatchThreadID) {
     float4 small = Picture[tile];
     float kept = State[0].authorised == V2_CONTRACT_TAG ? Output[id.xy] : 0.0f, follow = 1.0f;
     if (State[0].fresh == 0u) {
-        float change = Change.SampleLevel(Linear, ((float2)id.xy + 0.5f) / (8.0f * (float2)((cells + 7u) / 8u)), 0.0f);
+        float change = Change.SampleLevel(Linear, (4.0f * (float2)tile + 2.0f) / (8.0f * (float2)((cells + 7u) / 8u)), 0.0f);
         // A single place where both have changed: an outline that moves on leaves nothing behind.
         float picture = 0.0f;
         [unroll] for (uint i = 0u; i < 5u; ++i) picture = max(picture, abs(Picture[clamp(tile + CROSS[i], 0, (int2)SmallPicture() - 1)].y));

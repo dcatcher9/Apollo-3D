@@ -273,6 +273,12 @@ namespace {
     return planes;
   }
 
+  /** A grey value of 0 to 255 as the network sees it in one of the three planes. */
+  float seen_grey(const float grey, const std::size_t plane) {
+    constexpr std::array mean {123.675f, 116.28f, 103.53f}, spread {58.395f, 57.12f, 57.375f};
+    return (grey - mean[plane]) / spread[plane];
+  }
+
   constexpr UINT card_width = 1540u, card_height = 868u;
   constexpr std::size_t card_cells = std::size_t {card_width} * card_height;
   constexpr std::size_t card_middle = std::size_t {card_height / 2u} * card_width + card_width / 2u;
@@ -667,13 +673,16 @@ TEST_F(DepthFieldGpuTest, NarrowOutlineCanMoveAndReturnWithinOneDepthTile) {
   ASSERT_TRUE(create(chain));
   ASSERT_TRUE(chain.configure(context_.Get(), whole(width, height)));
   // The two halves of the 8 x 8 tile trade places. Their signed changes sum to zero.
-  // The stationary bars keep the neighbourhood stable. Only the local edge can respond.
-  for (UINT offset = 0u; offset < 4u; ++offset) {
+  // The stationary bars keep the neighbourhood stable. Only the local edge can respond, that of a
+  // black line as well.
+  for (UINT kind = 0u; kind < 8u; ++kind) {
+    const UINT offset = kind % 4u;
+    const float line = kind < 4u ? 144.0f : 0.0f;
     chain.reset(context_.Get());
     const UINT first = 96u * width + 128u + offset;
     float original = 0.0f;
     for (UINT frame = 0u; frame < 3u; ++frame) {
-      SCOPED_TRACE(testing::Message() << "offset " << offset << ", frame " << frame);
+      SCOPED_TRACE(testing::Message() << "grey " << line << ", offset " << offset << ", frame " << frame);
       const bool moved = frame == 1u;
       values_t depth(count, 2.0f), picture(3u * count);
       for (UINT y = 0u; y < height; ++y) {
@@ -685,9 +694,9 @@ TEST_F(DepthFieldGpuTest, NarrowOutlineCanMoveAndReturnWithinOneDepthTile) {
             depth[i] = 8.0f;
           }
           const float bars = (x / 4u) % 2u ? 224.0f : 32.0f;
-          const float grey = tile ? (stripe ? 144.0f : 112.0f) : bars;
+          const float grey = tile ? (stripe ? line : 112.0f) : bars;
           for (UINT plane = 0u; plane < 3u; ++plane) {
-            picture[i + plane * count] = (grey / 255.0f - 0.45f) / 0.225f;
+            picture[i + plane * count] = seen_grey(grey, plane);
           }
         }
       }
@@ -706,6 +715,39 @@ TEST_F(DepthFieldGpuTest, NarrowOutlineCanMoveAndReturnWithinOneDepthTile) {
       }
     }
   }
+}
+
+TEST_F(DepthFieldGpuTest, DepthsOfATileFollowByOneWeight) {
+  constexpr UINT width = 320u, height = 192u, count = width * height;
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(width, height)));
+  // The light changes by little everywhere. How much the depth has changed differs from place to place,
+  // but each tile of 4 x 4 cells has one depth in both pictures.
+  const auto picture = [](const float grey) {
+    values_t planes(3u * count);
+    for (std::size_t value = 0; value < planes.size(); ++value) {
+      planes[value] = seen_grey(grey, value / count);
+    }
+    return planes;
+  };
+  values_t depth(count, 2.0f);
+  ASSERT_TRUE(record(chain, depth, picture(100.0f), 0.0));
+  for (std::size_t cell = 0; cell < count; ++cell) {
+    const auto x = cell % width;
+    depth[cell] = x < 56u ? 6.0f : x < 64u ? 1.2f : 2.4f;
+  }
+  ASSERT_TRUE(record(chain, depth, picture(102.0f), 1 / 60.0));
+  ASSERT_EQ(state(chain).fresh, 0u);
+  const auto kept = read(chain.find("kept"));
+  float apart_in_a_tile = 0.0f;
+  for (std::size_t cell = 0; cell < count; ++cell) {
+    apart_in_a_tile = std::max(apart_in_a_tile, std::abs(kept[cell] - kept[cell / width / 4u * 4u * width + cell % width / 4u * 4u]));
+  }
+  EXPECT_LT(apart_in_a_tile, 1.0e-5f);
+  const float between = kept[96u * width + 64u];
+  EXPECT_GT(between, 2.05f) << "It has not followed at all.";
+  EXPECT_LT(between, 2.35f) << "It has followed at once.";
 }
 
 TEST_F(DepthFieldGpuTest, MovingSurfaceKeepsTheReliefAndTheWidthItHasStandingStill) {
@@ -791,7 +833,7 @@ TEST_F(DepthFieldGpuTest, WhatStandsStillInThePictureDoesNotHoldBackWhatMovesBes
           }
           if (!letters || (x > 500u && x < 1040u && x % 24u < 8u)) {
             for (std::size_t plane = 0; plane < 3u; ++plane) {
-              picture[plane * card_cells + cell] = ((letters ? 1.0f : 0.0f) - 0.45f) / 0.225f;
+              picture[plane * card_cells + cell] = seen_grey(letters ? 255.0f : 0.0f, plane);
             }
           }
         }
@@ -1011,6 +1053,13 @@ TEST_F(DepthFieldGpuTest, TrembleOfTheNetworkIsCalmed) {
   EXPECT_LT(tremble_left(flat, 10.0f, 1.0f), 0.08);
   EXPECT_LT(tremble_left(flat, 10.0f, 1.0f, 2u), 0.12) << "Coarse grain is still there in means over 4 x 4 cells.";
   EXPECT_LT(tremble_left(textured, 0.0f, 0.5f), 0.08);
+  // Nor is a weak pattern that changes from each of those means to the next.
+  values_t checked(textured.size());
+  for (std::size_t value = 0; value < checked.size(); ++value) {
+    const auto cell = value % steady.size();
+    checked[value] = seen_grey((cell / width / 4u + cell % width / 4u) % 2u ? 103.0f : 97.0f, value / steady.size());
+  }
+  EXPECT_LT(tremble_left(checked, 0.0f, 1.0f), 0.08);
 }
 
 TEST_F(DepthFieldGpuTest, SurroundingsDoNotSwayWithTheTrembleOfWhatStandsBeforeThem) {
