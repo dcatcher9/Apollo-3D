@@ -448,7 +448,7 @@ namespace sunshine_exporter {
         const auto controls = wire::read_strength(*ring_.shared_);
         proof.strength_scale = wire::answered_strength_scale(proof.strength_consumer, controls.nonce, controls.milli);
         proof.volume_percent = wire::answered_volume(proof.strength_consumer, controls);
-        proof.frame_strength = settings.strength * proof.strength_scale;
+        proof.frame_strength = settings.scaled_strength(proof.strength_scale);
         // The export transfer (docs/reshade-sbs.md, PQ wire transfer): an
         // HDR10 swapchain exports 10-bit PQ, and a native scRGB one exports
         // it to a consumer that encodes HDR10 PQ and FP16 scRGB to any other
@@ -508,7 +508,7 @@ namespace sunshine_exporter {
         auto &proof = runtimes_[runtime];
         const auto &scene = proof.frame.scene;
         sunshine_game3d::render_parameters p;
-        p.strength = std::min(settings.strength * proof.strength_scale, scene.admitted_strength); p.depth_view = settings.depth_view;
+        p.strength = std::min(settings.scaled_strength(proof.strength_scale), scene.admitted_strength); p.depth_view = settings.depth_view;
         // Keep zero for missing depth and the unmodified value one for legacy consumers.
         p.depth_ready = proof.frame.depth_ready ? 1u | (proof.volume_percent << 8) : 0u;
         p.camera_ready = scene.ready ? 1u | scene.bars[0] << 8 | scene.bars[1] << 20 : 0u;
@@ -754,7 +754,6 @@ namespace sunshine_exporter {
       auto &proof = runtimes_[runtime];
       const auto previous_frame = proof.frame;
       proof.frame = {};
-      proof.frame_strength = std::isfinite(proof.frame_strength) ? std::clamp(proof.frame_strength, 0.f, 100.f) : 0.f;
       // The depth owner's native frame began first (begin_native_frame). Its
       // current capture is shader-readable now.
       sunshine_depth::frame_depth depth;

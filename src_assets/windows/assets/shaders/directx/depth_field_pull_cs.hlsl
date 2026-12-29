@@ -6,50 +6,52 @@
 //   links across an outline only pull: covering more than needed is free, an open strip is not
 //   everything is loosely tied to its own place, and at the picture's sides both eyes stay filled
 //
-// It is solved on every fourth cell from the last picture's answer, then touched up on every second
-// cell and in full. Where a scene begins there is no last answer: then the same equation is first
-// solved on ever finer grids, beginning with one of a few hundred cells.
+// It is solved from nothing on every picture (depth_field_solve_cs.hlsl), so what moves keeps the
+// width it has standing still: first on a grid of a few hundred cells, then on ever finer ones up to
+// every fourth cell. The last answer is touched up on every second cell and in full.
 //
-//   gaps_main       in a gap between two near things at most a quarter of its width may be pulled
-//                   away, and behind a thing no more than what it hides
+// The depth beside an outline trembles, and all that lies around would sway with it, in both eyes
+// alike. So where the answer has moved by less than a few cells over a wide place it follows
+// slowly; where it has moved further it follows at once. The place up and down goes the same way.
+//
+//   gaps_main       which share of its strip an outline gets: of a gap between two near things a
+//                   quarter can be pulled away, and behind a thing lies no more than what it hides
 //   sides_main      how far the picture has to reach beyond its own two sides
 //   equation_main   link right (-1: outline), link down, wanted step right, tie
 //   coarser_main    the same on a grid half as fine
-//   raise_main      where a scene begins: a coarser grid's answer on this grid, and its links
-//   system_main     which outline links hold right now
-//   add_main        links of the still coarser grids
-//   relax_main, rest_main   rounds down to the coarsest grid and back
-//   pair_main, small_main   the two coarsest grids in one go, the coarsest one alone
-//   flags_main      which links stay held for the next picture
-//   finish_main, sweep_main   back on the finer grids
+//   system_main     which outline links and sides hold with an answer, and what is then to be solved
+//   wide_main, steady_main   how far the answer is from what was used last, what is used now
 #include "include/depth_field_warp.hlsl"
 
 Texture2D<float> Gaps : register(t3);
 Texture2D<float> Sides : register(t4);                      // two columns: left, right side per row, in cells
 Texture2D<float4> Equation : register(t5);
-Texture2D<float4> CoarseEquation : register(t6);
-Texture2D<float> Wish : register(t7);
-Texture2D<float> Answer : register(t8);                     // the last picture's or a coarser grid's
-Texture2D<float> Held : register(t9);                       // links held in the last picture, then its two sides
+Texture2D<float> Used : register(t6);                       // what was used last; for steady_main how far the answer is from it
+Texture2D<float> Answer : register(t7);                     // a coarser grid's or this one's
+
+SamplerState Linear : register(s0);
 
 RWTexture2D<float> X : register(u0);
 RWTexture2D<float4> EquationOut : register(u1);
 RWTexture2D<float> Output : register(u2);
 
 static const float REACH = 130.0f;                          // what is pulled in comes from about this far
-static const float KEPT_OF_A_GAP = 0.75f;
-static const float SLACK = 0.02f;                           // a held link lets go beyond this
-static const float OPENING = 0.05f;                         // a loose one is remembered as held from here on
+static const float OF_A_GAP = 0.25f;                        // of its width, from both sides together
+static const float PULLED_BY = 6.0f;                        // % of the width: more bends what lies behind too much
+static const float SLACK = 0.02f;                           // a link lets go beyond this
 static const float LOOSE = 1.0e-4f;
+static const float WIDE_CHANGE = 6.0f;                      // cells: from here on the answer is followed at once
 static const float OUTLINE_FROM = 0.6f;                     // cells from one cell to the next: from here on an outline,
 static const float OUTLINE_TO = 1.2f;                       // from here on nothing else. A round rim stays below
-static const uint ALL_HELD = 1u;                            // mode of raise_main
-static const uint LAST_SWEEP = 1u;                          // mode of sweep_main
+static const uint FROM_NOTHING = 0u;                        // modes of system_main: every link holds,
+static const uint FROM_VALUES = 1u;                         // this grid's answer decides (with 2 the coarser's),
+static const uint ON_FINER = 4u;                            // or every outline link holds, because beside a
+                                                            // slanted outline the coarser answer mixes both sides
 
 // --- gaps ---------------------------------------------------------------------------------------
 
 #define LINE_LIMIT 2080
-#define LINE_THREADS 512
+#define LINE_THREADS 256
 #define TREE_LEVELS 12
 #define EACH_CELL(i, count) [loop] for (uint i = thread; i < count; i += LINE_THREADS)
 static const float NEARER = 1.5f;                           // cells
@@ -57,7 +59,7 @@ static const int BESIDE = 8;                                // how far around an
 static const float NOTHING = -1.0e6f;
 // A row and above it the larger of every two, of every four and so on.
 groupshared float tree[2 * LINE_LIMIT + 16];
-groupshared float allowed[LINE_LIMIT];
+groupshared float asked[LINE_LIMIT];
 
 struct TreeShape {
     uint begin[TREE_LEVELS];
@@ -129,6 +131,13 @@ float HighestFrom(uint place, bool leftwards, uint count) {
     return highest;
 }
 
+// What an outline asks for against what there is. In the fourth power: little of it changes nothing,
+// and an outline that asks for more and more comes closer and closer to all there is.
+float Asked(float strip, float most) {
+    float share = strip / most;
+    return share * share * share * share;
+}
+
 [numthreads(LINE_THREADS, 1, 1)]
 void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
     int y = (int)group.x;
@@ -136,8 +145,8 @@ void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
     uint count = shape.count[0];
     PlantTree(thread, shape, y, 1.0f);
     EACH_CELL(c, count) {
-        float share = 1.0f;
-        // Only outlines ask for this, and they look three cells around.
+        asked[c] = 0.0f;
+        // Only outlines ask, and they look three cells around.
         bool outline = false;
         [unroll] for (int k = -4; k < 4; ++k) {
             int i = (int)c + k;
@@ -150,10 +159,9 @@ void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
             if (left >= 0 && right >= 0) {
                 float gap = (float)(right - left - 1);
                 float depth = max(min(HighestFrom((uint)left, true, count), HighestFrom((uint)right, false, count)) - height, NEARER);
-                share = saturate((1.0f - KEPT_OF_A_GAP) * gap / (2.0f * depth));
+                asked[c] = Asked(2.0f * depth, OF_A_GAP * max(gap, 1.0f));
             }
         }
-        allowed[c] = share;
     }
     GroupMemoryBarrierWithGroupSync();
     // What lies behind a thing is as wide as the thing. When both sides have come in by half of
@@ -170,17 +178,18 @@ void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
         [branch] if (jump > OUTLINE_FROM && tree[e] < middle) {
             int left = NextHigher(shape, e, middle, true);
             int right = NextHigher(shape, e, middle, false);
-            if (left >= 0 && right >= 0) allowed[e] = min(allowed[e], saturate(0.5f * (float)(right - left - 1) / jump));
+            if (left >= 0 && right >= 0) asked[e] += Asked(jump, 0.5f * max((float)(right - left - 1), 1.0f));
         }
     }
     GroupMemoryBarrierWithGroupSync();
+    float deep = Asked(SceneDepth(in_front + behind), PULLED_BY);
     EACH_CELL(d, count) {
-        float least = 1.0f;
+        float most = 0.0f;
         [unroll] for (int k = -3; k <= 3; ++k) {
             int i = (int)d + k;
-            if (i >= 0 && i < (int)count) least = min(least, allowed[i]);
+            if (i >= 0 && i < (int)count) most = max(most, asked[i]);
         }
-        Output[uint2(d, y)] = least;
+        Output[uint2(d, y)] = rsqrt(sqrt(1.0f + most + deep));
     }
 }
 
@@ -229,9 +238,7 @@ void equation_main(uint3 id : SV_DispatchThreadID) {
     float far_shift = DepthFieldFarShift(State[0].page);
     float top = FirmnessTop();
     float here = Widened(p), right = Widened(p + int2(1, 0)), below = Widened(p + int2(0, 1));
-    float near_here = Nearness(here, far_shift);
-    float near_right = Nearness(right, far_shift);
-    float firm = Firmness(near_here, top);
+    float firm = Firmness(DepthFieldNearness(here, far_shift), top);
 
     float4 e = 0.0f;
     if (has_right) {
@@ -239,12 +246,12 @@ void equation_main(uint3 id : SV_DispatchThreadID) {
         float outline = DepthFieldStep(OUTLINE_FROM, OUTLINE_TO, jump);
         float strip = jump * outline * min(Gaps[p], Gaps[p + int2(1, 0)]);
         bool one_sided = strip > 0.2f;
-        e.x = one_sided ? -1.0f : 0.5f * (firm + Firmness(near_right, top));
-        e.z = one_sided ? -strip : 0.5f * GROWTH * (near_here + near_right) * (1.0f - outline) - strip;
+        e.x = one_sided ? -1.0f : 0.5f * (firm + Firmness(DepthFieldNearness(right, far_shift), top));
+        e.z = one_sided ? -strip : 0.5f * (Larger(here, far_shift) + Larger(right, far_shift)) * (1.0f - outline) - strip;
     }
     if (has_down) {
         float jump = abs(below - here) * (float)cells.x;
-        e.y = max(1.0f - DepthFieldStep(1.2f, 2.4f, jump), 0.002f) * 0.5f * (firm + Firmness(Nearness(below, far_shift), top));
+        e.y = max(1.0f - DepthFieldStep(1.2f, 2.4f, jump), 0.002f) * 0.5f * (firm + Firmness(DepthFieldNearness(below, far_shift), top));
     }
     e.w = firm / (REACH * REACH);
     EquationOut[p] = e;
@@ -301,7 +308,7 @@ void coarser_main(uint3 id : SV_DispatchThreadID) {
     }
 }
 
-// --- rounds on the quarter grid -----------------------------------------------------------------
+// --- what holds ----------------------------------------------------------------------------------
 
 // Weight of a link, and weight times wanted step.
 float2 InUse(float4 e, bool held) {
@@ -330,251 +337,54 @@ float FromCoarser(int2 p) {
     return Answer[p >> 1] + ((p.x & 1) != 0 ? 0.5f : -0.5f) * Equation[int2(p.x & ~1, p.y)].z;
 }
 
-// Mode ALL_HELD: the coarsest grid, which starts from nothing.
-[numthreads(8, 8, 1)]
-void raise_main(uint3 id : SV_DispatchThreadID) {
-    if (any(id.xy >= size)) return;
-    int2 p = (int2)id.xy;
-    int2 before = p - int2(1, 0), after = p + int2(1, 0);
-    bool all_held = mode == ALL_HELD;
-    float4 here = Equation[p], left = Equation[before];
-    float x = all_held ? 0.0f : FromCoarser(p);
-    float first = Sides[int2(0, p.y)], last = Sides[int2(1, p.y)];
-    WriteSystem(p, InUse(here, all_held || FromCoarser(after) - x > here.z - SLACK),
-                p.x > 0 ? InUse(left, all_held || x - FromCoarser(before) > left.z - SLACK) : 0.0f,
-                float2(all_held || x > first - SLACK ? 1.0f : 0.0f, first), float2(all_held || x < last + SLACK ? 1.0f : 0.0f, last));
-    X[p] = x;
-}
-
-bool Begins() {
-    return DepthFieldStartsAnew(State[0]);
-}
-
-bool HeldNow(int2 p, float4 e) {
-    return e.x < 0.0f && ((!Begins() && Held[p] > 0.5f) || Answer[p + int2(1, 0)] - Answer[p] > e.z - SLACK);
+float Value(int2 p) {
+    return mode == FROM_VALUES ? Answer[p] : FromCoarser(p);
 }
 
 [numthreads(8, 8, 1)]
 void system_main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= size)) return;
     int2 p = (int2)id.xy;
-    int2 before = p - int2(1, 0);
+    int2 before = p - int2(1, 0), after = p + int2(1, 0);
     float4 here = Equation[p], left = Equation[before];
-    float x = Answer[p], first = Sides[int2(0, p.y)], last = Sides[int2(1, p.y)];
-    float first_held = Begins() ? (x > first - SLACK ? 1.0f : 0.0f) : Held[int2(size.x, p.y)];
-    float last_held = Begins() ? (x < last + SLACK ? 1.0f : 0.0f) : Held[int2(size.x + 1u, p.y)];
-    WriteSystem(p, InUse(here, HeldNow(p, here)), InUse(left, HeldNow(before, left)), float2(first_held, first), float2(last_held, last));
-}
-
-// Four cells become one that moves as a whole.
-float3 Together(int2 p) {
-    if (any(p < 0)) return 0.0f;
-    int2 f = 2 * p;
-    float4 a = Equation[f], b = Equation[f + int2(1, 0)], c = Equation[f + int2(0, 1)], d = Equation[f + int2(1, 1)];
-    return float3(b.x + d.x, c.y + d.y, a.z + b.z + c.z + d.z);
-}
-
-[numthreads(8, 8, 1)]
-void add_main(uint3 id : SV_DispatchThreadID) {
-    if (any(id.xy >= coarse)) return;
-    int2 p = (int2)id.xy;
-    float3 here = Together(p);
-    float sum = here.z + here.x + here.y + Together(p - int2(1, 0)).x + Together(p - int2(0, 1)).y;
-    EquationOut[p] = float4(here, 1.0f / max(sum, 1.0e-12f));
-}
-
-static const uint GO_ON = 0u;                               // from the values that are there
-static const uint FROM_ZERO = 1u;
-static const uint CORRECT = 2u;                             // with the coarser grid's correction added
-
-float Neighbour(int2 p) {
-    return X[p] + (mode == CORRECT ? Answer[p >> 1] : 0.0f);
-}
-
-[numthreads(8, 8, 1)]
-void relax_main(uint3 id : SV_DispatchThreadID) {
-    int2 p = int2(2u * id.x + ((id.y + parity) & 1u), id.y);
-    if (any(p >= (int2)size)) return;
-    float4 k = Equation[p];
-    float sum = Wish[p];
-    [branch] if (mode != FROM_ZERO) {
-        sum += k.x * Neighbour(p + int2(1, 0)) + k.y * Neighbour(p + int2(0, 1)) +
-               Equation[p - int2(1, 0)].x * Neighbour(p - int2(1, 0)) + Equation[p - int2(0, 1)].y * Neighbour(p - int2(0, 1));
+    float first = Sides[int2(0, p.y)], last = Sides[int2(1, p.y)], x = 0.0f;
+    bool2 links = true, sides = true;
+    [branch] if (mode != FROM_NOTHING) {
+        x = Value(p);
+        sides = bool2(x > first - SLACK, x < last + SLACK);
+        [branch] if (mode != ON_FINER) links = bool2(Value(after) - x > here.z - SLACK, x - Value(before) > left.z - SLACK);
     }
-    X[p] = sum * k.w;
-}
-
-float RestAt(int2 p) {
-    if (any(p >= (int2)size)) return 0.0f;
-    float4 k = Equation[p];
-    return Wish[p] + k.x * X[p + int2(1, 0)] + k.y * X[p + int2(0, 1)] + Equation[p - int2(1, 0)].x * X[p - int2(1, 0)] +
-           Equation[p - int2(0, 1)].y * X[p - int2(0, 1)] - X[p] / k.w;
-}
-
-// Only one half of the chequerboard has any rest left.
-[numthreads(8, 8, 1)]
-void rest_main(uint3 id : SV_DispatchThreadID) {
-    if (any(id.xy >= coarse)) return;
-    int2 p = 2 * (int2)id.xy;
-    Output[id.xy] = RestAt(p) + RestAt(p + 1);
-}
-
-#define SMALL_CELLS 512
-#define SMALL_TURNS 52u
-groupshared float small_x[SMALL_CELLS];
-
-struct CellLinks {
-    float right, down, left, up, inverse;
-};
-
-CellLinks LinksFrom(Texture2D<float4> system, int2 p) {
-    float4 here = system[p];
-    CellLinks k;
-    k.right = here.x;
-    k.down = here.y;
-    k.left = system[p - int2(1, 0)].x;
-    k.up = system[p - int2(0, 1)].y;
-    k.inverse = here.w;
-    return k;
-}
-
-// Solves the coarsest grid to the end. Every thread keeps its own cell's links and wish.
-void SolveSmall(uint i, uint2 grid, CellLinks k, float wish) {
-    uint2 p = uint2(i % grid.x, i / grid.x);
-    bool inside = i < min(grid.x * grid.y, SMALL_CELLS);
-    small_x[i] = 0.0f;
-    GroupMemoryBarrierWithGroupSync();
-    [loop] for (uint turn = 0u; turn < SMALL_TURNS; ++turn) {
-        if (inside && ((p.x + p.y + turn) & 1u) == 0u) {
-            float sum = wish;
-            if (p.x + 1u < grid.x) sum += k.right * small_x[i + 1u];
-            if (p.x > 0u) sum += k.left * small_x[i - 1u];
-            if (p.y + 1u < grid.y) sum += k.down * small_x[i + grid.x];
-            if (p.y > 0u) sum += k.up * small_x[i - grid.x];
-            small_x[i] += 1.6f * (sum * k.inverse - small_x[i]);
-        }
-        GroupMemoryBarrierWithGroupSync();
-    }
-}
-
-// The coarsest grid alone.
-[numthreads(SMALL_CELLS, 1, 1)]
-void small_main(uint i : SV_GroupIndex) {
-    int2 p = int2(i % size.x, i / size.x);
-    CellLinks k = LinksFrom(Equation, p);
-    SolveSmall(i, size, k, Wish[p]);
-    if (i < min(size.x * size.y, SMALL_CELLS)) X[p] = small_x[i];
-}
-
-// A whole visit to the two coarsest grids in one group, the same steps as the passes above: two
-// turns on the finer one, what is left to the coarsest one, that solved, its answer added, and two
-// turns again. The finer one has at most four times SMALL_CELLS.
-#define PAIR_CELLS 2048
-#define EACH_PAIR_CELL(i, c) [unroll] for (uint c = 0u, i = lane; c < PAIR_CELLS / SMALL_CELLS; ++c, i += SMALL_CELLS)
-groupshared float pair_x[PAIR_CELLS];
-groupshared float pair_left[PAIR_CELLS];
-
-float PairAround(uint i, CellLinks k) {
-    uint2 p = uint2(i % size.x, i / size.x);
-    float sum = 0.0f;
-    if (p.x + 1u < size.x) sum += k.right * pair_x[i + 1u];
-    if (p.y + 1u < size.y) sum += k.down * pair_x[i + size.x];
-    if (p.x > 0u) sum += k.left * pair_x[i - 1u];
-    if (p.y > 0u) sum += k.up * pair_x[i - size.x];
-    return sum;
-}
-
-[numthreads(SMALL_CELLS, 1, 1)]
-void pair_main(uint lane : SV_GroupIndex) {
-    uint count = min(size.x * size.y, PAIR_CELLS);
-    CellLinks links[PAIR_CELLS / SMALL_CELLS];
-    float wish[PAIR_CELLS / SMALL_CELLS];
-    bool inside[PAIR_CELLS / SMALL_CELLS], first[PAIR_CELLS / SMALL_CELLS];
-    EACH_PAIR_CELL(a, ca) {
-        int2 p = int2(a % size.x, a / size.x);
-        links[ca] = LinksFrom(Equation, p);
-        wish[ca] = Wish[p];
-        inside[ca] = a < count;
-        first[ca] = ((p.x + p.y) & 1) == 0;
-        pair_x[a] = !inside[ca] || mode == FROM_ZERO ? 0.0f : X[p];
-        pair_left[a] = 0.0f;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    [unroll] for (uint before = 0u; before < 4u; ++before) {
-        EACH_PAIR_CELL(b, cb) if (inside[cb] && first[cb] == ((before & 1u) == 0u)) pair_x[b] = (wish[cb] + PairAround(b, links[cb])) * links[cb].inverse;
-        GroupMemoryBarrierWithGroupSync();
-    }
-    EACH_PAIR_CELL(c, cc) if (inside[cc] && first[cc]) pair_left[c] = wish[cc] + PairAround(c, links[cc]) - pair_x[c] / links[cc].inverse;
-    GroupMemoryBarrierWithGroupSync();
-
-    int2 here = int2(lane % coarse.x, lane / coarse.x), low = 2 * here, high = low + 1;
-    float left = all(low < (int2)size) ? pair_left[low.y * (int)size.x + low.x] : 0.0f;
-    if (all(high < (int2)size)) left += pair_left[high.y * (int)size.x + high.x];
-    SolveSmall(lane, coarse, LinksFrom(CoarseEquation, here), left);
-
-    EACH_PAIR_CELL(d, cd) if (inside[cd] && first[cd]) pair_x[d] += small_x[(d / size.x / 2u) * coarse.x + (d % size.x) / 2u];
-    GroupMemoryBarrierWithGroupSync();
-    [unroll] for (uint after = 0u; after < 4u; ++after) {
-        EACH_PAIR_CELL(e, ce) if (inside[ce] && first[ce] == ((after & 1u) != 0u)) pair_x[e] = (wish[ce] + PairAround(e, links[ce])) * links[ce].inverse;
-        GroupMemoryBarrierWithGroupSync();
-    }
-    EACH_PAIR_CELL(f, cf) if (inside[cf]) X[uint2(f % size.x, f / size.x)] = pair_x[f];
-}
-
-// CoarseEquation is the system that was just solved: a held outline link has the weight 1 there.
-[numthreads(8, 8, 1)]
-void flags_main(uint3 id : SV_DispatchThreadID) {
-    int2 p = (int2)id.xy;
-    int width = (int)size.x;
-    if (p.y >= (int)size.y || p.x > width + 1) return;
-    bool held = false;
-    if (p.x == width) {
-        held = Answer[int2(0, p.y)] > Sides[int2(0, p.y)] - SLACK;
-    } else if (p.x == width + 1) {
-        held = Answer[int2(width - 1, p.y)] < Sides[int2(1, p.y)] + SLACK;
-    } else {
-        float4 e = Equation[p];
-        if (e.x < 0.0f) held = Answer[p + int2(1, 0)] - Answer[p] > e.z + (CoarseEquation[p].x > 0.5f ? -SLACK : OPENING);
-    }
-    Output[p] = held ? 1.0f : 0.0f;
-}
-
-// --- back to the finer grids ---------------------------------------------------------------------
-
-[numthreads(8, 8, 1)]
-void finish_main(uint3 id : SV_DispatchThreadID) {
-    if (any(id.xy >= size)) return;
-    int2 p = (int2)id.xy;
-    int2 before = p - int2(1, 0);
-    float4 here = Equation[p], left = Equation[before];
-    float x = FromCoarser(p);
-    // Beside a slanted outline the coarser answer mixes both sides of it, so it cannot tell which
-    // links hold. Here every outline link does.
-    float2 a = InUse(here, true), b = InUse(left, true);
-    float tie = here.w;
-    float wish = b.y - a.y;
-    float side = Sides[int2(0, p.y)];
-    if (p.x == 0 && x > side - SLACK) {
-        tie += 1.0f;
-        wish += side;
-    }
-    side = Sides[int2(1, p.y)];
-    if (p.x + 1 == (int)size.x && x < side + SLACK) {
-        tie += 1.0f;
-        wish += side;
-    }
+    WriteSystem(p, InUse(here, links.x), InUse(left, links.y), float2(sides.x ? 1.0f : 0.0f, first), float2(sides.y ? 1.0f : 0.0f, last));
     X[p] = x;
-    EquationOut[p] = float4(a.x, here.y, wish, 1.0f / max(tie + a.x + b.x + here.y + Equation[p - int2(0, 1)].y, 1.0e-12f));
 }
 
-// Steps half as long again carry an outline's correction over the rows around it in a few sweeps;
-// the last sweep steps as far as the equation says.
+// --- steady --------------------------------------------------------------------------------------
+
+// Means over 8 x 8 cells of this grid.
 [numthreads(8, 8, 1)]
-void sweep_main(uint3 id : SV_DispatchThreadID) {
-    int2 p = int2(2u * id.x + ((id.y + parity) & 1u), id.y);
-    if (any(p >= (int2)size)) return;
-    float4 k = Equation[p];
-    float answer = (k.z + k.x * X[p + int2(1, 0)] + k.y * X[p + int2(0, 1)] + Equation[p - int2(1, 0)].x * X[p - int2(1, 0)] +
-                    Equation[p - int2(0, 1)].y * X[p - int2(0, 1)]) * k.w;
-    X[p] = lerp(X[p], answer, mode == LAST_SWEEP ? 1.0f : 1.5f);
+void wide_main(uint3 id : SV_DispatchThreadID) {
+    uint2 begin = 8u * id.xy;
+    if (any(begin >= size)) return;
+    uint2 end = min(begin + 8u, size);
+    float sum = 0.0f;
+    [loop] for (uint y = begin.y; y < end.y; ++y) {
+        [loop] for (uint x = begin.x; x < end.x; ++x) sum += Answer[uint2(x, y)] - Used[uint2(x, y)];
+    }
+    uint2 part = end - begin;
+    Output[id.xy] = sum / (float)(part.x * part.y);
+}
+
+// What is held back is as smooth as those means, so nothing old stays beside an outline. Another
+// scene or another setting is simply taken.
+[numthreads(8, 8, 1)]
+void steady_main(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= size)) return;
+    float held = 0.0f;
+    DepthFieldState last = State[0];
+    [branch] if (last.fresh == 0u && last.in_front == in_front && last.behind == behind) {
+        float2 tiles = (float2)((size + 7u) / 8u);
+        float change = Used.SampleLevel(Linear, ((float2)id.xy + 0.5f) / (8.0f * tiles), 0.0f);
+        if (DepthFieldNumber(change)) held = change * exp(-last.elapsed / 0.4f) * (1.0f - DepthFieldStep(0.0f, WIDE_CHANGE, abs(change)));
+    }
+    X[id.xy] = Answer[id.xy] - held;
 }

@@ -13,6 +13,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <d3d11.h>
@@ -22,6 +23,7 @@
 #include <src/depth_coordinate_v2.h>
 #include <src/host_sbs/depth_field.h>
 #include <src/video_depth_estimator.h>
+#include <tests/fixtures/host_sbs_depth_state.h>
 
 namespace {
   using Microsoft::WRL::ComPtr;
@@ -213,8 +215,7 @@ namespace {
       const double seconds,
       const float in_front = 5.0f,
       const float behind = 2.0f,
-      const field::decision_t *gpu_decision = nullptr,
-      const float window = 1.0f
+      const field::decision_t *gpu_decision = nullptr
     ) {
       const auto raw = buffer(depth), input = buffer(colours);
       return chain.record(
@@ -225,7 +226,6 @@ namespace {
           .timestamp_us = static_cast<std::uint64_t>(1'000'000.0 + seconds * 1'000'000.0),
           .in_front = in_front,
           .behind = behind,
-          .window = window,
         },
         gpu_decision
       );
@@ -270,6 +270,50 @@ namespace {
       }
     }
     return planes;
+  }
+
+  /** A grey value of 0 to 255 as the network sees it in one of the three planes. */
+  float seen_grey(const float grey, const std::size_t plane) {
+    constexpr std::array mean {123.675f, 116.28f, 103.53f}, spread {58.395f, 57.12f, 57.375f};
+    return (grey - mean[plane]) / spread[plane];
+  }
+
+  constexpr UINT card_width = 1540u, card_height = 868u;
+  constexpr std::size_t card_cells = std::size_t {card_width} * card_height;
+  constexpr std::size_t card_middle = std::size_t {card_height / 2u} * card_width + card_width / 2u;
+
+  /**
+   * A textured card before a wall with a round spot of 40 cells raised on it, as depth and as
+   * picture. A second, nearer card holds the scene's range still. `distance` is the place of the card
+   * between the far and the near end of the scene, `lift` how far the spot stands out of it.
+   */
+  std::pair<values_t, values_t> spot_on_a_card(const int moved, const float distance, const float lift, const float contrast = 1.0f) {
+    const auto texture = colours(card_width, card_height, 1u);
+    values_t depth(card_cells, 2.0f);
+    auto picture = texture;
+    for (std::size_t y = 80u; y < 790u; ++y) {
+      std::fill_n(depth.begin() + static_cast<std::ptrdiff_t>(y * card_width + 1360u), 160, 11.0f);
+    }
+    for (int down = -242; down < 238; ++down) {
+      for (int across = -176; across < 176; ++across) {
+        const float x = static_cast<float>(across) / 40.0f, y = static_cast<float>(down) / 40.0f;
+        const float spot = std::max(0.0f, 1.0f - x * x - y * y);
+        const auto from = card_middle + down * static_cast<std::ptrdiff_t>(card_width) + across;
+        const auto here = from + moved;
+        depth[here] += 6.0f * (distance + lift * spot * spot);
+        for (std::size_t plane = 0; plane < 3u; ++plane) {
+          constexpr float mean = (0.25f - 0.45f) / 0.225f + 0.7f;
+          const float value = texture[plane * card_cells + from] + 0.7f + spot * spot;
+          picture[plane * card_cells + here] = std::lerp(mean, value, contrast);
+        }
+      }
+    }
+    return {std::move(depth), std::move(picture)};
+  }
+
+  /** How far the two eyes see a cell apart, in percent of the width. */
+  float apart(const values_t &eyes, const std::size_t cell) {
+    return 100.0f * (eyes[cell] + eyes[eyes.size() / 2u + cell]);
   }
 
   /** Steps between neighbours of a row, in cells. */
@@ -385,7 +429,7 @@ TEST_F(DepthFieldGpuTest, SettingPlacesTheNearestInFrontAndTheFarEndBehind) {
   const auto ordinary = run(5.0f, 0.0f), strong = run(8.0f, 0.0f), behind = run(5.0f, 2.0f), flat = run(0.0f, 0.0f);
   EXPECT_NEAR(largest(ordinary.base), 0.025f, 0.004f);
   EXPECT_GT(smallest(ordinary.base), -0.001f);
-  EXPECT_NEAR(largest(strong.base) / largest(ordinary.base), 8.0f / 5.0f, 0.08f);
+  EXPECT_NEAR(largest(strong.base) / largest(ordinary.base), host_sbs_test::scene_depth(8.0f) / host_sbs_test::scene_depth(5.0f), 0.05f);
   EXPECT_NEAR(smallest(behind.base), -0.010f, 0.002f);
   EXPECT_NEAR(largest(behind.base), largest(ordinary.base), 0.004f);
   EXPECT_NEAR(largest(flat.base), 0.0f, 1.0e-6f);
@@ -410,11 +454,10 @@ TEST_F(DepthFieldGpuTest, BehindBoundsBothEyesEvenPastTheAverageFarTail) {
     if (x > 400u) depth[i] = 8.0f;
     if (x >= 120u && x < 210u && y >= 150u && y < 210u) depth[i] = 2.0f;
   }
-  for (const auto &[behind, fraction] : {std::pair {0.0f, 1.0f}, {1.7f, 1.0f}, {3.0f, 1.0f}, {1.7f, 0.5f}, {1.7f, 0.25f}}) {
-    SCOPED_TRACE(testing::Message() << behind << " at " << fraction);
-    const auto window = std::min(1.5f, std::sqrt(1.0f / fraction));
+  for (const float behind : {0.0f, 1.7f, 3.0f}) {
+    SCOPED_TRACE(behind);
     chain.reset(context_.Get());
-    ASSERT_TRUE(record(chain, depth, picture, 0.0, 5.0f, behind, nullptr, window));
+    ASSERT_TRUE(record(chain, depth, picture, 0.0, 5.0f, behind));
     const auto now = result(chain);
     ASSERT_TRUE(authorised(now.state));
     // The common magnification cancels in the signed sum of the two eye pulls.
@@ -422,9 +465,8 @@ TEST_F(DepthFieldGpuTest, BehindBoundsBothEyesEvenPastTheAverageFarTail) {
     for (UINT i = 0; i < count; ++i) {
       furthest = std::min(furthest, 100.0f * (now.eyes[i] + now.eyes[i + count]));
     }
-    EXPECT_NEAR(furthest, -behind * window, 1.0e-4f);
-    EXPECT_GE(furthest * fraction, -behind - 1.0e-4f);
-    EXPECT_GT(largest(now.base), 0.02f);
+    EXPECT_NEAR(furthest, -behind, 1.0e-4f);
+    EXPECT_GT(largest(now.base), 0.018f);
   }
 }
 
@@ -581,6 +623,57 @@ TEST_F(DepthFieldGpuTest, BesideSlantedNearThingsTheEyesShowNoSawtooth) {
   }
 }
 
+TEST_F(DepthFieldGpuTest, ThinNearThingsAreAsWideInBothEyesAndBroadOnesKeepTheirDepth) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  const auto picture = colours(card_width, card_height, 1u);
+  // Before a wall, beside a nearer card that holds the scene's range.
+  const auto draw = [&](const float in_front, const auto &thing) {
+    values_t depth(card_cells, 2.0f);
+    for (int down = -350; down < 350; ++down) {
+      const auto row = card_middle + down * static_cast<std::ptrdiff_t>(card_width);
+      std::fill_n(depth.begin() + static_cast<std::ptrdiff_t>(row + 580u), 160, 11.0f);
+      for (int across = -200; across < 200; ++across) {
+        depth[row + across] = std::max(2.0f, thing(static_cast<float>(across), static_cast<float>(down)));
+      }
+    }
+    chain.reset(context_.Get());
+    EXPECT_TRUE(record(chain, depth, picture, 0.0, in_front, 0.0f));
+    return read(chain.outputs().eyes);
+  };
+  // By how many cells the left eye sees the piece between two cells of a row wider than the right one.
+  const auto wider = [](const values_t &eyes, const int from, const int to, const int down) {
+    const auto row = card_middle + down * static_cast<std::ptrdiff_t>(card_width);
+    return 0.01f * static_cast<float>(card_width) * (apart(eyes, row + to) - apart(eyes, row + from));
+  };
+  // Nearest at its right side, and the same difference in depth however wide it is.
+  const auto panel = [](const int half) {
+    return [half](const float across, float) {
+      const auto side = static_cast<float>(half);
+      return across >= -side && across < side ? 7.0f - 0.4f * (1.0f - across / side) : 0.0f;
+    };
+  };
+  // An arm on a body, with the same slope in both.
+  const auto arm = [](const float across, const float down) {
+    const float side = down < 0.0f ? 18.0f : 180.0f;
+    return across >= -side && across < side ? 7.0f - 0.4f * (1.0f - std::clamp(across / 18.0f, -1.0f, 1.0f)) : 0.0f;
+  };
+  for (const float in_front : {5.0f, 12.0f}) {
+    SCOPED_TRACE(in_front);
+    EXPECT_LT(std::abs(wider(draw(in_front, panel(18)), -18, 17, 0)), 4.0f);
+    EXPECT_GT(wider(draw(in_front, panel(180)), -180, 179, 0), 1.2f * in_front);
+    // The arm is raised and the body is not. From one to the other nothing jumps between two rows.
+    const auto eyes = draw(in_front, arm);
+    float jump = 0.0f;
+    for (int down = -200; down < 40; ++down) {
+      const auto at = card_middle + down * static_cast<std::ptrdiff_t>(card_width) - 15;
+      jump = std::max(jump, 0.01f * static_cast<float>(card_width) * std::abs(apart(eyes, at + card_width) - apart(eyes, at)));
+    }
+    EXPECT_LT(jump, 0.06f * in_front);
+  }
+}
+
 TEST_F(DepthFieldGpuTest, MovingOutlineIsFollowedAtOnceWhereThePictureChangesToo) {
   constexpr UINT width = 320u, height = 180u;
   // A narrow near thing in front of a floor, in the picture as in its depth.
@@ -620,6 +713,352 @@ TEST_F(DepthFieldGpuTest, MovingOutlineIsFollowedAtOnceWhereThePictureChangesToo
   };
   EXPECT_LT(left_behind(true), 0.02);
   EXPECT_GT(left_behind(false), 0.1) << "Without a change of the picture the depth's own change is not believed at once.";
+}
+
+TEST_F(DepthFieldGpuTest, NarrowOutlineCanMoveAndReturnWithinOneDepthTile) {
+  constexpr UINT width = 320u, height = 180u, count = width * height;
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(width, height)));
+  // The two halves of the 8 x 8 tile trade places. Their signed changes sum to zero.
+  // The stationary bars keep the neighbourhood stable. Only the local edge can respond, that of a
+  // black line as well.
+  for (UINT kind = 0u; kind < 8u; ++kind) {
+    const UINT offset = kind % 4u;
+    const float line = kind < 4u ? 144.0f : 0.0f;
+    chain.reset(context_.Get());
+    const UINT first = 96u * width + 128u + offset;
+    float original = 0.0f;
+    for (UINT frame = 0u; frame < 3u; ++frame) {
+      SCOPED_TRACE(testing::Message() << "grey " << line << ", offset " << offset << ", frame " << frame);
+      const bool moved = frame == 1u;
+      values_t depth(count, 2.0f), picture(3u * count);
+      for (UINT y = 0u; y < height; ++y) {
+        for (UINT x = 0u; x < width; ++x) {
+          const auto i = y * width + x;
+          const bool tile = x >= 128u && x < 136u && y >= 64u && y < 128u;
+          const bool stripe = tile && (x % 4u >= offset) && ((x < 132u) != moved);
+          if (stripe || x >= 256u) {
+            depth[i] = 8.0f;
+          }
+          const float bars = (x / 4u) % 2u ? 224.0f : 32.0f;
+          const float grey = tile ? (stripe ? line : 112.0f) : bars;
+          for (UINT plane = 0u; plane < 3u; ++plane) {
+            picture[i + plane * count] = seen_grey(grey, plane);
+          }
+        }
+      }
+      ASSERT_TRUE(record(chain, depth, picture, frame / 60.0, 5.0f, 0.0f));
+      ASSERT_EQ(state(chain).fresh != 0u, frame == 0u);
+      const auto kept = read(chain.find("kept"));
+      EXPECT_NEAR(kept[first], depth[first], 0.02f);
+      EXPECT_NEAR(kept[first + 4u], depth[first + 4u], 0.02f);
+      const float shift = apart(read(chain.outputs().eyes), first);
+      if (frame == 0u) {
+        original = shift;
+      } else if (moved) {
+        EXPECT_LT(shift, original - 0.5f);
+      } else {
+        EXPECT_NEAR(shift, original, 0.02f);
+      }
+    }
+  }
+}
+
+TEST_F(DepthFieldGpuTest, DepthsOfATileFollowByOneWeight) {
+  constexpr UINT width = 320u, height = 192u, count = width * height;
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(width, height)));
+  // The light changes by little everywhere. How much the depth has changed differs from place to place,
+  // but each tile of 4 x 4 cells has one depth in both pictures.
+  const auto picture = [](const float grey) {
+    values_t planes(3u * count);
+    for (std::size_t value = 0; value < planes.size(); ++value) {
+      planes[value] = seen_grey(grey, value / count);
+    }
+    return planes;
+  };
+  values_t depth(count, 2.0f);
+  ASSERT_TRUE(record(chain, depth, picture(100.0f), 0.0));
+  for (std::size_t cell = 0; cell < count; ++cell) {
+    const auto x = cell % width;
+    depth[cell] = x < 56u ? 6.0f : x < 64u ? 1.2f : 2.4f;
+  }
+  ASSERT_TRUE(record(chain, depth, picture(102.0f), 1 / 60.0));
+  ASSERT_EQ(state(chain).fresh, 0u);
+  const auto kept = read(chain.find("kept"));
+  float apart_in_a_tile = 0.0f;
+  for (std::size_t cell = 0; cell < count; ++cell) {
+    apart_in_a_tile = std::max(apart_in_a_tile, std::abs(kept[cell] - kept[cell / width / 4u * 4u * width + cell % width / 4u * 4u]));
+  }
+  EXPECT_LT(apart_in_a_tile, 1.0e-5f);
+  const float between = kept[96u * width + 64u];
+  EXPECT_GT(between, 2.05f) << "It has not followed at all.";
+  EXPECT_LT(between, 2.35f) << "It has followed at once.";
+}
+
+TEST_F(DepthFieldGpuTest, MovingSurfaceKeepsTheReliefAndTheWidthItHasStandingStill) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  // It moves by so many cells from picture to picture, and then it stops.
+  for (const int speed : {2, 6, 12}) {
+    chain.reset(context_.Get());
+    float still_relief = 0.0f, still_width = 0.0f;
+    for (int index = 0; index < 8; ++index) {
+      SCOPED_TRACE(testing::Message() << speed << " cells, picture " << index);
+      const int moved = speed * std::min(index, 5);
+      const auto [depth, picture] = spot_on_a_card(moved, 1.0f, 0.04f);
+      ASSERT_TRUE(record(chain, depth, picture, index / 90.0, 5.0f, 0.0f));
+      ASSERT_EQ(state(chain).fresh != 0u, index == 0);
+      const auto eyes = read(chain.outputs().eyes);
+      const auto middle = card_middle + moved;
+      const auto pulled = [&](const std::size_t cell) {
+        return 0.5f * static_cast<float>(card_width) * (eyes[cell] - eyes[card_cells + cell]);
+      };
+      const float relief = apart(eyes, middle) - 0.5f * (apart(eyes, middle - 48u) + apart(eyes, middle + 48u));
+      const float wider = 100.0f * (pulled(middle + 165u) - pulled(middle - 166u)) / 331.0f;
+      if (index == 0) {
+        still_relief = relief;
+        still_width = wider;
+        EXPECT_GT(relief, 0.3f);
+        EXPECT_NEAR(wider, 6.0f, 0.35f);
+      } else {
+        // Its texture is as fine as grain but stronger, so it has to count.
+        EXPECT_NEAR(relief, still_relief, 0.02f * still_relief);
+        // Up to 0.3, one cell of 331, comes from where its edges lie on the grid of every fourth cell.
+        EXPECT_NEAR(wider, still_width, 0.35f);
+      }
+    }
+  }
+}
+
+TEST_F(DepthFieldGpuTest, FaintTextureCarriesItsReliefThroughMotionAndTheStop) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  float reference = 0.0f;
+  for (int frame = 0; frame <= 12; ++frame) {
+    SCOPED_TRACE(frame);
+    const int moved = 12 * std::min(frame, 10);
+    const auto [depth, picture] = spot_on_a_card(moved, 1.0f, 0.04f, 0.15f);
+    ASSERT_TRUE(record(chain, depth, picture, frame / 90.0, 5.0f, 0.0f));
+    ASSERT_EQ(state(chain).fresh != 0u, frame == 0);
+    if (frame == 0 || frame == 5 || frame >= 10) {
+      const auto eyes = read(chain.outputs().eyes);
+      const auto centre = card_middle + moved;
+      // The spot has a radius of 40 cells. Lag lifts the flat surface behind it.
+      const float lift = apart(eyes, centre) - apart(eyes, centre - 48u);
+      if (frame == 0) {
+        reference = lift;
+        EXPECT_GT(reference, 0.4f);
+      } else {
+        EXPECT_NEAR(lift, reference, 0.15f * reference);
+      }
+    }
+  }
+}
+
+TEST_F(DepthFieldGpuTest, WhatStandsStillInThePictureDoesNotHoldBackWhatMovesBesideIt) {
+  field::chain_t chain, alone;
+  ASSERT_TRUE(create(chain) && create(alone));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  ASSERT_TRUE(alone.configure(context_.Get(), whole(card_width, card_height)));
+  // A film's black bar that ends 19 cells above the spot, three rows into a tile of four, or letters
+  // 12 cells below it. The surface itself has far less contrast than either of them.
+  for (const bool letters : {false, true}) {
+    for (int index = 0; index < 7; ++index) {
+      SCOPED_TRACE(testing::Message() << (letters ? "letters" : "bar") << ", picture " << index);
+      const int moved = 8 * index;
+      auto [depth, picture] = spot_on_a_card(moved, 1.0f, 0.04f, letters ? 0.5f : 0.25f);
+      const UINT first = letters ? 486u : 0u, end = letters ? 522u : 375u;
+      for (UINT y = first; y < end; ++y) {
+        for (UINT x = 0u; x < card_width; ++x) {
+          const auto cell = std::size_t {y} * card_width + x;
+          if (!letters) {
+            depth[cell] = 2.0f;
+          }
+          if (!letters || (x > 500u && x < 1040u && x % 24u < 8u)) {
+            for (std::size_t plane = 0; plane < 3u; ++plane) {
+              picture[plane * card_cells + cell] = seen_grey(letters ? 255.0f : 0.0f, plane);
+            }
+          }
+        }
+      }
+      if (index == 0) {
+        chain.reset(context_.Get());
+      }
+      ASSERT_TRUE(record(chain, depth, picture, index / 60.0, 5.0f, 0.0f));
+      ASSERT_EQ(state(chain).fresh != 0u, index == 0);
+      if (index < 5) {
+        continue;
+      }
+      alone.reset(context_.Get());
+      ASSERT_TRUE(record(alone, depth, picture, 0.0, 5.0f, 0.0f));
+      const auto relief = [&](const field::chain_t &seen) {
+        const auto eyes = read(seen.outputs().eyes);
+        const auto middle = card_middle + moved;
+        return apart(eyes, middle) - 0.5f * (apart(eyes, middle - 48u) + apart(eyes, middle + 48u));
+      };
+      const float expected = relief(alone);
+      EXPECT_GT(expected, 0.3f);
+      EXPECT_NEAR(relief(chain), expected, 0.2f * expected);
+    }
+  }
+}
+
+TEST_F(DepthFieldGpuTest, LettersThatMoveOnBlackTakeTheirDepthAlong) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  // A film's credits beside a near thing. The strokes are so thin that black lies beside every tile
+  // they touch.
+  constexpr float ground = 2.0f, lift = 0.5f;
+  const auto texture = colours(card_width, card_height, 1u);
+  for (UINT index = 0u; index < 8u; ++index) {
+    SCOPED_TRACE(testing::Message() << "picture " << index);
+    values_t depth(card_cells, ground), picture(3u * card_cells);
+    std::vector<std::size_t> letters;
+    for (UINT y = 0u; y < card_height; ++y) {
+      for (UINT x = 0u; x < card_width; ++x) {
+        const auto cell = std::size_t {y} * card_width + x;
+        const bool thing = x >= 1360u;
+        const bool letter = x >= 400u && x < 1000u && x % 18u < 6u && (y + 4u * index) % 90u < 36u;
+        depth[cell] += thing ? near_depth : (letter ? lift : 0.0f);
+        for (std::size_t plane = 0; plane < 3u; ++plane) {
+          const auto value = plane * card_cells + cell;
+          picture[value] = thing ? texture[value] : seen_grey(letter ? 235.0f : 0.0f, plane);
+        }
+        if (letter) {
+          letters.push_back(cell);
+        }
+      }
+    }
+    ASSERT_TRUE(record(chain, depth, picture, index / 60.0));
+    const auto kept = read(chain.find("kept"));
+    float missing = 0.0f;
+    for (const auto cell : letters) {
+      missing += std::abs(kept[cell] - depth[cell]);
+    }
+    EXPECT_LT(missing / static_cast<float>(letters.size()), 0.1f * lift);
+  }
+}
+
+TEST_F(DepthFieldGpuTest, EverythingGrowsWithTheSettingFromItsStartToItsEnd) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  const auto [depth, picture] = spot_on_a_card(0, 1.0f, 0.04f);
+  struct measure_t {
+    float depth, wider, taller, relief, pulled_in;
+  };
+  const auto at = [&](const float in_front) {
+    chain.reset(context_.Get());
+    EXPECT_TRUE(record(chain, depth, picture, 0.0, in_front, 0.0f));
+    const auto eyes = read(chain.outputs().eyes), rows = read(chain.outputs().rows);
+    const auto pulled = [&](const std::size_t cell) {
+      return 0.5f * static_cast<float>(card_width) * (eyes[cell] - eyes[card_cells + cell]);
+    };
+    // Every fourth row; the card reaches from row 192 to row 672.
+    const auto shown = [&](const std::size_t row) {
+      return static_cast<float>(card_height) * rows[row * ((card_width + 3u) / 4u) + card_width / 8u];
+    };
+    const float around = 0.5f * (apart(eyes, card_middle - 48u) + apart(eyes, card_middle + 48u));
+    return measure_t {
+      .depth = around,
+      .wider = 100.0f * (pulled(card_middle + 165u) - pulled(card_middle - 166u)) / 331.0f,
+      .taller = 100.0f * (shown(60u) - shown(156u)) / 384.0f,
+      .relief = apart(eyes, card_middle) - around,
+      // Against the card's own outlines, which move outwards.
+      .pulled_in = pulled(card_middle - 300u) - pulled(card_middle - 166u) + pulled(card_middle + 165u) - pulled(card_middle + 300u),
+    };
+  };
+  const auto usual = at(5.0f);
+  measure_t last {};
+  for (const float in_front : {0.5f, 1.0f, 2.0f, 3.5f, 5.0f, 6.5f, 8.0f, 10.0f, 12.0f}) {
+    SCOPED_TRACE(in_front);
+    const auto now = at(in_front);
+    const float share = in_front / 5.0f, deeper = host_sbs_test::scene_depth(in_front) / host_sbs_test::scene_depth(5.0f);
+    // Depth slows down towards the top, size goes on evenly.
+    EXPECT_NEAR(now.depth, deeper * usual.depth, 0.03f * deeper * usual.depth);
+    EXPECT_NEAR(now.wider, share * usual.wider, 0.1f * share * usual.wider);
+    EXPECT_NEAR(now.taller, share * usual.taller, 0.1f * share * usual.taller);
+    // The shallower the picture, the more of its shape is kept.
+    EXPECT_GT(now.relief, last.relief + 0.02f);
+    if (share < 1.0f) {
+      EXPECT_GT(now.relief, 1.1f * share * usual.relief);
+    }
+    EXPECT_GT(now.pulled_in, last.pulled_in + 0.5f);
+    last = now;
+  }
+}
+
+TEST_F(DepthFieldGpuTest, RoundSpotStaysRoundFromTheMiddleOfASceneToBeyondItsNearEnd) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  const auto draw = [&](const float distance, const float lift) {
+    const auto [depth, picture] = spot_on_a_card(0, distance, lift);
+    chain.reset(context_.Get());
+    EXPECT_TRUE(record(chain, depth, picture, 0.0, 5.0f, 0.0f));
+    return read(chain.outputs().eyes);
+  };
+  float last = 0.0f;
+  for (const float distance : {0.5f, 1.0f, 1.4f, 3.0f}) {
+    SCOPED_TRACE(distance);
+    const float card = apart(draw(distance, 0.0f), card_middle);
+    // Beyond the near end a surface comes closer more slowly, but it never stops.
+    EXPECT_GT(card, last + 0.6f);
+    last = card;
+    const auto eyes = draw(distance, 0.04f);
+    const float peak = apart(eyes, card_middle) - card;
+    EXPECT_GT(peak, distance < 1.0f ? 0.6f : 0.4f);
+    // Half the height is reached at the same distance both ways, without a trench around the spot.
+    std::array<int, 2> half {};
+    for (std::size_t way = 0; way < 2u; ++way) {
+      for (int cell = 1; cell <= 100; ++cell) {
+        const float rise = apart(eyes, card_middle + cell * (way == 0u ? 1u : std::size_t {card_width})) - card;
+        half[way] = half[way] == 0 && rise < 0.5f * peak ? cell : half[way];
+        EXPECT_GT(rise, -0.2f * peak) << "way " << way << ", cell " << cell;
+      }
+    }
+    EXPECT_GT(half[0], 15);
+    EXPECT_LT(half[0], 40);
+    EXPECT_NEAR(half[0], half[1], 3);
+  }
+}
+
+TEST_F(DepthFieldGpuTest, FloorAsksForNoShapeAndLeavesWhatStandsOnItAlone) {
+  constexpr UINT width = 640u, height = 360u;
+  const auto strongest_shape = [&](const auto &depth_at) {
+    values_t depth(static_cast<std::size_t>(width) * height);
+    for (UINT y = 0; y < height; ++y) {
+      for (UINT x = 0; x < width; ++x) {
+        depth[static_cast<std::size_t>(y) * width + x] = depth_at(static_cast<float>(x) - 320.0f, static_cast<float>(y));
+      }
+    }
+    field::chain_t chain;
+    EXPECT_TRUE(create(chain));
+    EXPECT_TRUE(chain.configure(context_.Get(), whole(width, height)));
+    EXPECT_TRUE(record(chain, depth, colours(width, height, 1u), 0.0));
+    const auto shapes = read(chain.find("shapes"));
+    return std::max(largest(shapes), -smallest(shapes));
+  };
+  // A wall that turns into a floor half way down, a crate and a ball lying on that floor.
+  const auto floor = [](float, const float y) {
+    return 2.0f + 6.0f * std::max(y - 180.0f, 0.0f) / 180.0f;
+  };
+  const auto crate = [&](const float x, const float y) {
+    return std::abs(x) < 60.0f && y > 120.0f && y < 280.0f ? floor(x, 280.0f) : floor(x, y);
+  };
+  const auto ball = [&](const float x, const float y) {
+    const float rest = std::max(1.0f - (x * x + (y - 270.0f) * (y - 270.0f)) / 1600.0f, 0.0f);
+    return floor(x, y) + 0.25f * rest * rest;
+  };
+  EXPECT_LT(strongest_shape(floor), 0.001f);
+  EXPECT_LT(strongest_shape(crate), 0.015f);
+  EXPECT_GT(strongest_shape(ball), 0.02f);
 }
 
 TEST_F(DepthFieldGpuTest, PictureDecidedOnTheGpuEqualsAKnownOneAndAKeptOneChangesNothing) {
@@ -707,29 +1146,120 @@ TEST_F(DepthFieldGpuTest, CutTakesTheNewSceneAtOnceAndEverythingElseIsFollowedCa
 }
 
 TEST_F(DepthFieldGpuTest, TrembleOfTheNetworkIsCalmed) {
-  constexpr UINT width = 160u, height = 90u;
-  field::chain_t chain;
-  ASSERT_TRUE(create(chain));
-  ASSERT_TRUE(chain.configure(context_.Get(), whole(width, height)));
-  const auto steady = scene(width, height), picture = colours(width, height, 1u);
-  values_t last_input, last_kept;
-  double input_change = 0.0, kept_change = 0.0;
-  for (std::uint32_t index = 0; index < 8u; ++index) {
-    auto depth = steady;
-    for (std::size_t cell = 0; cell < depth.size(); ++cell) {
-      const auto noise = (static_cast<std::uint32_t>(cell) * 2'654'435'761u ^ index * 97'531u) * 1'274'126'177u;
-      depth[cell] += 0.15f * (static_cast<float>(noise >> 24u) / 127.5f - 1.0f);
+  constexpr UINT width = 320u, height = 180u;
+  const auto steady = scene(width, height);
+  const auto random = [](const std::size_t cell, const std::uint32_t index) {
+    const auto noise = (static_cast<std::uint32_t>(cell) * 2'654'435'761u ^ index * 97'531u) * 1'274'126'177u;
+    return static_cast<float>(noise >> 24u) / 127.5f - 1.0f;
+  };
+  // Which share of the network's tremble is left while nothing in the picture moves.
+  const auto tremble_left = [&](const values_t &still, const float grain, const float other_light, const UINT size_of_grain = 1u) {
+    field::chain_t chain;
+    EXPECT_TRUE(create(chain));
+    EXPECT_TRUE(chain.configure(context_.Get(), whole(width, height)));
+    values_t last_input, last_kept;
+    double input_change = 0.0, kept_change = 0.0;
+    for (std::uint32_t index = 0; index < 12u; ++index) {
+      auto depth = steady;
+      auto picture = still;
+      for (std::size_t cell = 0; cell < depth.size(); ++cell) {
+        depth[cell] += 0.15f * random(cell, index);
+      }
+      for (std::size_t value = 0; value < picture.size(); ++value) {
+        const auto cell = value % depth.size();
+        const auto place = cell / width / size_of_grain * width + cell % width / size_of_grain;
+        const float level = 0.225f * picture[value] + 0.45f + grain / 255.0f * random(place, index + 100u);
+        picture[value] = (level * (index % 2u ? other_light : 1.0f) - 0.45f) / 0.225f;
+      }
+      EXPECT_TRUE(record(chain, depth, picture, index / 60.0));
+      const auto kept = read(chain.find("kept"));
+      for (std::size_t cell = 0; index > 3u && cell < depth.size(); ++cell) {
+        input_change += std::abs(depth[cell] - last_input[cell]);
+        kept_change += std::abs(kept[cell] - last_kept[cell]);
+      }
+      last_input = depth;
+      last_kept = kept;
     }
-    ASSERT_TRUE(record(chain, depth, picture, index / 60.0));
-    const auto kept = read(chain.find("kept"));
-    for (std::size_t cell = 0; index > 0u && cell < depth.size(); ++cell) {
-      input_change += std::abs(depth[cell] - last_input[cell]);
-      kept_change += std::abs(kept[cell] - last_kept[cell]);
-    }
-    last_input = depth;
-    last_kept = kept;
+    return kept_change / input_change;
+  };
+  const auto textured = colours(width, height, 1u);
+  const values_t flat(textured.size(), 0.0f);
+  EXPECT_LT(tremble_left(textured, 0.0f, 1.0f), 0.08);
+  // Neither the grain of a film nor a light that flickers is a picture that moves.
+  EXPECT_LT(tremble_left(textured, 10.0f, 1.0f), 0.08);
+  EXPECT_LT(tremble_left(flat, 10.0f, 1.0f), 0.08);
+  EXPECT_LT(tremble_left(flat, 10.0f, 1.0f, 2u), 0.12) << "Coarse grain is still there in means over 4 x 4 cells.";
+  EXPECT_LT(tremble_left(textured, 0.0f, 0.5f), 0.08);
+  // Nor is a weak pattern that changes from each of those means to the next.
+  values_t checked(textured.size());
+  for (std::size_t value = 0; value < checked.size(); ++value) {
+    const auto cell = value % steady.size();
+    checked[value] = seen_grey((cell / width / 4u + cell % width / 4u) % 2u ? 103.0f : 97.0f, value / steady.size());
   }
-  EXPECT_LT(kept_change, 0.35 * input_change);
+  EXPECT_LT(tremble_left(checked, 0.0f, 1.0f), 0.08);
+}
+
+TEST_F(DepthFieldGpuTest, SurroundingsDoNotSwayWithTheTrembleOfWhatStandsBeforeThem) {
+  field::chain_t chain, alone;
+  ASSERT_TRUE(create(chain) && create(alone));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  ASSERT_TRUE(alone.configure(context_.Get(), whole(card_width, card_height)));
+  // The place that both eyes share, in the wall beside the card, sideways and up and down. How far
+  // apart they see it is the same in every picture and says nothing about it.
+  const auto difference = [](const values_t &place, const values_t &other) {
+    const std::size_t hop = place.size() == card_cells ? 1u : 4u;
+    double sum = 0.0;
+    int count = 0;
+    for (std::size_t y = card_height / 2u - 200u; y < card_height / 2u + 200u; y += 4u) {
+      for (std::size_t across = 210u; across < 400u; across += 4u) {
+        for (const std::size_t x : {card_width / 2u - across, card_width / 2u + across}) {
+          const auto here = y / hop * (card_width / hop) + x / hop;
+          sum += std::abs(place[here] - other[here]);
+          ++count;
+        }
+      }
+    }
+    return sum / count;
+  };
+  const auto places = [&](const field::chain_t &seen) {
+    return std::array {read(seen.outputs().pull), read(seen.outputs().growth)};
+  };
+  const auto places_alone = [&](const std::pair<values_t, values_t> &shown, const float in_front) {
+    alone.reset(context_.Get());
+    EXPECT_TRUE(record(alone, shown.first, shown.second, 0.0, in_front, 0.0f));
+    return places(alone);
+  };
+
+  // The card moves on slowly, so its depth is followed at once, tremble and all.
+  std::array<values_t, 2> last, last_alone;
+  std::array<double, 2> sway {}, sway_alone {};
+  for (int index = 0; index < 10; ++index) {
+    const auto shown = spot_on_a_card(2 * index, index % 2 ? 0.84f : 0.8f, 0.04f);
+    ASSERT_TRUE(record(chain, shown.first, shown.second, index / 60.0, 5.0f, 0.0f));
+    ASSERT_EQ(state(chain).fresh != 0u, index == 0);
+    auto now = places(chain), now_alone = places_alone(shown, 5.0f);
+    for (std::size_t way = 0u; index && way < 2u; ++way) {
+      sway[way] += difference(now[way], last[way]) / 9.0;
+      sway_alone[way] += difference(now_alone[way], last_alone[way]) / 9.0;
+    }
+    last = std::move(now);
+    last_alone = std::move(now_alone);
+  }
+  EXPECT_GT(sway_alone[0], 0.2) << "There is no tremble to test.";
+  EXPECT_GT(sway_alone[1], 0.02) << "There is no tremble to test.";
+  EXPECT_LT(sway[0], 0.3 * sway_alone[0]);
+  EXPECT_LT(sway[1], 0.3 * sway_alone[1]);
+
+  // Where much has moved the place is followed at once, and another setting is simply taken.
+  const auto shown = spot_on_a_card(140, 0.8f, 0.04f);
+  ASSERT_TRUE(record(chain, shown.first, shown.second, 10 / 60.0, 5.0f, 0.0f));
+  ASSERT_EQ(state(chain).fresh, 0u);
+  const auto moved = places_alone(shown, 5.0f), weaker = places_alone(shown, 3.0f);
+  EXPECT_LT(difference(moved[0], read(chain.outputs().pull)), 0.1 * difference(moved[0], last[0]));
+  ASSERT_TRUE(record(chain, shown.first, shown.second, 11 / 60.0, 3.0f, 0.0f));
+  const auto taken = places(chain);
+  EXPECT_LT(difference(weaker[0], taken[0]), 0.02);
+  EXPECT_LT(difference(weaker[1], taken[1]), 0.02);
 }
 
 TEST_F(DepthFieldGpuTest, PictureInsideTheFieldGetsWhatAWholeOneOfItsSizeGets) {

@@ -778,8 +778,8 @@ namespace {
       return gpu.render(protect, 1, false, control, external.handle != 0, external, dump, plane, &parameters);
     };
     const auto budget = [](const sunshine_game3d::render_parameters &parameters) {
-      const float strength = std::clamp(parameters.strength, 0.f, 100.f) * .01f * std::clamp(parameters.strength_blend, 0.f, 1.f);
-      return parameters.disparity_limit_uv * strength;
+      const float strength = parameters.strength * .01f * std::clamp(parameters.strength_blend, 0.f, 1.f);
+      return std::min(parameters.disparity_limit_uv * strength, .04f);
     };
     const auto pinned = [&](const result &actual, const sunshine_game3d::render_parameters &parameters) {
       const float expected = fraction * budget(parameters);

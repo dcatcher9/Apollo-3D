@@ -91,9 +91,9 @@ namespace sbs_bench {
 
     // The layout of contract.json. The adaptive replay and its force-infer control are private
     // runs with numbers of their own, so that neither is ever taken for an ordinary evaluation.
-    constexpr unsigned evaluation_contract_schema = 23u;
-    constexpr unsigned adaptive_replay_contract_schema = 31u;
-    constexpr unsigned adaptive_control_contract_schema = 32u;
+    constexpr unsigned evaluation_contract_schema = 24u;
+    constexpr unsigned adaptive_replay_contract_schema = 33u;
+    constexpr unsigned adaptive_control_contract_schema = 34u;
     constexpr std::string_view convex2x_diagnostics_filename =
       "prod_zipdepth_convex2x_diagnostics.json";
 
@@ -2189,7 +2189,7 @@ namespace sbs_bench {
           << output_id;
         return 6;
       }
-      if (est.depth_setting != sbs_cfg.depth || est.window_multiplier != 1.0f) {
+      if (est.depth_setting != sbs_cfg.depth) {
         BOOST_LOG(error) << "sbs-bench: frame " << output_id
                          << " was laid out with another depth setting than the run's";
         return 6;
@@ -3044,7 +3044,6 @@ namespace sbs_bench {
         {"depth_setting", {
           {"in_front", est.depth_setting.front},
           {"behind", est.depth_setting.behind},
-          {"window_multiplier", est.window_multiplier},
         }},
         {"observation_timeline", {
           {"schema", models::host_sbs_observation_timeline::schema},

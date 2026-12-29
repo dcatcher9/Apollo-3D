@@ -99,13 +99,13 @@ export function parseWidth(text) {
   return metres >= 0.2 && metres <= 30 ? metres : null
 }
 
-// The drawing's own units. The floor falls a little towards the viewer, and things stand slanted on
-// it, so that the row of them reads as depth.
+// The drawing's own units. The floor falls a little towards the viewer, by FALL from the screen to the
+// nearest place there is, and things stand slanted on it, so that the row of them reads as depth.
 const LEFT = 34
 const RIGHT = 165
 const HEIGHT = 274
 const FLOOR = 198
-const FALL = 2.4
+const FALL = 19.2
 const GRIPS_APART = 42
 
 /**
@@ -121,7 +121,7 @@ export function sideView(depth, limits, pixels) {
   const scale = (width - LEFT - RIGHT) / (back + total + 0.15)
   const origin = LEFT + back * scale
 
-  const at = (percent, dx = 0, dy = 0) => [origin + percent * scale + dx, FLOOR + percent * FALL + dy]
+  const at = (percent, dx = 0, dy = 0) => [origin + percent * scale + dx, FLOOR + (percent / total) * FALL + dy]
   const onRail = percent => at(percent, -9, 17)
   const outline = corners => corners.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ')
   const line = ([x1, y1], [x2, y2]) => ({ x1, y1, x2, y2 })
@@ -161,7 +161,7 @@ export function sideView(depth, limits, pixels) {
     strongRail: strong && line(onRail(strong), onRail(total)),
     reach: line(onRail(-depth.behind), onRail(depth.front + 0.001)),
     strongReach: strong && depth.front > strong + 0.02 ? line(onRail(strong), onRail(depth.front)) : null,
-    ticks: [2, 4, 6, 8].filter(percent => percent <= total).map(percent => ({ percent, at: onRail(percent) })),
+    ticks: [2, 4, 6, 8, 10, 12].filter(percent => percent <= total).map(percent => ({ percent, at: onRail(percent) })),
     grips,
     // Left of here the floor belongs to the far end. The things stand to the right of the rail.
     middle: middle + 52,

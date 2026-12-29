@@ -4,17 +4,20 @@
  *
  * One picture goes through these stages (each shader file says what its passes do):
  *
- *   cut      has the scene been cut?
- *   range    the depth without its tremble; far end, scale and page of the scene
- *   shape    one shift per cell: the depth curve with weak shapes inside surfaces made stronger
+ *   scene    has it been cut? The depth without its tremble; far end, scale and page
+ *   shape    one shift per cell: the depth curve with weak shapes inside surfaces made stronger and
+ *            thin near things kept from sagging towards one side
  *   limit    a near thing's shift reaches a little beyond its outline, narrow gaps between rows close
- *   pull     sideways place: near things wider, the background pulled in at outlines
- *   height   place up and down: near things taller
+ *   place    sideways: near things wider, the background pulled in at outlines ("pull");
+ *            up and down: near things taller ("height")
  *   eyes     one field per eye that the renderer looks up
  *
- * The passes are laid out once for a picture area and then only replayed. Shapes and height are
- * solved from nothing on every picture. What lives on is the kept depth, one state record, the
- * picture before on 48 x 27 points and the last pull-in, which the next one starts from.
+ * The passes are laid out once for a picture area and then only replayed. Within a stage those that
+ * do not need each other stand side by side, and the card then works on them at the same time.
+ *
+ * Shapes, pull and height are solved from nothing on every picture. What lives on is the kept depth
+ * with a small copy of the picture it belongs to, the pull and the height that were used last on
+ * every fourth cell, one state record and the picture before on 48 x 27 points.
  */
 #pragma once
 
@@ -38,8 +41,9 @@ namespace models::host_sbs_depth_field {
     cut_picture,
     cut_match,
     cut_decide,
+    range_picture,
+    range_structure,
     range_change,
-    range_moved,
     range_calm,
     range_tails,
     range_state,
@@ -49,42 +53,23 @@ namespace models::host_sbs_depth_field {
     shape_spread,
     shape_wish,
     shape_depth,
-    shape_relax,
-    shape_residual,
-    shape_restrict,
-    shape_restrict_wish,
-    shape_coarsen,
-    shape_small,
-    shape_pair,
     limit,
     pull_gaps,
     pull_sides,
     pull_equation,
     pull_coarser,
-    pull_raise,
     pull_system,
-    pull_add,
-    pull_relax,
-    pull_rest,
-    pull_small,
-    pull_pair,
-    pull_flags,
-    pull_finish,
-    pull_sweep,
+    pull_wide,
+    pull_steady,
     height_pool,
     height_links,
     height_rows,
-    height_relax,
-    height_residual,
-    height_restrict,
-    height_restrict_wish,
-    height_coarsen,
-    height_inverse,
-    height_small,
-    height_pair,
+    solve_coarsen,
+    solve_down,
+    solve_up,
+    solve_pair,
     eyes,
     plan_dispatch,
-    plan_begin,
     plan_done,
     program_count
   };
@@ -98,8 +83,9 @@ namespace models::host_sbs_depth_field {
     {"depth_field_cut_cs.hlsl", "picture_main"},
     {"depth_field_cut_cs.hlsl", "match_main"},
     {"depth_field_cut_cs.hlsl", "decide_main"},
+    {"depth_field_range_cs.hlsl", "picture_main"},
+    {"depth_field_range_cs.hlsl", "structure_main"},
     {"depth_field_range_cs.hlsl", "change_main"},
-    {"depth_field_range_cs.hlsl", "moved_main"},
     {"depth_field_range_cs.hlsl", "calm_main"},
     {"depth_field_range_cs.hlsl", "tails_main"},
     {"depth_field_range_cs.hlsl", "state_main"},
@@ -109,52 +95,31 @@ namespace models::host_sbs_depth_field {
     {"depth_field_shape_cs.hlsl", "spread_main"},
     {"depth_field_shape_cs.hlsl", "wish_main"},
     {"depth_field_shape_cs.hlsl", "depth_main"},
-    {"depth_field_shape_solve_cs.hlsl", "relax_main"},
-    {"depth_field_shape_solve_cs.hlsl", "residual_main"},
-    {"depth_field_shape_solve_cs.hlsl", "restrict_main"},
-    {"depth_field_shape_solve_cs.hlsl", "restrict_wish_main"},
-    {"depth_field_shape_solve_cs.hlsl", "coarsen_main"},
-    {"depth_field_shape_solve_cs.hlsl", "small_main"},
-    {"depth_field_shape_solve_cs.hlsl", "pair_main"},
     {"depth_field_limit_cs.hlsl", "main"},
     {"depth_field_pull_cs.hlsl", "gaps_main"},
     {"depth_field_pull_cs.hlsl", "sides_main"},
     {"depth_field_pull_cs.hlsl", "equation_main"},
     {"depth_field_pull_cs.hlsl", "coarser_main"},
-    {"depth_field_pull_cs.hlsl", "raise_main"},
     {"depth_field_pull_cs.hlsl", "system_main"},
-    {"depth_field_pull_cs.hlsl", "add_main"},
-    {"depth_field_pull_cs.hlsl", "relax_main"},
-    {"depth_field_pull_cs.hlsl", "rest_main"},
-    {"depth_field_pull_cs.hlsl", "small_main"},
-    {"depth_field_pull_cs.hlsl", "pair_main"},
-    {"depth_field_pull_cs.hlsl", "flags_main"},
-    {"depth_field_pull_cs.hlsl", "finish_main"},
-    {"depth_field_pull_cs.hlsl", "sweep_main"},
+    {"depth_field_pull_cs.hlsl", "wide_main"},
+    {"depth_field_pull_cs.hlsl", "steady_main"},
     {"depth_field_height_cs.hlsl", "pool_main"},
     {"depth_field_height_cs.hlsl", "links_main"},
     {"depth_field_height_cs.hlsl", "rows_main"},
-    {"depth_field_height_solve_cs.hlsl", "relax_main"},
-    {"depth_field_height_solve_cs.hlsl", "residual_main"},
-    {"depth_field_height_solve_cs.hlsl", "restrict_main"},
-    {"depth_field_height_solve_cs.hlsl", "restrict_wish_main"},
-    {"depth_field_height_solve_cs.hlsl", "coarsen_main"},
-    {"depth_field_height_solve_cs.hlsl", "inverse_main"},
-    {"depth_field_height_solve_cs.hlsl", "small_main"},
-    {"depth_field_height_solve_cs.hlsl", "pair_main"},
+    {"depth_field_solve_cs.hlsl", "coarsen_main"},
+    {"depth_field_solve_cs.hlsl", "down_main"},
+    {"depth_field_solve_cs.hlsl", "up_main"},
+    {"depth_field_solve_cs.hlsl", "pair_main"},
     {"depth_field_eyes_cs.hlsl", "main"},
     {"depth_field_plan_cs.hlsl", "dispatch_main"},
-    {"depth_field_plan_cs.hlsl", "begin_main"},
     {"depth_field_plan_cs.hlsl", "done_main"},
   }};
 
   enum stage_e : std::size_t {
-    stage_cut,
-    stage_range,
+    stage_scene,
     stage_shape,
     stage_limit,
-    stage_pull,
-    stage_height,
+    stage_place,
     stage_eyes,
     stage_count
   };
@@ -183,11 +148,11 @@ namespace models::host_sbs_depth_field {
   /** The GPU's record as the contract lays it out (depth_coordinate_v2::state_words_t). */
   struct state_t {
     std::uint32_t tag, authorised, pictures, cuts;
-    std::uint32_t clock_low, clock_high, fresh, restart;
+    std::uint32_t clock_low, clock_high, fresh, reserved_word;
     float far_end, scale, page, elapsed;
     float far_tail, near_tail, finite_share, reserved;
     float no_match, colour_change, picture_change, no_match_held;
-    float colour_change_held, in_front, behind, window;
+    float colour_change_held, in_front, behind;
   };
   static_assert(sizeof(state_t) == sizeof(depth_coordinate_v2::state_words_t));
   inline constexpr UINT pass_limit = 1024u;
@@ -198,7 +163,6 @@ namespace models::host_sbs_depth_field {
     std::uint64_t timestamp_us = 0;
     float in_front = 5.0f;  ///< % of the picture's width, both eyes together
     float behind = 0.0f;
-    float window = 1.0f;  ///< depth of a picture in a window, times this
   };
 
   /** A picture whose fate only the GPU knows. Both views are of buffers with the near-identical layout. */
@@ -275,15 +239,13 @@ namespace models::host_sbs_depth_field {
       UINT width, height;
     };
 
-    static constexpr std::size_t input_slots = 10u;
+    static constexpr std::size_t input_slots = 8u;
     static constexpr std::size_t output_slots = 5u;
 
     /** When a pass runs on a picture whose fate only the GPU knows. */
     enum class runs_e : UINT {
       new_depth,
       also_new_setting,  ///< again when only the setting has changed
-      scene_begins,  ///< only where a scene begins, which only the GPU knows
-      always,
     };
 
     struct pass_t {
@@ -293,37 +255,36 @@ namespace models::host_sbs_depth_field {
       ID3D11Buffer *grid;
       std::array<ID3D11ShaderResourceView *, input_slots> inputs;
       std::array<ID3D11UnorderedAccessView *, output_slots> outputs;
-      UINT input_count, output_count;
+      UINT input_count;
       int raw_slot, colour_slot;  ///< where the picture's own two inputs go, -1 none
       UINT x, y;
+      UINT step = 0u;  ///< right after the last pass it needs
     };
 
     /** Mirrors cbuffer DepthFieldGrid. */
     struct grid_constants_t {
       UINT size[2];
       UINT coarse[2];
-      UINT parity;
       UINT mode;
-      UINT reserved[2];
-      float across[4];
-      float down[4];
-      float coarse_across[4];
-      float coarse_down[4];
+      UINT turns;
+      float soft;
+      float stride;
 
       bool operator==(const grid_constants_t &) const = default;
     };
-    static_assert(sizeof(grid_constants_t) == 96u);
+    static_assert(sizeof(grid_constants_t) == 32u);
 
     struct grid_buffer_t {
       grid_constants_t values;
       ComPtr<ID3D11Buffer> buffer;
     };
 
-    struct layout_t;
-
     ID3D11Buffer *grid(const grid_constants_t &values);
     image_t image(UINT width, UINT height, DXGI_FORMAT format, std::string_view name = {});
     data_t data(UINT count, UINT stride, const void *initial = nullptr);
+
+    /** Puts passes that do not need each other side by side, each stage for itself. */
+    void order();
 
     ComPtr<ID3D11Device> device_;
     std::array<ComPtr<ID3D11ComputeShader>, program_count> shaders_;
@@ -335,7 +296,7 @@ namespace models::host_sbs_depth_field {
     std::vector<std::pair<std::string_view, ID3D11ShaderResourceView *>> names_;
     std::vector<grid_buffer_t> grids_;
     std::vector<pass_t> passes_;
-    data_t state_, now_, before_, colours_, rest_, tails_, picture_before_, nearest_, sizes_;
+    data_t state_, now_, before_, colours_, rest_, tails_, picture_kept_, nearest_, sizes_;
     ComPtr<ID3D11UnorderedAccessView> kept_;
     ComPtr<ID3D11Buffer> dispatches_;
     ComPtr<ID3D11UnorderedAccessView> dispatches_uav_;

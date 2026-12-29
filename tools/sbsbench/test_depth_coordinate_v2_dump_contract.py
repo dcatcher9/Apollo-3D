@@ -277,7 +277,7 @@ class Package:
         if window is not None:
             self.files["window_region.json"] = json.dumps(window_document(window, source, kind=kind)).encode()
         self.manifest = {
-            "schema": 56,
+            "schema": 57,
             "capture": "one matched, completed Host-SBS frame",
             "capture_status": "complete",
             "published_atomically": True,
@@ -286,7 +286,7 @@ class Package:
             "matched_frame_id": FRAME,
             "matched_observation_timestamp_us": TIME,
             "depth_model": calibration.depth_model,
-            "depth_setting": {"in_front": 5.0, "behind": 0.0, "window_multiplier": 1.0},
+            "depth_setting": {"in_front": 5.0, "behind": 0.0},
             "depth_state": {"artifact": "v2_state.json", "observation_timestamp_us": TIME, "kept": False},
             "dimensions": {
                 "source": texture(*source, *source_format),
@@ -643,10 +643,10 @@ class ManifestTests(ReaderTestCase):
         for package in (self.whole, self.window, self.whole.copy().add_text(), self.whole.copy().add_trace()):
             with self.subTest(mode=package.manifest["depth_input_region"]["mode"]):
                 self.assertEqual(reader.validate_v2_dump_manifest_document(package.manifest), {
-                    "depth_setting": (5.0, 0.0, 1.0), "depth_observation_timestamp_us": TIME})
+                    "depth_setting": (5.0, 0.0), "depth_observation_timestamp_us": TIME})
 
     def test_another_schema_is_refused_whatever_else_it_says(self):
-        for number in (schema.DUMP_MANIFEST_SCHEMA - 1, schema.DUMP_MANIFEST_SCHEMA + 1, None, "56"):
+        for number in (schema.DUMP_MANIFEST_SCHEMA - 1, schema.DUMP_MANIFEST_SCHEMA + 1, None, "57"):
             with self.subTest(number=number):
                 self.assertManifestFails({**self.whole.manifest, "schema": number}, "not of the current package schema")
         self.assertManifestFails([], "not of the current package schema")
@@ -734,16 +734,14 @@ class ManifestTests(ReaderTestCase):
         self.assertManifestFails(changed, "requires a calibrated live field")
 
     def test_the_setting_stays_in_its_range(self):
-        def manifest(in_front, behind, window=1.0):
-            return {**self.whole.manifest, "depth_setting": {
-                "in_front": in_front, "behind": behind, "window_multiplier": window}}
+        def manifest(in_front, behind):
+            return {**self.whole.manifest, "depth_setting": {"in_front": in_front, "behind": behind}}
 
-        for setting in ((0.0, 0.0, 1.0), (8.0, 0.0, 1.5), (float32(4.9), float32(3.1), 1.25)):
+        for setting in ((0.0, 0.0), (12.0, 0.0), (float32(8.9), float32(3.1))):
             with self.subTest(setting=setting):
                 checked = reader.validate_v2_dump_manifest_document(manifest(*setting))
                 self.assertEqual(checked["depth_setting"], setting)
-        for setting in ((-0.5, 0.0, 1.0), (0.0, -0.5, 1.0), (8.5, 0.0, 1.0), (0.0, 3.25, 1.0), (6.0, 2.5, 1.0),
-                        (5.0, 0.0, 0.75), (5.0, 0.0, 1.75)):
+        for setting in ((-0.5, 0.0), (0.0, -0.5), (12.5, 0.0), (0.0, 3.25), (10.0, 2.5)):
             with self.subTest(setting=setting):
                 self.assertManifestFails(manifest(*setting), "outside the range of the depth setting")
         self.assertManifestFails(manifest(3.1, 0.0), "must be a float32 written out in full")
@@ -1199,8 +1197,8 @@ class StateTests(unittest.TestCase):
             states.validate_v2_state_document(document)
 
     def test_the_record_gives_the_setting_and_the_depths_time(self):
-        state = states.validate_v2_state_document(state_document(clock=(3 << 32) + 7, setting=(4.5, 3.0, 1.5)))
-        self.assertEqual((state["setting"], state["observation_timestamp_us"]), ((4.5, 3.0, 1.5), (3 << 32) + 7))
+        state = states.validate_v2_state_document(state_document(clock=(3 << 32) + 7, setting=(4.5, 3.0)))
+        self.assertEqual((state["setting"], state["observation_timestamp_us"]), ((4.5, 3.0), (3 << 32) + 7))
 
     def test_it_is_the_current_contracts(self):
         valid = state_document()
@@ -1209,7 +1207,7 @@ class StateTests(unittest.TestCase):
             changed["coordinate_contract"][key] = 13
             with self.subTest(key=key):
                 self.assertRefused(changed, "does not bind the current")
-        for key, value, text in (("schema", 20, "unknown serialization schema"),
+        for key, value, text in (("schema", 21, "unknown serialization schema"),
                                  ("source", "other", "unknown capture semantics"),
                                  ("capture", "other", "unknown capture semantics"), ("more", 1, "unknown layout")):
             with self.subTest(key=key):
@@ -1234,7 +1232,7 @@ class StateTests(unittest.TestCase):
             changed["named_values"].update(changes)
             with self.subTest(changes=changes):
                 self.assertRefused(changed, "not the record of a usable depth")
-        self.assertRefused(state_document(setting=(6.0, 2.5, 1.0)), "outside the range of the depth setting")
+        self.assertRefused(state_document(setting=(10.0, 2.5)), "outside the range of the depth setting")
 
 
 class TextTests(ReaderTestCase):
@@ -1660,8 +1658,8 @@ class PackageTests(ReaderTestCase):
                                         f"{re.escape(name)} is not a picture")
 
     def test_the_state_is_the_one_that_the_manifest_names(self):
-        for document in (state_document(clock=TIME - 1), state_document(setting=(4.0, 0.0, 1.0)),
-                         state_document(setting=(5.0, 0.5, 1.0)), state_document(setting=(5.0, 0.0, 1.5))):
+        for document in (state_document(clock=TIME - 1), state_document(setting=(4.0, 0.0)),
+                         state_document(setting=(5.0, 0.5))):
             with self.subTest(values=document["named_values"]["in_front"]):
                 self.assertPackageFails(self.whole.copy().put_json("v2_state.json", document),
                                         "another setting or time than the manifest")
@@ -1785,8 +1783,8 @@ class FieldTests(ReaderTestCase):
                 ("base_parallax.f32", set_at((5, 5), np.nan), "base_parallax.f32 contains non-finite values"),
                 ("eye_shifts.f32", set_at((1, 5, 5), np.inf), "eye_shifts.f32 contains non-finite values"),
                 ("shown_rows.f32", set_at((5, 5), np.nan), "shown_rows.f32 contains non-finite values"),
-                ("base_parallax.f32", set_at((5, 5), .1126), "base_parallax.f32 has a shift beyond the limit"),
-                ("eye_shifts.f32", set_at((0, 5, 5), -.1126), "eye_shifts.f32 has a shift beyond the limit"),
+                ("base_parallax.f32", set_at((5, 5), .1801), "base_parallax.f32 has a shift beyond the limit"),
+                ("eye_shifts.f32", set_at((0, 5, 5), -.1801), "eye_shifts.f32 has a shift beyond the limit"),
                 ("eye_shifts.f32", step(0, seen * 1.01), "changes too fast along a row"),
                 ("eye_shifts.f32", step(0, -covered * 1.01), "changes too fast along a row"),
                 ("eye_shifts.f32", step(1, covered * 1.01), "changes too fast along a row"),

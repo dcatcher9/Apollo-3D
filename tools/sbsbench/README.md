@@ -252,8 +252,8 @@ retained-source idle delivery, or encode-deadline scheduling. Those remain live 
 Request formation, bounded nonblocking completion receipts, known actual-owner lineage, estimator,
 depth formula, renderer and GPU trace are the same production code, so the offline path does not
 maintain a second infer/reuse state machine.
-The runner uses private replay harness schemas 32 (force control) and 31 (conditional treatment),
-plus metadata schema 5, leaving formal `run_eval.py` schema 23 and its baseline evidence untouched.
+The runner uses private replay harness schemas 34 (force control) and 33 (conditional treatment),
+plus metadata schema 5, leaving formal `run_eval.py` schema 24 and its baseline evidence untouched.
 Formal old-code/new-code reports use `--report-allow-executable-diff` (or the report launcher's
 `--allow-executable-diff`) for the binary and HLSL difference. Each run still authenticates its source,
 model/preprocess identity, scored artifacts and numeric remeasurement under the same metric, label

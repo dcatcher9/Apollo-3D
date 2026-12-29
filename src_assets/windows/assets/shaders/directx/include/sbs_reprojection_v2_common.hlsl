@@ -111,7 +111,8 @@ float2 BetweenRows(float2 upper, float2 lower, float part, float width) {
 
 // Walks to the cell that the output place comes from. Within one cell the shift is a straight line,
 // so the origin follows exactly; a guess outside its cell narrows the bracket, and from the fifth
-// read on the bracket is halved. `place` is 0..1 over the analysed picture.
+// read on the bracket is halved. The last read has to find it down to about a cell: twice the shift
+// limit takes one read more. `place` is 0..1 over the analysed picture.
 //
 // Between two rows of the field the shift runs evenly. Where they lie far apart, right above a tip
 // for instance, there is nothing half way between them, and the closer row alone counts. At the ends
@@ -135,7 +136,7 @@ float OriginAcross(float2 place, float eye_sign, AnalysedPicture picture) {
 
     float origin = place.x;
     float low = place.x - 1.07f * V2_SHIFT_LIMIT, high = place.x + 1.07f * V2_SHIFT_LIMIT;
-    [loop] for (int read = 0; read < 13; ++read) {
+    [loop] for (int read = 0; read < 14; ++read) {
         float at = origin * cells.x - 0.5f;
         float cell = floor(at);
         float4 corners = EyeShifts.GatherRed(LinearSampler, float2((first + cell) * texel.x, gather_v));

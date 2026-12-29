@@ -181,14 +181,22 @@ The formula itself is not calculated a second time.
 | `image_integrity_pct` | At least 80% exact mapped-source texture integrity |
 | `source_coverage_worst_patch_bad_pct` | At most 20% bad area in the worst local patch |
 | `image_integrity_worst_patch_bad_pct` | At most 25% bad texture in the worst patch |
-| `exact_beyond_setting_pct` | The scene passes the setting's two ends by at most 1% of the picture's width |
+| `exact_beyond_setting_pct` | What passes the setting's two ends uses at most 100% of its allowance |
 | `exact_polarity_ok` | Correct global warp ordering |
 | `exact_local_polarity_component_pct` | Local polarity diagnostic |
 | `vmisalign_p99_pct` | At most 0.1% texture-supported vertical mismatch |
 
-The depth formula closes its two ends softly. Single places come nearer than the setting by up to
-9% of In front and Behind together, and lie farther by up to 11%, which is 0.9% of the width at the
-largest setting. Whatever goes beyond 1% is a fault.
+Each end of the setting has its own allowance, so that the room that only near things need cannot
+hide a fault at the far end. Nothing lies farther than Behind says: there the allowance is 0.02
+pixels of one eye, for rounding. With 0 and 0 the picture is flat and has no more than that to either
+side. The depth formula has no near end, what comes nearer only gains less and less. So the nearest
+thousandth of a picture may pass In front by `0.22 B + 0.25 min(B, 1)` percent of the picture's
+width, where `B` is In front and Behind together. It grows with `B` because everything the formula
+does grows with it, and the second part is there because shapes are rounder at a shallow setting.
+In 24 real pictures the nearest things used up to 81% of it, at settings from 2 to 3.5, and next to
+nothing at 12, where the depth has slowed down; what needs more than all of it is a fault. `B` is the sum because the scene has the same shape however the setting is
+shared out. So with 0 in front and something behind, the very nearest things may still stand slightly
+in front of the screen.
 
 Conformance proves that the renderer reproduced its selected coordinate. It does not prove that
 the monocular depth or selected disparity is perceptually ideal.

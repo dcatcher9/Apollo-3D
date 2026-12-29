@@ -1,5 +1,6 @@
 // Place of everything up and down: near things are drawn a little taller, each about its own
-// middle, and what lies around gives way softly. One equation on every fourth cell, n in rows.
+// middle, and what lies around gives way softly. One equation on every fourth cell, n in rows. Its
+// tremble is taken out as that of the sideways place is, in depth_field_pull_cs.hlsl.
 //
 //   pool_main    firmness and wanted growth, mean over 4 x 4 cells; a rim of four rows moves along
 //   links_main   the equation: right, down, tie, 1 / sum, and its right side
@@ -39,9 +40,8 @@ void pool_main(uint3 id : SV_DispatchThreadID) {
                     if (r >= k && r <= k + 8) most = max(most, rows[r]);
                 }
                 if (begin.y + k < end.y) {
-                    float nearness = Nearness(most, far_shift);
-                    float firm = Firmness(nearness, top);
-                    sum += float2(firm, firm * GROWTH * nearness);
+                    float firm = Firmness(DepthFieldNearness(most, far_shift), top);
+                    sum += float2(firm, firm * Larger(most, far_shift));
                     count += 1.0f;
                 }
             }

@@ -21,8 +21,9 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec depth_field_cut_picture {"depth_field_cut_cs.hlsl", "picture_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_cut_match {"depth_field_cut_cs.hlsl", "match_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_cut_decide {"depth_field_cut_cs.hlsl", "decide_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_range_picture {"depth_field_range_cs.hlsl", "picture_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_range_structure {"depth_field_range_cs.hlsl", "structure_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_range_change {"depth_field_range_cs.hlsl", "change_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_range_moved {"depth_field_range_cs.hlsl", "moved_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_range_calm {"depth_field_range_cs.hlsl", "calm_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_range_tails {"depth_field_range_cs.hlsl", "tails_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_range_state {"depth_field_range_cs.hlsl", "state_main", "cs_5_0"};
@@ -32,42 +33,23 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec depth_field_shape_spread {"depth_field_shape_cs.hlsl", "spread_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_shape_wish {"depth_field_shape_cs.hlsl", "wish_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_shape_depth {"depth_field_shape_cs.hlsl", "depth_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_shape_relax {"depth_field_shape_solve_cs.hlsl", "relax_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_shape_residual {"depth_field_shape_solve_cs.hlsl", "residual_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_shape_restrict {"depth_field_shape_solve_cs.hlsl", "restrict_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_shape_restrict_wish {"depth_field_shape_solve_cs.hlsl", "restrict_wish_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_shape_coarsen {"depth_field_shape_solve_cs.hlsl", "coarsen_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_shape_small {"depth_field_shape_solve_cs.hlsl", "small_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_shape_pair {"depth_field_shape_solve_cs.hlsl", "pair_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_limit {"depth_field_limit_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_gaps {"depth_field_pull_cs.hlsl", "gaps_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_sides {"depth_field_pull_cs.hlsl", "sides_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_equation {"depth_field_pull_cs.hlsl", "equation_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_coarser {"depth_field_pull_cs.hlsl", "coarser_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_raise {"depth_field_pull_cs.hlsl", "raise_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_system {"depth_field_pull_cs.hlsl", "system_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_add {"depth_field_pull_cs.hlsl", "add_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_relax {"depth_field_pull_cs.hlsl", "relax_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_rest {"depth_field_pull_cs.hlsl", "rest_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_small {"depth_field_pull_cs.hlsl", "small_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_pair {"depth_field_pull_cs.hlsl", "pair_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_flags {"depth_field_pull_cs.hlsl", "flags_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_finish {"depth_field_pull_cs.hlsl", "finish_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_sweep {"depth_field_pull_cs.hlsl", "sweep_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_wide {"depth_field_pull_cs.hlsl", "wide_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_pull_steady {"depth_field_pull_cs.hlsl", "steady_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_height_pool {"depth_field_height_cs.hlsl", "pool_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_height_links {"depth_field_height_cs.hlsl", "links_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_height_rows {"depth_field_height_cs.hlsl", "rows_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_height_relax {"depth_field_height_solve_cs.hlsl", "relax_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_height_residual {"depth_field_height_solve_cs.hlsl", "residual_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_height_restrict {"depth_field_height_solve_cs.hlsl", "restrict_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_height_restrict_wish {"depth_field_height_solve_cs.hlsl", "restrict_wish_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_height_coarsen {"depth_field_height_solve_cs.hlsl", "coarsen_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_height_inverse {"depth_field_height_solve_cs.hlsl", "inverse_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_height_small {"depth_field_height_solve_cs.hlsl", "small_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_height_pair {"depth_field_height_solve_cs.hlsl", "pair_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_solve_coarsen {"depth_field_solve_cs.hlsl", "coarsen_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_solve_down {"depth_field_solve_cs.hlsl", "down_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_solve_up {"depth_field_solve_cs.hlsl", "up_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_solve_pair {"depth_field_solve_cs.hlsl", "pair_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_eyes {"depth_field_eyes_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec depth_field_plan_dispatch {"depth_field_plan_cs.hlsl", "dispatch_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_plan_begin {"depth_field_plan_cs.hlsl", "begin_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_plan_done {"depth_field_plan_cs.hlsl", "done_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_history {"depth_field_history_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_mask_preprocess {"host_sbs_text_mask_preprocess_cs.hlsl", "main", "cs_5_0"};
@@ -121,8 +103,9 @@ namespace models::host_sbs_shader_cache {
     depth_field_cut_picture,
     depth_field_cut_match,
     depth_field_cut_decide,
+    depth_field_range_picture,
+    depth_field_range_structure,
     depth_field_range_change,
-    depth_field_range_moved,
     depth_field_range_calm,
     depth_field_range_tails,
     depth_field_range_state,
@@ -132,42 +115,23 @@ namespace models::host_sbs_shader_cache {
     depth_field_shape_spread,
     depth_field_shape_wish,
     depth_field_shape_depth,
-    depth_field_shape_relax,
-    depth_field_shape_residual,
-    depth_field_shape_restrict,
-    depth_field_shape_restrict_wish,
-    depth_field_shape_coarsen,
-    depth_field_shape_small,
-    depth_field_shape_pair,
     depth_field_limit,
     depth_field_pull_gaps,
     depth_field_pull_sides,
     depth_field_pull_equation,
     depth_field_pull_coarser,
-    depth_field_pull_raise,
     depth_field_pull_system,
-    depth_field_pull_add,
-    depth_field_pull_relax,
-    depth_field_pull_rest,
-    depth_field_pull_small,
-    depth_field_pull_pair,
-    depth_field_pull_flags,
-    depth_field_pull_finish,
-    depth_field_pull_sweep,
+    depth_field_pull_wide,
+    depth_field_pull_steady,
     depth_field_height_pool,
     depth_field_height_links,
     depth_field_height_rows,
-    depth_field_height_relax,
-    depth_field_height_residual,
-    depth_field_height_restrict,
-    depth_field_height_restrict_wish,
-    depth_field_height_coarsen,
-    depth_field_height_inverse,
-    depth_field_height_small,
-    depth_field_height_pair,
+    depth_field_solve_coarsen,
+    depth_field_solve_down,
+    depth_field_solve_up,
+    depth_field_solve_pair,
     depth_field_eyes,
     depth_field_plan_dispatch,
-    depth_field_plan_begin,
     depth_field_plan_done,
     depth_field_history,
     host_sbs_text_mask_preprocess,
@@ -175,7 +139,7 @@ namespace models::host_sbs_shader_cache {
     host_sbs_text_mask_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "2d908f688fc84f146dd631f5018267f06a9f7f78ff6a37603efdb4d164db0059";
+    "cd51cca05d503cdb8aa637c6efaf356a4c16d26e3a000829b2c2e0fe58a98286";
 
   inline constexpr std::array near_identical_detector_specs {
     host_sbs_near_identical_resolve,
@@ -191,7 +155,7 @@ namespace models::host_sbs_shader_cache {
     sbs_reprojection_vertex,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "1f5f080f8c690364de180271dd7991e881bcc4115e28ee95eaa78248be54cf78";
+    "7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,

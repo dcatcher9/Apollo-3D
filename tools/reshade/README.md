@@ -969,7 +969,7 @@ retain their matching scalar; the host does not recalculate scene depth or the a
 While ReShade's overlay is open, the system cursor returns to screen depth to match its controls.
 Disabled or unavailable UI protection and depth diagnostic views also use zero cursor displacement.
 Game-rendered cursors remain part of the exported image. Install the host and add-on of the same
-release together: both speak export protocol 4. This host names an add-on of another protocol in
+release together: both speak export protocol 5. This host names an add-on of another protocol in
 sunshine.log. Hosts of protocols 1-3 silently ignore this add-on's mapping, so the stream stays 2D
 with no log line on either side ([handoff contract](../../docs/reshade-sbs.md#gpu-handoff-contract)).
 WGC does not supply the separate cursor metadata.
@@ -1261,7 +1261,8 @@ This fixture exercises independent capture and
 projection-based rendering. It writes real R32_FLOAT UAV textures that never enter the generic
 depth-stencil inventory, preserves them through native command submission, and checks their
 spatial depth pattern against the consumed depth. It also checks rotating resources,
-a changed center that moves only the zero, explicit recentering, proportional strength,
+a changed center that moves only the zero, explicit recentering, proportional strength up to what
+a streaming host asks for beyond the game's own 100,
 failed, missing and refused evaluations (the newest completed copy held within its age bound, then
 current-color mono; one second of silence or of rejected evaluations releases the association),
 a hitch longer than the source age before a frame's evaluation and one between the evaluation and
@@ -3625,7 +3626,7 @@ serial is 30 there); each Present establishes any selected copy, as
 
 Look in the game's `ReShade.log` for `Sunshine SBS:` messages:
 
-- `exporter ready (export protocol 4, 4 export slots)` means the mapping exists and the add-on is
+- `exporter ready (export protocol 5, 4 export slots)` means the mapping exists and the add-on is
   waiting for a consumer. If no generation follows while streaming, check that the host
   is of the same release: hosts of protocols 1-3 ignore this mapping without a log line.
 - `generation ..., ... full SBS, DXGI ..., D3D...` means resources were created for a consumer.

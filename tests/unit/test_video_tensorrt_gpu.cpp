@@ -440,7 +440,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
          original.depth_setting,
        }) {
     ASSERT_TRUE(wait_until_reusable());
-    estimator.set_depth(setting, false);
+    estimator.set_depth(setting);
     ++edit_id;
     const auto edit = estimator.estimate_depth(
       conditional_source.Get(), models::input_color_space::srgb, edit_id,
@@ -603,7 +603,7 @@ TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndC
   ASSERT_TRUE(wait_until_reusable());
   const auto changed_frame_id = forced_frame_id + 1u;
   // A simultaneous edit cannot hide a real scene change from the detector.
-  estimator.set_depth({3.0f, 1.0f}, false);
+  estimator.set_depth({3.0f, 1.0f});
   const auto changed = estimator.estimate_depth(
     changed_source.Get(),
     models::input_color_space::srgb,

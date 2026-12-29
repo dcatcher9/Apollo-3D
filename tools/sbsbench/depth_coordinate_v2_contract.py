@@ -35,7 +35,6 @@ class FieldLimits:
     row_step_cells: float  # two rows further apart than this are blended less, from twice as far not at all
     setting_total_maximum: float  # percent of the width, both eyes together
     setting_behind_maximum: float
-    window_multiplier_maximum: float
 
 
 @dataclass(frozen=True)

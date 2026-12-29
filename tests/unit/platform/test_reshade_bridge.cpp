@@ -48,7 +48,7 @@ TEST(ReShadeBridgeProtocol, RequiresVersionedIdentityAndCompleteSynchronizationH
            m.protocol_version = version + 1;
          },
          [](metadata_t &m) {
-           m.protocol_version = version - 1;  // Protocol 3: three slots.
+           m.protocol_version = version - 1;  // Protocol 4: the same bytes, another strength.
          },
          [](metadata_t &m) {
            --m.metadata_bytes;
@@ -167,8 +167,8 @@ TEST(ReShadeBridgeProtocol, PqTransferRequiresTenBitStorageAtThisProtocol) {
   metadata.color_transfer = transfer::pq;
   metadata.dxgi_format = 24;  // R10G10B10A2_UNORM
   EXPECT_TRUE(valid_metadata(metadata));
-  // Protocols 1-3 laid out three slots; no transfer of theirs is read.
-  for (const auto protocol : {1u, 2u, 3u, version + 1}) {
+  // No transfer of another protocol is read, of protocol 4 with its equal layout neither.
+  for (const auto protocol : {1u, 2u, 3u, 4u, version + 1}) {
     metadata.protocol_version = protocol;
     EXPECT_FALSE(valid_metadata(metadata)) << protocol;
   }
@@ -194,23 +194,25 @@ TEST(ReShadeBridgeProtocol, CapabilitiesBindToTheNonceTheyWereWrittenWith) {
   EXPECT_EQ(offsetof(shared_state_t, consumer_protocol), 156u);
   EXPECT_EQ(offsetof(shared_state_t, slots), 192u);
   EXPECT_EQ(sizeof(shared_state_t), 448u);
-  // A consumer's strength lives in what was padding and binds to its own nonce the same way.
+  // A consumer's strength binds to its own nonce the same way.
   EXPECT_EQ(offsetof(shared_state_t, strength_nonce), 160u);
   EXPECT_EQ(offsetof(shared_state_t, consumer_strength_milli), 168u);
   EXPECT_EQ(answered_strength_scale(7, 7, 1750), 1.f);
   EXPECT_EQ(answered_strength_scale(7, 7, 3500), 2.f);
   EXPECT_EQ(answered_strength_scale(7, 7, 2000), 2000.f / 1750.f);
-  EXPECT_EQ(answered_strength_scale(7, 7, 1500), 1500.f / 1750.f);
-  for (const std::uint32_t outside : {0u, 1499u, 3501u}) {
+  EXPECT_EQ(answered_strength_scale(7, 7, 1), 0.f);  // The smallest is exactly flat.
+  EXPECT_EQ(answered_strength_scale(7, 7, 2), 2.f / 1750.f);
+  EXPECT_EQ(answered_strength_scale(7, 7, 4800), 4800.f / 1750.f);
+  for (const std::uint32_t outside : {0u, 4801u}) {
     EXPECT_EQ(answered_strength_scale(7, 7, outside), 1.f) << outside;
   }
   EXPECT_EQ(answered_strength_scale(7, 6, 2500), 1.f);
   EXPECT_EQ(answered_strength_scale(0, 0, 2500), 1.f);
   EXPECT_EQ(strength_as_milli(1.75f), 1750u);
-  EXPECT_EQ(strength_as_milli(1.5f), 1500u);
-  EXPECT_EQ(strength_as_milli(3.5f), 3500u);
-  EXPECT_EQ(strength_as_milli(1.49f), 0u);
-  EXPECT_EQ(strength_as_milli(3.51f), 0u);
+  EXPECT_EQ(strength_as_milli(0.001f), 1u);
+  EXPECT_EQ(strength_as_milli(4.8f), 4800u);
+  EXPECT_EQ(strength_as_milli(0.f), 0u);
+  EXPECT_EQ(strength_as_milli(4.81f), 0u);
   EXPECT_EQ(strength_as_milli(std::numeric_limits<float>::quiet_NaN()), 0u);
   EXPECT_EQ(answered_capabilities(7, 7, consumer_accepts_pq), consumer_accepts_pq);
   // The declared protocol binds to its nonce the same way: a producer answers only a consumer that
@@ -313,9 +315,9 @@ TEST(ReShadeBridgeProtocol, FittedEyesAreCentredOnEvenRectangles) {
   }
 }
 
-TEST(ReShadeBridgeProtocol, FourSlotLayoutKeepsTheSharedHeaderAndRefusesThreeSlotProtocols) {
+TEST(ReShadeBridgeProtocol, FourSlotLayoutKeepsTheSharedHeaderAndRefusesEveryOtherProtocol) {
   using namespace ::reshade_bridge;
-  EXPECT_EQ(version, 4u);
+  EXPECT_EQ(version, 5u);
   EXPECT_EQ(slot_count, 4u);
   EXPECT_EQ(sizeof(metadata_t), 128u);
   EXPECT_EQ(sizeof(slot_t), 64u);
@@ -330,12 +332,13 @@ TEST(ReShadeBridgeProtocol, FourSlotLayoutKeepsTheSharedHeaderAndRefusesThreeSlo
   EXPECT_TRUE(same_protocol(448, magic, version, 128));
   EXPECT_FALSE(same_protocol(384, magic, 2, 120));  // A protocol 2 add-on.
   EXPECT_FALSE(same_protocol(384, magic, 3, 120));  // A protocol 3 (PQ) add-on.
+  EXPECT_FALSE(same_protocol(448, magic, 4, 128));  // A protocol 4 add-on: the same bytes, another strength.
   EXPECT_FALSE(same_protocol(448, magic, version + 1, 128));  // A later protocol of this size.
   EXPECT_FALSE(same_protocol(448, magic, version, 120));
   EXPECT_FALSE(same_protocol(448, 0, version, 128));
   EXPECT_FALSE(same_protocol(0, 0, 0, 0));  // A mapping still being initialised.
 
-  // A word from a later release says nothing, like the zero of an earlier one.
+  // A word this reader does not know says nothing, like zero.
   EXPECT_EQ(own_stereo_from(5), own_stereo_e::off);
   EXPECT_EQ(own_stereo_from(6), own_stereo_e::unsaid);
 
@@ -343,7 +346,7 @@ TEST(ReShadeBridgeProtocol, FourSlotLayoutKeepsTheSharedHeaderAndRefusesThreeSlo
   slot_t slot;
   slot.cursor_plane_flags = cursor_plane_present;
   slot.ui_parallax_uv = 0.005f;
-  for (const auto earlier : {1u, 2u, 3u}) {
+  for (const auto earlier : {1u, 2u, 3u, 4u}) {
     metadata.protocol_version = earlier;
     EXPECT_FALSE(valid_metadata(metadata)) << earlier;
     float value = 1.0f;
@@ -766,18 +769,20 @@ TEST_F(ReShadeBridgeGpu, WritesItsStrengthForItsOwnNonceAndFollowsAChangeWithout
   EXPECT_EQ(state->consumer_nonce, nonce);
   EXPECT_EQ(state->consumer_strength_milli, 2500u);
   EXPECT_EQ(protocol::answered_strength_scale(nonce, state->strength_nonce, state->consumer_strength_milli), 2500.f / 1750.f);
-  // Both ends count together. A small setting asks for the add-on's smallest strength: less than
-  // that would ask for nothing and show the game's own strength, which is more.
+  // Both ends count together, over the whole range. A flat setting asks for the smallest strength:
+  // zero would ask for nothing and show the game's own.
   struct {
     stereo_depth::setting_t setting;
     std::uint32_t milli;
   } const cases[] {
-    {{5.f, 0.f}, 2000u}, {{4.f, 1.f}, 2000u}, {{4.9f, 3.1f}, 3200u}, {{8.f, 0.f}, 3200u}, {{3.75f, 0.f}, 1500u}, {{0.f, 3.1f}, 1500u}, {{0.f, 0.f}, 1500u},
+    {{5.f, 0.f}, 2000u}, {{4.f, 1.f}, 2000u}, {{4.9f, 3.1f}, 3200u}, {{8.f, 0.f}, 3200u}, {{12.f, 0.f}, 4800u}, {{8.9f, 3.1f}, 4800u}, {{1.f, 0.f}, 400u}, {{0.f, 3.1f}, 1240u}, {{0.1f, 0.f}, 40u}, {{0.f, 0.f}, 1u},
   };
   for (const auto &[setting, milli] : cases) {
     bridge->set_depth(setting);
     EXPECT_EQ(state->consumer_strength_milli, milli) << setting.front << " in front, " << setting.behind << " behind";
     EXPECT_EQ(protocol::answered_volume(nonce, protocol::read_strength(*state)), 100u);
+    // The add-on is exactly flat at 0 and nowhere else.
+    EXPECT_EQ(protocol::answered_strength_scale(nonce, state->strength_nonce, state->consumer_strength_milli) == 0.f, setting.total() == 0.f) << milli;
   }
 
   // A value another writer left behind is put right by the next frame's call.
@@ -803,7 +808,7 @@ TEST_F(ReShadeBridgeGpu, AdvertisesPqBeforeItsNonceAndImportsAPqGeneration) {
   EXPECT_EQ(protocol::answered_capabilities(state->consumer_nonce, state->capability_nonce, state->consumer_capabilities), protocol::consumer_accepts_pq);
   EXPECT_EQ(protocol::answered_protocol(state->consumer_nonce, state->capability_nonce, state->consumer_protocol), protocol::version);
 
-  // A generation declaring protocol 3, PQ's three-slot protocol, is never presented.
+  // A generation declaring protocol 4, whose layout is the same, is never presented.
   ASSERT_TRUE(new_generation(DXGI_FORMAT_R10G10B10A2_UNORM, protocol::transfer::pq, source_width, height, protocol::version - 1));
   const auto codes = pixels(0xC00003FF, 0xFFF00000);
   publish_pixels(1, codes.data(), packed_width * sizeof(std::uint32_t));
@@ -1514,6 +1519,7 @@ TEST_F(ReShadeBridgeGpu, RefusesAnAddOnOfAnotherProtocolByNameWithoutWritingItsM
   for (const auto &[bytes, protocol_version, metadata_bytes] : {
          std::array<std::uint32_t, 3> {384, 2, 120},  // Protocol 2: three slots, SDR and scRGB.
          std::array<std::uint32_t, 3> {384, 3, 120},  // Protocol 3: three slots, PQ.
+         std::array<std::uint32_t, 3> {448, 4, 128},  // Protocol 4: this size, another strength.
          std::array<std::uint32_t, 3> {448, protocol::version + 1, 128},  // A later protocol of this size.
        }) {
     earlier(bytes, protocol_version, metadata_bytes);
@@ -1527,7 +1533,7 @@ TEST_F(ReShadeBridgeGpu, RefusesAnAddOnOfAnotherProtocolByNameWithoutWritingItsM
     // No nonce, capability or slot word was written into another release's layout.
     EXPECT_EQ(std::memcmp(before.data(), state, bytes), 0) << protocol_version;
     // Each refusal names both protocols and what to install.
-    EXPECT_TRUE(log_checker::line_contains("test_sunshine.log", "ReShade SBS: the Game 3D add-on in process " + std::to_string(GetCurrentProcessId()) + " speaks export protocol " + std::to_string(protocol_version) + " (" + std::to_string(bytes) + "-byte mapping); this host speaks protocol 4 (448 bytes, 4 export slots). Install the add-on of this Sunshine 3D release"))
+    EXPECT_TRUE(log_checker::line_contains("test_sunshine.log", "ReShade SBS: the Game 3D add-on in process " + std::to_string(GetCurrentProcessId()) + " speaks export protocol " + std::to_string(protocol_version) + " (" + std::to_string(bytes) + "-byte mapping); this host speaks protocol 5 (448 bytes, 4 export slots). Install the add-on of this Sunshine 3D release"))
       << protocol_version;
   }
 

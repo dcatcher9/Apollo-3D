@@ -35,8 +35,8 @@ The control test compiles the production control writer, parser and callback que
 `ControlTelemetryTest.c`, checking Game provider capability negotiation, exact mode-request bytes,
 provider-status validation and delivery, and telemetry subscription bounds and coalescing.
 The required `client-depth` stage runs `HostSbsDepthControlTest.c` against the client's native code:
-capability gating, the exact bytes of the question and of the 3D depth, and which answers of the host
-it takes. The host's stage checks the same bytes from its side, the range of the depth setting, and
+capability gating, how far the depth goes on each host, the exact bytes of the question and of the 3D
+depth, and which answers of the host it takes. The host's stage checks the same bytes from its side, the range of the depth setting, and
 that it ignores the strength messages of released clients. When the
 client's tracked stream-gamma core patch is present, the gate prepares it with the idempotent Gradle
 task before compiling native fixtures. The gamma fixture exercises the production request writer

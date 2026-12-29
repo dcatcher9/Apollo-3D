@@ -44,7 +44,7 @@ flowchart LR
     LIMIT["Reach of near things, narrow gaps closed"]
     PLACE["Near things larger, background pulled in"]
     EYES["One slope-limited field per eye"]
-    LOOKUP["Exact lookup, at most 13 reads"]
+    LOOKUP["Exact lookup, at most 14 reads"]
     LETTERS["Letters: one flat piece per text"]
     COLOR["One native linear-color sample"]
     ENCODE["Packed SBS and NVENC"]
@@ -100,8 +100,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 57 | `2d908f688fc84f146dd631f5018267f06a9f7f78ff6a37603efdb4d164db0059` |
-| `parallax_v2_live_renderer` | 2 | `1f5f080f8c690364de180271dd7991e881bcc4115e28ee95eaa78248be54cf78` |
+| `parallax_v2_producer` | 39 | `cd51cca05d503cdb8aa637c6efaf356a4c16d26e3a000829b2c2e0fe58a98286` |
+| `parallax_v2_live_renderer` | 2 | `7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -113,10 +113,10 @@ The contract admits the following production calibration:
 | Production composite | `prod_dav2_zipdepth_c2x_high_opset18` |
 | Internal DAV2 output shapes | 12 landscape shapes, their portrait transposes and one square in [Authenticated resolution fitting](#authenticated-resolution-fitting). The [Q1920 hybrid](host-sbs-prod-zipdepth-convex2x.md#q1920) resizes the fused image to a patch-aligned 0.6875× ViT input. |
 | Fused public/analysis/live shapes | Exactly twice each internal width and height |
-| Shift of one eye | at most `0.1125` of the picture's width |
+| Shift of one eye | at most `0.18` of the picture's width |
 | Horizontal slope per cell | `1.0` on the covered side, `0.5` on the uncovered side |
 | Two rows of an eye's field | blended evenly up to `4.0` cells apart, from `8.0` on the closer one alone |
-| [Depth setting](#depth-setting) | In front `0` to `8.0`, Behind `0` to `3.1`, together at most `8.0` |
+| [Depth setting](#depth-setting) | In front `0` to `12.0`, Behind `0` to `3.1`, together at most `12.0` |
 
 The embedded DAV2 bytes and calibration, composite ONNX bytes, ZipDepth checkpoint, engine recipe,
 preprocessing profile and shader closure, internal/public tensor relation, ordered producer closure,
@@ -140,40 +140,65 @@ fields and one state record come out. It has no other input than the depth, the 
 network saw, the picture's time and the [depth setting](#depth-setting). The constants stand in
 the shaders named here, each of which says at its head what it does.
 
-`B = In front + Behind`, `P = Behind`, both in percent of the picture's width between the two eyes.
+`B = In front + Behind` and `P = Behind`, both in percent of the picture's width between the two eyes.
+From its far end to where its near things begin a scene gets the depth `D = A / sqrt(1 + (A / 16)^2)`
+with `A = B / 1.15` (`include/scene_depth.hlsl`): 96 % of `A` at 5, 92 % at 8 and 84 % at 12.
 
-1. **Calm** (`depth_field_range_cs.hlsl`). The network's depth trembles. Where a neighbourhood
-   of about 24 cells hardly changes, the depth follows with a time constant of 0.4 s; where it
-   changes much, at once. A single place follows at once too where the picture has changed there
-   as well: more than 3 of 255 between the means over 4 x 4 cells of this picture and of the
-   last one with a depth of its own. The means are signed, so film grain cancels out. A thing that
-   moves therefore leaves nothing of its depth behind. At a cut the depth is simply taken. A
-   value that is not finite is replaced by the kept one, everything else is held to 0..50.
+1. **Calm** (`depth_field_range_cs.hlsl`). The network's depth trembles, so where the picture
+   stands still the depth follows with a time constant of 0.4 s. The kept depth belongs to a
+   picture, and a small copy of that picture, one grey value per 4 x 4 cells, is kept with it. The
+   16 depths and their grey value follow by one weight, so no depth is left behind without the
+   picture that says so. The less alike the picture and the copy are in 32 x 32 cells and a little
+   around them, the faster both follow, and at once from 0.4 less than fully alike. What moves
+   therefore takes its relief along, and slow movement adds up until it counts.
+   How alike they are is measured on products of grey values beside each other, less their mean, so
+   neither another light nor film grain, which is every value's own, is another picture. What a
+   value has for itself counts only beyond what grain can be, about 5 of 255: then it is a fine
+   texture. A subtitle or a film's bar stands still and must not hold back what moves beside it: so
+   strong structure hardly counts more than moderate one, and black values do not count. A bar may
+   end inside the 4 x 4 cells of a value, so the values beside black ones count only where there is
+   nothing else, as in letters on black.
+   The depth also follows at once where it changes much over a neighbourhood of about 24 cells, and
+   at a single place where the picture has changed with it. There another light does count: from 3
+   of 255 on, fully at 6. Weaker changes of the depth are mostly tremble and count for less than
+   their share. No movement is estimated. At a cut the depth is simply taken. A value that is not
+   finite is replaced by the kept one, everything else is held to 0..50.
 2. **Cut** (`depth_field_cut_cs.hlsl`). The picture itself decides, not the depth, on about
    48 x 27 points. More than 0.3 of the picture finds no similar piece within five points of the
    picture before; this share and the change of the colours are both more than 1.5 times what they
    were in the last 0.3 s; and the pictures differ by more than 5 of 255 on average. A cut resets
-   the calming, the range and the pull-in in the same picture. The state counts the cuts, and the
+   the calming and the range in the same picture. The state counts the cuts, and the
    [letters](#letters) follow that count.
 3. **Range** (`depth_field_range_cs.hlsl`). One fixed stereo camera: `t = (depth - F) / N`.
-   The far and the near tail are the means of the farthest and the nearest 5 % of every third
-   cell; black points say nothing about a scene and are left out. `F` is the far tail and
+   The far and the near tail are the means of the farthest and the nearest 5 % of every fourth
+   cell each way; black points say nothing about a scene and are left out. `F` is the far tail and
    `N = max(2.5, sqrt(4 (near - F)))`, so a scene with more range gets nearer near things, but
    only with the root of it. The page factor `a` falls to 0 on a picture without depth of its own,
    such as a document, and is 1 in every real scene. All three follow over one second and jump at
    a cut.
 4. **Layout** (`depth_field_shape_cs.hlsl`). One curve for every picture,
    `y = t - 0.32 sin(2 pi t) / (2 pi)`, straight on beyond both ends: the middle of a scene gets a
-   third more depth, its two ends a third less.
-5. **Shapes** (`depth_field_shape_cs.hlsl`, `depth_field_shape_solve_cs.hlsl`). A correction `c`,
-   solved over the whole picture, makes weak sideways slopes inside surfaces stronger. Outlines
-   hold it at zero on both sides, so rims and background stay where the curve puts them, and
-   nothing is asked for up and down, because that bends upright lines. `r c` is added with
-   `r = sqrt(5 / B)` between 0.5 and 2: roundness follows the setting more gently than depth does.
-   The near end approaches 1.25 exponentially. Below 0.02 the result becomes
-   `0.02 exp((y - 0.02) / 0.02)` so points beyond the far tail still respect **Behind**.
-6. **Shift.** `d = B a y / 1.15 - P a` in percent for both eyes together, and
-   `s = d * window / 200` for one eye as a share of the width. This is `Base`.
+   third more depth, its two ends a third less. Before that `t` is raised where a thin near thing
+   sags. A thing is hardly deeper than it is wide, yet the network lets a wrist or a pole fall off
+   towards one outline, and then one eye sees it wide and the other one narrow. Where a thing has an
+   outline on both sides and stands in front of both, its shift falls from its nearest part by at
+   most 0.04 cells per cell. This holds in full up to 3% of the picture's width and no longer from 6%
+   on, so broad things keep their shape. A thing counts as wide as its widest part, less half a cell
+   for every row to there, so an arm turns into a body without a seam.
+5. **Shapes** (`depth_field_shape_cs.hlsl`). A correction `c`, [solved](#one-solver) over the whole
+   picture on every second cell, makes weak slopes inside surfaces stronger, sideways and up and
+   down alike, so what is round stays round. Outlines hold it at zero on both sides, so rims and
+   background stay where the curve puts them. A floor or a ceiling is no shape: where all slopes up
+   and down within about 60 cells go the same way nothing is asked for, because what stands there
+   would be dragged along. `r c` is added with `r = 4.5 ln(1 + 0.6 B) / D`: the nearer a body
+   stands, the rounder the same relief looks, so roundness follows the setting more gently than
+   depth does. There is no near end. What comes nearer than 1 goes on coming nearer, only ever more
+   slowly: a surface `x` beyond it stands at `1 + 0.3 ln(1 + x / 0.3)`, and shapes that stand out
+   from it by `x` by `0.4 ln(1 + x / 0.4)`, so a face in front of everything keeps its relief.
+   Below 0.02 the result becomes `0.02 exp((y - 0.02) / 0.02)` so points beyond the far tail still
+   respect **Behind**.
+6. **Shift.** `d = D a y - P a` in percent for both eyes together, and `s = d / 200` for one eye as a
+   share of the width. This is `Base`.
 
 When fewer than half the sampled depths are finite the picture publishes `authorised = 0`
 and is drawn flat. The depth-health record counts it. The range, picture and cut counts
@@ -184,26 +209,49 @@ and the depth owner's clock stay unchanged. The next valid picture starts a fres
 An output place looks into the source at `x = u -+ s + m(u, v)` and `y = v + n(u, v)`, with `m` and
 `n` the same in both eyes. They are always on and grow with the setting.
 
-- `depth_field_pull_cs.hlsl` solves `m`. Near things are drawn 2 to 7 % wider, narrow ones most.
-  At an outline the background comes in by as much as the eyes would otherwise uncover beside it,
-  but from each side by at most half the width of the thing in front, so that the two sides do not
-  cross behind something thin. Everything nearer than the middle of the depths within 8 cells counts
-  as that thing. An outline is a step of about one cell in shift from one cell to the next (0.6 to
-  1.2); the steep rim of a round thing is none.
+- `depth_field_pull_cs.hlsl` solves `m`. A surface asks to be 2 % wider for every percent it stands
+  in front of the far end, and gets a little more than half of that, narrow things more. The percent
+  are those of `A`: size goes on evenly with the setting where the depth slows down.
+  At an outline the background comes in by a share of what the eyes would otherwise uncover beside
+  it. The share is `(1 + a^4 + b^4 + c^4)^(-1/4)`. `b` is that step against half the width of the thing in
+  front, because the two sides must not cross behind something thin; everything nearer than the
+  middle of the depths within 8 cells counts as that thing. `a` is what both sides of a gap between
+  two near things ask for against a quarter of the gap. `c` is `D / 6`: what lies behind is bent
+  along with it, so a deep scene brings in a smaller share. So nothing is cut off: an outline that asks
+  for more and more comes closer and closer to all there is. An outline is a step of about one cell
+  in shift from one cell to the next (0.6 to 1.2); the steep rim of a round thing is none.
   Inside surfaces a cell keeps its width. At the picture's own sides `m` keeps both eyes filled,
   which is why a flat picture with something Behind is moved by up to half a percent there.
-- `depth_field_height_cs.hlsl` solves `n`. Near things are drawn 4 to 5 % taller, each about its
-  own middle, and what lies around gives way softly.
+- `depth_field_height_cs.hlsl` solves `n`. Near things are drawn about 1.5 % taller for every percent
+  of depth from the far end, each about its own middle, and what lies around gives way softly.
 
-Both are solved on every fourth cell; `m` goes on from the last picture's answer and is solved from
-nothing where a scene begins. `m` is then taken to every second and to every single cell with a few
-sweeps each, because a small error in it is seen as a step in the outline.
+Solving `m` and `n` afresh has a price: the depth beside an outline trembles, and the still
+surroundings would sway with it in both eyes alike, which no measure of the disparity shows. Both
+are therefore compared with the ones used last, on every fourth cell, in means over 32 x 32 cells.
+Where one has moved by little it follows with a time constant of 0.4 s, and at once from 6 cells
+on. What is held back is smooth and at most about 1.5 cells, or 4 of 3840 pixels. After a cut and
+with another setting both are simply taken.
+
+### One solver
+
+`depth_field_solve_cs.hlsl` solves all three equations, for `c`, `m` and `n`, from nothing on every
+picture, so a thing that moves is drawn as large as one that stands still. A few turns settle on a
+grid what is near, coarser grids what is far. It begins on a grid of a few hundred cells and goes on
+to finer and finer ones, each visited together with all the coarser ones below it: up to every second
+cell for `c`, up to every fourth for `m` and `n`. The coarsest grid gets twenty turns on every visit.
+Their steps go further the longer the grid is, because a wide window takes longer to settle. `m` is
+then taken to every second and to every single cell with eight turns each, because a small error in
+it is seen as a step in the outline.
+
+A group of threads holds 32 x 32 cells and writes the inner 16 x 16, so all the turns on a grid are
+one pass. Within a stage the passes that do not need each other stand side by side
+(`chain_t::order`), and the card works on them at the same time.
 
 ### The state record
 
-`ParallaxState` holds 24 words (`DepthFieldState`): the contract tag, `authorised`, the pictures and
+`ParallaxState` holds 23 words (`DepthFieldState`): the contract tag, `authorised`, the pictures and
 cuts seen, the time of the picture this depth is of, far end, scale and page factor, the raw tails and
-the figures of the cut test, and the setting and window multiplier the fields were made with. A
+the figures of the cut test, and the setting the fields were made with. A
 picture whose depth is reused keeps the fields and the state of the picture the depth was made
 from, so the state's clock names the depth's owner. When only the setting changed, the fields are
 made again and the clock stays.
@@ -601,27 +649,47 @@ its engine recipe and its preprocessing profile.
 ## Depth setting
 
 Two numbers in percent of the picture's width between the left and the right picture
-(`src/stereo_depth.h`): **In front** says where the nearest things of a scene stand, **Behind** where
-its far end lies. The scene's shape between them is fixed. 0 and 0 is the untouched flat picture.
+(`src/stereo_depth.h`): **In front** says about where the nearest things of a scene stand, **Behind**
+where its far end lies. The scene's shape between them is fixed. 0 and 0 is the untouched flat picture.
 
 | | Range | Default |
 |---|---|---|
-| In front | 0 to 8.0 in steps of 0.1 | 5.0; on a screen wider than 3.56 m `5.0 * 3.56 / width` |
+| In front | 0 to 12.0 in steps of 0.1 | 5.0; on a screen wider than 3.56 m `5.0 * 3.56 / width` |
 | Behind | 0 to 6.3 % divided by the screen's width in metres, at most 3.1 | 0 |
 
-Both together are at most 8. The far limit is the distance between two eyes on the real screen:
-beyond it they would have to turn outwards. While the width is unknown Behind ends at 1.7. The
-limit is a rule for what a control offers and for what a picture uses, not for what is stored.
+Both together are at most 12: on a screen 3.56 m wide the nearest things then stand at a seventh of
+the way from the eyes to the screen, and much nearer than that eyes do not follow. The far limit is the
+distance between two eyes on the real screen: beyond it they would have to turn outwards. While the
+width is unknown Behind ends at 1.7. The limits are rules for what a control offers and for what a
+picture uses, not for what is stored.
 
-How a scene follows the two numbers, mean of nine scenes, percent of the width between the eyes:
+Four things grow with the setting: depth, the size of near things, how far the background comes in
+beside them, and roundness. Each has a curve of its own, because they differ in what they give and in
+what they cost, and no one of them may spoil the picture while the others still have something to give.
+Towards the top it is the depth that tears outlines and smears the sides, and things hardly look nearer
+for it, so it slows down. The background that comes in is bent, so its share falls. Size gives the most
+nearness for the least damage and goes on evenly. Roundness costs next to nothing and comes early.
+How a scene follows, mean of 24 pictures. Depth is in percent of the width between the eyes.
+Covered is the share of what the eyes would uncover beside a near thing that the background covers.
+Relief is what stands out of a near surface within 49 cells, as felt on a 3.56 m screen from 2 m
+against 5 / 0: the nearer a body stands, the rounder the same relief looks.
 
-| In front / Behind | far | middle | near | near things larger, wide / high |
-|---|---|---|---|---|
-| 1 / 0 | 0.03 | 0.45 | 0.90 | 1.1 / 0.8 % |
-| 3 / 0 | 0.08 | 1.35 | 2.66 | 3.0 / 2.8 % |
-| 5 / 0 | 0.14 | 2.25 | 4.39 | 3.9 / 4.0 % |
-| 8 / 0 | 0.23 | 3.59 | 6.98 | 5.2 / 4.0 % |
-| 5 / 1.7 | -1.51 | 1.31 | 4.16 | 4.4 / 4.0 % |
+| In front / Behind | far | middle | near | near things larger, wide / high | covered | relief |
+|---|---|---|---|---|---|---|
+| 1 / 0 | 0.05 | 0.45 | 0.89 | 0.8 / 1.3 % | 38 % | 0.67 |
+| 2 / 0 | 0.11 | 0.89 | 1.76 | 1.6 / 2.5 % | 34 % | 0.89 |
+| 3.5 / 0 | 0.22 | 1.56 | 3.02 | 2.9 / 4.4 % | 33 % | 0.99 |
+| 5 / 0 | 0.33 | 2.20 | 4.23 | 4.0 / 6.2 % | 37 % | 1 |
+| 8 / 0 | 0.58 | 3.39 | 6.42 | 6.2 / 10.0 % | 35 % | 0.98 |
+| 12 / 0 | 0.91 | 4.71 | 8.78 | 8.9 / 14.9 % | 33 % | 0.94 |
+
+With Behind the same scene stands farther back, and the rest is that of the same sum.
+
+Nothing lies farther than Behind, and 0 and 0 is flat. In front is where the near things of a scene
+stand and no wall: the very nearest may come a little closer, and from about 8 on they stay short of
+it, because the depth slows down. So with 0 in front and something behind they may still stand
+slightly in front of the screen. How far they may go is
+[the evaluator's rule](../tools/sbsbench/METRICS.md#renderer-and-state-conformance).
 
 Every screen has one pair for Host 3D and one for Game 3D. Whoever presents a live conversion owns
 them and may change them while the conversion runs.
@@ -634,21 +702,23 @@ them and may change them while the conversion runs.
   encrypted control message `0x300E`, version 4, has six bytes: the version, the mode (0 for Host
   3D, 1 for Game 3D) and two little-endian `u16`, In front and Behind in tenths of a percent. A
   client sends both modes when it connects and one at every change; the host does not answer. It
-  announces the message as `a=x-ss-video.hostSbsDepthLayoutVersion:1`. Earlier versions carried
-  other quantities and are ignored; the older announcements stay because released clients offer
-  Focus only when they see them.
+  announces the message as `a=x-ss-video.hostSbsDepthLayoutVersion:1` and, in tenths of a percent,
+  how far both depths go together as `a=x-ss-video.hostSbsDepthTotalMax:120`. It drops a message
+  beyond that, so a client shows and sends no more than the host names, and no more than 8.0 where
+  it names nothing. The number has its own line because released clients take only version 1.
+  Earlier versions of the message carried other quantities and are ignored; the older announcements
+  stay because released clients offer Focus only when they see them.
 - Convert Video uses 5.0 and 0. The evaluator uses the same unless `--depth-front` and
   `--depth-behind` say otherwise.
 
-For an authenticated Chromium video rectangle, and for the client rectangle of a registered video
-player or of a Game 3D text game, the depth is multiplied by
-`min(1.5, sqrt(source_width / ROI_width))`, taken from the captured frame. All other inputs use 1,
-so also an ordinary game or program in a window: nothing says that its window shows a picture.
+The numbers are percent of the analysed picture's own width. So a video in a window looks exactly
+like the same video on the whole screen, only smaller, and its depth on the screen is smaller with it.
 
 A Game 3D export keeps its own 3D. The add-on is given `2.0 * (In front + Behind) / 5.0` as its
-strength, held to the 1.5 to 3.5 the add-on accepts, so the default setting asks for `2.0` and a
-game never becomes flat through the setting. A text game converted by this pipeline uses the
-setting like any other picture.
+[strength](reshade-sbs.md#protocol-and-consumer-declarations), over the whole range of the setting: it
+multiplies the strength set in the game, the default asks for `2.0`, and 0 and 0 is flat. The two
+numbers are therefore no percent of the picture's width in a game. A text game converted by this
+pipeline uses the setting like any other picture.
 
 Changing the setting asks for a new depth root even on a paused capture or an unchanged video
 region, but never for a new inference. While the estimator is busy the latest value stays
@@ -668,15 +738,15 @@ something or inventing missing pixels. Sunshine 3D invents nothing. Five rules b
 
 | Rule | Value |
 |---|---|
-| Shift of one eye | 0.1125 of the picture's width |
+| Shift of one eye | 0.18 of the picture's width |
 | Reach of a near thing's shift beyond it | 2 cells all round |
 | Gap above or below that goes along with near things | up to 12 rows between two of them, up to 6 between one and the picture's edge |
 | Slope per cell beside a near thing | 1 where it covers the background, 0.5 where background is uncovered |
 | Between two rows of an eye's field | even up to 4 cells apart, from 8 cells on the closer row alone |
 
-The first is a guard and one fixed number in every program: a full picture uses at most 0.077
-of it, a picture in a small window up to 0.108. It does not flatten the setting's upper end. In
-steps of 0.5 from 0 to 8 no scene of a 35-scene set stopped responding.
+The first is a guard and one fixed number in every program: 24 pictures use at most 0.091 of it.
+It does not flatten the setting's upper end: in steps of 0.5 from 0.5 to 12 the depth, the size and
+the relief of near and middle things went on growing in each of them.
 
 The reach is there because the network's outline often lies a little inside the thing. More of it
 carries a strip of background along that is seen as a second edge. A narrow gap between near things
@@ -868,10 +938,11 @@ These replays exclude network transmission and headset presentation.
 Each eye asks its own field where an output place comes from: `out(x) = x - eye_sign * field(x)`.
 Between two columns the field is a straight line. A read takes the two columns around the present
 guess and solves that line. If the answer lies between them it is exact and the search ends;
-otherwise it goes on there, and from the fifth read on the range that is left is halved. At most 13
+otherwise it goes on there, and from the fifth read on the range that is left is halved. At most 14
 reads, 2.1 to 2.5 on average, and never more than 0.004 pixels off at 3840 on fields built to be as
-bad as possible. The row comes from the field of shown rows. The renderer then takes one
-linear-filtered sample from the original source texture.
+bad as possible. The range is 1.07 times the [shift of one eye](#limits-at-outlines) to both sides, so
+twice that limit would take one read more. The row comes from the field of shown rows. The renderer
+then takes one linear-filtered sample from the original source texture.
 
 There is no forward owner, multi-root visibility choice, inpaint pass, or synthetic internal fill
 of the scene. Only samples outside the finite source rectangle clamp to its nearest edge; the
@@ -881,8 +952,8 @@ diagnostic mask reports that source-boundary condition rather than internal diso
 The fields of an ROI remain local to the selected window-region analysis rectangle. Its integer
 tensor-content rectangle maps back to the complete uncropped source ROI, and the renderer converts
 the field to source units by multiplying it by `ROI_width / source_width`. A half-width video has
-about 71% of the full-width depth, because the setting is multiplied for smaller regions. Color is
-always sampled from the original full captured frame; the crop is never stretched back over it.
+half of the full-width depth, as it has half of the size. Color is always sampled from the original
+full captured frame; the crop is never stretched back over it.
 
 Renderer geometry is mode-scoped after common state, mode, and reserved-word authentication. The
 full-source path ignores dormant ROI floats and tensor-content words and does not query the depth
@@ -1230,7 +1301,7 @@ stream flat; it never hides a broken wrapper by replaying the source graph.
 The GPU selects the depth branch without a CPU decision fence. Once CUDA has completed the joined
 root and unmaps, D3D submits the complete depth, history and subtitle publication. Only after that unit does the host enqueue a compact completion snapshot. The existing
 CBRG/RQST transaction, history-owner record, SCT6 identity, V2 state and depth-frame
-state share a 146-word/584-byte receipt. One D3D event covers it. SCT6 starts at
+state share a 145-word/580-byte receipt. One D3D event covers it. SCT6 starts at
 word 74 and ParallaxState at word 106. An 8-word tagged depth-health section
 (`DepthHealthState`) is copied on every publication. An eight-word cumulative-outcome
 section is copied when the diagnostics-enabled outcome buffer exists. There is no additional shader,
@@ -1474,7 +1545,7 @@ matching the actual engine artifact/SHA and active-engine manifest; missing/null
 legacy downgrade is rejected. Canonical trace and metadata filenames, exact keys and schemas,
 timeline hash, analysis generation, domain tag, and the near-identical and GPU-trace source
 closures are also authenticated. Verification failures print their specific reason to stderr and exit nonzero.
-The current harness schemas are control `32`, treatment `31`; fused single-high diagnostics use
+The current harness schemas are control `34`, treatment `33`; fused single-high diagnostics use
 schema `2`.
 
 Ring schema 6, contract schema 8 and decoded trace schema 10 bind the 122-word record.
@@ -1706,12 +1777,13 @@ timer-boundary shift for a regression.
 `depth_preprocess_gpu` includes the calibrated RGB-to-NCHW work and GPU-undecided tile comparison
 against the retained matched source. ROI samples therefore appear in that timer
 without a separate live crop allocation or copy.
-The depth passes report one interval per stage: `depth_field_cut_gpu`, `depth_field_range_gpu`,
-`depth_field_shape_gpu`, `depth_field_limit_gpu`, `depth_field_pull_gpu`, `depth_field_height_gpu`
-and `depth_field_eyes_gpu`. `depth_history_gpu` covers copying the three padded NCHW planes into
-model-input history and publishing the depth owner and health. `depth_parallax_gpu` spans all of
-them. The cadence diagnostics report
-`roi_direct_inputs/dump_copies`; the first counts admitted direct ROI inputs, while the second can
+The depth passes report one interval per stage: `depth_field_scene_gpu` (cut, calm and range),
+`depth_field_shape_gpu`, `depth_field_limit_gpu`, `depth_field_place_gpu` (sideways, up and down)
+and `depth_field_eyes_gpu`. The passes of a stage overlap, so nothing smaller has a time of its own.
+`depth_history_gpu` covers copying the three padded NCHW planes into model-input history and
+publishing the depth owner and health. `depth_parallax_gpu` spans all of them. The cadence
+diagnostics report `roi_direct_inputs/dump_copies`; the first counts admitted direct ROI inputs,
+while the second can
 increase only for an explicit Dump 3D diagnostic reconstruction after live timing has closed.
 
 `depth_parallax_subtitle_gpu` covers the text observation, and the enclosing
@@ -2430,8 +2502,9 @@ profile. A transposed grid that disagrees with the selected domain fails authent
 - 98 % of 1200 clear cuts in 13 films are found in the very picture. A missed one leaves the depth
   0.1 to 0.4 % of the width off, and it settles within a second. A false one, about one in 37 s and
   almost always in flashes, lets the depth and the letters jump to their new place.
-- Thin things that move fast lose part of their depth for about two pictures, because the calming
-  looks at a neighbourhood of 24 cells.
+- The calming sees movement only in the picture. Where a surface and its surroundings have no
+  structure at all, its relief lags behind when it moves. So does the depth of a thin thing that is
+  as bright as what is behind it.
 - Flat drawings and patterns get less depth from the page factor.
 - The ROI route uses at most one current-output region. Chromium accessibility exposes a semantic
   element box, not exact composited visibility. When that route is unavailable, the generic

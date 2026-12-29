@@ -1476,8 +1476,7 @@ namespace platf::dxgi {
                   << sbs_reprojection_v2_live_source_closure_sha256
                   << ", in front "sv << est.depth_setting.front
                   << " %, behind "sv << est.depth_setting.behind
-                  << " %, window multiplier "sv << est.window_multiplier
-                  << ", model shape "sv << est.raw_width << 'x' << est.raw_height
+                  << " %, model shape "sv << est.raw_width << 'x' << est.raw_height
                   << ", live field "sv << est.field_width << 'x' << est.field_height
                   << ")."sv;
               } else {
@@ -1934,7 +1933,7 @@ namespace platf::dxgi {
                     }
                   }
                 }
-                depth_estimator->set_depth(requested_setting, text_game_text.uses_host_depth() || matched_candidate_slot->attribution.video_player);
+                depth_estimator->set_depth(requested_setting);
                 auto submitted = depth_estimator->estimate_depth(
                   matched_candidate_slot->analysis_input_srv(),
                   input_color_space,
@@ -2914,7 +2913,6 @@ namespace platf::dxgi {
             e.native_planes_written = !rgb && output_conversion_required;
             e.packed_texture = final_sbs_texture;
             e.depth_setting = est.depth_setting;
-            e.window_multiplier = est.window_multiplier;
             e.repeat=repeat_matched_output; e.watermark_before=test_watermark_at_entry;
             e.actual_draw_pixel_source=repeat_matched_output ? 0u : draw_colour.pixel_source_frame_id; e.flat=presentation_output == presentation_output_e::flat;
             e.cached_current_colour=cached_current_color_warp; e.watermark_after=drawn_source_order.last_drawn();
@@ -3114,7 +3112,6 @@ namespace platf::dxgi {
                     sbs_reprojection_v2_live_source_closure_sha256 :
                     std::string {};
                 dump_frame.depth_setting = est.depth_setting;
-                dump_frame.window_multiplier = est.window_multiplier;
                 dump_frame.color_space = dump_attribution.color_space;
                 dump_frame.depth_model = est.raw_model_provenance ?
                                            est.raw_model_provenance->depth_model :

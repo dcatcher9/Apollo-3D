@@ -446,7 +446,7 @@ TEST(OfflineSbsWireContractTest, WholeClipCarriesOneDepthInRange) {
     ) << invalid["resolved_runtime"].dump();
   };
   expect_rejected([](auto &runtime) {
-    runtime["depth_front"] = 8.1;
+    runtime["depth_front"] = 12.1;
   });
   expect_rejected([](auto &runtime) {
     runtime["depth_front"] = -0.1;
@@ -455,6 +455,7 @@ TEST(OfflineSbsWireContractTest, WholeClipCarriesOneDepthInRange) {
     runtime["depth_behind"] = 3.2;
   });
   expect_rejected([](auto &runtime) {
+    runtime["depth_front"] = 9.0;
     runtime["depth_behind"] = 3.1;
   });
   expect_rejected([](auto &runtime) {

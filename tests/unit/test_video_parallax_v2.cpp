@@ -18,7 +18,7 @@ TEST(ParallaxV2ContractTest, LiveModelResolverPinsAuthenticatedProductionIdentit
 
 TEST(ParallaxV2ContractTest, OnlyACompleteStateRecordIsValid) {
   namespace v2 = models::depth_coordinate_v2;
-  const auto state = host_sbs_test::depth_state({4.5f, 1.0f}, 0x1'0000'0002u, 1.25f);
+  const auto state = host_sbs_test::depth_state({4.5f, 1.0f}, 0x1'0000'0002u);
   ASSERT_TRUE(v2::state_words_are_valid(state));
   EXPECT_TRUE(v2::state_is_authorised(state));
   EXPECT_EQ(v2::state_clock(state), 0x1'0000'0002u);
@@ -49,10 +49,8 @@ TEST(ParallaxV2ContractTest, OnlyACompleteStateRecordIsValid) {
   };
   rejects(v2::state_scale, 0.0f);
   rejects(v2::state_in_front, -0.1f);
-  rejects(v2::state_in_front, 7.1f);  // more than 8 % together with 1 % behind
+  rejects(v2::state_in_front, 11.1f);  // more than 12 % together with 1 % behind
   rejects(v2::state_behind, 3.2f);
-  rejects(v2::state_window, 0.9f);
-  rejects(v2::state_window, 1.6f);
   EXPECT_FALSE(v2::state_words_are_valid(host_sbs_test::depth_state({}, 0u)));
 }
 
@@ -808,14 +806,8 @@ TEST(ParallaxV2RendererTest, AuthenticationRejectsMissingOrTamperedIdentity) {
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_shader));
 
   auto wrong_setting = refined_result;
-  wrong_setting.depth_setting = {7.5f, 1.0f};
+  wrong_setting.depth_setting = {11.5f, 1.0f};
   EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_setting));
-
-  for (const float multiplier : {0.9f, 1.6f, std::numeric_limits<float>::quiet_NaN()}) {
-    auto wrong_multiplier = refined_result;
-    wrong_multiplier.window_multiplier = multiplier;
-    EXPECT_FALSE(models::parallax_v2_result_is_authenticated(wrong_multiplier)) << multiplier;
-  }
 }
 
 TEST(HostSbsGpuTraceContractTest, ProductionTraceWorkIsDiagnosticsOnly) {

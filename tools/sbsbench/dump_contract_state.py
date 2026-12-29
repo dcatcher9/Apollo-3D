@@ -31,17 +31,15 @@ def _exact_float32(value: Any, label: str) -> float:
     return result
 
 
-def validate_depth_setting(in_front: Any, behind: Any, window: Any, label: str) -> tuple[float, float, float]:
-    """Check one depth setting: In front and Behind in percent of the width, and a small window's multiplier."""
+def validate_depth_setting(in_front: Any, behind: Any, label: str) -> tuple[float, float]:
+    """Check one depth setting: In front and Behind in percent of the width."""
     in_front = _exact_float32(in_front, f"{label} in front")
     behind = _exact_float32(behind, f"{label} behind")
-    window = _exact_float32(window, f"{label} window multiplier")
     if (in_front < 0.0 or behind < 0.0 or
             behind > _FIELD_LIMITS.setting_behind_maximum + _SETTING_TOLERANCE or
-            in_front + behind > _FIELD_LIMITS.setting_total_maximum + _SETTING_TOLERANCE or
-            not 1.0 <= window <= _FIELD_LIMITS.window_multiplier_maximum):
+            in_front + behind > _FIELD_LIMITS.setting_total_maximum + _SETTING_TOLERANCE):
         raise ValueError(f"{label} is outside the range of the depth setting")
-    return in_front, behind, window
+    return in_front, behind
 
 
 def validate_v2_state_document(document: Any) -> Dict[str, Any]:
@@ -74,5 +72,5 @@ def validate_v2_state_document(document: Any) -> Dict[str, Any]:
     if values["tag"] != _CONTRACT_TAG or values["authorised"] != _CONTRACT_TAG or clock == 0 or not (
             values["scale"] > 0.0):
         raise ValueError("v2_state.json is not the record of a usable depth")
-    setting = validate_depth_setting(values["in_front"], values["behind"], values["window"], "v2_state.json setting")
+    setting = validate_depth_setting(values["in_front"], values["behind"], "v2_state.json setting")
     return {"setting": setting, "observation_timestamp_us": clock, "values": values}

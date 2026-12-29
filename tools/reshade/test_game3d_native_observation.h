@@ -12,6 +12,7 @@
 #include "game3d_test_depth_events.h"
 #include "game3d_test_render.h"
 #include "../../src/game3d_debug_protocol.h"
+#include "../../src/reshade_bridge_strength.h"
 #include "test_fixture_files.h"
 #include "test_game3d_present_trace.h"
 #include <cstring>
@@ -436,8 +437,14 @@ namespace {
       require(export_state_ != nullptr, "Native fixture cannot map the production exporter state");
       // A consumer of this protocol without capabilities: its declaration, then its request.
       InterlockedExchange(reinterpret_cast<volatile LONG *>(&export_state_->consumer_protocol), static_cast<LONG>(reshade_bridge::version));
-      InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&export_state_->capability_nonce), 0x4e41544956455850LL);
-      InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&export_state_->consumer_nonce), 0x4e41544956455850LL);
+      InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&export_state_->capability_nonce), export_nonce);
+      InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(&export_state_->consumer_nonce), export_nonce);
+    }
+
+    // The attached consumer asks for a 3D strength in thousandths, 0 for none.
+    void request_strength(std::uint32_t milli) {
+      require(export_state_ != nullptr, "A strength was requested without a streaming consumer");
+      reshade_bridge::declare_strength(*export_state_, {std::uint64_t(export_nonce), milli});
     }
 
     // The sequence of the newest publication in the ring, 0 without one.
@@ -627,6 +634,7 @@ namespace {
     unsigned fx_renders_{};
     HANDLE mapping_{}, export_mapping_{};
     game3d_debug::shared_state_t *state_{};
+    static constexpr LONG64 export_nonce = 0x4e41544956455850LL;
     reshade_bridge::shared_state_t *export_state_{};
     std::uint64_t request_{}, export_generation_{}, export_sequence_{};
     std::ofstream evidence_;

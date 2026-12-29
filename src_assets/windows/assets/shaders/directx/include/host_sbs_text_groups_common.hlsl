@@ -119,7 +119,7 @@ uint TextNumber(uint2 pixel) {
 #define STEP_CLOCK 1u     // when, two words
 #define STEP_CUTS 3u      // the depth state's count of cuts and of pictures then
 #define STEP_PICTURES 4u
-#define STEP_SETTING 5u   // in front + behind, behind, window
+#define STEP_SETTING 5u   // in front + behind, behind
 #define STEP_COUNT 8u     // texts in ENTRIES_NOW
 #define STEP_SHOWN 9u     // from here on for this picture only: its letters may be shown
 #define STEP_BEFORE 10u   // texts in ENTRIES_BEFORE

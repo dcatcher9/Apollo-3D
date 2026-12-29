@@ -17,7 +17,7 @@ namespace models::depth_coordinate_v2 {
 
   // File schemas are intentionally independent of the GPU contract schema. A JSON layout change
   // must bump the value without pretending the depth field itself changed.
-  inline constexpr std::uint32_t v2_state_dump_schema = 21u;
+  inline constexpr std::uint32_t v2_state_dump_schema = 22u;
 
   /** The clock of the picture whose depth the record describes, in microseconds. */
   constexpr std::uint64_t state_clock(const state_words_t &words) {
@@ -46,10 +46,8 @@ namespace models::depth_coordinate_v2 {
     if (!state_is_authorised(words)) {
       return true;
     }
-    const float window = number(state_window);
     return state_clock(words) != 0u && number(state_scale) > 0.0f &&
-           stereo_depth::valid(number(state_in_front), number(state_behind)) &&
-           window >= 1.0f && window <= window_multiplier_maximum;
+           stereo_depth::valid(number(state_in_front), number(state_behind));
   }
 
   template<class CalibrationRange>

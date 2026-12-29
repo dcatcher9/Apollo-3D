@@ -12,10 +12,10 @@
 #include <type_traits>
 
 namespace models::depth_coordinate_v2 {
-  inline constexpr std::uint32_t contract_schema = 153u;
-  inline constexpr std::uint32_t contract_tag = 0xB3B1A1E4u;
-  inline constexpr std::string_view contract_canonical_sha256 = "db6771685a73e0a8a37a437a7036942508d1302c337b42aac3288268b0048ea5";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "b3b1a1e4bf115df65251906ff6bcf8e0583ca4a94a1680dfb4f26fdcccce08a6";
+  inline constexpr std::uint32_t contract_schema = 154u;
+  inline constexpr std::uint32_t contract_tag = 0xAA7D35B9u;
+  inline constexpr std::string_view contract_canonical_sha256 = "2aa2123d1fb83939f36bed37ba10cf1c87428a55605aee56e901569adf5a37ff";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "aa7d35b9c212e94436c9397221c79bf37422bcc28a4e471c9f3efdee10e657da";
   inline constexpr std::string_view v2_state_source = "depth_field_range_cs.DepthFieldState";
   inline constexpr std::string_view v2_state_capture = "after-every-complete-depth-field";
   inline constexpr std::uint32_t capture_provenance_schema = 3u;
@@ -86,14 +86,13 @@ namespace models::depth_coordinate_v2 {
   inline constexpr auto &shader_source_specs =
     host_sbs_shader_cache::parallax_v2_producer_specs;
 
-  inline constexpr float shift_limit = 0.1125f;
+  inline constexpr float shift_limit = 0.18f;
   inline constexpr float seen_slope = 0.5f;
   inline constexpr float covered_slope = 1.0f;
   inline constexpr float vertical_shift_cells = 3.0f;
   inline constexpr float row_step_cells = 4.0f;
-  inline constexpr float setting_total_maximum = 8.0f;
+  inline constexpr float setting_total_maximum = 12.0f;
   inline constexpr float setting_behind_maximum = 3.1f;
-  inline constexpr float window_multiplier_maximum = 1.5f;
   static_assert(seen_slope > 0.0f && seen_slope < 1.0f && covered_slope > seen_slope && covered_slope <= 1.0f);
   static_assert(shift_limit > 0.0f && shift_limit < 0.5f);
 
@@ -274,7 +273,7 @@ namespace models::depth_coordinate_v2 {
     clock_low = 4u,
     clock_high = 5u,
     fresh = 6u,
-    restart = 7u,
+    reserved_word = 7u,
     far_end = 8u,
     scale = 9u,
     page = 10u,
@@ -290,8 +289,7 @@ namespace models::depth_coordinate_v2 {
     colour_change_held = 20u,
     in_front = 21u,
     behind = 22u,
-    window = 23u,
-    count = 24u,
+    count = 23u,
   };
 
   constexpr std::size_t state_index(const state_word_e word) {
@@ -305,7 +303,7 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::size_t state_clock_low = state_index(state_word_e::clock_low);
   inline constexpr std::size_t state_clock_high = state_index(state_word_e::clock_high);
   inline constexpr std::size_t state_fresh = state_index(state_word_e::fresh);
-  inline constexpr std::size_t state_restart = state_index(state_word_e::restart);
+  inline constexpr std::size_t state_reserved_word = state_index(state_word_e::reserved_word);
   inline constexpr std::size_t state_far_end = state_index(state_word_e::far_end);
   inline constexpr std::size_t state_scale = state_index(state_word_e::scale);
   inline constexpr std::size_t state_page = state_index(state_word_e::page);
@@ -321,7 +319,6 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::size_t state_colour_change_held = state_index(state_word_e::colour_change_held);
   inline constexpr std::size_t state_in_front = state_index(state_word_e::in_front);
   inline constexpr std::size_t state_behind = state_index(state_word_e::behind);
-  inline constexpr std::size_t state_window = state_index(state_word_e::window);
 
   inline constexpr std::size_t state_word_count =
     state_index(state_word_e::count);
@@ -335,7 +332,7 @@ namespace models::depth_coordinate_v2 {
     std::uint32_t initial_word;
   };
 
-  inline constexpr std::array<state_field_descriptor_t, 24> state_fields {{
+  inline constexpr std::array<state_field_descriptor_t, 23> state_fields {{
     {state_word_e::tag, "tag", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::authorised, "authorised", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::pictures, "pictures", "uint32", state_gpu_encoding_e::uint_bits, 0u},
@@ -343,7 +340,7 @@ namespace models::depth_coordinate_v2 {
     {state_word_e::clock_low, "clock_low", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::clock_high, "clock_high", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::fresh, "fresh", "uint32", state_gpu_encoding_e::uint_bits, 0u},
-    {state_word_e::restart, "restart", "uint32", state_gpu_encoding_e::uint_bits, 0u},
+    {state_word_e::reserved_word, "reserved_word", "uint32", state_gpu_encoding_e::uint_bits, 0u},
     {state_word_e::far_end, "far_end", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
     {state_word_e::scale, "scale", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
     {state_word_e::page, "page", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
@@ -359,7 +356,6 @@ namespace models::depth_coordinate_v2 {
     {state_word_e::colour_change_held, "colour_change_held", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
     {state_word_e::in_front, "in_front", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
     {state_word_e::behind, "behind", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
-    {state_word_e::window, "window", "float32", state_gpu_encoding_e::float_value, std::bit_cast<std::uint32_t>(0.0f)},
   }};
 
   inline constexpr std::array<const char *, state_word_count> state_field_names {{
@@ -370,7 +366,7 @@ namespace models::depth_coordinate_v2 {
     "clock_low",
     "clock_high",
     "fresh",
-    "restart",
+    "reserved_word",
     "far_end",
     "scale",
     "page",
@@ -386,7 +382,6 @@ namespace models::depth_coordinate_v2 {
     "colour_change_held",
     "in_front",
     "behind",
-    "window",
   }};
 
   inline constexpr state_words_t state_initial_words {{
@@ -398,7 +393,6 @@ namespace models::depth_coordinate_v2 {
     0u,
     0u,
     0u,
-    std::bit_cast<std::uint32_t>(0.0f),
     std::bit_cast<std::uint32_t>(0.0f),
     std::bit_cast<std::uint32_t>(0.0f),
     std::bit_cast<std::uint32_t>(0.0f),

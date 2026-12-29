@@ -119,7 +119,6 @@ namespace models::host_sbs_publication_readback {
       };
       BOOST_LOG(info) << "Host SBS depth frame=" << expected.frame_id
                       << " in_front=" << expected.depth_setting.front << " behind=" << expected.depth_setting.behind
-                      << " window=" << expected.window_multiplier
                       << " far_end=" << state(v2::state_far_end) << " scale=" << state(v2::state_scale)
                       << " page=" << state(v2::state_page)
                       << " cuts=" << words[publication_receipt::parallax_state_begin + v2::state_cuts]

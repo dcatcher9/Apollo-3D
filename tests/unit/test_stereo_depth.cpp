@@ -159,9 +159,9 @@ TEST(FocusRequest, OnlyAcceptsV1ModesAndZeroReservedBytes) {
 
 TEST(StereoDepthRequest, CarriesTenthsOfAPercent) {
   stream::host_sbs_depth_request_t request {};
-  for (unsigned front = 0; front <= 82; ++front) {
+  for (unsigned front = 0; front <= 122; ++front) {
     for (unsigned behind = 0; behind <= 33; ++behind) {
-      const bool valid = behind <= 31 && front + behind <= 80;
+      const bool valid = behind <= 31 && front + behind <= 120;
       ASSERT_EQ(stream::decode_host_sbs_depth_payload(depth_request(front, behind), request), valid ? stream::host_sbs_depth_decode_e::ok : stream::host_sbs_depth_decode_e::invalid)
         << front << ", " << behind;
       if (valid) {
@@ -170,6 +170,10 @@ TEST(StereoDepthRequest, CarriesTenthsOfAPercent) {
       }
     }
   }
+  // What the session description announces is exactly how far a request goes.
+  EXPECT_EQ(stream::HOST_SBS_DEPTH_TOTAL_MAX, 120);
+  EXPECT_EQ(stream::decode_host_sbs_depth_payload(depth_request(stream::HOST_SBS_DEPTH_TOTAL_MAX, 0), request), stream::host_sbs_depth_decode_e::ok);
+  EXPECT_EQ(stream::decode_host_sbs_depth_payload(depth_request(stream::HOST_SBS_DEPTH_TOTAL_MAX + 1, 0), request), stream::host_sbs_depth_decode_e::invalid);
   // Both bytes of a number count.
   EXPECT_EQ(stream::decode_host_sbs_depth_payload(depth_request(256, 0), request), stream::host_sbs_depth_decode_e::invalid);
   EXPECT_EQ(stream::decode_host_sbs_depth_payload(depth_request(0, 256), request), stream::host_sbs_depth_decode_e::invalid);
@@ -186,7 +190,7 @@ TEST(StereoDepthRequest, ReadsTheBytesOfTheClient) {
   for (const auto &[bytes, mode, depth] : {
          row_t {{4, 0, 50, 0, 0, 0}, mode_e::host, {5.0f, 0.0f}},
          row_t {{4, 0, 63, 0, 17, 0}, mode_e::host, {6.3f, 1.7f}},
-         row_t {{4, 1, 80, 0, 0, 0}, mode_e::game, {8.0f, 0.0f}},
+         row_t {{4, 0, 120, 0, 0, 0}, mode_e::host, {12.0f, 0.0f}},
          row_t {{4, 1, 49, 0, 31, 0}, mode_e::game, {4.9f, 3.1f}},
          row_t {{4, 0, 0, 0, 0, 0}, mode_e::host, {0.0f, 0.0f}},
        }) {
@@ -254,7 +258,7 @@ TEST(StereoDepthRequest, AStreamStartsWithTheDefaultAndFollowsItsOwnClientInEver
   EXPECT_EQ(live_game->load(), stereo_depth::setting_t {});
   EXPECT_EQ(wakes, 1u);
   // The picture stays the same: the same depth, one that is out of range, and an earlier version.
-  for (const auto &body : {depth_request(63, 17), depth_request(81, 0), depth_request(20, 0, 0, 3), std::string {}}) {
+  for (const auto &body : {depth_request(63, 17), depth_request(121, 0), depth_request(20, 0, 0, 3), std::string {}}) {
     stream::session::receive_host_sbs_depth(*session, body);
   }
   EXPECT_EQ(live->load(), (stereo_depth::setting_t {6.3f, 1.7f}));
@@ -271,11 +275,11 @@ TEST(StereoDepthRequest, AStreamStartsWithTheDefaultAndFollowsItsOwnClientInEver
 
 TEST(StereoDepthRange, HasOneTotalForBothEndsAndALimitBehind) {
   EXPECT_EQ(stereo_depth::setting_t {}, (stereo_depth::setting_t {5.0f, 0.0f}));
-  for (const auto &[front, behind] : {std::pair {0.0, 0.0}, {5.0, 0.0}, {8.0, 0.0}, {4.9, 3.1}, {0.0, 3.1}}) {
+  for (const auto &[front, behind] : {std::pair {0.0, 0.0}, {5.0, 0.0}, {12.0, 0.0}, {8.9, 3.1}, {0.0, 3.1}}) {
     EXPECT_TRUE(stereo_depth::valid(front, behind)) << front << ", " << behind;
     EXPECT_TRUE(stereo_depth::valid(stereo_depth::setting_t {static_cast<float>(front), static_cast<float>(behind)})) << front << ", " << behind;
   }
-  for (const auto &[front, behind] : {std::pair {-0.1, 0.0}, {0.0, -0.1}, {8.1, 0.0}, {0.0, 3.2}, {5.0, 3.1}, {not_a_number, 0.0}, {0.0, not_a_number}, {infinite, 0.0}, {0.0, infinite}, {-infinite, 0.0}}) {
+  for (const auto &[front, behind] : {std::pair {-0.1, 0.0}, {0.0, -0.1}, {12.1, 0.0}, {0.0, 3.2}, {9.0, 3.1}, {not_a_number, 0.0}, {0.0, not_a_number}, {infinite, 0.0}, {0.0, infinite}, {-infinite, 0.0}}) {
     EXPECT_FALSE(stereo_depth::valid(front, behind)) << front << ", " << behind;
   }
   for (const double width : {0.0, 0.2, 3.56, 30.0}) {
@@ -365,9 +369,9 @@ TEST_F(StereoDepthSettings, AChangeIsInEffectAtOnceInItsModeAloneAndAfterTheNext
 TEST_F(StereoDepthSettings, KeepsWholeStepsWithinTheTotal) {
   EXPECT_TRUE(stereo_depth_settings::set_depth(screen_e::local_ar, mode_e::host, {4.44f, 1.26f}));
   EXPECT_EQ(wish(screen_e::local_ar, mode_e::host), (stereo_depth::setting_t {4.4f, 1.3f}));
-  // Both round up, to 8.1 together.
-  EXPECT_TRUE(stereo_depth_settings::set_depth(screen_e::local_ar, mode_e::host, {4.95003f, 3.05003f}));
-  EXPECT_EQ(wish(screen_e::local_ar, mode_e::host), (stereo_depth::setting_t {5.0f, 3.0f}));
+  // Both round up, to 12.1 together.
+  EXPECT_TRUE(stereo_depth_settings::set_depth(screen_e::local_ar, mode_e::host, {8.95003f, 3.05003f}));
+  EXPECT_EQ(wish(screen_e::local_ar, mode_e::host), (stereo_depth::setting_t {9.0f, 3.0f}));
   EXPECT_TRUE(stereo_depth_settings::set_depth(screen_e::local_ar, mode_e::host, {0.0f, 0.0f}));
   EXPECT_EQ(file(), lines("local_ar", "0.0 0.0", "5.0 0.0", "0"));
 }
@@ -376,7 +380,7 @@ TEST_F(StereoDepthSettings, RefusesWhatIsOutOfRangeAndChangesNothing) {
   ASSERT_TRUE(stereo_depth_settings::set_depth(screen_e::local_ar, mode_e::game, {3.0f, 1.0f}));
   ASSERT_TRUE(stereo_depth_settings::set_screen_width(screen_e::local_ar, 2.0));
   const auto before = file();
-  for (const auto &[front, behind] : {std::pair {8.1f, 0.0f}, {0.0f, 3.2f}, {5.0f, 3.1f}, {-0.1f, 0.0f}, {static_cast<float>(not_a_number), 0.0f}, {static_cast<float>(infinite), 0.0f}}) {
+  for (const auto &[front, behind] : {std::pair {12.1f, 0.0f}, {0.0f, 3.2f}, {9.0f, 3.1f}, {-0.1f, 0.0f}, {static_cast<float>(not_a_number), 0.0f}, {static_cast<float>(infinite), 0.0f}}) {
     EXPECT_FALSE(stereo_depth_settings::set_depth(screen_e::local_ar, mode_e::game, {front, behind})) << front << ", " << behind;
   }
   for (const double width : {-1.0, 0.1, 30.1, not_a_number, infinite}) {
@@ -477,7 +481,7 @@ TEST_F(StereoDepthSettings, TheWebInterfaceReportsTheChosenDisplayInBothModes) {
   config::video.local_surface = config::video_t::local_surface_e::ar_glasses;
   auto expected = nlohmann::json::parse(R"({
     "front": 4.4, "behind": 2.5, "front_default": 4.0, "behind_default": 0.0,
-    "total_limit": 8.0, "behind_limit": 1.4, "behind_maximum": 3.1, "screen_width": 4.5, "reference_width": 3.56
+    "total_limit": 12.0, "behind_limit": 1.4, "behind_maximum": 3.1, "screen_width": 4.5, "reference_width": 3.56
   })");
   EXPECT_EQ(confighttp::local_depth_json(false), expected);
   expected["front"] = 4.0;
@@ -487,7 +491,7 @@ TEST_F(StereoDepthSettings, TheWebInterfaceReportsTheChosenDisplayInBothModes) {
   config::video.local_surface = config::video_t::local_surface_e::shutter_monitor;
   EXPECT_EQ(confighttp::local_depth_json(false), nlohmann::json::parse(R"({
     "front": 5.0, "behind": 0.0, "front_default": 5.0, "behind_default": 0.0,
-    "total_limit": 8.0, "behind_limit": 1.7, "behind_maximum": 3.1, "screen_width": 0.0, "reference_width": 3.56
+    "total_limit": 12.0, "behind_limit": 1.7, "behind_maximum": 3.1, "screen_width": 0.0, "reference_width": 3.56
   })"));
   config::video.local_surface = config::video_t::local_surface_e::off;
   EXPECT_TRUE(confighttp::local_depth_json(false).is_null());
@@ -522,7 +526,7 @@ TEST_F(StereoDepthSettings, TheWebInterfaceRefusesWhatDoesNotFitAndChangesNothin
   config::video.local_surface = config::video_t::local_surface_e::ar_glasses;
   constexpr auto source = "Choose Host 3D or Game 3D for a local display that is turned on.";
   constexpr auto width = "The width of the screen must be 0.2 to 30 metres, or 0 when it is not known.";
-  constexpr auto depth = "The depth must be 0 to 8 percent in front of the screen and 0 to 3.1 behind it, together at most 8.";
+  constexpr auto depth = "The depth must be 0 to 12 percent in front of the screen and 0 to 3.1 behind it, together at most 12.";
   // Without an answer of its own: what the JSON reader says.
   for (const auto &[request, answer] : {
          std::pair {R"({"action": "depth", "front": 4.5, "behind": 1.0})", ""},
@@ -535,10 +539,10 @@ TEST_F(StereoDepthSettings, TheWebInterfaceRefusesWhatDoesNotFitAndChangesNothin
          {R"({"action": "screen_width", "source": "host"})", ""},
          {R"({"action": "screen_width", "source": "host", "screen_width": 0.1})", width},
          {R"({"action": "screen_width", "source": "host", "screen_width": 31})", width},
-         {R"({"action": "depth", "source": "host", "front": 8.1, "behind": 0})", depth},
+         {R"({"action": "depth", "source": "host", "front": 12.1, "behind": 0})", depth},
          {R"({"action": "depth", "source": "host", "front": -0.1, "behind": 0})", depth},
          {R"({"action": "depth", "source": "host", "front": 0, "behind": 3.2})", depth},
-         {R"({"action": "depth", "source": "host", "front": 5.0, "behind": 3.1})", depth},
+         {R"({"action": "depth", "source": "host", "front": 9.0, "behind": 3.1})", depth},
          {R"({"action": "depth", "source": "host", "front": 1e300, "behind": 0})", depth},
        }) {
     SCOPED_TRACE(request);

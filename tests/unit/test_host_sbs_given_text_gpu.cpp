@@ -428,12 +428,12 @@ TEST(TensorRtGivenTextGpuTest, AGivenMaskTakesTheSharedTextChainWithoutTheMaskNe
 
   // A changed depth setting on this paused scene keeps the raw depth and still publishes
   // fresh text.
-  estimator.set_depth({5.0f, 0.0f}, true);
+  estimator.set_depth({5.0f, 0.0f});
   observe(first_only.Get(), lines[0][1], false, seen);
   ASSERT_FALSE(HasFatalFailure());
   const auto paused_owner = seen.receipt->depth_owner_frame_id;
   for (const stereo_depth::setting_t setting : {stereo_depth::setting_t {8.0f, 0.0f}, {3.0f, 1.7f}, {5.0f, 0.0f}}) {
-    estimator.set_depth(setting, true);
+    estimator.set_depth(setting);
     observe(first_only.Get(), lines[0][1], true, seen);
     ASSERT_FALSE(HasFatalFailure());
     EXPECT_EQ(seen.receipt->depth, receipt::depth_disposition_e::reuse);

@@ -132,7 +132,7 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 {"seen_slope": 1.0}, {"covered_slope": 1.01}, {"covered_slope": 0.4},
                 {"shift_limit": 0.5}, {"shift_limit": 0.0}, {"vertical_shift_cells": -2.0},
                 {"seen_slope": float("nan")}, {"covered_slope": True}, {"shift_limit": "0.1"},
-                {"setting_behind_maximum": 8.1}, {"window_multiplier_maximum": 0.9},
+                {"setting_behind_maximum": 12.1},
                 {"another_limit": 1.0}):
             with self.subTest(change=change):
                 changed = copy.deepcopy(original)

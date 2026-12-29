@@ -49,6 +49,10 @@ namespace {
     config.values["Strength"] = 150.12345f;
     settings = load_settings(config);
     check(settings.strength == 150.12345f && config.writes.empty(), "Opening native controls clamped a finite saved value");
+    check(settings.scaled_strength(1.f) == 100.f && settings.scaled_strength(2.f) == 200.f,
+      "The game's own strength does not end at 100, or a consumer's scale does");
+    settings.strength = std::numeric_limits<float>::infinity();
+    check(settings.scaled_strength(1.f) == 0.f, "A strength that is no number reached rendering");
     config.values["Strength"] = std::numeric_limits<float>::quiet_NaN();
     config.values["DepthView"] = 9;
     settings = load_settings(config);

@@ -3,8 +3,8 @@
  * @brief The depth setting of a 3D conversion: In front of the screen and Behind it.
  *
  * Both numbers are the distance between the left and the right picture, in percent of the
- * picture's width. "In front" is where the nearest things of a scene stand, "Behind" where its far
- * end lies. 0 and 0 is the untouched flat picture. docs/host-sbs.md owns what a picture does with
+ * picture's width. "In front" is about where the nearest things of a scene stand, "Behind" where its
+ * far end lies. 0 and 0 is the untouched flat picture. docs/host-sbs.md owns what a picture does with
  * them; this file owns their range, their defaults and the value a running conversion follows.
  * Host AI 3D and Game 3D each have their own pair of them.
  */
@@ -25,7 +25,9 @@ namespace stereo_depth {
 
   inline constexpr std::array modes {mode_e::host, mode_e::game};
 
-  inline constexpr double total_maximum = 8.0;  ///< In front alone, and both ends together.
+  /// In front alone, and both ends together. On a screen of the reference width the nearest things then
+  /// stand at a seventh of its distance; much closer than that no eyes follow.
+  inline constexpr double total_maximum = 12.0;
   inline constexpr double behind_maximum = 3.1;
   /// Behind the screen as long as nobody has said how wide the screen is.
   inline constexpr double behind_of_unknown_screen = 1.7;

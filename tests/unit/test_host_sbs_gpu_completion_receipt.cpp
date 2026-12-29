@@ -345,15 +345,9 @@ namespace {
       other = expected;
       other.depth_setting.behind = 0.0f;
       EXPECT_FALSE(receipt::decode(words, other));
-      other = expected;
-      other.window_multiplier = 1.0f;
-      EXPECT_FALSE(receipt::decode(words, other));
     }
     auto invalid = expected;
-    invalid.depth_setting = {8.0f, 3.0f};
-    EXPECT_FALSE(receipt::valid_expected(invalid));
-    invalid = expected;
-    invalid.window_multiplier = v2::window_multiplier_maximum + 0.1f;
+    invalid.depth_setting = {9.0f, 3.1f};
     EXPECT_FALSE(receipt::valid_expected(invalid));
   }
 

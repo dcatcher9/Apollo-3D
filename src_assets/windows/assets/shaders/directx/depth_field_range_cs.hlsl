@@ -1,12 +1,15 @@
 // The network's depth without its tremble, and the range it is shown in.
 //
-//   change_main   how much the depth has changed, mean over tiles of 8 x 8 cells
-//   moved_main    how the picture has changed, mean per colour over tiles of 4 x 4 cells
-//   calm_main     where a neighbourhood hardly changes the depth follows slowly (0.4 s), where it
-//                 changes much it follows at once, and so does a single place whose picture has
-//                 changed too: a moving outline leaves nothing behind. At a cut it is simply taken
-//   tails_main    counts every third cell of the calmed depth; black points say nothing about a scene
-//   state_main    far end, scale and page from the farthest and nearest twentieth, over one second
+// The kept depth belongs to a picture, and a small copy of that picture is kept with it. Where the
+// picture still is the same, the depth follows slowly (0.4 s). Where it is another one, or where
+// the depth changes much, it follows at once, so a face takes its relief along.
+//
+//   picture_main    tiles of 4 x 4 cells: grey, what it has more than the kept one, change of the depth
+//   structure_main  how alike both pictures are in every 32 x 32 cells
+//   change_main     on every eighth cell: how much speaks for another scene, 1 is enough
+//   calm_main       the kept depth and the kept picture follow by that much
+//   tails_main      counts every fourth cell of the calmed depth; black points say nothing about a scene
+//   state_main      far end, scale and page from the farthest and nearest twentieth, over one second
 #include "include/depth_field.hlsl"
 
 StructuredBuffer<float> RawDepth : register(t0);            // the network's answer, nearer = larger, field positions
@@ -14,27 +17,50 @@ StructuredBuffer<float> ModelInput : register(t1);
 StructuredBuffer<DepthFieldState> State : register(t2);
 Texture2D<float> KeptIn : register(t3);
 Texture2D<float> Change : register(t4);
-Texture2D<float4> Moved : register(t5);
+Texture2D<float4> Picture : register(t5);                   // grey, more than the kept one; change of the depth: mean, largest
+Texture2D<float4> Structure : register(t6);                 // of the picture, of the kept one, shared by both
+StructuredBuffer<float> PictureKept : register(t7);
 SamplerState Linear : register(s0);
 
-RWTexture2D<float> Output : register(u0);                   // change_main: the tiles; calm_main: the kept depth
+RWTexture2D<float> Output : register(u0);                   // the kept depth
 RWStructuredBuffer<uint> Tails : register(u1);              // counts, sums inside the boxes, looked at, numbers
 RWStructuredBuffer<DepthFieldState> StateOut : register(u2);
-RWTexture2D<float4> MovedOut : register(u3);
-RWStructuredBuffer<float3> PictureBefore : register(u4);    // the tiles of the picture that the kept depth belongs to
+RWTexture2D<float4> Tiles : register(u3);
+RWStructuredBuffer<float> PictureKeptOut : register(u4);
 
 static const float DEPTH_LIMIT = 50.0f;                     // the largest answer ever seen is 15
 static const uint BOXES = 2048u;
 static const float BOXES_PER_UNIT = 40.0f;
 static const float BOX_STEPS = 1024.0f;
 static const float LEAST_SCALE = 2.5f;
-static const float FULL_CHANGE = 0.16f;                     // of the scale: from here on the depth follows at once
-static const float PICTURE_CHANGE = 3.0f;                   // of 255: more is a change, twice as much a full one
+static const float FULL_CHANGE = 0.2f;                      // of the scale: so much change of the depth is enough by itself,
+static const float OTHER_PICTURE = 0.4f;                    // and so much less than fully alike
+static const float FAINT = 5.0f;                            // of 255, squared: weaker structure says little,
+static const float STRONG = 400.0f;                         // stronger one no more than this
+static const float GRAIN = 25.0f;                           // and up to this what a tile has for itself may be grain
+static const float SURROUNDINGS = 0.4f;                     // weight of the structure around beside a place's own
+static const float PICTURE_CHANGE = 3.0f;                   // of 255: more is a change at a single place, twice as much a full one
+static const float BLACK = 5.0f;                            // of 255: a bar or a black picture, where nothing is seen
+static const float BESIDE_BLACK = 0.001f;                   // weight of a tile where a bar may end
+static const float3 GREY = float3(0.299f, 0.587f, 0.114f);
 static const float3 INPUT_MEAN = float3(123.675f, 116.28f, 103.53f);
 static const float3 INPUT_SPREAD = float3(58.395f, 57.12f, 57.375f);
 
 uint FieldIndex(uint2 cell) {
     return (field_origin.y + cell.y) * field_cells.x + field_origin.x + cell.x;
+}
+
+uint2 SmallPicture() {
+    return (cells + 3u) / 4u;
+}
+
+uint SmallIndex(uint2 tile) {
+    return tile.y * SmallPicture().x + tile.x;
+}
+
+float3 Colour(uint index) {
+    uint plane = field_cells.x * field_cells.y;
+    return float3(ModelInput[index], ModelInput[index + plane], ModelInput[index + 2u * plane]) * INPUT_SPREAD + INPUT_MEAN;
 }
 
 // A point that is no number keeps the value it had.
@@ -43,81 +69,115 @@ float Clean(float raw, float kept) {
 }
 
 [numthreads(8, 8, 1)]
-void change_main(uint3 id : SV_DispatchThreadID) {
-    uint2 begin = 8u * id.xy;
-    if (any(begin >= cells)) return;
-    uint2 end = min(begin + 8u, cells);
-    float sum = 0.0f;
-    [loop] for (uint y = begin.y; y < end.y; ++y) {
-        [loop] for (uint x = begin.x; x < end.x; ++x) {
-            float kept = KeptIn[uint2(x, y)];
-            sum += abs(Clean(RawDepth[FieldIndex(uint2(x, y))], kept) - kept);
-        }
-    }
-    uint2 part = end - begin;
-    Output[id.xy] = sum / (float)(part.x * part.y);
-}
-
-// Signed means, so that film grain cancels out while an outline that moves on does not.
-[numthreads(8, 8, 1)]
-void moved_main(uint3 id : SV_DispatchThreadID) {
+void picture_main(uint3 id : SV_DispatchThreadID) {
     uint2 begin = 4u * id.xy;
     if (any(begin >= cells)) return;
-    uint2 end = min(begin + 4u, cells);
-    uint plane = field_cells.x * field_cells.y;
-    float3 mean = 0.0f;
+    uint2 end = min(begin + 4u, cells), part = end - begin;
+    float grey = 0.0f, change = 0.0f, most = 0.0f;
     [loop] for (uint y = begin.y; y < end.y; ++y) {
         [loop] for (uint x = begin.x; x < end.x; ++x) {
             uint index = FieldIndex(uint2(x, y));
-            mean += float3(ModelInput[index], ModelInput[index + plane], ModelInput[index + 2u * plane]);
+            grey += dot(Colour(index), GREY);
+            float kept = KeptIn[uint2(x, y)], more = Clean(RawDepth[index], kept) - kept;
+            change += more;
+            most = max(most, abs(more));
         }
     }
-    uint2 part = end - begin;
-    mean = mean / (float)(part.x * part.y) * INPUT_SPREAD;
-    uint tile = id.y * ((cells.x + 3u) / 4u) + id.x;
-    MovedOut[id.xy] = float4(mean - PictureBefore[tile], 0.0f);
-    PictureBefore[tile] = mean;
+    float count = (float)(part.x * part.y);
+    grey /= count;
+    Tiles[id.xy] = float4(grey, grey - PictureKept[SmallIndex(id.xy)], change / count, most);
 }
 
-groupshared float around[9];
+static const int2 CROSS[5] = {int2(0, 0), int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
+
+// In both pictures.
+bool Black(int2 tile) {
+    float2 grey = Picture[tile].xy;
+    return max(grey.x, grey.x - grey.y) <= BLACK;
+}
+
+// Each tile is multiplied with the ones beside it: a picture goes on from one tile to the next, while
+// grain is every tile's own and drops out. What a tile has for itself counts only beyond what grain
+// can be: then it is a fine texture. The mean light drops out as well, and black tiles do not count:
+// a film's bar stands still. It may end inside a tile, so the ones beside black tiles say something
+// only where there is nothing else, as in letters on black.
+[numthreads(8, 8, 1)]
+void structure_main(uint3 id : SV_DispatchThreadID) {
+    if (any(32u * id.xy >= cells)) return;
+    float3 seen[64], sum = 0.0f;                            // now, kept, weight
+    [unroll] for (uint i = 0u; i < 64u; ++i) {
+        int2 tile = 8 * (int2)id.xy + int2(i % 8u, i / 8u);
+        bool edge = false;
+        [unroll] for (uint n = 1u; n < 5u; ++n) edge = edge || Black(clamp(tile + CROSS[n], 0, (int2)SmallPicture() - 1));
+        float2 grey = Picture[tile].xy;
+        seen[i] = float3(grey.x, grey.x - grey.y, Black(tile) ? 0.0f : edge ? BESIDE_BLACK : 1.0f);
+        sum += seen[i].z * float3(seen[i].xy, 1.0f);
+    }
+    float2 mean = sum.xy / max(sum.z, 1e-9f);
+    float4 joint = 0.0f;                                    // now, kept, both; pairs
+    float3 whole = 0.0f;
+    [unroll] for (uint k = 0u; k < 64u; ++k) {
+        float2 here = seen[k].xy - mean;
+        whole += seen[k].z * float3(here * here, here.x * here.y);
+        [unroll] for (uint way = 0u; way < 2u; ++way) {     // to the right, down
+            if (way == 0u ? k % 8u == 7u : k >= 56u) continue;
+            float3 next = seen[k + (way == 0u ? 1u : 8u)];
+            float2 beside = next.xy - mean;
+            joint += seen[k].z * next.z * float4(here * beside, 0.5f * dot(here, beside.yx), 1.0f);
+        }
+    }
+    joint /= max(joint.w, 1e-9f);
+    float3 alone = whole / max(sum.z, 1e-9f) - joint.xyz;
+    float3 products = joint.xyz + (1.0f - GRAIN / max(max(alone.x, alone.y), GRAIN)) * alone;
+    products.xy = max(products.xy, 0.0f);
+    float most = sqrt(products.x * products.y);             // both cannot share more than each has
+    products.z = clamp(products.z, -most, most);
+    // A subtitle that stands still does not hold back all that moves around it.
+    Tiles[id.xy] = float4(products / (1.0f + most / STRONG), 0.0f);
+}
 
 [numthreads(8, 8, 1)]
-void calm_main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex) {
-    int2 tiles = (int2)((cells + 7u) / 8u);
-    if (index < 9u) {
-        // Mean over 3 x 3 tiles, for this tile and the eight around it.
-        int2 tile = clamp((int2)group.xy + int2(index % 3u, index / 3u) - 1, 0, tiles - 1);
-        float sum = 0.0f, count = 0.0f;
-        [unroll] for (int j = -1; j <= 1; ++j) {
-            [unroll] for (int i = -1; i <= 1; ++i) {
-                int2 other = tile + int2(i, j);
-                if (all(other >= 0) && all(other < tiles)) {
-                    sum += Change[other];
-                    count += 1.0f;
-                }
-            }
-        }
-        around[index] = sum / count;
+void change_main(uint3 id : SV_DispatchThreadID) {
+    if (any(8u * id.xy >= cells)) return;
+    // Signed mean over 24 x 24 cells: an outline that only trembles comes and goes in it.
+    float depth = 0.0f;
+    [unroll] for (int v = -1; v <= 1; ++v) {
+        [unroll] for (int u = -1; u <= 1; ++u) depth += Picture.SampleLevel(Linear, (2.0f * (float2)((int2)id.xy + int2(u, v)) + 1.0f) / (float2)SmallPicture(), 0.0f).z;
     }
-    GroupMemoryBarrierWithGroupSync();
+    // A cheek has hardly any structure of its own, so it moves with what is around it.
+    float2 blocks = (float2)((cells + 31u) / 32u), place = ((float2)id.xy + 0.5f) / 4.0f;
+    float3 around = 0.0f;
+    [unroll] for (int j = -2; j <= 2; ++j) {
+        [unroll] for (int i = -2; i <= 2; ++i) around += Structure.SampleLevel(Linear, (place + float2(i, j)) / blocks, 0.0f).xyz;
+    }
+    float3 structure = Structure.SampleLevel(Linear, place / blocks, 0.0f).xyz + SURROUNDINGS / 25.0f * around + FAINT;
+    float alike = structure.z / sqrt(structure.x * structure.y);
+    Tiles[id.xy] = abs(depth) / (9.0f * FULL_CHANGE * State[0].scale) + max(1.0f - alike, 0.0f) / OTHER_PICTURE;
+}
+
+// The sixteen depths of a tile and their grey value follow by one weight: none of them is left behind
+// without the picture that says so.
+[numthreads(8, 8, 1)]
+void calm_main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= cells)) return;
-    float kept = State[0].authorised == V2_CONTRACT_TAG ? Output[id.xy] : 0.0f;
-    float raw = Clean(RawDepth[FieldIndex(id.xy)], kept);
+    int2 tile = (int2)(id.xy / 4u);
+    float4 small = Picture[tile];
+    float kept = State[0].authorised == V2_CONTRACT_TAG ? Output[id.xy] : 0.0f, follow = 1.0f;
     if (State[0].fresh == 0u) {
-        float2 place = ((float2)local.xy + 0.5f) / 8.0f + 0.5f;
-        uint2 low = (uint2)place;
-        float2 part = place - (float2)low;
-        uint corner = low.y * 3u + low.x;
-        float change = lerp(lerp(around[corner], around[corner + 1u], part.x),
-                            lerp(around[corner + 3u], around[corner + 4u], part.x), part.y);
-        float full = FULL_CHANGE * State[0].scale;
-        float2 picture_place = ((float2)id.xy + 0.5f) / (4.0f * (float2)((cells + 3u) / 4u));
-        float picture = dot(abs(Moved.SampleLevel(Linear, picture_place, 0.0f).rgb), 1.0f / 3.0f);
-        float here = saturate(picture / PICTURE_CHANGE - 1.0f) * saturate(abs(raw - kept) / full);
-        float slow = 1.0f - exp(-State[0].elapsed / 0.4f);
-        raw = kept + (raw - kept) * (slow + (1.0f - slow) * max(saturate(change / full), here));
+        float change = Change.SampleLevel(Linear, (4.0f * (float2)tile + 2.0f) / (8.0f * (float2)((cells + 7u) / 8u)), 0.0f);
+        // A single place where both have changed: an outline that moves on leaves nothing behind.
+        float picture = 0.0f;
+        [unroll] for (uint i = 0u; i < 5u; ++i) picture = max(picture, abs(Picture[clamp(tile + CROSS[i], 0, (int2)SmallPicture() - 1)].y));
+        float here = saturate(picture / PICTURE_CHANGE - 1.0f) * DepthFieldStep(0.0f, FULL_CHANGE * State[0].scale, small.w);
+        // Weak changes are mostly tremble and count for less than their share.
+        follow = lerp(1.0f - exp(-State[0].elapsed / 0.4f), 1.0f, max(DepthFieldStep(0.0f, 1.0f, change), here));
     }
-    Output[id.xy] = raw;
+    Output[id.xy] = lerp(kept, Clean(RawDepth[FieldIndex(id.xy)], kept), follow);
+    if (all(id.xy % 4u == 0u)) {
+        uint place = SmallIndex((uint2)tile);
+        float before = PictureKeptOut[place];
+        PictureKeptOut[place] = follow < 1.0f && DepthFieldNumber(before) ? lerp(before, small.x, follow) : small.x;
+    }
 }
 
 groupshared uint group_looked_at;
@@ -130,15 +190,12 @@ void tails_main(uint3 id : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
         group_numbers = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    uint2 cell = 3u * id.xy;
+    uint2 cell = 4u * id.xy;
     if (all(cell < cells)) {
         uint index = FieldIndex(cell);
-        uint plane = field_cells.x * field_cells.y;
         InterlockedAdd(group_looked_at, 1u);
         if (DepthFieldNumber(RawDepth[index])) InterlockedAdd(group_numbers, 1u);
-        float3 colour = float3(ModelInput[index], ModelInput[index + plane], ModelInput[index + 2u * plane]);
-        colour = colour * INPUT_SPREAD + INPUT_MEAN;
-        if (any(colour > 5.0f)) {
+        if (any(Colour(index) > BLACK)) {
             float place = KeptIn[cell] * BOXES_PER_UNIT;
             uint box = min((uint)place, BOXES - 1u);
             InterlockedAdd(Tails[box], 1u);

@@ -30,11 +30,11 @@ namespace {
     };
     EXPECT_TRUE(accepts(5.0f, 0.0f));
     EXPECT_TRUE(accepts(0.0f, 0.0f));
-    EXPECT_TRUE(accepts(8.0f, 0.0f));
-    EXPECT_TRUE(accepts(4.9f, 3.1f));
-    EXPECT_FALSE(accepts(5.0f, 3.1f));
+    EXPECT_TRUE(accepts(12.0f, 0.0f));
+    EXPECT_TRUE(accepts(8.9f, 3.1f));
+    EXPECT_FALSE(accepts(9.0f, 3.1f));
     EXPECT_FALSE(accepts(0.0f, 3.2f));
-    EXPECT_FALSE(accepts(8.1f, 0.0f));
+    EXPECT_FALSE(accepts(12.1f, 0.0f));
     EXPECT_FALSE(accepts(-0.1f, 0.0f));
     EXPECT_FALSE(accepts(5.0f, -0.1f));
     EXPECT_FALSE(accepts(std::numeric_limits<float>::quiet_NaN(), 0.0f));

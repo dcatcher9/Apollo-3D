@@ -6144,17 +6144,19 @@ Disagreement with redundant scalar near/far/FOV/aspect metadata is reported as
 Scalar distance units and horizontal/vertical FOV conventions are not guessed.
 
 The native-depth signed input field is `0.05*K*(q0-q)`.
-The 0–100 strength slider multiplies that field once with
-`clamp(Depth_Adjustment,0,100)/100`. This restores the original maximum of 1 while retaining
-linear response and exact zero; the experimental 5x presentation-strength expansion is removed.
+The strength multiplies that field once with `max(Depth_Adjustment,0)/100`: the game's own
+0–100 slider gives at most 1, and what a streaming host asks for
+([Consumer strength](#protocol-and-consumer-declarations)) multiplies that and may go beyond.
+The response is linear with an exact zero.
 The `0.05` reference convergence in the field above is unchanged.
 `K` and `H` are retained internal names for the independent stereo gain; neither is derived
 from the current zero. Eye direction is supplied by the Sunshine inverse warp.
 The adapter bounds the strength-scaled field to `[-1.5,2.5]`,
 negates it and converts it to source-UV displacement using `(source_height/2160*100)/source_width`,
 then applies the Host displacement container and conditioning described above. A separate final
-Game3D limit bounds per-eye parallax to 1% of source-image width at full strength, scaled by
-the strength fraction and stereo reentry. It limits displacement, not decoded scene depth.
+Game3D limit bounds per-eye parallax to 1% of source-image width at a strength of 100, scaled by
+the strength and stereo reentry and never more than the container. It limits displacement, not
+decoded scene depth.
 
 Multiplying every distance by the same unit factor preserves the result when the same gain
 reference and zero are represented in those units. Moving the zero preserves separation between
@@ -6728,9 +6730,10 @@ Their combined foreground and background magnitudes are `F=min(1.5,0.04/c)` and
 `B=min(2.5,0.04/c)`. The shared `game3d_stereo_contract.h` supplies the full-strength per-eye
 source-UV limit `U=0.01`. `render_limits` derives `L=min(F,B,U/c)/0.05`; at 16:9, L is about
 7.68, independent of source resolution. This is an artistic display budget, not a recovered
-camera baseline or validated human comfort standard. At user strength
-`s=clamp(strength,0,100)/100`, the signed input is `0.05*K*s*(q0-q)`. The renderer limits final
-per-eye horizontal parallax to `[-U*s*b,+U*s*b]`, with b the stereo reentry blend. For example,
+camera baseline or validated human comfort standard. At a strength of
+`s=max(strength,0)/100`, which a streaming host's request may raise above 1, the signed input is
+`0.05*K*s*(q0-q)`. The renderer limits final per-eye horizontal parallax to `[-U*s*b,+U*s*b]`
+within the container, with b the stereo reentry blend. For example,
 50% strength allows at most 0.5% of source-image width per eye before any further reduction by
 reentry or reused-frame strength protection. The same clamp is reapplied after horizontal Q30
 conditioning so fixed-point rounding cannot exceed the final budget. The limit does not clip or
@@ -7835,36 +7838,39 @@ authored eyes. Native sharing support is required; there is no CPU readback tran
 
 `src/reshade_bridge_protocol.h` is the versioned ABI shared by the add-on and Windows receiver.
 The per-process `Local\\Sunshine3D.ReShade.SBS.<PID>` mapping contains metadata and four slots:
-export protocol 4, a 448-byte shared state with 128-byte metadata (four texture handles) and
+export protocol 5, a 448-byte shared state with 128-byte metadata (four texture handles) and
 64-byte slots from offset 192. Each slot carries `cursor_plane_flags` and `ui_parallax_uv` with
 the same ownership as its texture: the signed scalar is one eye's displacement in source-eye UV,
 with finite values in `[-0.04,0.04]`; only zero flags or `cursor_plane_present` are valid, and
 zero flags require a zero scalar. The streamed Game provider negotiation has its own version.
 
-**One protocol, refused by name otherwise.** Protocols 1-3 had three slots (a 384-byte shared
+**One protocol, refused by name otherwise.** The version goes up with every change that one side
+could misread in another release, of the layout or of what a value means, such as the range of a
+strength. Protocol 4 has the bytes of protocol 5, but its releases take other ranges of the strength,
+none of them exactly flat, and answer a request outside with the game's own strength: the picture
+would have another depth than the setting says. Protocols 1-3 had three slots (a 384-byte shared
 state with 120-byte metadata; 1 without the cursor plane, 3 for the PQ transfer). Every protocol
 starts with the same header: `shared_bytes` at offset 4, then the metadata's `signature`,
 `protocol_version` and `metadata_bytes` at offsets 16, 24 and 28 (`same_protocol`). The add-on
-and the host are installed together and each accepts exactly protocol 4. The receiver maps the
+and the host are installed together and each accepts exactly protocol 5. The receiver maps the
 whole section and reads that header before anything else; a mapping still being initialised
 (zero) is retried quietly, and any other published header is refused, never read or written, with
 `ReShade SBS: the Game 3D add-on in process P speaks export protocol N (B-byte mapping); this host
-speaks protocol 4 (448 bytes, 4 export slots). Install the add-on of this Sunshine 3D release and
+speaks protocol 5 (448 bytes, 4 export slots). Install the add-on of this Sunshine 3D release and
 restart the game; until then its own 3D is not shown.`, once per receiver and producer process. A
 consumer declares its protocol with its capabilities (`consumer_protocol`, offset 156, below), and
-the producer answers only a request that declared protocol 4: another is refused with `Sunshine SBS:
-refusing a host that speaks export protocol N; this add-on speaks protocol 4 (4 export slots)...`
+the producer answers only a request that declared protocol 5: another is refused with `Sunshine SBS:
+refusing a host that speaks export protocol N; this add-on speaks protocol 5 (4 export slots)...`
 once per request and gets no ring, and a request that declared nothing gets none either
 (`export inactive (consumer_undeclared, fault)`). Hosts of protocols 1-3 already refused a mapping whose
-`shared_bytes` differs from their 384 bytes, so they never write into a protocol 4 mapping, and
-neither side logs that pairing: the add-on's `exporter ready (export protocol 4, 4 export slots)`
-line is then followed by no generation. The add-on's named refusal guards a later host that
-declares another protocol.
+`shared_bytes` differs from their 384 bytes, so they never write into a protocol 5 mapping, and
+neither side logs that pairing: the add-on's `exporter ready (export protocol 5, 4 export slots)`
+line is then followed by no generation. A protocol 4 host names this add-on in its own log. The
+add-on's named refusal guards a later host that declares another protocol.
 
 **The game's own 3D.** `own_stereo` (offset 176) says what the game shows; the values are under
 [A game without 3D of its own](#a-game-without-3d-of-its-own). Only the producer writes it. It is
-not part of the metadata, so a new word ends no export. It occupies what was padding: an add-on from
-before it leaves zero there, and the protocol version and every other offset are unchanged.
+not part of the metadata, so a new word ends no export.
 
 **Surface volume.** The 128-bit strength request includes an optional word, `consumer_volume`
 (offset 172), with tag `0x564f0000` and an unsigned percentage in its low 16 bits. Legacy zero,
@@ -7879,20 +7885,21 @@ game's transition, per-frame cap, spatial limiters and UI protection. No extra t
 required. Sunshine always asks for 100.
 
 **Consumer strength.** A consumer may ask for a 3D strength while it is attached. It writes
-`consumer_strength_milli` (offset 168), a value in thousandths from 1500 to 3500, and with its
+`consumer_strength_milli` (offset 168), a value in thousandths from 1 to 4800, and with its
 declaration `strength_nonce` (offset 160) = its nonce. The receiver publishes the pair with a
 single aligned 128-bit exchange and changes the strength only while the same nonce owns it.
 The producer reads the pair atomically and skips a frame if the consumer changes between
 render and export.
-1750 leaves the game's own `Strength` as it is, and any other value multiplies it by
-value / 1750 before the 0 to 100 clamp. A producer honours the value only when `strength_nonce`
-equals the nonce it answers (`answered_strength_scale`): zero, a value outside the range, a
-consumer that never wrote the nonce and a replaced one all leave the game's strength alone. The
-two fields occupy what was padding, so the protocol version and every other offset are unchanged,
-and a host or an add-on from before them ignores them. Sunshine derives the strength from the
+1750 leaves the game's own `Strength` as it is. 1, the smallest, is exactly flat, like the game's
+own strength 0: its picture goes on being exported, the same in both halves. Any other value
+multiplies the game's own strength by value / 1750. That strength ends at 100, the product does
+not: only the container of 4% of the image width per eye bounds it. A producer honours the value
+only when `strength_nonce` equals the nonce it answers (`answered_strength_scale`): zero, a value
+outside the range, a consumer that never wrote the nonce and a replaced one all leave the game's
+strength alone. Sunshine derives the strength from the
 [Game 3D depth](host-sbs.md#depth-setting) of the screen that shows the picture, in proportion
-to the sum of its two numbers: 2.0 at 5.0 percent. It never asks for less than 1.5, because a smaller
-value would ask for nothing and the game would show its own strength, which is more. The panel keeps
+to the sum of its two numbers: 2.0 at 5.0 percent, 4.8 at 12. At 0 it asks for the smallest,
+because zero would ask for nothing and the game would show its own strength. The panel keeps
 showing and saving the game's own setting.
 
 **PQ wire transfer.** `transfer::pq` (3) is Rec.2020 primaries and SMPTE ST 2084 code values,
@@ -7910,7 +7917,7 @@ one and `capability_nonce` the other; the receiver that `consumer_nonce` names t
 request unanswered with another's declaration and sends the whole request again under a new nonce
 (the other backs off, as a replaced receiver does). A replaced receiver that finds the connection
 without any receiver (`consumer_nonce` zero, its replacement detached) requests again too. Every
-protocol 4 consumer sets `consumer_accepts_pq`, so an HDR10 swapchain always exports PQ; the
+consumer sets `consumer_accepts_pq`, so an HDR10 swapchain always exports PQ; the
 add-on does not read that bit, which stays reserved.
 
 A native scRGB swapchain exports PQ to a
@@ -7923,7 +7930,7 @@ itself encode an FP16 scRGB export with `scRGBTo2100PQ`, so packing it in the ga
 encoding at half the shared bytes per frame. An SDR stream and Local AR keep FP16 scRGB from a
 native scRGB swapchain: wide-gamut and over-10000-nit values clip differently in PQ (a negative
 Rec.2020 clip) than in the SDR tone map (a Rec.709 clip). SDR stays sRGB. A changed transfer is a
-new export ring. The generation line names `PQ HDR10, protocol 4`.
+new export ring. The generation line names `PQ HDR10, protocol 5`.
 
 The mapping uses Windows' default access control. Sunshine verifies the process creation time
 before duplicating its NT texture and fence handles; resources are never looked up by a global
@@ -8320,7 +8327,7 @@ tells it what the game shows with `own_stereo`, a word in the shared mapping:
 
 | Word | What the add-on says | The wait |
 | --- | --- | --- |
-| 0 | Nothing: it is from before this word, or this host does not know the value | Off |
+| 0 | Nothing yet, or this host does not know the value | Off |
 | 1 `no_picture` | It has seen no Direct3D 11 or 12 picture of the game | Runs |
 | 2 `no_3d` | The game shows pictures, but no 3D at full strength | Runs |
 | 3 `too_large` | A side of the picture is longer than 3840 pixels | Runs |

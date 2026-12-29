@@ -58,7 +58,7 @@ namespace sunshine_exporter {
 
   // The export transfer of an HDR swapchain for the answered consumer's
   // capabilities (docs/reshade-sbs.md, PQ wire transfer): 10-bit PQ for an
-  // HDR10 source, whose every protocol 4 consumer accepts PQ, and for a native
+  // HDR10 source, because every consumer accepts PQ, and for a native
   // scRGB source when the consumer encodes HDR10 PQ (consumer_stream_pq).
   // A native scRGB source stays FP16 scRGB for any other consumer.
   inline bool exports_pq(api::color_space source, std::uint32_t capabilities) {

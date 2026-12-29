@@ -37,13 +37,12 @@ _SIDE = 1.0e-6
 _HALF_WAY = 1.0e-3
 
 
-def validate_depth_manifest(document: Dict[str, Any], observation_us: int) -> tuple[tuple[float, float, float], int]:
+def validate_depth_manifest(document: Dict[str, Any], observation_us: int) -> tuple[tuple[float, float], int]:
     """Check the setting, the depth's own time and the names of the fields. Returns the setting and that time."""
     setting = document["depth_setting"]
-    if not isinstance(setting, dict) or set(setting) != {"in_front", "behind", "window_multiplier"}:
+    if not isinstance(setting, dict) or set(setting) != {"in_front", "behind"}:
         raise ValueError("dump_manifest.json has an unknown depth_setting")
-    values = validate_depth_setting(
-        setting["in_front"], setting["behind"], setting["window_multiplier"], "dump_manifest.json depth_setting")
+    values = validate_depth_setting(setting["in_front"], setting["behind"], "dump_manifest.json depth_setting")
     state = document["depth_state"]
     clock = state.get("observation_timestamp_us") if isinstance(state, dict) else None
     if (type(clock) is not int or not 0 < clock <= observation_us or

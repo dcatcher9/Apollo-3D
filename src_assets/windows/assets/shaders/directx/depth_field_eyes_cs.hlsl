@@ -17,7 +17,7 @@ SamplerState Linear : register(s0);
 RWTexture2D<float> Eyes : register(u0);
 
 #define LINE_LIMIT 2080
-#define LINE_THREADS 512
+#define LINE_THREADS 256
 #define EACH_CELL(i, k, count) [loop] for (uint i = thread, k = 0u; i < count; i += LINE_THREADS, ++k)
 groupshared float line_cells[2][LINE_LIMIT];
 
@@ -42,7 +42,7 @@ void main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
     float width = (float)cells.x;
     int row = clamp((int)group.x - (int)field_origin.y, 0, (int)cells.y - 1);
     float2 grid = 4.0f * (float2)((cells + 3u) / 4u);
-    float right_eye[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    float right_eye[9] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     EACH_CELL(a, ka, count) {
         float shown = (float)row + Rows.SampleLevel(Linear, ((float2)uint2(a, row) + 0.5f) / grid, 0.0f) * (float)cells.y;
         shown = clamp(shown, 0.0f, (float)cells.y - 1.0f);

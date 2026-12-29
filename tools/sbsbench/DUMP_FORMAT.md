@@ -6,7 +6,7 @@ laid out with, what the draw had bound, and the finished stereo picture. It reco
 did. Nothing in it is calculated a second time.
 
 This document owns the format. [Host SBS](../../docs/host-sbs.md) explains how the parts are made
-and used. The package schema is `56`. Earlier schemas are rejected.
+and used. The package schema is `57`. Earlier schemas are rejected.
 
 A package is a folder `dump_<date>_<time>_<id>`. The host writes it under the name `.partial_...`
 and renames it when it is complete, so a `dump_` folder is never half written. All numbers are
@@ -66,12 +66,12 @@ Use the `.f32` files for measurements. The PNG files are previews: HDR pictures 
 
 | Key | Meaning |
 |---|---|
-| `schema` | `56` |
+| `schema` | `57` |
 | `capture_status`, `published_atomically`, `host_sbs_mode`, `capture` | Always `complete`, `true`, `ai` and one sentence |
 | `trigger` | What asked for the dump: `button`, `file` or `button+file` |
 | `matched_frame_id` | The frame that everything in the package belongs to, never 0 |
 | `matched_observation_timestamp_us` | When this frame was captured, in microseconds of the host's clock, never 0 |
-| `depth_setting` | The setting the fields were made with: `in_front` and `behind` in percent of the picture's width for both eyes together, and the `window_multiplier` of a small window |
+| `depth_setting` | The setting the fields were made with: `in_front` and `behind` in percent of the picture's width for both eyes together |
 | `depth_state` | `artifact`, the `observation_timestamp_us` of the picture that the depth is of, and `kept`: whether that is an earlier picture than the one shown. A dump asks for fresh depth, so `kept` is normally `false` |
 | `final_parallax` | The names of the three fields (`artifact`, `eyes_artifact`, `rows_artifact`) and the coordinate contract's rules for them |
 | `selected_map` | The contract's rules for the draw, and `render_enabled`: whether the draw was allowed to use text |
@@ -116,13 +116,13 @@ This holds in every package, with `2e-6` for rounding. The limits are in `field_
 
 ### State
 
-`v2_state.json` (schema `21`) has the 24 words of the record under `named_values`, by their names
+`v2_state.json` (schema `22`) has the 23 words of the record under `named_values`, by their names
 in `v2_state` of the coordinate contract: `uint32` words as integers, `float32` words as numbers.
 [The state record](../../docs/host-sbs.md#the-state-record) explains them. `coordinate_contract`
 names the contract, and the source closure of the shaders that made the fields.
 
 In every package the record is that of a usable depth: `tag` and `authorised` are the contract's
-tag. `in_front`, `behind` and `window` equal `depth_setting`. `clock_low` and `clock_high` are the
+tag. `in_front` and `behind` equal `depth_setting`. `clock_low` and `clock_high` are the
 time in `depth_state`.
 
 ### Map of the draw

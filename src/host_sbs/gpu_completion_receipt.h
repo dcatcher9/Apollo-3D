@@ -63,7 +63,6 @@ namespace models::host_sbs_gpu_completion_receipt {
     std::uint32_t height = 0u;
     std::array<std::uint32_t, 8> subtitle_domain {};  // source, field, content LTRB
     stereo_depth::setting_t depth_setting {};  ///< the setting the field was laid out with
-    float window_multiplier = 1.0f;
     std::uint32_t expected_work = 0u;
     submission_class_e submission_class = submission_class_e::invalid;
     std::uint32_t flags = 0u;
@@ -162,7 +161,6 @@ namespace models::host_sbs_gpu_completion_receipt {
            expected.frame_id != 0u && expected.transaction_token != 0u && expected.domain_tag != 0u &&
            expected.width != 0u && expected.height != 0u &&
            stereo_depth::valid(expected.depth_setting) &&
-           expected.window_multiplier >= 1.0f && expected.window_multiplier <= v2::window_multiplier_maximum &&
            cuda_conditional_graph::authenticated_work_flags(expected.expected_work) &&
            (!expected.text_given ||
             expected.expected_work ==
@@ -233,8 +231,7 @@ namespace models::host_sbs_gpu_completion_receipt {
     if (!v2::state_words_are_valid(state) ||
         (v2::state_is_authorised(state) &&
          (number(v2::state_in_front) != expected.depth_setting.front ||
-          number(v2::state_behind) != expected.depth_setting.behind ||
-          number(v2::state_window) != expected.window_multiplier))) {
+          number(v2::state_behind) != expected.depth_setting.behind))) {
       return std::nullopt;
     }
     receipt_t result {
@@ -320,7 +317,7 @@ namespace models::host_sbs_gpu_completion_receipt {
     std::optional<expected_t> pending_;
   };
 
-  static_assert(snapshot_byte_count == 584u);
+  static_assert(snapshot_byte_count == 580u);
   static_assert(transaction_word_count == trace::transaction_word_count);
   static_assert(parallax_state_word_count == v2::state_words_t {}.size());
 }  // namespace models::host_sbs_gpu_completion_receipt

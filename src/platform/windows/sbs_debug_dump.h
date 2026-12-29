@@ -192,9 +192,8 @@ namespace platf::sbs_debug {
     bool parallax_v2_producer_active = false;
     bool parallax_v2_render_selected = false;
     std::string parallax_v2_live_renderer_source_closure_sha256;
-    /** The setting the fields were laid out with, and the multiplier of a video window. */
+    /** The setting the fields were laid out with. */
     stereo_depth::setting_t depth_setting {};
-    float window_multiplier = 1.0f;
     models::input_color_space color_space {};
     std::string depth_model;
     actual_draw_evidence actual_draw;

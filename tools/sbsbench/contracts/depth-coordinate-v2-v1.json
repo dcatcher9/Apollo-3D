@@ -1,5 +1,5 @@
 {
-  "schema": 153,
+  "schema": 154,
   "capture_provenance": {
     "schema": 3,
     "manifest_key": "raw_model_provenance",
@@ -234,12 +234,17 @@
       },
       {
         "source_file": "depth_field_range_cs.hlsl",
-        "source_entrypoint": "change_main",
+        "source_entrypoint": "picture_main",
         "source_target": "cs_5_0"
       },
       {
         "source_file": "depth_field_range_cs.hlsl",
-        "source_entrypoint": "moved_main",
+        "source_entrypoint": "structure_main",
+        "source_target": "cs_5_0"
+      },
+      {
+        "source_file": "depth_field_range_cs.hlsl",
+        "source_entrypoint": "change_main",
         "source_target": "cs_5_0"
       },
       {
@@ -288,41 +293,6 @@
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "relax_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "residual_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "restrict_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "restrict_wish_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "coarsen_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "small_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "pair_main",
-        "source_target": "cs_5_0"
-      },
-      {
         "source_file": "depth_field_limit_cs.hlsl",
         "source_entrypoint": "main",
         "source_target": "cs_5_0"
@@ -349,52 +319,17 @@
       },
       {
         "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "raise_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
         "source_entrypoint": "system_main",
         "source_target": "cs_5_0"
       },
       {
         "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "add_main",
+        "source_entrypoint": "wide_main",
         "source_target": "cs_5_0"
       },
       {
         "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "relax_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "rest_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "small_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "pair_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "flags_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "finish_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "sweep_main",
+        "source_entrypoint": "steady_main",
         "source_target": "cs_5_0"
       },
       {
@@ -413,42 +348,22 @@
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "relax_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "residual_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "restrict_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "restrict_wish_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_file": "depth_field_solve_cs.hlsl",
         "source_entrypoint": "coarsen_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "inverse_main",
+        "source_file": "depth_field_solve_cs.hlsl",
+        "source_entrypoint": "down_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "small_main",
+        "source_file": "depth_field_solve_cs.hlsl",
+        "source_entrypoint": "up_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_file": "depth_field_solve_cs.hlsl",
         "source_entrypoint": "pair_main",
         "source_target": "cs_5_0"
       },
@@ -460,11 +375,6 @@
       {
         "source_file": "depth_field_plan_cs.hlsl",
         "source_entrypoint": "dispatch_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_plan_cs.hlsl",
-        "source_entrypoint": "begin_main",
         "source_target": "cs_5_0"
       },
       {
@@ -493,17 +403,16 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "2d908f688fc84f146dd631f5018267f06a9f7f78ff6a37603efdb4d164db0059"
+    "source_closure_sha256": "cd51cca05d503cdb8aa637c6efaf356a4c16d26e3a000829b2c2e0fe58a98286"
   },
   "field_limits": {
-    "shift_limit": 0.1125,
+    "shift_limit": 0.18,
     "seen_slope": 0.5,
     "covered_slope": 1.0,
     "vertical_shift_cells": 3.0,
     "row_step_cells": 4.0,
-    "setting_total_maximum": 8.0,
-    "setting_behind_maximum": 3.1,
-    "window_multiplier_maximum": 1.5
+    "setting_total_maximum": 12.0,
+    "setting_behind_maximum": 3.1
   },
   "model_calibrations": [
     {
@@ -701,7 +610,7 @@
       },
       {
         "index": 7,
-        "name": "restart",
+        "name": "reserved_word",
         "type": "uint32",
         "gpu_encoding": "uint_bits",
         "initial": 0
@@ -807,13 +716,6 @@
       {
         "index": 22,
         "name": "behind",
-        "type": "float32",
-        "gpu_encoding": "float",
-        "initial": 0.0
-      },
-      {
-        "index": 23,
-        "name": "window",
         "type": "float32",
         "gpu_encoding": "float",
         "initial": 0.0

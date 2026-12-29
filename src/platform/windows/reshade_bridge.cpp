@@ -35,18 +35,14 @@ namespace platf::reshade_bridge {
       return static_cast<std::uint64_t>(InterlockedCompareExchange64(reinterpret_cast<volatile LONG64 *>(&value), 0, 0));
     }
 
-    // What the add-on is asked for at a depth setting. It takes a strength from 1.5 to 3.5. Any
-    // other value asks for nothing, and the game would show its own strength, which is more than
-    // the smallest one. Settings under 3.75 percent therefore stay at the smallest.
+    // What the add-on is asked for at a depth setting. Zero would ask for nothing, and the game
+    // would show its own strength. The smallest there is means flat.
     constexpr float strength_per_percent = 2.0f / 5.0f;
+    static_assert(stereo_depth::total_maximum * strength_per_percent * 1000.0 < wire::consumer_strength_maximum_milli + 0.5, "The add-on takes the whole depth setting");
     constexpr int volume_percent = 100;
 
     std::uint32_t strength_milli(const stereo_depth::setting_t setting) {
-      return wire::strength_as_milli(std::clamp(
-        setting.total() * strength_per_percent,
-        wire::consumer_strength_minimum_milli * 0.001f,
-        wire::consumer_strength_maximum_milli * 0.001f
-      ));
+      return wire::strength_as_milli(std::max(setting.total() * strength_per_percent, wire::consumer_strength_minimum_milli * 0.001f));
     }
 
     bool claim(wire::slot_t &slot, std::uint64_t generation, wire::slot_state from, wire::slot_state to) {

@@ -64,14 +64,19 @@ DEPTH_FIELD_CUT_DECIDE = ShaderSpec(
     source_entrypoint="decide_main",
     source_target="cs_5_0",
 )
+DEPTH_FIELD_RANGE_PICTURE = ShaderSpec(
+    source_file="depth_field_range_cs.hlsl",
+    source_entrypoint="picture_main",
+    source_target="cs_5_0",
+)
+DEPTH_FIELD_RANGE_STRUCTURE = ShaderSpec(
+    source_file="depth_field_range_cs.hlsl",
+    source_entrypoint="structure_main",
+    source_target="cs_5_0",
+)
 DEPTH_FIELD_RANGE_CHANGE = ShaderSpec(
     source_file="depth_field_range_cs.hlsl",
     source_entrypoint="change_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_RANGE_MOVED = ShaderSpec(
-    source_file="depth_field_range_cs.hlsl",
-    source_entrypoint="moved_main",
     source_target="cs_5_0",
 )
 DEPTH_FIELD_RANGE_CALM = ShaderSpec(
@@ -119,41 +124,6 @@ DEPTH_FIELD_SHAPE_DEPTH = ShaderSpec(
     source_entrypoint="depth_main",
     source_target="cs_5_0",
 )
-DEPTH_FIELD_SHAPE_RELAX = ShaderSpec(
-    source_file="depth_field_shape_solve_cs.hlsl",
-    source_entrypoint="relax_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_SHAPE_RESIDUAL = ShaderSpec(
-    source_file="depth_field_shape_solve_cs.hlsl",
-    source_entrypoint="residual_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_SHAPE_RESTRICT = ShaderSpec(
-    source_file="depth_field_shape_solve_cs.hlsl",
-    source_entrypoint="restrict_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_SHAPE_RESTRICT_WISH = ShaderSpec(
-    source_file="depth_field_shape_solve_cs.hlsl",
-    source_entrypoint="restrict_wish_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_SHAPE_COARSEN = ShaderSpec(
-    source_file="depth_field_shape_solve_cs.hlsl",
-    source_entrypoint="coarsen_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_SHAPE_SMALL = ShaderSpec(
-    source_file="depth_field_shape_solve_cs.hlsl",
-    source_entrypoint="small_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_SHAPE_PAIR = ShaderSpec(
-    source_file="depth_field_shape_solve_cs.hlsl",
-    source_entrypoint="pair_main",
-    source_target="cs_5_0",
-)
 DEPTH_FIELD_LIMIT = ShaderSpec(
     source_file="depth_field_limit_cs.hlsl",
     source_entrypoint="main",
@@ -179,54 +149,19 @@ DEPTH_FIELD_PULL_COARSER = ShaderSpec(
     source_entrypoint="coarser_main",
     source_target="cs_5_0",
 )
-DEPTH_FIELD_PULL_RAISE = ShaderSpec(
-    source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="raise_main",
-    source_target="cs_5_0",
-)
 DEPTH_FIELD_PULL_SYSTEM = ShaderSpec(
     source_file="depth_field_pull_cs.hlsl",
     source_entrypoint="system_main",
     source_target="cs_5_0",
 )
-DEPTH_FIELD_PULL_ADD = ShaderSpec(
+DEPTH_FIELD_PULL_WIDE = ShaderSpec(
     source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="add_main",
+    source_entrypoint="wide_main",
     source_target="cs_5_0",
 )
-DEPTH_FIELD_PULL_RELAX = ShaderSpec(
+DEPTH_FIELD_PULL_STEADY = ShaderSpec(
     source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="relax_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_PULL_REST = ShaderSpec(
-    source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="rest_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_PULL_SMALL = ShaderSpec(
-    source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="small_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_PULL_PAIR = ShaderSpec(
-    source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="pair_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_PULL_FLAGS = ShaderSpec(
-    source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="flags_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_PULL_FINISH = ShaderSpec(
-    source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="finish_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_PULL_SWEEP = ShaderSpec(
-    source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="sweep_main",
+    source_entrypoint="steady_main",
     source_target="cs_5_0",
 )
 DEPTH_FIELD_HEIGHT_POOL = ShaderSpec(
@@ -244,43 +179,23 @@ DEPTH_FIELD_HEIGHT_ROWS = ShaderSpec(
     source_entrypoint="rows_main",
     source_target="cs_5_0",
 )
-DEPTH_FIELD_HEIGHT_RELAX = ShaderSpec(
-    source_file="depth_field_height_solve_cs.hlsl",
-    source_entrypoint="relax_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_HEIGHT_RESIDUAL = ShaderSpec(
-    source_file="depth_field_height_solve_cs.hlsl",
-    source_entrypoint="residual_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_HEIGHT_RESTRICT = ShaderSpec(
-    source_file="depth_field_height_solve_cs.hlsl",
-    source_entrypoint="restrict_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_HEIGHT_RESTRICT_WISH = ShaderSpec(
-    source_file="depth_field_height_solve_cs.hlsl",
-    source_entrypoint="restrict_wish_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_HEIGHT_COARSEN = ShaderSpec(
-    source_file="depth_field_height_solve_cs.hlsl",
+DEPTH_FIELD_SOLVE_COARSEN = ShaderSpec(
+    source_file="depth_field_solve_cs.hlsl",
     source_entrypoint="coarsen_main",
     source_target="cs_5_0",
 )
-DEPTH_FIELD_HEIGHT_INVERSE = ShaderSpec(
-    source_file="depth_field_height_solve_cs.hlsl",
-    source_entrypoint="inverse_main",
+DEPTH_FIELD_SOLVE_DOWN = ShaderSpec(
+    source_file="depth_field_solve_cs.hlsl",
+    source_entrypoint="down_main",
     source_target="cs_5_0",
 )
-DEPTH_FIELD_HEIGHT_SMALL = ShaderSpec(
-    source_file="depth_field_height_solve_cs.hlsl",
-    source_entrypoint="small_main",
+DEPTH_FIELD_SOLVE_UP = ShaderSpec(
+    source_file="depth_field_solve_cs.hlsl",
+    source_entrypoint="up_main",
     source_target="cs_5_0",
 )
-DEPTH_FIELD_HEIGHT_PAIR = ShaderSpec(
-    source_file="depth_field_height_solve_cs.hlsl",
+DEPTH_FIELD_SOLVE_PAIR = ShaderSpec(
+    source_file="depth_field_solve_cs.hlsl",
     source_entrypoint="pair_main",
     source_target="cs_5_0",
 )
@@ -292,11 +207,6 @@ DEPTH_FIELD_EYES = ShaderSpec(
 DEPTH_FIELD_PLAN_DISPATCH = ShaderSpec(
     source_file="depth_field_plan_cs.hlsl",
     source_entrypoint="dispatch_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_PLAN_BEGIN = ShaderSpec(
-    source_file="depth_field_plan_cs.hlsl",
-    source_entrypoint="begin_main",
     source_target="cs_5_0",
 )
 DEPTH_FIELD_PLAN_DONE = ShaderSpec(
@@ -499,8 +409,9 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "depth_field_cut_picture": DEPTH_FIELD_CUT_PICTURE,
     "depth_field_cut_match": DEPTH_FIELD_CUT_MATCH,
     "depth_field_cut_decide": DEPTH_FIELD_CUT_DECIDE,
+    "depth_field_range_picture": DEPTH_FIELD_RANGE_PICTURE,
+    "depth_field_range_structure": DEPTH_FIELD_RANGE_STRUCTURE,
     "depth_field_range_change": DEPTH_FIELD_RANGE_CHANGE,
-    "depth_field_range_moved": DEPTH_FIELD_RANGE_MOVED,
     "depth_field_range_calm": DEPTH_FIELD_RANGE_CALM,
     "depth_field_range_tails": DEPTH_FIELD_RANGE_TAILS,
     "depth_field_range_state": DEPTH_FIELD_RANGE_STATE,
@@ -510,42 +421,23 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "depth_field_shape_spread": DEPTH_FIELD_SHAPE_SPREAD,
     "depth_field_shape_wish": DEPTH_FIELD_SHAPE_WISH,
     "depth_field_shape_depth": DEPTH_FIELD_SHAPE_DEPTH,
-    "depth_field_shape_relax": DEPTH_FIELD_SHAPE_RELAX,
-    "depth_field_shape_residual": DEPTH_FIELD_SHAPE_RESIDUAL,
-    "depth_field_shape_restrict": DEPTH_FIELD_SHAPE_RESTRICT,
-    "depth_field_shape_restrict_wish": DEPTH_FIELD_SHAPE_RESTRICT_WISH,
-    "depth_field_shape_coarsen": DEPTH_FIELD_SHAPE_COARSEN,
-    "depth_field_shape_small": DEPTH_FIELD_SHAPE_SMALL,
-    "depth_field_shape_pair": DEPTH_FIELD_SHAPE_PAIR,
     "depth_field_limit": DEPTH_FIELD_LIMIT,
     "depth_field_pull_gaps": DEPTH_FIELD_PULL_GAPS,
     "depth_field_pull_sides": DEPTH_FIELD_PULL_SIDES,
     "depth_field_pull_equation": DEPTH_FIELD_PULL_EQUATION,
     "depth_field_pull_coarser": DEPTH_FIELD_PULL_COARSER,
-    "depth_field_pull_raise": DEPTH_FIELD_PULL_RAISE,
     "depth_field_pull_system": DEPTH_FIELD_PULL_SYSTEM,
-    "depth_field_pull_add": DEPTH_FIELD_PULL_ADD,
-    "depth_field_pull_relax": DEPTH_FIELD_PULL_RELAX,
-    "depth_field_pull_rest": DEPTH_FIELD_PULL_REST,
-    "depth_field_pull_small": DEPTH_FIELD_PULL_SMALL,
-    "depth_field_pull_pair": DEPTH_FIELD_PULL_PAIR,
-    "depth_field_pull_flags": DEPTH_FIELD_PULL_FLAGS,
-    "depth_field_pull_finish": DEPTH_FIELD_PULL_FINISH,
-    "depth_field_pull_sweep": DEPTH_FIELD_PULL_SWEEP,
+    "depth_field_pull_wide": DEPTH_FIELD_PULL_WIDE,
+    "depth_field_pull_steady": DEPTH_FIELD_PULL_STEADY,
     "depth_field_height_pool": DEPTH_FIELD_HEIGHT_POOL,
     "depth_field_height_links": DEPTH_FIELD_HEIGHT_LINKS,
     "depth_field_height_rows": DEPTH_FIELD_HEIGHT_ROWS,
-    "depth_field_height_relax": DEPTH_FIELD_HEIGHT_RELAX,
-    "depth_field_height_residual": DEPTH_FIELD_HEIGHT_RESIDUAL,
-    "depth_field_height_restrict": DEPTH_FIELD_HEIGHT_RESTRICT,
-    "depth_field_height_restrict_wish": DEPTH_FIELD_HEIGHT_RESTRICT_WISH,
-    "depth_field_height_coarsen": DEPTH_FIELD_HEIGHT_COARSEN,
-    "depth_field_height_inverse": DEPTH_FIELD_HEIGHT_INVERSE,
-    "depth_field_height_small": DEPTH_FIELD_HEIGHT_SMALL,
-    "depth_field_height_pair": DEPTH_FIELD_HEIGHT_PAIR,
+    "depth_field_solve_coarsen": DEPTH_FIELD_SOLVE_COARSEN,
+    "depth_field_solve_down": DEPTH_FIELD_SOLVE_DOWN,
+    "depth_field_solve_up": DEPTH_FIELD_SOLVE_UP,
+    "depth_field_solve_pair": DEPTH_FIELD_SOLVE_PAIR,
     "depth_field_eyes": DEPTH_FIELD_EYES,
     "depth_field_plan_dispatch": DEPTH_FIELD_PLAN_DISPATCH,
-    "depth_field_plan_begin": DEPTH_FIELD_PLAN_BEGIN,
     "depth_field_plan_done": DEPTH_FIELD_PLAN_DONE,
     "depth_field_history": DEPTH_FIELD_HISTORY,
     "host_sbs_text_mask_preprocess": HOST_SBS_TEXT_MASK_PREPROCESS,
@@ -611,8 +503,9 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         DEPTH_FIELD_CUT_PICTURE,
         DEPTH_FIELD_CUT_MATCH,
         DEPTH_FIELD_CUT_DECIDE,
+        DEPTH_FIELD_RANGE_PICTURE,
+        DEPTH_FIELD_RANGE_STRUCTURE,
         DEPTH_FIELD_RANGE_CHANGE,
-        DEPTH_FIELD_RANGE_MOVED,
         DEPTH_FIELD_RANGE_CALM,
         DEPTH_FIELD_RANGE_TAILS,
         DEPTH_FIELD_RANGE_STATE,
@@ -622,42 +515,23 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         DEPTH_FIELD_SHAPE_SPREAD,
         DEPTH_FIELD_SHAPE_WISH,
         DEPTH_FIELD_SHAPE_DEPTH,
-        DEPTH_FIELD_SHAPE_RELAX,
-        DEPTH_FIELD_SHAPE_RESIDUAL,
-        DEPTH_FIELD_SHAPE_RESTRICT,
-        DEPTH_FIELD_SHAPE_RESTRICT_WISH,
-        DEPTH_FIELD_SHAPE_COARSEN,
-        DEPTH_FIELD_SHAPE_SMALL,
-        DEPTH_FIELD_SHAPE_PAIR,
         DEPTH_FIELD_LIMIT,
         DEPTH_FIELD_PULL_GAPS,
         DEPTH_FIELD_PULL_SIDES,
         DEPTH_FIELD_PULL_EQUATION,
         DEPTH_FIELD_PULL_COARSER,
-        DEPTH_FIELD_PULL_RAISE,
         DEPTH_FIELD_PULL_SYSTEM,
-        DEPTH_FIELD_PULL_ADD,
-        DEPTH_FIELD_PULL_RELAX,
-        DEPTH_FIELD_PULL_REST,
-        DEPTH_FIELD_PULL_SMALL,
-        DEPTH_FIELD_PULL_PAIR,
-        DEPTH_FIELD_PULL_FLAGS,
-        DEPTH_FIELD_PULL_FINISH,
-        DEPTH_FIELD_PULL_SWEEP,
+        DEPTH_FIELD_PULL_WIDE,
+        DEPTH_FIELD_PULL_STEADY,
         DEPTH_FIELD_HEIGHT_POOL,
         DEPTH_FIELD_HEIGHT_LINKS,
         DEPTH_FIELD_HEIGHT_ROWS,
-        DEPTH_FIELD_HEIGHT_RELAX,
-        DEPTH_FIELD_HEIGHT_RESIDUAL,
-        DEPTH_FIELD_HEIGHT_RESTRICT,
-        DEPTH_FIELD_HEIGHT_RESTRICT_WISH,
-        DEPTH_FIELD_HEIGHT_COARSEN,
-        DEPTH_FIELD_HEIGHT_INVERSE,
-        DEPTH_FIELD_HEIGHT_SMALL,
-        DEPTH_FIELD_HEIGHT_PAIR,
+        DEPTH_FIELD_SOLVE_COARSEN,
+        DEPTH_FIELD_SOLVE_DOWN,
+        DEPTH_FIELD_SOLVE_UP,
+        DEPTH_FIELD_SOLVE_PAIR,
         DEPTH_FIELD_EYES,
         DEPTH_FIELD_PLAN_DISPATCH,
-        DEPTH_FIELD_PLAN_BEGIN,
         DEPTH_FIELD_PLAN_DONE,
         DEPTH_FIELD_HISTORY,
         HOST_SBS_TEXT_MASK_PREPROCESS,
@@ -665,7 +539,7 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_TEXT_MASK_RESOLVE,
     ),
     root="",
-    pinned_source_closure_sha256="2d908f688fc84f146dd631f5018267f06a9f7f78ff6a37603efdb4d164db0059",
+    pinned_source_closure_sha256="cd51cca05d503cdb8aa637c6efaf356a4c16d26e3a000829b2c2e0fe58a98286",
 )
 
 NEAR_IDENTICAL_DETECTOR_GROUP = ClosureGroup(
@@ -703,7 +577,7 @@ PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
         SBS_REPROJECTION_VERTEX,
     ),
     root="",
-    pinned_source_closure_sha256="1f5f080f8c690364de180271dd7991e881bcc4115e28ee95eaa78248be54cf78",
+    pinned_source_closure_sha256="7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(

@@ -86,7 +86,7 @@ def requested_depth_setting(arguments: Sequence[str]) -> dict[str, float]:
         raise ValueError(
             "--depth-front and --depth-behind are percent of the picture's width: behind 0 to "
             f"{limits.setting_behind_maximum:.1f}, both together 0 to {limits.setting_total_maximum:.1f}")
-    return {"in_front": front, "behind": behind, "window_multiplier": 1.0}
+    return {"in_front": front, "behind": behind}
 
 
 def live_shader_identity() -> dict[str, Any]:
@@ -184,7 +184,7 @@ def _check_drawn_frame(
         with open(files["v2_state_"][frame_id], encoding="utf-8") as stream:
             state = validate_v2_state_document(json.load(stream))
         setting = contract["depth_setting"]
-        if state["setting"] != (setting["in_front"], setting["behind"], setting["window_multiplier"]):
+        if state["setting"] != (setting["in_front"], setting["behind"]):
             raise ValueError(f"the depth was made with the setting {state['setting']}")
         if state["observation_timestamp_us"] != depth_observation_us:
             raise ValueError(f"the depth is of the picture at {state['observation_timestamp_us']} us, "

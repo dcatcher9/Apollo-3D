@@ -28,7 +28,7 @@ def run_meta(**changes):
         "model": coordinate.MODEL_CALIBRATIONS[0].depth_model,
         "depth_step": "current-once",
         "depth_reuse_interval": 1,
-        "depth_setting": {"in_front": 5.0, "behind": 0.0, "window_multiplier": 1.0},
+        "depth_setting": {"in_front": 5.0, "behind": 0.0},
         "parallax_v2_live": IDENTITY,
         **changes,
     }
@@ -65,13 +65,12 @@ class DepthSettingTests(unittest.TestCase):
                 ([], 5.0, 0.0),
                 (["--depth-front", "3"], 3.0, 0.0),
                 (["--depth-behind", "1.5"], 5.0, 1.5),
-                (["--limit", "4", "--depth-behind", "3.1", "--depth-front", "4.9"], 4.9, 3.1),
-                (["--depth-front", "2", "--depth-front", "8"], 8.0, 0.0),
+                (["--limit", "4", "--depth-behind", "3.1", "--depth-front", "8.9"], 8.9, 3.1),
+                (["--depth-front", "2", "--depth-front", "12"], 12.0, 0.0),
                 (["--depth-front", "0"], 0.0, 0.0)):
             with self.subTest(arguments=arguments):
                 self.assertEqual(harness.requested_depth_setting(arguments), {
-                    "in_front": float(np.float32(in_front)), "behind": float(np.float32(behind)),
-                    "window_multiplier": 1.0})
+                    "in_front": float(np.float32(in_front)), "behind": float(np.float32(behind))})
 
     def test_an_option_without_a_number_is_refused(self):
         for arguments in (["--depth-front"], ["--depth-behind", "--depth-front", "3"], ["--depth-front", ""]):
@@ -79,10 +78,10 @@ class DepthSettingTests(unittest.TestCase):
                 harness.requested_depth_setting(arguments)
 
     def test_the_setting_stays_inside_the_hosts_range(self):
-        for front, behind in (("8.1", "0"), ("0", "3.2"), ("5", "3.1"), ("-0.1", "0"), ("1", "-0.1"),
+        for front, behind in (("12.1", "0"), ("0", "3.2"), ("9", "3.1"), ("-0.1", "0"), ("1", "-0.1"),
                               ("nan", "0"), ("1", "nan"), ("inf", "0")):
             with self.subTest(front=front, behind=behind), self.assertRaisesRegex(
-                    ValueError, r"behind 0 to 3\.1, both together 0 to 8\.0"):
+                    ValueError, r"behind 0 to 3\.1, both together 0 to 12\.0"):
                 harness.requested_depth_setting(["--depth-front", front, "--depth-behind", behind])
 
 
@@ -90,7 +89,7 @@ class EvaluationContractTests(unittest.TestCase):
     def test_a_run_that_did_what_was_asked_is_accepted(self):
         harness.validate_evaluation_contract(harness_run.contract_document(8, 6), run_meta())
         harness.validate_evaluation_contract(
-            harness_run.contract_document(8, 6, content=(1, 2, 7, 5), setting=(3.3, 1.1, 1.0)),
+            harness_run.contract_document(8, 6, content=(1, 2, 7, 5), setting=(3.3, 1.1)),
             run_meta(depth_setting=harness.requested_depth_setting(
                 ["--depth-front", "3.3", "--depth-behind", "1.1"])))
 
@@ -101,10 +100,9 @@ class EvaluationContractTests(unittest.TestCase):
         meta = run_meta()
         written = harness_run.contract_document(8, 6)
         for change in (
-                {"schema": 22}, {"model": "another"}, {"depth_step": "gpu-device-conditional"},
+                {"schema": 23}, {"model": "another"}, {"depth_step": "gpu-device-conditional"},
                 {"depth_reuse_interval": 2},
-                {"depth_setting": {"in_front": 3.0, "behind": 0.0, "window_multiplier": 1.0}},
-                {"depth_setting": {"in_front": 5.0, "behind": 0.0, "window_multiplier": 1.2}},
+                {"depth_setting": {"in_front": 3.0, "behind": 0.0}},
                 {"parallax_v2_live": {**IDENTITY, "producer_source_closure_sha256": "0" * 64}},
                 {"parallax_v2_live": {**IDENTITY, "renderer_source_closure_sha256": "0" * 64}},
                 {"warp_mask": {**written["warp_mask"], "green": "nothing"}},
@@ -154,7 +152,7 @@ class EvaluationContractTests(unittest.TestCase):
                 ("reuse_policy", {"reuse_policy": "another"}),
                 ("eye_shifts", {"eye_shifts": {**fields["eye_shifts"], "size": [10, 9]}}),
                 ("shown_rows", {"shown_rows": {**fields["shown_rows"], "size": [3, 3]}}),
-                ("v2_state", {"v2_state": {**fields["v2_state"], "state_dump_schema": 20}}),
+                ("v2_state", {"v2_state": {**fields["v2_state"], "state_dump_schema": 21}}),
                 ("one_more", {"one_more": {}})):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, f"other depth fields: {name}$"):
                 harness.depth_field_layout({**contract, "depth_fields": {**fields, **change}})
@@ -290,12 +288,12 @@ class DrawnFrameTests(unittest.TestCase):
 
     def test_the_depth_is_of_the_asked_setting_and_picture(self):
         with self.assertRaisesRegex(ValueError, "frame 1: the depth was made with the setting"):
-            self.check(setting=(4.0, 0.0, 1.0))
+            self.check(setting=(4.0, 0.0))
         with self.assertRaisesRegex(ValueError, "frame 1: the depth is of the picture at 1000001 us, "
                                                 "not of the one at 1041668 us"):
             self.check(clock=harness_run.TIME + 41_667)
-        self.write(clock=harness_run.TIME + 41_667, setting=(4.0, 1.0, 1.0))
-        self.check(setting=(4.0, 1.0, 1.0), clock=harness_run.TIME + 41_667)
+        self.write(clock=harness_run.TIME + 41_667, setting=(4.0, 1.0))
+        self.check(setting=(4.0, 1.0), clock=harness_run.TIME + 41_667)
 
     def test_a_field_that_no_draw_may_use_is_refused(self):
         path = self.folder / "eye_shifts_00001.f32"

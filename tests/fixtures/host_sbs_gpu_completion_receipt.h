@@ -28,7 +28,6 @@ namespace host_sbs_gpu_completion_receipt_fixture {
       // Source extent, field extent, two reserved zero words, content.
       .subtitle_domain = {1920u, 1080u, 770u, 434u, 1u, 1u, 769u, 433u},
       .depth_setting = {4.5f, 1.0f},
-      .window_multiplier = 1.25f,
       .expected_work = graph::work_flags_value(work),
       .submission_class = submission,
       .flags = suppressed ? trace::subtitle_suppressed : submission == receipt::submission_class_e::gpu_undecided ?
@@ -112,7 +111,7 @@ namespace host_sbs_gpu_completion_receipt_fixture {
     // The state keeps the clock of the picture whose depth it describes.
     const auto geometry_timestamp = std::max(std::uint64_t {1u},
       infer ? expected.observation_timestamp_us : expected.observation_timestamp_us - 1000u);
-    const auto state = host_sbs_test::depth_state(expected.depth_setting, geometry_timestamp, expected.window_multiplier);
+    const auto state = host_sbs_test::depth_state(expected.depth_setting, geometry_timestamp);
     std::copy(state.begin(), state.end(), words.begin() + receipt::parallax_state_begin);
     std::copy(sbs_adaptive_state::initial_words.begin(), sbs_adaptive_state::initial_words.end(),
       words.begin() + receipt::depth_health_state_begin);

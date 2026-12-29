@@ -367,35 +367,6 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, MissingPackagedTextMaskPreservesJoin
   }
 }
 
-TEST(HostSbsWindowCompensation, UsesOnlyEligibleCapturedWidthsAndCapsSmallWindows) {
-  using authority = models::depth_analysis_authority_e;
-  models::depth_input_region_t region {1920u, 1080u, 0u, 0u, 960u, 540u, {0u, 0u, 868u, 868u},
-                                        1u, authority::chromium_video};
-  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, false), std::sqrt(2.f));
-  region.left = 200u;
-  region.right = 1160u;
-  region.bottom = 900u;
-  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, false), std::sqrt(2.f));
-  region.authority = authority::foreground_client;
-  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, false), 1.f);
-  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, true), std::sqrt(2.f));
-  region.source_width = 3840u;
-  region.right = 2120u;
-  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, true), std::sqrt(2.f));
-  region.right = 840u;
-  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, true), 1.5f);
-  region.right = region.left;
-  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, true), 1.f);
-  region.left = 0u;
-  region.right = region.source_width;
-  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, true), 1.f);
-  region.authority = authority::chromium_video;
-  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, false), 1.f);
-  region.analysis_generation = 0u;
-  region.right = 960u;
-  EXPECT_FLOAT_EQ(window_parallax_multiplier(region, false), 1.f);
-}
-
 TEST_F(TensorRtTextMaskAvailabilityGpuTest, VideoProfilesRetireOldRootAndPublishExactContent) {
   exercise_video_profiles(false);
 }
@@ -515,9 +486,8 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
       ASSERT_NO_FATAL_FAILURE(wait_ready());
     }
     // Run both browser and text game mappings, including a return to full source.
-    const bool text_game = authority == authority_t::foreground_client && with_mask;
     constexpr stereo_depth::setting_t setting {5.f, 1.f};
-    target.set_depth(setting, text_game);
+    target.set_depth(setting);
     const auto sent = submit(region);
     ASSERT_TRUE(sent.submission.inference_enqueued);
     ASSERT_EQ(sent.submission.text_mask_inference_enqueued, with_mask);
@@ -531,20 +501,16 @@ void TensorRtTextMaskAvailabilityGpuTest::exercise_video_profiles(bool with_mask
     ASSERT_EQ(obs.raw_width, w);
     ASSERT_EQ(obs.raw_height, h);
     ASSERT_EQ(obs.input_region.authority, authority);
-    const float multiplier = authority == authority_t::chromium_video || text_game ?
-      std::min(1.5f, std::sqrt(float(width) / rect.width())) : 1.f;
-    EXPECT_FLOAT_EQ(obs.window_multiplier, multiplier);
     EXPECT_EQ(obs.depth_setting, setting);
     std::vector<std::uint32_t> state, base;
     ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_state.Get(), state));
     ASSERT_EQ(state.size(), v2::state_word_count);
     EXPECT_FLOAT_EQ(std::bit_cast<float>(state[v2::state_in_front]), setting.front);
     EXPECT_FLOAT_EQ(std::bit_cast<float>(state[v2::state_behind]), setting.behind);
-    EXPECT_FLOAT_EQ(std::bit_cast<float>(state[v2::state_window]), multiplier);
     // The soft ends of the formula let a picture pass the two numbers of the setting a little.
     ASSERT_TRUE(read_words(device.Get(), context.Get(), obs.v2_base_final_parallax.Get(), base));
     ASSERT_EQ(base.size(), static_cast<std::size_t>(w * h));
-    const float unit = multiplier / 200.f, more = .15f * setting.total();
+    const float unit = 1.f / 200.f, more = .15f * setting.total();
     for (const auto word : base) {
       const float shift = std::bit_cast<float>(word);
       ASSERT_TRUE(shift <= (setting.front + more) * unit && shift >= -(setting.behind + more) * unit) << shift;

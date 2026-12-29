@@ -348,7 +348,7 @@ namespace {
 
 int main(int argc, char **argv) {
   if (argc < 4) {
-    std::fprintf(stderr, "usage: replay_game3d_dump <dump-dir> <official-ReShade64.dll> <fresh-output-dir> [--shader file.hlsl] [--strength 0..100] [--zero-inverse-depth nonnegative-float] [--ui-front-fraction 0..0.75] [--depth-gain positive-float] [--disparity-limit-uv (0,.04]] [--source-alpha-ui on|off] [--verify]\n");
+    std::fprintf(stderr, "usage: replay_game3d_dump <dump-dir> <official-ReShade64.dll> <fresh-output-dir> [--shader file.hlsl] [--strength percent] [--zero-inverse-depth nonnegative-float] [--ui-front-fraction 0..0.75] [--depth-gain positive-float] [--disparity-limit-uv (0,.04]] [--source-alpha-ui on|off] [--verify]\n");
     return 2;
   }
   fs::path output;
@@ -382,7 +382,7 @@ int main(int argc, char **argv) {
         std::size_t end = 0;
         const std::string value = argv[++i];
         strength = std::stof(value, &end);
-        require(end == value.size() && std::isfinite(*strength) && *strength >= 0 && *strength <= 100, "Strength must be finite and within 0..100");
+        require(end == value.size() && std::isfinite(*strength) && *strength >= 0, "Strength must be finite and not negative");
       } else if (option == "--zero-inverse-depth") {
         require(!zero_inverse_depth && i + 1 < argc, "Expected one zero inverse-depth value");
         std::size_t end = 0;

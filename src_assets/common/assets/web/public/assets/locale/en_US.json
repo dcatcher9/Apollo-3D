@@ -906,7 +906,7 @@
     "width_shutter_monitor": "How wide the picture on the monitor is (27 inches are about 0.6 m), so that the background never goes farther back than your eyes can follow. Leave it empty if you do not know it.",
     "width_wrong": "Enter the width in meters, from 0.2 to 30, or leave the field empty.",
     "help_ends": "The two numbers are the two ends of the scene: how far the nearest things come out of the screen, and how far the background lies behind it. 0 and 0 is the ordinary flat picture.",
-    "help_unit": "The number is the distance between the left and right picture, in percent of the picture width.",
+    "help_unit": "The number is about the distance between the left and right picture, in percent of the picture width. Towards the top the depth grows more slowly.",
     "help_automatic": "People and near things get most of the depth, weak shapes are made rounder, and pages of text stay flat, automatically.",
     "save_failed": "Could not save the 3D depth setting: {error}"
   },
