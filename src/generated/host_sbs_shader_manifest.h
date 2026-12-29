@@ -155,7 +155,7 @@ namespace models::host_sbs_shader_cache {
     sbs_reprojection_vertex,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "1d58c19a1e58524c6467e6654fc4842ab318dab880c19584ee640dca89e788be";
+    "79f6aed773ceb141c2508cec3b4a2ce85271b0485c218c4a9965a94be36faec1";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,

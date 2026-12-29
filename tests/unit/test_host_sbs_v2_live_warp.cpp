@@ -1022,6 +1022,57 @@ TEST(HostSbsV2LiveWarpGpuTest, PlacesAreTheOnesTheFieldsName) {
   }
 }
 
+TEST(HostSbsV2LiveWarpGpuTest, EveryPlaceIsFoundAmongSmallThingsOnTheWidestField) {
+  // As bad as the contract allows: in every row stand blocks of 2, 4, 8 or 16 cells on average, up to
+  // the whole, a half, a quarter or a tenth of the largest shift, and the field falls between them as
+  // steeply as it may. A straight guess then lands on another block and says little, so most of the
+  // search is left to the halving, and one read less misses some of these places.
+  constexpr UINT w = 3840, h = 16, cells = 2080;
+  std::vector<float> wish;
+  std::uint32_t seed = 1u;
+  const auto chance = [&seed] {
+    seed = seed * 1664525u + 1013904223u;
+    return float(seed >> 8u) / float(1u << 24u);
+  };
+  for (UINT row = 0; row < 2u * h; ++row) {
+    const float block = float(2u << (row / 2u % 4u));
+    const float reach = models::depth_coordinate_v2::shift_limit * std::array {1.0f, 0.5f, 0.25f, 0.1f}[row / 8u];
+    float value = 0.0f, left = 0.0f;
+    for (UINT x = 0; x < cells; ++x, left -= 1.0f) {
+      if (left <= 0.0f) {
+        left = 1.0f - block * std::log(1.0f - chance());
+        const float end = chance();
+        value = reach * (end < 0.2f ? 1.0f : end < 0.4f ? -1.0f : 2.0f * chance() - 1.0f);
+      }
+      wish.push_back(value);
+    }
+  }
+  const auto fields = host_sbs_test::make_draw_fields(cells, h, {0u, 0u, cells, h}, [&](const unsigned x, const unsigned y, const int eye_sign) {
+    return wish[(2u * y + (eye_sign > 0)) * cells + x];
+  }, [](float, float) {
+    return 0.0f;
+  });
+  const std::vector<rgba16_bits_t> source(std::size_t {w} * h);
+  std::string error;
+  live_v2_warp_fixture_t mapping;
+  ASSERT_TRUE(mapping.initialize(error, warp_shader_e::mapping)) << error;
+  const draw_t draw {.format = DXGI_FORMAT_R16G16B16A16_FLOAT, .width = w, .height = h, .pixels = source.data(), .fields = &fields};
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(mapping.render(draw, bytes, error)) << error;
+  const auto places = unpack<place_t>(bytes);
+  double worst = 0.0;
+  int missed = 0;
+  for (UINT y = 0; y < h; ++y) {
+    for (UINT x = 0; x < 2 * w; ++x) {
+      const auto wanted = host_sbs_test::find_draw_place(fields, {}, (x % w + 0.5) / w, (y + 0.5) / h, x < w ? -1 : 1, std::nullopt);
+      const double off = std::abs(places[y * 2 * w + x].u - wanted.u) * w;
+      worst = std::max(worst, off);
+      missed += off > 0.02;
+    }
+  }
+  EXPECT_EQ(missed, 0) << "worst " << worst << " pixels";
+}
+
 TEST(HostSbsV2LiveWarpGpuTest, NearSideWinsAtAnOutline) {
   constexpr UINT w = 960, h = 60, first = 400, last = 560;  // the near thing in source pixels
   constexpr int near_shift = 48;

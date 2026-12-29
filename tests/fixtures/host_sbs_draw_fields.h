@@ -148,7 +148,7 @@ namespace host_sbs_test {
     const auto shown_before = [&](const double place) {
       return place - eye_sign * shift(place) < x;
     };
-    double low = x - 0.13, high = x + 0.13;
+    double low = x - 1.1 * v2::shift_limit, high = x + 1.1 * v2::shift_limit;
     bool rising = true;
     if (drawn) {
       const double at = (*drawn - left) / across, reach = 1.0e-4 / across;

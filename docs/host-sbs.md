@@ -44,7 +44,7 @@ flowchart LR
     LIMIT["Reach of near things, narrow gaps closed"]
     PLACE["Near things larger, background pulled in"]
     EYES["One slope-limited field per eye"]
-    LOOKUP["Exact lookup, at most 13 reads"]
+    LOOKUP["Exact lookup, at most 14 reads"]
     LETTERS["Letters: one flat piece per text"]
     COLOR["One native linear-color sample"]
     ENCODE["Packed SBS and NVENC"]
@@ -101,7 +101,7 @@ path; diagnostic groups remain dump-only.
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
 | `parallax_v2_producer` | 39 | `850daf4ae48c390cba6287bf5f1cc796c24b93787f808acc2fa2e2951744fc07` |
-| `parallax_v2_live_renderer` | 2 | `1d58c19a1e58524c6467e6654fc4842ab318dab880c19584ee640dca89e788be` |
+| `parallax_v2_live_renderer` | 2 | `79f6aed773ceb141c2508cec3b4a2ce85271b0485c218c4a9965a94be36faec1` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -916,10 +916,11 @@ These replays exclude network transmission and headset presentation.
 Each eye asks its own field where an output place comes from: `out(x) = x - eye_sign * field(x)`.
 Between two columns the field is a straight line. A read takes the two columns around the present
 guess and solves that line. If the answer lies between them it is exact and the search ends;
-otherwise it goes on there, and from the fifth read on the range that is left is halved. At most 13
+otherwise it goes on there, and from the fifth read on the range that is left is halved. At most 14
 reads, 2.1 to 2.5 on average, and never more than 0.004 pixels off at 3840 on fields built to be as
-bad as possible. The row comes from the field of shown rows. The renderer then takes one
-linear-filtered sample from the original source texture.
+bad as possible. The range is 1.07 times the [shift of one eye](#limits-at-outlines) to both sides, so
+twice that limit would take one read more. The row comes from the field of shown rows. The renderer
+then takes one linear-filtered sample from the original source texture.
 
 There is no forward owner, multi-root visibility choice, inpaint pass, or synthetic internal fill
 of the scene. Only samples outside the finite source rectangle clamp to its nearest edge; the
