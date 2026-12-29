@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <map>
 #include <utility>
 
@@ -31,7 +30,6 @@ namespace models::host_sbs_depth_field {
     constexpr UINT colour_boxes = 216u;
     constexpr UINT tail_boxes = 2048u;
     constexpr UINT coarsest_cells = 512u;
-    constexpr UINT coarsest_turns = 20u;
     constexpr UINT solver_block = 16u;  // a group of the solver writes so many cells each way
     constexpr UINT pull_rounds = 3u;  // on every fourth cell; before each it is decided which outline links hold
     constexpr UINT extra_height_rounds = 2u;
@@ -103,7 +101,7 @@ namespace models::host_sbs_depth_field {
         FAILED(device_->CreateShaderResourceView(result.texture.Get(), nullptr, &result.srv)) ||
         FAILED(device_->CreateUnorderedAccessView(result.texture.Get(), nullptr, &result.uav))) {
       failed_ = true;
-      return result;
+      return {};  // without views: nothing would keep them for the passes
     }
     images_.push_back(result);
     if (!name.empty()) {
@@ -207,7 +205,7 @@ namespace models::host_sbs_depth_field {
     using uavs_t = std::vector<ID3D11UnorderedAccessView *>;
     const auto add = [&](program_e program, ID3D11Buffer *constants, const srvs_t &inputs, const uavs_t &outputs, UINT x, UINT y,
                          int raw_slot = -1, int colour_slot = -1) {
-      pass_t pass {program, stage, runs, constants, {}, {}, static_cast<UINT>(inputs.size()), static_cast<UINT>(outputs.size()), raw_slot, colour_slot, x, y};
+      pass_t pass {program, stage, runs, constants, {}, {}, static_cast<UINT>(inputs.size()), raw_slot, colour_slot, x, y};
       std::ranges::copy(inputs, pass.inputs.begin());
       std::ranges::copy(outputs, pass.outputs.begin());
       passes_.push_back(pass);
@@ -273,7 +271,6 @@ namespace models::host_sbs_depth_field {
     const auto solver_grid = [&](const solver_t &solver, std::size_t level, UINT start, UINT turns) {
       auto values = constants(solver.levels[level], level + 1u < solver.levels.size() ? solver.levels[level + 1u] : level_t {}, start);
       values.turns = turns;
-      values.last_turns = coarsest_turns;
       values.soft = solver.soft;
       return grid(values);
     };
@@ -473,13 +470,13 @@ namespace models::host_sbs_depth_field {
     add(eyes, plain, {base_srv, pull, rows.srv.Get()}, {both.uav.Get()}, area.field_height, 1u);
     add(plan_done, plain, {}, {nullptr, nullptr, nullptr, state_.uav.Get(), nearest_.uav.Get()}, 1u, 1u);
 
-    order();
-
-    // Sizes for the passes that the GPU decides on. An empty entry is never dispatched.
     if (failed_ || points > cut_point_limit || passes_.size() > pass_limit) {
       passes_.clear();
       return false;
     }
+    order();
+
+    // Sizes for the passes that the GPU decides on. An empty entry is never dispatched.
     std::vector<std::array<UINT, 4>> sizes(pass_limit);
     for (std::size_t index = 0u; index < passes_.size(); ++index) {
       sizes[index] = {passes_[index].x, passes_[index].y, static_cast<UINT>(passes_[index].runs), 0u};

@@ -100,7 +100,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 39 | `fbee8cd4ac10260401b2c77eda6e6b8d837dbc5c26921cae92ec708342cc60fb` |
+| `parallax_v2_producer` | 39 | `db7d7df811cde1f375f4ceb4e0c0d3196326086e8ed9fec9641311bb96d96c9c` |
 | `parallax_v2_live_renderer` | 2 | `f9aecc50f63fd1d512de5a67f5efaa726f6a313991348fbc5dab3913c2d82aa6` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -218,9 +218,10 @@ with another setting both are simply taken.
 
 `depth_field_solve_cs.hlsl` solves all three equations, for `c`, `m` and `n`, from nothing on every
 picture, so a thing that moves is drawn as large as one that stands still. A few turns settle on a
-grid what is near, coarser grids what is far. It begins on a grid of a few hundred cells, which is
-solved nearly to the end, and goes on to finer and finer ones, each visited together with all the
-coarser ones below it: up to every second cell for `c`, up to every fourth for `m` and `n`. `m` is
+grid what is near, coarser grids what is far. It begins on a grid of a few hundred cells and goes on
+to finer and finer ones, each visited together with all the coarser ones below it: up to every second
+cell for `c`, up to every fourth for `m` and `n`. The coarsest grid gets twenty turns on every visit.
+Their steps go further the longer the grid is, because a wide window takes longer to settle. `m` is
 then taken to every second and to every single cell with eight turns each, because a small error in
 it is seen as a step in the outline.
 

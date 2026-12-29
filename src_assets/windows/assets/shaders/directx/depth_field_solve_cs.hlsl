@@ -5,7 +5,7 @@
 //
 // What is near settles on a grid itself in a few turns, one half of the chequerboard at a time.
 // What is far settles on grids half as fine, and half of that again: a visit goes down to the
-// coarsest grid, which is solved nearly to the end, and back up.
+// coarsest grid, which gets most of the turns, and back up.
 //
 // A group works on 16 x 16 cells and reads as many more around them as its turns reach. So all the
 // turns on a grid are one pass, with the same answer as turns that go over the whole picture.
@@ -30,6 +30,7 @@ RWTexture2D<float4> LinksOut : register(u2);
 
 static const uint FROM_VALUES = 1u;                         // bits of mode: what the turns start from,
 static const uint FROM_COARSER = 2u;                        // added up. Without them it is nothing
+static const uint LAST_TURNS = 20u;                         // on the coarsest grid
 static const float NO_WAY = 1.0e6f;
 
 // Between two grids, along each direction: the share of the nearer and of the other cell.
@@ -248,8 +249,10 @@ void pair_main(uint lane : SV_GroupIndex) {
     CellLinks k = LinksFrom(CoarseLinks, here);
     small_x[lane] = 0.0f;
     GroupMemoryBarrierWithGroupSync();
-    [loop] for (uint last = 0u; last < last_turns; ++last) {
-        if (counts && ((here.x + here.y + last) & 1u) == 0u) small_x[lane] += 1.6f * ((left + SmallAround(lane, k)) * k.inverse - small_x[lane]);
+    // The longer this grid, the further beyond the equation a step has to go to reach its ends in time.
+    float beyond = 2.0f / (1.0f + 2.2f / (float)max(coarse.x, coarse.y));
+    [loop] for (uint last = 0u; last < LAST_TURNS; ++last) {
+        if (counts && ((here.x + here.y + last) & 1u) == 0u) small_x[lane] += beyond * ((left + SmallAround(lane, k)) * k.inverse - small_x[lane]);
         GroupMemoryBarrierWithGroupSync();
     }
 

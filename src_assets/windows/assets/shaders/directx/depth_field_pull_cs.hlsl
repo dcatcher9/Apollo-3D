@@ -43,8 +43,7 @@ static const float WIDE_CHANGE = 6.0f;                      // cells: from here 
 static const float OUTLINE_FROM = 0.6f;                     // cells from one cell to the next: from here on an outline,
 static const float OUTLINE_TO = 1.2f;                       // from here on nothing else. A round rim stays below
 static const uint FROM_NOTHING = 0u;                        // modes of system_main: every link holds,
-static const uint FROM_VALUES = 1u;                         // this grid's answer decides,
-static const uint FROM_COARSER = 2u;                        // the coarser grid's does,
+static const uint FROM_VALUES = 1u;                         // this grid's answer decides (with 2 the coarser's),
 static const uint ON_FINER = 4u;                            // or every outline link holds, because beside a
                                                             // slanted outline the coarser answer mixes both sides
 

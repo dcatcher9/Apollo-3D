@@ -140,7 +140,7 @@ void change_main(uint3 id : SV_DispatchThreadID) {
 
 static const int2 CROSS[5] = {int2(0, 0), int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
 
-// One weight for the sixteen depths of a tile and their grey value: none of them is left behind
+// The sixteen depths of a tile and their grey value follow together: none of them is left behind
 // without the picture that says so.
 [numthreads(8, 8, 1)]
 void calm_main(uint3 id : SV_DispatchThreadID) {

@@ -28,10 +28,8 @@ cbuffer DepthFieldGrid : register(b1) {
     uint2 coarse;         // the next coarser one
     uint mode;
     uint turns;           // the solver's, each of one half of the chequerboard
-    uint last_turns;      // on the coarsest grid
     float soft;           // between two grids: 0.25 linear, 0 cells move four by four
     float stride;         // of a turn: 1 is as far as the equation says
-    float3 grid_reserved;
 };
 
 // The pull-in and the growth measure nearness against this shift, whatever the setting.

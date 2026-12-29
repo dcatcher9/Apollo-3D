@@ -255,7 +255,7 @@ namespace models::host_sbs_depth_field {
       ID3D11Buffer *grid;
       std::array<ID3D11ShaderResourceView *, input_slots> inputs;
       std::array<ID3D11UnorderedAccessView *, output_slots> outputs;
-      UINT input_count, output_count;
+      UINT input_count;
       int raw_slot, colour_slot;  ///< where the picture's own two inputs go, -1 none
       UINT x, y;
       UINT step = 0u;  ///< right after the last pass it needs
@@ -267,14 +267,12 @@ namespace models::host_sbs_depth_field {
       UINT coarse[2];
       UINT mode;
       UINT turns;
-      UINT last_turns;
       float soft;
       float stride;
-      float reserved[3];
 
       bool operator==(const grid_constants_t &) const = default;
     };
-    static_assert(sizeof(grid_constants_t) == 48u);
+    static_assert(sizeof(grid_constants_t) == 32u);
 
     struct grid_buffer_t {
       grid_constants_t values;
