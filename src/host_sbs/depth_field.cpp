@@ -368,8 +368,12 @@ namespace models::host_sbs_depth_field {
 
     // From here on the strength counts: these passes also run when only the setting has changed.
     runs = runs_e::also_new_setting;
+    const std::array<image_t, 2> raised {image(second.width, second.height, four_halves), image(second.width, second.height, four_halves)};
     const auto shift = image(w, h, number, "shift");
-    add(shape_depth, grid(constants(second)), {kept.srv.Get(), state, nullptr, nullptr, nullptr, shapes.values(0u)}, {nullptr, shift.uav.Get()}, groups(w), groups(h));
+    add(shape_depth, grid(constants(second, {}, 0u)), {kept.srv.Get(), state}, {raised[0].uav.Get()}, second.height, 1u);
+    add(shape_depth, grid(constants(second, {}, 1u)), {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, raised[0].srv.Get()}, {raised[1].uav.Get()}, second.width, 1u);
+    add(shape_depth, grid(constants(second, {}, 2u)), {kept.srv.Get(), state, nullptr, nullptr, nullptr, shapes.values(0u), raised[1].srv.Get()},
+        {nullptr, shift.uav.Get()}, groups(w, 32u), groups(h));
 
     // --- limit ---
     stage = stage_limit;

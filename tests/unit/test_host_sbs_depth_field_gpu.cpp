@@ -623,6 +623,57 @@ TEST_F(DepthFieldGpuTest, BesideSlantedNearThingsTheEyesShowNoSawtooth) {
   }
 }
 
+TEST_F(DepthFieldGpuTest, ThinNearThingsAreAsWideInBothEyesAndBroadOnesKeepTheirDepth) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  const auto picture = colours(card_width, card_height, 1u);
+  // Before a wall, beside a nearer card that holds the scene's range.
+  const auto draw = [&](const float in_front, const auto &thing) {
+    values_t depth(card_cells, 2.0f);
+    for (int down = -350; down < 350; ++down) {
+      const auto row = card_middle + down * static_cast<std::ptrdiff_t>(card_width);
+      std::fill_n(depth.begin() + static_cast<std::ptrdiff_t>(row + 580u), 160, 11.0f);
+      for (int across = -200; across < 200; ++across) {
+        depth[row + across] = std::max(2.0f, thing(static_cast<float>(across), static_cast<float>(down)));
+      }
+    }
+    chain.reset(context_.Get());
+    EXPECT_TRUE(record(chain, depth, picture, 0.0, in_front, 0.0f));
+    return read(chain.outputs().eyes);
+  };
+  // By how many cells the left eye sees the piece between two cells of a row wider than the right one.
+  const auto wider = [](const values_t &eyes, const int from, const int to, const int down) {
+    const auto row = card_middle + down * static_cast<std::ptrdiff_t>(card_width);
+    return 0.01f * static_cast<float>(card_width) * (apart(eyes, row + to) - apart(eyes, row + from));
+  };
+  // Nearest at its right side, and the same difference in depth however wide it is.
+  const auto panel = [](const int half) {
+    return [half](const float across, float) {
+      const auto side = static_cast<float>(half);
+      return across >= -side && across < side ? 7.0f - 0.4f * (1.0f - across / side) : 0.0f;
+    };
+  };
+  // An arm on a body, with the same slope in both.
+  const auto arm = [](const float across, const float down) {
+    const float side = down < 0.0f ? 18.0f : 180.0f;
+    return across >= -side && across < side ? 7.0f - 0.4f * (1.0f - std::clamp(across / 18.0f, -1.0f, 1.0f)) : 0.0f;
+  };
+  for (const float in_front : {5.0f, 12.0f}) {
+    SCOPED_TRACE(in_front);
+    EXPECT_LT(std::abs(wider(draw(in_front, panel(18)), -18, 17, 0)), 4.0f);
+    EXPECT_GT(wider(draw(in_front, panel(180)), -180, 179, 0), 1.2f * in_front);
+    // The arm is raised and the body is not. From one to the other nothing jumps between two rows.
+    const auto eyes = draw(in_front, arm);
+    float jump = 0.0f;
+    for (int down = -200; down < 40; ++down) {
+      const auto at = card_middle + down * static_cast<std::ptrdiff_t>(card_width) - 15;
+      jump = std::max(jump, 0.01f * static_cast<float>(card_width) * std::abs(apart(eyes, at + card_width) - apart(eyes, at)));
+    }
+    EXPECT_LT(jump, 0.06f * in_front);
+  }
+}
+
 TEST_F(DepthFieldGpuTest, MovingOutlineIsFollowedAtOnceWhereThePictureChangesToo) {
   constexpr UINT width = 320u, height = 180u;
   // A narrow near thing in front of a floor, in the picture as in its depth.

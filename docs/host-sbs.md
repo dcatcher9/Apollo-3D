@@ -100,7 +100,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 39 | `8b73bfb335c52fa563510084a15974c368dfd21ad93c082f94938cf662f4d9b1` |
+| `parallax_v2_producer` | 39 | `cd51cca05d503cdb8aa637c6efaf356a4c16d26e3a000829b2c2e0fe58a98286` |
 | `parallax_v2_live_renderer` | 2 | `7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -178,7 +178,13 @@ with `A = B / 1.15` (`include/scene_depth.hlsl`): 96 % of `A` at 5, 92 % at 8 an
    a cut.
 4. **Layout** (`depth_field_shape_cs.hlsl`). One curve for every picture,
    `y = t - 0.32 sin(2 pi t) / (2 pi)`, straight on beyond both ends: the middle of a scene gets a
-   third more depth, its two ends a third less.
+   third more depth, its two ends a third less. Before that `t` is raised where a thin near thing
+   sags. A thing is hardly deeper than it is wide, yet the network lets a wrist or a pole fall off
+   towards one outline, and then one eye sees it wide and the other one narrow. Where a thing has an
+   outline on both sides and stands in front of both, its shift falls from its nearest part by at
+   most 0.04 cells per cell. This holds in full up to 3% of the picture's width and no longer from 6%
+   on, so broad things keep their shape. A thing counts as wide as its widest part, less half a cell
+   for every row to there, so an arm turns into a body without a seam.
 5. **Shapes** (`depth_field_shape_cs.hlsl`). A correction `c`, [solved](#one-solver) over the whole
    picture on every second cell, makes weak slopes inside surfaces stronger, sideways and up and
    down alike, so what is round stays round. Outlines hold it at zero on both sides, so rims and
@@ -672,7 +678,7 @@ against 5 / 0: the nearer a body stands, the rounder the same relief looks.
 |---|---|---|---|---|---|---|
 | 1 / 0 | 0.05 | 0.45 | 0.89 | 0.8 / 1.3 % | 38 % | 0.67 |
 | 2 / 0 | 0.11 | 0.89 | 1.76 | 1.6 / 2.5 % | 34 % | 0.89 |
-| 3.5 / 0 | 0.22 | 1.56 | 3.02 | 2.9 / 4.4 % | 33 % | 0.98 |
+| 3.5 / 0 | 0.22 | 1.56 | 3.02 | 2.9 / 4.4 % | 33 % | 0.99 |
 | 5 / 0 | 0.33 | 2.20 | 4.23 | 4.0 / 6.2 % | 37 % | 1 |
 | 8 / 0 | 0.58 | 3.39 | 6.42 | 6.2 / 10.0 % | 35 % | 0.98 |
 | 12 / 0 | 0.91 | 4.71 | 8.78 | 8.9 / 14.9 % | 33 % | 0.94 |

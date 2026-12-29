@@ -5,7 +5,8 @@
  * One picture goes through these stages (each shader file says what its passes do):
  *
  *   scene    has it been cut? The depth without its tremble; far end, scale and page
- *   shape    one shift per cell: the depth curve with weak shapes inside surfaces made stronger
+ *   shape    one shift per cell: the depth curve with weak shapes inside surfaces made stronger and
+ *            thin near things kept from sagging towards one side
  *   limit    a near thing's shift reaches a little beyond its outline, narrow gaps between rows close
  *   place    sideways: near things wider, the background pulled in at outlines ("pull");
  *            up and down: near things taller ("height")
