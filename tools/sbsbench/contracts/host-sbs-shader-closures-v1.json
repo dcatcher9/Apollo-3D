@@ -485,7 +485,7 @@
         "host_sbs_text_identity",
         "host_sbs_text_mask_resolve"
       ],
-      "source_closure_sha256": "ac21c8ca8e5f5728d89fbab9091dfbcf274299c6f1e12036ab670f9cbeacbd1e"
+      "source_closure_sha256": "cbf0d922fcb19397cb4af92b2da06f0b8b8e80d866d8ff7eced0105595c4b5fc"
     },
     {
       "name": "near_identical_detector",

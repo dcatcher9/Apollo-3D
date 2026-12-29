@@ -36,9 +36,10 @@ RWTexture2D<float> Output : register(u1);
 
 static const float WEAKEST_GAIN = 12.0f;                    // of the weakest slopes; falls to 1 around SLOPE
 static const float SLOPE = 0.016f;                          // from one place to the next, two cells on
-static const float REACH = 20.0f;                           // shapes wider than this many places gain little
+static const float REACH = 20.0f;                           // on steep slopes, in places
+static const float FULL_TIE_SLOPE = 0.25f * SLOPE;         // gentler slopes share relief over a wider area
 static const float RIM_SHARE = 0.2f;                        // right beside an outline only this much is added
-static const float STRONG_SHAPE = 0.25f;                    // see Slower()
+static const float STRONG_SHAPE = 0.125f;                   // see Slower()
 static const float NEAR_SURFACE = 0.3f;                     // the same for a surface beyond the near end
 static const float NEAR_SHAPE = 0.4f;                       // and for the shapes on it
 
@@ -70,15 +71,22 @@ void slopes_main(uint3 id : SV_DispatchThreadID) {
     SlopesOut[id.xy] = float4(Step((int2)id.xy, int2(1, 0)), Step((int2)id.xy, int2(0, 1)));
 }
 
-// A bell, two weights per sample.
-static const float2 BELL[4] = {float2(0.0000000f, 0.1996756f), float2(1.4073334f, 0.2973225f), float2(3.2942150f, 0.0918483f), float2(5.2018132f, 0.0109913f)};
+// A triangular filter is two seven-place means. Its response cannot change sign.
+// Each off-centre bilinear tap combines two adjacent weights, covering all 13 places.
+static const float2 TAPS[4] = {
+    float2(0.0f,          7.0f / 49.0f),
+    float2(16.0f / 11.0f, 11.0f / 49.0f),
+    float2(24.0f / 7.0f,  7.0f / 49.0f),
+    float2(16.0f / 3.0f,  3.0f / 49.0f)
+};
 
-float4 Bell(Texture2D<float4> from, uint2 place, float2 along) {
+float4 SmoothLine(Texture2D<float4> from, uint2 place, float2 along) {
     float2 middle = ((float2)place + 0.5f) / (float2)size;
     along /= (float2)size;
-    float4 sum = from.SampleLevel(Linear, middle, 0.0f) * BELL[0].y;
+    float4 sum = from.SampleLevel(Linear, middle, 0.0f) * TAPS[0].y;
     [unroll] for (uint i = 1u; i < 4u; ++i) {
-        sum += (from.SampleLevel(Linear, middle + along * BELL[i].x, 0.0f) + from.SampleLevel(Linear, middle - along * BELL[i].x, 0.0f)) * BELL[i].y;
+        float2 offset = along * TAPS[i].x;
+        sum += (from.SampleLevel(Linear, middle + offset, 0.0f) + from.SampleLevel(Linear, middle - offset, 0.0f)) * TAPS[i].y;
     }
     return sum;
 }
@@ -86,7 +94,7 @@ float4 Bell(Texture2D<float4> from, uint2 place, float2 along) {
 [numthreads(8, 8, 1)]
 void blur_main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= size)) return;
-    SlopesOut[id.xy] = Bell(Slopes, id.xy, mode == 0u ? float2(1.0f, 0.0f) : float2(0.0f, 1.0f));
+    SlopesOut[id.xy] = SmoothLine(Slopes, id.xy, mode == 0u ? float2(1.0f, 0.0f) : float2(0.0f, 1.0f));
 }
 
 // The strongest outline at any of its four sides.
@@ -114,7 +122,7 @@ void spread_main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= size)) return;
     int2 along = (mode & 1u) == 0u ? int2(1, 0) : int2(0, 1);
     if (mode >= 2u) {
-        SlopesOut[id.xy] = Bell(Rims, id.xy, (float2)along);
+        SlopesOut[id.xy] = SmoothLine(Rims, id.xy, (float2)along);
         return;
     }
     float most = 0.0f;
@@ -161,7 +169,12 @@ void wish_main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= size)) return;
     int2 place = (int2)id.xy;
     float2 on = id.xy + 1u < size ? 1.0f : 0.0f, back = id.xy > 0u ? 1.0f : 0.0f;
-    float tie = 4.0f * Rim(place) + 1.0f / (REACH * REACH);
+    // A fixed tie can pull the middle of a broad, shallow crown below its steeper sides.
+    // Let the correction reach across gentle slopes. Keep a small tie even on a plane
+    // to anchor the solve, and keep the full outline constraint at every slope.
+    float2 slope = Slope(place);
+    float strength = saturate(0.01f + dot(slope, slope) / (FULL_TIE_SLOPE * FULL_TIE_SLOPE));
+    float tie = 4.0f * Rim(place) + strength / (REACH * REACH);
     SlopesOut[place] = float4(on, tie, 1.0f / (on.x + on.y + back.x + back.y + tie));
     Output[place] = Lack(place - int2(1, 0), false) - Lack(place, false) + Lack(place - int2(0, 1), true) - Lack(place, true);
 }

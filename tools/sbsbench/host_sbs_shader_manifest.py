@@ -539,7 +539,7 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_TEXT_MASK_RESOLVE,
     ),
     root="",
-    pinned_source_closure_sha256="ac21c8ca8e5f5728d89fbab9091dfbcf274299c6f1e12036ab670f9cbeacbd1e",
+    pinned_source_closure_sha256="cbf0d922fcb19397cb4af92b2da06f0b8b8e80d866d8ff7eced0105595c4b5fc",
 )
 
 NEAR_IDENTICAL_DETECTOR_GROUP = ClosureGroup(

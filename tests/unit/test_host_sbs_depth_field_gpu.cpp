@@ -1030,6 +1030,69 @@ TEST_F(DepthFieldGpuTest, RoundSpotStaysRoundFromTheMiddleOfASceneToBeyondItsNea
   }
 }
 
+TEST_F(DepthFieldGpuTest, AShallowCrownStaysInFrontOfItsSteeperSides) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  // A broad convex surface with a shallow crown. Measuring only near the rim misses a
+  // hollow in the middle when the steeper sides gain more relief than the crown.
+  constexpr int radius = 192;
+  values_t depth(card_cells, 1.0f);
+  for (int y = -radius; y <= radius; ++y) {
+    for (int x = -radius; x <= radius; ++x) {
+      const float r2 = static_cast<float>(x * x + y * y) / (radius * radius);
+      if (r2 <= 1.0f) {
+        depth[card_middle + y * static_cast<std::ptrdiff_t>(card_width) + x] = 8.0f - r2 * (0.06f + 0.6f * r2);
+      }
+    }
+  }
+  const auto picture = colours(card_width, card_height, 1u);
+  for (const float in_front : {5.0f, 12.0f}) {
+    SCOPED_TRACE(in_front);
+    chain.reset(context_.Get());
+    ASSERT_TRUE(record(chain, depth, picture, 0.0, in_front, 0.0f));
+    const auto eyes = read(chain.outputs().eyes);
+    ASSERT_EQ(eyes.size(), 2u * card_cells);
+    for (const auto stride : {1u, card_width}) {
+      SCOPED_TRACE(stride);
+      const auto rise = [&](const std::size_t offset) {
+        return apart(eyes, card_middle) - 0.5f * (apart(eyes, card_middle - stride * offset) + apart(eyes, card_middle + stride * offset));
+      };
+      EXPECT_GT(rise(radius * 7 / 16), 0.0f);
+      EXPECT_GT(rise(radius * 3 / 4), 0.02f * in_front);
+    }
+  }
+}
+
+TEST_F(DepthFieldGpuTest, SmoothingKeepsFineRidgesInFrontOfTheGrooves) {
+  constexpr int side = 512;
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(side, side)));
+  const auto picture = colours(side, side, 1u);
+  // Five and six places on the half-resolution shape grid. Skipping taps can
+  // reverse these waves even while the shape of a broad object improves.
+  for (const int period : {10, 12}) {
+    SCOPED_TRACE(period);
+    values_t depth(side * side, 1.0f);
+    for (int y = 64; y < side - 64; ++y) {
+      for (int x = 64; x < side - 64; ++x) {
+        depth[y * side + x] = 8.0f + 0.005f * std::cos(6.2831853f * (x - side / 2) / period);
+      }
+    }
+    chain.reset(context_.Get());
+    ASSERT_TRUE(record(chain, depth, picture, 0.0, 5.0f, 0.0f));
+    const auto eyes = read(chain.outputs().eyes);
+    ASSERT_EQ(eyes.size(), 2u * side * side);
+    float rise = 0.0f;
+    for (int x = side / 2 - 60; x < side / 2 + 60; x += period) {
+      const auto ridge = side / 2 * side + x;
+      rise += apart(eyes, ridge) - apart(eyes, ridge + period / 2);
+    }
+    EXPECT_GT(rise, 0.0f);
+  }
+}
+
 TEST_F(DepthFieldGpuTest, FloorAsksForNoShapeAndLeavesWhatStandsOnItAlone) {
   constexpr UINT width = 640u, height = 360u;
   const auto strongest_shape = [&](const auto &depth_at) {

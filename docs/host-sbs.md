@@ -100,7 +100,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 39 | `ac21c8ca8e5f5728d89fbab9091dfbcf274299c6f1e12036ab670f9cbeacbd1e` |
+| `parallax_v2_producer` | 39 | `cbf0d922fcb19397cb4af92b2da06f0b8b8e80d866d8ff7eced0105595c4b5fc` |
 | `parallax_v2_live_renderer` | 2 | `7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -187,10 +187,17 @@ with `A = B / 1.15` (`include/scene_depth.hlsl`): 96 % of `A` at 5, 92 % at 8 an
    for every row to there, so an arm turns into a body without a seam.
 5. **Shapes** (`depth_field_shape_cs.hlsl`). A correction `c`, [solved](#one-solver) over the whole
    picture on every second cell, makes weak slopes inside surfaces stronger, sideways and up and
-   down alike, so what is round stays round. Outlines hold it at zero on both sides, so rims and
-   background stay where the curve puts them. A floor or a ceiling is no shape: where all slopes up
-   and down within about 60 cells go the same way nothing is asked for, because what stands there
-   would be dragged along. `r c` is added with `r = 0.75 + 2.4 / sqrt(1 + B²)`: the nearer a body
+   down alike. Slopes and outline statistics use a triangular filter along each axis. Two
+   seven-place means give the weights 1 through 7 and back to 1, divided by 49. Pairing adjacent
+   weights in each bilinear sample keeps seven reads and avoids gaps that can reverse fine detail.
+   On a broad convex surface the steeper sides can otherwise gain more depth than the shallow
+   middle. To carry relief across the middle, the solver's interior weight towards zero is
+   `min(1, 0.01 + (s / 0.004)²) / 20²`, where `s` is the length of the smoothed slope on this grid.
+   The small minimum anchors flat areas. Outlines keep their full weight on both sides.
+   Where all vertical slopes within about 60 cells go the same way, a floor or ceiling asks for
+   no vertical correction. To limit changes in strong relief as objects move, the magnitude of
+   `c` becomes `0.125 ln(1 + |c| / 0.125)`, keeping its sign. The correction fades in at the far end.
+   Its multiplier is `r = 0.75 + 2.4 / sqrt(1 + B²)`. The nearer a body
    stands, the rounder the same relief looks, so roundness follows the setting more gently than
    depth does. There is no near end. What comes nearer than 1 goes on coming nearer, only ever more
    slowly: a surface `x` beyond it stands at `1 + 0.3 ln(1 + x / 0.3)`, and shapes that stand out
