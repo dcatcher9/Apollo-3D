@@ -100,7 +100,7 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 57 | `9961a066316276e41f4c0a6260f97c3a57c8ed6372e2e49e6fa6c7fae355d7b6` |
+| `parallax_v2_producer` | 57 | `70b6b67a9075100b8b5d9817cb59a42a46d52c90dc579bbbf9174970e897227f` |
 | `parallax_v2_live_renderer` | 2 | `84b758eb2a0e4b6cb85d51f3044b45d703149018b1707b61bf7d2fa340dc4f21` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
@@ -144,21 +144,20 @@ the shaders named here, each of which says at its head what it does.
 
 1. **Calm** (`depth_field_range_cs.hlsl`). The network's depth trembles, so where the picture
    stands still the depth follows with a time constant of 0.4 s. The kept depth belongs to a
-   picture. Each grey mean over 4 x 4 cells follows the fastest depth update in that tile.
-   This keeps the reference current when a narrow edge moves away and immediately returns.
-   The more of the picture's structure in 32 x 32 cells and a little
-   around them is new against that copy, the faster both follow: from a share of 0.4 on, and at
-   once from 0.8. What moves therefore takes its relief along, and slow movement adds up until it
-   counts. Another light is nothing new: before the two are compared, the copy gets the offset and
-   the gain, up to 3, that fit best. Nor is film grain: it is unrelated from one mean to the next,
-   and what each has for itself, up to 1.75 of 255, does not count. The depth also follows at once
-   where it changes much over a neighbourhood of about 24 cells, and at a single place where both
-   the depth and the picture have changed. Local picture change starts at 3 of 255 and has
-   full weight at 6. Use the larger absolute change of the tile itself and the interpolated
-   change so that adjacent edges moving in opposite directions cannot cancel each other.
-   Weaker changes of the depth are mostly tremble and count for less than their
-   share. No movement is estimated. At a cut the depth is simply taken. A value that is not finite
-   is replaced by the kept one, everything else is held to 0..50.
+   picture, and a small copy of that picture, one grey value per 4 x 4 cells, is kept with it. The
+   16 depths and their grey value follow by one weight, so no depth is left behind without the
+   picture that says so. The less alike the picture and the copy are in 32 x 32 cells and a little
+   around them, the faster both follow, and at once from 0.4 less than fully alike. What moves
+   therefore takes its relief along, and slow movement adds up until it counts.
+   How alike they are is measured on products of grey values beside each other, less their mean, so
+   neither another light nor film grain, which is every value's own, is another picture. Strong
+   structure hardly counts more than moderate one, and black cells do not count: a subtitle or the
+   edge of a film's bar stands still and must not hold back what moves beside it.
+   The depth also follows at once where it changes much over a neighbourhood of about 24 cells, and
+   at a single place where the picture has changed with it. There another light does count: from 3
+   of 255 on, fully at 6. Weaker changes of the depth are mostly tremble and count for less than
+   their share. No movement is estimated. At a cut the depth is simply taken. A value that is not
+   finite is replaced by the kept one, everything else is held to 0..50.
 2. **Cut** (`depth_field_cut_cs.hlsl`). The picture itself decides, not the depth, on about
    48 x 27 points. More than 0.3 of the picture finds no similar piece within five points of the
    picture before; this share and the change of the colours are both more than 1.5 times what they
@@ -213,12 +212,12 @@ stands still: first on a grid of a few hundred cells, then on finer and finer on
 fourth cell. `m` is then taken to every second and to every single cell with a few sweeps each,
 because a small error in it is seen as a step in the outline.
 
-Solving `m` afresh has a price: the depth beside an outline trembles, and the still surroundings
-would sway with it in both eyes alike, which no measure of the disparity shows. Before the finer
-grids `m` is therefore compared with the one used last, in means over 32 x 32 cells. Where it has
-moved by little it follows with a time constant of 0.4 s, and at once from 6 cells on. What is held
-back is smooth and at most about 1.5 cells, or 4 of 3840 pixels. After a cut and with another
-setting `m` is simply taken.
+Solving `m` and `n` afresh has a price: the depth beside an outline trembles, and the still
+surroundings would sway with it in both eyes alike, which no measure of the disparity shows. Both
+are therefore compared with the ones used last, on every fourth cell, in means over 32 x 32 cells.
+Where one has moved by little it follows with a time constant of 0.4 s, and at once from 6 cells
+on. What is held back is smooth and at most about 1.5 cells, or 4 of 3840 pixels. After a cut and
+with another setting both are simply taken.
 
 ### The state record
 

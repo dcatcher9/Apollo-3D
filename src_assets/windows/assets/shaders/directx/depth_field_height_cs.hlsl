@@ -1,5 +1,6 @@
 // Place of everything up and down: near things are drawn a little taller, each about its own
-// middle, and what lies around gives way softly. One equation on every fourth cell, n in rows.
+// middle, and what lies around gives way softly. One equation on every fourth cell, n in rows. Its
+// tremble is taken out as that of the sideways place is, in depth_field_pull_cs.hlsl.
 //
 //   pool_main    firmness and wanted growth, mean over 4 x 4 cells; a rim of four rows moves along
 //   links_main   the equation: right, down, tie, 1 / sum, and its right side

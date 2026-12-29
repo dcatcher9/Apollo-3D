@@ -12,7 +12,7 @@
 //
 // The depth beside an outline trembles, and all that lies around would sway with it, in both eyes
 // alike. So where the answer has moved by less than a few cells over a wide place it follows
-// slowly; where it has moved further it follows at once.
+// slowly; where it has moved further it follows at once. The place up and down goes the same way.
 //
 //   gaps_main       in a gap between two near things at most a quarter of its width may be pulled
 //                   away, and behind a thing no more than what it hides

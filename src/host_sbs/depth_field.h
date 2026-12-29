@@ -14,8 +14,8 @@
  *
  * The passes are laid out once for a picture area and then only replayed. Shapes, pull and height
  * are solved from nothing on every picture. What lives on is the kept depth with a small copy of the
- * picture it belongs to, the pull that was used last on every fourth cell, one state record and the
- * picture before on 48 x 27 points.
+ * picture it belongs to, the pull and the height that were used last on every fourth cell, one state
+ * record and the picture before on 48 x 27 points.
  */
 #pragma once
 

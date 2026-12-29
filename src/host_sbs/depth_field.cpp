@@ -194,7 +194,6 @@ namespace models::host_sbs_depth_field {
     constexpr auto number = DXGI_FORMAT_R32_FLOAT;
     constexpr auto two_numbers = DXGI_FORMAT_R32G32_FLOAT;
     constexpr auto four_numbers = DXGI_FORMAT_R32G32B32A32_FLOAT;
-    constexpr auto two_halves = DXGI_FORMAT_R16G16_FLOAT;
     constexpr auto four_halves = DXGI_FORMAT_R16G16B16A16_FLOAT;
     const UINT w = area.width(), h = area.height();
     const UINT quarter_w = (w + 3u) / 4u, quarter_h = (h + 3u) / 4u;
@@ -266,18 +265,18 @@ namespace models::host_sbs_depth_field {
 
     // --- range ---
     stage = stage_range;
-    const auto small_picture = image(quarter_w, quarter_h, two_halves);
-    const auto structure = image(groups(w, 32u), groups(h, 32u), two_halves);
-    const auto change = image(groups(w), groups(h), two_halves, "change");
+    const auto small_picture = image(quarter_w, quarter_h, four_halves);
+    const auto structure = image(groups(w, 32u), groups(h, 32u), four_halves);
+    const auto change = image(groups(w), groups(h), number, "change");
     const auto kept = image(w, h, number, "kept");
     kept_ = kept.uav;
     auto *const state = state_.srv.Get();
-    add(range_picture, plain, {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, picture_kept_.srv.Get()},
-        {nullptr, nullptr, nullptr, small_picture.uav.Get()}, groups(quarter_w), groups(quarter_h), -1, 1);
+    add(range_picture, plain, {nullptr, nullptr, nullptr, kept.srv.Get(), nullptr, nullptr, nullptr, picture_kept_.srv.Get()},
+        {nullptr, nullptr, nullptr, small_picture.uav.Get()}, groups(quarter_w), groups(quarter_h), 0, 1);
     add(range_structure, plain, {nullptr, nullptr, nullptr, nullptr, nullptr, small_picture.srv.Get()},
-        {nullptr, nullptr, nullptr, structure.uav.Get()}, structure.width, structure.height);
-    add(range_change, plain, {nullptr, nullptr, nullptr, kept.srv.Get(), nullptr, nullptr, structure.srv.Get()},
-        {nullptr, nullptr, nullptr, change.uav.Get()}, groups(change.width), groups(change.height), 0);
+        {nullptr, nullptr, nullptr, structure.uav.Get()}, groups(structure.width), groups(structure.height));
+    add(range_change, plain, {nullptr, nullptr, state, nullptr, nullptr, small_picture.srv.Get(), structure.srv.Get()},
+        {nullptr, nullptr, nullptr, change.uav.Get()}, groups(change.width), groups(change.height));
     add(range_calm, plain, {nullptr, nullptr, state, nullptr, change.srv.Get(), small_picture.srv.Get()},
         {kept.uav.Get(), nullptr, nullptr, nullptr, picture_kept_.uav.Get()}, groups(w), groups(h), 0);
     add(range_tails, plain, {nullptr, nullptr, nullptr, kept.srv.Get()}, {nullptr, tails_.uav.Get()}, groups((w + 2u) / 3u), groups((h + 2u) / 3u), 0, 1);
@@ -516,13 +515,18 @@ namespace models::host_sbs_depth_field {
       decide(0u, &answers[0]);
       round(0u);
     }
-    // The finer grids start from what follows the answer without its tremble.
-    const auto wide = image(groups(third.width), groups(third.height), number);
-    const auto steady = image(third.width, third.height, number, "steady");
-    add(pull_wide, pull_grid(0u), {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, steady.srv.Get(), answers[0].srv.Get()},
-        {nullptr, nullptr, wide.uav.Get()}, groups(wide.width), groups(wide.height));
-    add(pull_steady, pull_grid(0u), {nullptr, state, nullptr, nullptr, nullptr, nullptr, nullptr, wide.srv.Get(), answers[0].srv.Get()},
-        {steady.uav.Get()}, groups(third.width), groups(third.height));
+    // What is used of an answer on this grid: it follows the answer without its tremble.
+    const auto steadied = [&](const image_t &answer) {
+      const auto wide = image(groups(quarter.width), groups(quarter.height), number);
+      const auto steady = image(quarter.width, quarter.height, number);
+      add(pull_wide, grid(constants(quarter)), {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, steady.srv.Get(), answer.srv.Get()},
+          {nullptr, nullptr, wide.uav.Get()}, groups(wide.width), groups(wide.height));
+      add(pull_steady, grid(constants(quarter)), {nullptr, state, nullptr, nullptr, nullptr, nullptr, nullptr, wide.srv.Get(), answer.srv.Get()},
+          {steady.uav.Get()}, groups(quarter.width), groups(quarter.height));
+      return steady;
+    };
+    // The finer grids start from it.
+    const auto steady = steadied(answers[0]);
     const std::array<image_t, 2> system {image(w, h, four_numbers), image(second.width, second.height, four_numbers)};
     const std::array<image_t, 2> finer {image(w, h, number, "pull"), image(second.width, second.height, number, "pull2")};
     for (std::size_t level = finer.size(); level-- > 0u;) {
@@ -565,8 +569,9 @@ namespace models::host_sbs_depth_field {
       }
     }
     solve(growth, extra_height_rounds);
+    const auto steady_growth = steadied(growth.x[0]);
     const auto rows = image(quarter_w, quarter_h, number, "rows");
-    add(height_rows, grid(constants(quarter)), {nullptr, nullptr, nullptr, nullptr, growth.x[0].srv.Get()}, {nullptr, nullptr, rows.uav.Get()},
+    add(height_rows, grid(constants(quarter)), {nullptr, nullptr, nullptr, nullptr, steady_growth.srv.Get()}, {nullptr, nullptr, rows.uav.Get()},
         groups(quarter_w), groups(quarter_h));
 
     // --- eyes ---
@@ -586,7 +591,7 @@ namespace models::host_sbs_depth_field {
     }
     context->UpdateSubresource(sizes_.buffer.Get(), 0u, nullptr, sizes.data(), 0u, 0u);
 
-    outputs_ = {state, base_srv, both.srv.Get(), rows.srv.Get(), pull.srv.Get(), growth.x[0].srv.Get()};
+    outputs_ = {state, base_srv, both.srv.Get(), rows.srv.Get(), pull.srv.Get(), steady_growth.srv.Get()};
     area_ = area;
     reset(context);
     return true;
