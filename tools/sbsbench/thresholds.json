@@ -29,10 +29,10 @@
       "requires": "exact_binocular_support_count",
       "better": "lower",
       "rel_tol": 0.0,
-      "abs_floor": 2.0,
-      "hard_max": 40.0,
-      "trigger": 40.0,
-      "note": "In percent of In front and Behind together. The depth formula has no near end: what stands twice as near as the near things of a scene passes the setting by 25, and shapes on it by some more. In real pictures it was up to 20 at the default setting and 33 at the shallowest."
+      "abs_floor": 8.0,
+      "hard_max": 100.0,
+      "trigger": 100.0,
+      "note": "In percent of the allowance, which METRICS.md gives with its reason: next to nothing behind and at 0 and 0, some room in front because the depth formula has no near end. Real pictures used up to 84."
     },
     "exact_positive_disparity_pct": {
       "scope": "perceptual",

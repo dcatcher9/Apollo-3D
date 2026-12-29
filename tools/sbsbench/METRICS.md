@@ -99,16 +99,22 @@ The formula itself is not calculated a second time.
 | `image_integrity_pct` | At least 80% exact mapped-source texture integrity |
 | `source_coverage_worst_patch_bad_pct` | At most 20% bad area in the worst local patch |
 | `image_integrity_worst_patch_bad_pct` | At most 25% bad texture in the worst patch |
-| `exact_beyond_setting_pct` | The scene passes the setting's two ends by at most 40% of In front and Behind together |
+| `exact_beyond_setting_pct` | What passes the setting's two ends uses at most 100% of its allowance |
 | `exact_polarity_ok` | Correct global warp ordering |
 | `exact_local_polarity_component_pct` | Local polarity diagnostic |
 | `vmisalign_p99_pct` | At most 0.1% texture-supported vertical mismatch |
 
-Nothing lies farther than Behind says, but the depth formula has no near end: what stands twice as
-near as the near things of a scene passes the setting by 25% of it, and shapes on it by some more.
-In real pictures the nearest thousandth passed it by up to 20% at the default setting and by up to 33%
-at the shallowest. It is a share of the setting because everything the formula does grows with the
-setting; below 1% in all, a share of 1%. Whatever goes beyond 40% is a fault.
+Each end of the setting has its own allowance, so that the room that only near things need cannot
+hide a fault at the far end. Nothing lies farther than Behind says: there the allowance is 0.02
+pixels of one eye, for rounding. With 0 and 0 the picture is flat and has no more than that to either
+side. The depth formula has no near end, what comes nearer only gains less and less. So the nearest
+thousandth of a picture may pass In front by `0.22 B + 0.16 min(B, 1)` percent of the picture's
+width, where `B` is In front and Behind together. It grows with `B` because everything the formula
+does grows with it, and the second part is there because shapes are rounder at a shallow setting.
+In 24 real pictures at settings from 1 to 12 the nearest things used up to 84% of it; what needs more
+than all of it is a fault. `B` is the sum because the scene has the same shape however the setting is
+shared out. So with 0 in front and something behind, the very nearest things may still stand slightly
+in front of the screen.
 
 Conformance proves that the renderer reproduced its selected coordinate. It does not prove that
 the monocular depth or selected disparity is perceptually ideal.

@@ -362,25 +362,39 @@ class ExactGeometryMetricTests(unittest.TestCase):
                 self.assertAlmostEqual(
                     metrics["exact_common_shift_p95_px"], 5.0, delta=0.03)
 
-    def test_a_scene_is_held_to_a_share_of_its_setting(self):
+    @staticmethod
+    def beyond_setting(nearer_pct, ends, scale_x=1.0):
+        """What the measure says of a whole picture that stands so far in front of the screen (below 0: behind it)."""
+        shape = mapping_shape(160, 80)
+        shape["content_scale_x"] = scale_x
+        mapping = aspect_fitted_identity_mapping(shape)
+        shift_eye_output(mapping, shape, 1, -nearer_pct / 100.0 * 160 * scale_x)
+        return exact_metrics(mapping, shape, depth_ends=ends)["exact_beyond_setting_pct"]
+
+    def test_only_near_things_have_room_beyond_their_setting(self):
+        # Half of what is allowed in front at each setting, and half of 0.02 pixels where nothing is.
         for scale_x in (1.0, 0.75):
-            shape = mapping_shape(160, 80)
-            shape["content_scale_x"] = scale_x
-            mapping = aspect_fitted_identity_mapping(shape)
-            shift_eye_output(mapping, shape, 1, -6.0)  # In front: the right eye sees it farther left.
-            width_pct = 6.0 / (160 * scale_x) * 100.0
-            for ends, beyond in (((width_pct + 0.5, 0.0), 0.0), ((width_pct / 1.25, 0.0), 25.0),
-                                 ((width_pct / 2.0, 1.0), 50.0 / (0.5 + 1.0 / width_pct)),
-                                 ((0.0, 3.0), 100.0 * width_pct / 3.0), ((0.0, 0.0), 100.0 * width_pct)):
-                with self.subTest(scale_x=scale_x, ends=ends):
-                    self.assertAlmostEqual(
-                        exact_metrics(mapping, shape, depth_ends=ends)["exact_beyond_setting_pct"],
-                        beyond, delta=0.01 * beyond + 0.01)
-            shift_eye_output(mapping, shape, 1, 12.0)  # Now as far behind.
-            self.assertAlmostEqual(
-                exact_metrics(mapping, shape, depth_ends=(8.0, 1.0))["exact_beyond_setting_pct"],
-                100.0 * (width_pct - 1.0) / 9.0, delta=0.3)
-        self.assertNotIn("exact_beyond_setting_pct", exact_metrics(mapping, shape))
+            half = 0.01 / (160 * scale_x) * 100.0
+            for nearer_pct, ends, share in (
+                    (4.9, (5.0, 0.0), 0.0), (5.63, (5.0, 0.0), 50.0), (1.19, (1.0, 0.0), 50.0),
+                    (0.595, (0.5, 0.0), 50.0), (13.4, (12.0, 0.0), 50.0), (10.3, (8.9, 3.1), 50.0),
+                    (0.267, (0.0, 1.7), 50.0), (-1.7, (0.0, 1.7), 0.0), (-3.1 - half, (8.9, 3.1), 50.0),
+                    (-half, (12.0, 0.0), 50.0), (half, (0.0, 0.0), 50.0), (-half, (0.0, 0.0), 50.0)):
+                with self.subTest(scale_x=scale_x, nearer_pct=nearer_pct, ends=ends):
+                    self.assertAlmostEqual(self.beyond_setting(nearer_pct, ends, scale_x), share, delta=0.5)
+        # A flat picture of full size is flat enough.
+        shape = mapping_shape(3840, 8)
+        self.assertLess(exact_metrics(
+            identity_mapping(shape), shape, depth_ends=(0.0, 0.0))["exact_beyond_setting_pct"], 5.0)
+        self.assertNotIn("exact_beyond_setting_pct", exact_metrics(identity_mapping(shape), shape))
+
+    def test_depth_on_the_wrong_side_of_the_screen_fails_the_gate(self):
+        with open(os.path.join(SCRIPT_DIR, "thresholds.json"), encoding="utf-8") as stream:
+            spec = json.load(stream)["metrics"]["exact_beyond_setting_pct"]
+        for nearer_pct, ends in ((-4.0, (12.0, 0.0)), (0.3, (0.0, 0.0)), (-0.3, (0.0, 0.0)), (-7.0, (8.9, 3.1))):
+            with self.subTest(nearer_pct=nearer_pct, ends=ends):
+                self.assertTrue(sbsbench.metric_gate_failed(0.0, self.beyond_setting(nearer_pct, ends), spec))
+        self.assertFalse(sbsbench.metric_gate_failed(0.0, self.beyond_setting(6.2, (5.0, 0.0)), spec))
 
     def test_the_asked_depth_is_the_setting_times_the_window(self):
         def contract(**setting):

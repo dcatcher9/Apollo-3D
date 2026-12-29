@@ -669,6 +669,11 @@ against 5 / 0: the nearer a body stands, the rounder the same relief looks.
 
 With Behind the same scene stands farther back, and the rest is that of the same sum.
 
+Nothing lies farther than Behind, and 0 and 0 is flat. In front is where the near things of a scene
+stand and no wall: the very nearest may come a little closer. So with 0 in front and something behind
+they may still stand slightly in front of the screen. How far they may go is
+[the evaluator's rule](../tools/sbsbench/METRICS.md#renderer-and-state-conformance).
+
 Every screen has one pair for Host 3D and one for Game 3D. Whoever presents a live conversion owns
 them and may change them while the conversion runs.
 
