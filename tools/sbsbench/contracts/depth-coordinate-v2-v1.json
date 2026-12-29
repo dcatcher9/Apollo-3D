@@ -293,41 +293,6 @@
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "relax_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "residual_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "restrict_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "restrict_wish_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "coarsen_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "small_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_shape_solve_cs.hlsl",
-        "source_entrypoint": "pair_main",
-        "source_target": "cs_5_0"
-      },
-      {
         "source_file": "depth_field_limit_cs.hlsl",
         "source_entrypoint": "main",
         "source_target": "cs_5_0"
@@ -359,47 +324,12 @@
       },
       {
         "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "add_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "relax_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "rest_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "small_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "pair_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
         "source_entrypoint": "wide_main",
         "source_target": "cs_5_0"
       },
       {
         "source_file": "depth_field_pull_cs.hlsl",
         "source_entrypoint": "steady_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "finish_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "sweep_main",
         "source_target": "cs_5_0"
       },
       {
@@ -418,42 +348,22 @@
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "relax_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "residual_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "restrict_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "restrict_wish_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_file": "depth_field_solve_cs.hlsl",
         "source_entrypoint": "coarsen_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "inverse_main",
+        "source_file": "depth_field_solve_cs.hlsl",
+        "source_entrypoint": "down_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_height_solve_cs.hlsl",
-        "source_entrypoint": "small_main",
+        "source_file": "depth_field_solve_cs.hlsl",
+        "source_entrypoint": "up_main",
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_height_solve_cs.hlsl",
+        "source_file": "depth_field_solve_cs.hlsl",
         "source_entrypoint": "pair_main",
         "source_target": "cs_5_0"
       },
@@ -493,7 +403,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "70b6b67a9075100b8b5d9817cb59a42a46d52c90dc579bbbf9174970e897227f"
+    "source_closure_sha256": "fbee8cd4ac10260401b2c77eda6e6b8d837dbc5c26921cae92ec708342cc60fb"
   },
   "field_limits": {
     "shift_limit": 0.1125,

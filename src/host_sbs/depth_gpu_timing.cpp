@@ -17,12 +17,10 @@ namespace models::host_sbs_depth_gpu_timing {
   namespace {
     // In the order of host_sbs_depth_field::stage_e.
     constexpr std::array<const char *, host_sbs_depth_field::stage_count> field_samples {
-      "depth_field_cut_gpu",
-      "depth_field_range_gpu",
+      "depth_field_scene_gpu",
       "depth_field_shape_gpu",
       "depth_field_limit_gpu",
-      "depth_field_pull_gpu",
-      "depth_field_height_gpu",
+      "depth_field_place_gpu",
       "depth_field_eyes_gpu",
     };
   }  // namespace

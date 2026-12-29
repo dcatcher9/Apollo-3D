@@ -14,7 +14,7 @@ RWTexture2D<float> Output : register(u0);                   // field positions
 RWStructuredBuffer<uint> Nearest : register(u1);
 
 #define LINE_LIMIT 2080
-#define LINE_THREADS 512
+#define LINE_THREADS 256
 #define EACH_CELL(i, k, count) [loop] for (uint i = thread, k = 0u; i < count; i += LINE_THREADS, ++k)
 groupshared float line_cells[2][LINE_LIMIT];
 groupshared uint group_nearest;
@@ -34,7 +34,7 @@ void main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
         line_cells[0][a] = max(beside, max(Shift[int2(max(x - 2, 0), a)], Shift[int2(min(x + 2, last_x), a)]));
     }
     GroupMemoryBarrierWithGroupSync();
-    float most[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    float most[9] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     float highest = -1.0f;
     EACH_CELL(b, kb, count) {
         int row = (int)b;

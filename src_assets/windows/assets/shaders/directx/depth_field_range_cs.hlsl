@@ -8,7 +8,7 @@
 //   structure_main  how alike both pictures are in every 32 x 32 cells
 //   change_main     on every eighth cell: how much speaks for another scene, 1 is enough
 //   calm_main       the kept depth and the kept picture follow by that much
-//   tails_main      counts every third cell of the calmed depth; black points say nothing about a scene
+//   tails_main      counts every fourth cell of the calmed depth; black points say nothing about a scene
 //   state_main      far end, scale and page from the farthest and nearest twentieth, over one second
 #include "include/depth_field.hlsl"
 
@@ -175,7 +175,7 @@ void tails_main(uint3 id : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
         group_numbers = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    uint2 cell = 3u * id.xy;
+    uint2 cell = 4u * id.xy;
     if (all(cell < cells)) {
         uint index = FieldIndex(cell);
         InterlockedAdd(group_looked_at, 1u);

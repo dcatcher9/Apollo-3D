@@ -26,13 +26,12 @@ cbuffer DepthFieldPicture : register(b0) {
 cbuffer DepthFieldGrid : register(b1) {
     uint2 size;           // this grid
     uint2 coarse;         // the next coarser one
-    uint parity;          // which half of the chequerboard is worked on
     uint mode;
-    uint2 grid_reserved;
-    float4 across;        // links sideways: inside, last one; shares of a row: inside, last row
-    float4 down;          // links up and down: inside, last one; shares of a column: inside, last one
-    float4 coarse_across; // the same for the next coarser grid
-    float4 coarse_down;
+    uint turns;           // the solver's, each of one half of the chequerboard
+    uint last_turns;      // on the coarsest grid
+    float soft;           // between two grids: 0.25 linear, 0 cells move four by four
+    float stride;         // of a turn: 1 is as far as the equation says
+    float3 grid_reserved;
 };
 
 // The pull-in and the growth measure nearness against this shift, whatever the setting.

@@ -100,8 +100,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 57 | `70b6b67a9075100b8b5d9817cb59a42a46d52c90dc579bbbf9174970e897227f` |
-| `parallax_v2_live_renderer` | 2 | `84b758eb2a0e4b6cb85d51f3044b45d703149018b1707b61bf7d2fa340dc4f21` |
+| `parallax_v2_producer` | 39 | `fbee8cd4ac10260401b2c77eda6e6b8d837dbc5c26921cae92ec708342cc60fb` |
+| `parallax_v2_live_renderer` | 2 | `f9aecc50f63fd1d512de5a67f5efaa726f6a313991348fbc5dab3913c2d82aa6` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -165,8 +165,8 @@ the shaders named here, each of which says at its head what it does.
    the calming and the range in the same picture. The state counts the cuts, and the
    [letters](#letters) follow that count.
 3. **Range** (`depth_field_range_cs.hlsl`). One fixed stereo camera: `t = (depth - F) / N`.
-   The far and the near tail are the means of the farthest and the nearest 5 % of every third
-   cell; black points say nothing about a scene and are left out. `F` is the far tail and
+   The far and the near tail are the means of the farthest and the nearest 5 % of every fourth
+   cell each way; black points say nothing about a scene and are left out. `F` is the far tail and
    `N = max(2.5, sqrt(4 (near - F)))`, so a scene with more range gets nearer near things, but
    only with the root of it. The page factor `a` falls to 0 on a picture without depth of its own,
    such as a document, and is 1 in every real scene. All three follow over one second and jump at
@@ -174,8 +174,8 @@ the shaders named here, each of which says at its head what it does.
 4. **Layout** (`depth_field_shape_cs.hlsl`). One curve for every picture,
    `y = t - 0.32 sin(2 pi t) / (2 pi)`, straight on beyond both ends: the middle of a scene gets a
    third more depth, its two ends a third less.
-5. **Shapes** (`depth_field_shape_cs.hlsl`, `depth_field_shape_solve_cs.hlsl`). A correction `c`,
-   solved over the whole picture, makes weak slopes inside surfaces stronger, sideways and up and
+5. **Shapes** (`depth_field_shape_cs.hlsl`). A correction `c`, [solved](#one-solver) over the whole
+   picture on every second cell, makes weak slopes inside surfaces stronger, sideways and up and
    down alike, so what is round stays round. Outlines hold it at zero on both sides, so rims and
    background stay where the curve puts them. A floor or a ceiling is no shape: where all slopes up
    and down within about 60 cells go the same way nothing is asked for, because what stands there
@@ -207,17 +207,26 @@ An output place looks into the source at `x = u -+ s + m(u, v)` and `y = v + n(u
 - `depth_field_height_cs.hlsl` solves `n`. Near things are drawn 4 to 5 % taller, each about its
   own middle, and what lies around gives way softly.
 
-Both are solved from nothing on every picture, so a thing that moves is drawn as large as one that
-stands still: first on a grid of a few hundred cells, then on finer and finer ones up to every
-fourth cell. `m` is then taken to every second and to every single cell with a few sweeps each,
-because a small error in it is seen as a step in the outline.
-
 Solving `m` and `n` afresh has a price: the depth beside an outline trembles, and the still
 surroundings would sway with it in both eyes alike, which no measure of the disparity shows. Both
 are therefore compared with the ones used last, on every fourth cell, in means over 32 x 32 cells.
 Where one has moved by little it follows with a time constant of 0.4 s, and at once from 6 cells
 on. What is held back is smooth and at most about 1.5 cells, or 4 of 3840 pixels. After a cut and
 with another setting both are simply taken.
+
+### One solver
+
+`depth_field_solve_cs.hlsl` solves all three equations, for `c`, `m` and `n`, from nothing on every
+picture, so a thing that moves is drawn as large as one that stands still. A few turns settle on a
+grid what is near, coarser grids what is far. It begins on a grid of a few hundred cells, which is
+solved nearly to the end, and goes on to finer and finer ones, each visited together with all the
+coarser ones below it: up to every second cell for `c`, up to every fourth for `m` and `n`. `m` is
+then taken to every second and to every single cell with eight turns each, because a small error in
+it is seen as a step in the outline.
+
+A group of threads holds 32 x 32 cells and writes the inner 16 x 16, so all the turns on a grid are
+one pass. Within a stage the passes that do not need each other stand side by side
+(`chain_t::order`), and the card works on them at the same time.
 
 ### The state record
 
@@ -1726,12 +1735,13 @@ timer-boundary shift for a regression.
 `depth_preprocess_gpu` includes the calibrated RGB-to-NCHW work and GPU-undecided tile comparison
 against the retained matched source. ROI samples therefore appear in that timer
 without a separate live crop allocation or copy.
-The depth passes report one interval per stage: `depth_field_cut_gpu`, `depth_field_range_gpu`,
-`depth_field_shape_gpu`, `depth_field_limit_gpu`, `depth_field_pull_gpu`, `depth_field_height_gpu`
-and `depth_field_eyes_gpu`. `depth_history_gpu` covers copying the three padded NCHW planes into
-model-input history and publishing the depth owner and health. `depth_parallax_gpu` spans all of
-them. The cadence diagnostics report
-`roi_direct_inputs/dump_copies`; the first counts admitted direct ROI inputs, while the second can
+The depth passes report one interval per stage: `depth_field_scene_gpu` (cut, calm and range),
+`depth_field_shape_gpu`, `depth_field_limit_gpu`, `depth_field_place_gpu` (sideways, up and down)
+and `depth_field_eyes_gpu`. The passes of a stage overlap, so nothing smaller has a time of its own.
+`depth_history_gpu` covers copying the three padded NCHW planes into model-input history and
+publishing the depth owner and health. `depth_parallax_gpu` spans all of them. The cadence
+diagnostics report `roi_direct_inputs/dump_copies`; the first counts admitted direct ROI inputs,
+while the second can
 increase only for an explicit Dump 3D diagnostic reconstruction after live timing has closed.
 
 `depth_parallax_subtitle_gpu` covers the text observation, and the enclosing
