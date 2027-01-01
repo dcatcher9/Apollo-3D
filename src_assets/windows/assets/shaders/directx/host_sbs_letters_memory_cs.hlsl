@@ -73,7 +73,7 @@ void begin_main(uint lane : SV_GroupIndex) {
                 if (old.x > 0.0f) {
                     along.x = SceneDepth(setting.x) / SceneDepth(old.x);
                     along.y = (old.y * along.x - setting.y) / 200.0f * ParallaxState[0].page;
-                    along.z = setting.x / old.x;  // sizes go on evenly with the setting
+                    along.z = along.x;  // sizes follow the same shift ratio
                 } else cut = true;
             }
             Table[STEP_STARTED] = 1u;
@@ -176,6 +176,34 @@ groupshared Match matches[64];
 groupshared float4 placed;  // LetterShift of this text
 groupshared uint shown;
 
+// Only the original video interior draws letters. Convert the visible edges from desktop UV
+// to pixels of the analysis and keep the visible part of this text inside them in both eyes.
+// Adjust the shared move after updating memory so a change of fit cannot become a held shift.
+float2 KeepLettersInside(int4 box, float depth, float2 move) {
+    [branch] if (HasVideoPicture()) {
+        float4 video = round(video_picture_uv * LetterSourceSize().xyxy) - float4(subtitle_render_source.xyxy);
+        float2 first = max(float2(box.xy), video.xy);
+        float2 end = min(float2(box.zw + 1), video.zw);
+        if (all(first < end)) {
+            float2 low = (video.xy - first) / float2(Picture);
+            float2 high = (video.zw - end) / float2(Picture);
+            if (video.y > 0.0f || video.w < Picture.y) move.y = clamp(move.y, low.y, high.y);
+            if (video.x > 0.0f || video.z < Picture.x) {
+                // If both eyes cannot fit, share the shortage evenly and keep the disparity.
+                float centre = 0.5f * (low.x + high.x);
+                float margin = SIDE * (video.z - video.x) / float(Picture.x);
+                float room = max(0.0f, 0.5f * (high.x - low.x) - abs(depth) - margin);
+                move.x = clamp(move.x, centre - room, centre + room);
+                return move;
+            }
+        }
+    }
+    float left_side = float(box.x) / float(Picture.x) + move.x - abs(depth);
+    float right_side = float(box.z + 1) / float(Picture.x) + move.x + abs(depth);
+    move.x += max(0.0f, SIDE - left_side) - max(0.0f, right_side - (1.0f - SIDE));
+    return move;
+}
+
 [numthreads(64, 1, 1)]
 void decide_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint number = group.x, before = Table[STEP_BEFORE];
@@ -277,10 +305,7 @@ void decide_main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             [unroll] for (uint side = 0u; side < 4u; ++side) Table[entry + ENTRY_BOX + side] = uint(box[side]);
             Table[POINTS_AT + number] = 0u;
         }
-        // Near a side of the picture both eyes' letters move inwards alike, so that none is cut off.
-        float left_side = float(box.x) / float(Picture.x) + move.x - abs(depth);
-        float right_side = float(box.z + 1) / float(Picture.x) + move.x + abs(depth);
-        move.x += max(0.0f, SIDE - left_side) - max(0.0f, right_side - (1.0f - SIDE));
+        move = KeepLettersInside(box, depth, move);
         placed = float4(depth + move.x, move.y, move.x - depth, move.y) * float2(Picture).xyxy;
         shown = uint(exists);
         if (exists) ShiftOut[number] = placed;

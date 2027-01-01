@@ -119,6 +119,47 @@ class TemporalEvidenceTests(unittest.TestCase):
             self.assertGreater(rows[2]["static_jitter"], 50)
             self.assertEqual(agg["static_measured_transition_count"], 2)
 
+    def test_motion_residual_keeps_the_previous_colour_footprint(self):
+        before = np.full((self.h, self.w), 0.5, np.float32)
+        # Opposite, sub-threshold lighting changes in the two halves.
+        now = before + np.float32(2 / 255)
+        now[:, self.w // 2:] -= np.float32(4 / 255)
+        mapping = self.eyes(before, 0)[1]
+        group = np.zeros(before.size, dtype=[
+            ("pixel", "<u4"), ("u", "<f4"), ("v", "<f4"), ("weight", "<f4")])
+        group["pixel"] = np.arange(before.size)
+        group["u"] = np.tile(1 - mapping[0, :self.w, 0], self.h)
+        group["v"] = 0.5
+        group["weight"] = 0.5
+        sides = (group,) + (group[:0],) * 9
+        soft = (group[:0], group[:0], group) + (group[:0],) * 7
+        args = dict(prev_mapping=mapping, mapping=mapping,
+                    mapping_shape={**self.shape, "live_sample": sbsbench.SCENE_SAMPLE_POLICY})
+        with self.assertRaisesRegex(ValueError, "previous scene samples"):
+            sbsbench.static_region_jitter(before, before, before, before, now, before, **args)
+        # Both composites cancel the lighting change. Dropping one of them is visible.
+        args["prev_taps"] = (sides, soft)
+        for eye, expected in ((before, 0.0), (now, 2.0)):
+            jitter, support = sbsbench.static_region_jitter(
+                before, eye, before, before, now, before, **args)
+            self.assertEqual(support, 1.0)
+            self.assertAlmostEqual(jitter, expected, places=4)
+
+    def test_static_source_change_clamps_each_cubic_image_before_subtraction(self):
+        before = np.ones((4, 4), np.float32)
+        before[:, 1:3] = .4
+        now = before.copy()
+        now[:, 2] = .406
+        # The cubic output hits the same lower clamp in both images. Filtering
+        # the source difference directly would introduce a false lighting change.
+        group = np.array([(0, .5, .5, 1.)], dtype=[
+            ("pixel", "<u4"), ("u", "<f4"), ("v", "<f4"), ("weight", "<f4")])
+        taps = (group[:0],) * 9 + (group,)
+        for pair in ((now, before), tuple(np.repeat(a[..., None], 3, axis=2) for a in (now, before))):
+            estimate = np.array([[.003]], np.float32)
+            sbsbench._compose_scene_samples(estimate, now - before, None, taps, source_pair=pair)
+            self.assertAlmostEqual(estimate[0, 0], 0)
+
     def test_source_change_is_looked_up_in_the_row_that_is_shown(self):
         # Rows with opposite noise: one row off, and the noise would count twice.
         before = np.full((self.h, self.w), 0.5, np.float32)

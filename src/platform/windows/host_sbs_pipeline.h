@@ -9,6 +9,7 @@
 
 // standard includes
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -20,6 +21,7 @@
 
 // local includes
 #include "host_sbs_v2_renderer.h"
+#include "video_dom_client.h"
 #include "src/host_sbs/shader_cache.h"
 #include "src/host_sbs/subtitle_render.h"
 #include "src/host_sbs/text_groups.h"
@@ -30,14 +32,14 @@ namespace platf::dxgi::host_sbs_pipeline {
 
   // ---- Setup ----
 
-  /** The installed `parallax_v2_live_renderer` closure group: fullscreen vertex and V2 pixel. */
+  /** The installed `parallax_v2_live_renderer` closure: fullscreen vertex, V2 pixel and edge prepass. */
   struct renderer_bytecode_t {
     /** Closure of the installed sources; compared with the pinned production identity. */
     std::string observed_closure;
     /** True only when the sources are readable and their closure is the pinned one. */
     bool authenticated = false;
-    /** Both empty unless authenticated; either may still be empty if compilation failed. */
-    models::host_sbs_shader_cache::bytecode_t vertex, pixel;
+    /** Empty unless authenticated; individual programs may still fail compilation. */
+    models::host_sbs_shader_cache::bytecode_t vertex, pixel, soft_edges;
   };
 
   /** Authenticate the production renderer sources under `shader_root` and resolve its bytecode. */
@@ -64,13 +66,15 @@ namespace platf::dxgi::host_sbs_pipeline {
 
   /**
    * b2 for one draw: full-source geometry, plus the exact video ROI and its tensor content when
-   * the completed region is a valid video ROI. Empty when that ROI has no valid tensor content.
+   * the completed region is a valid video ROI. The visible media bounds are independent of the
+   * analysis crop, including on full-source browser draws. Empty on inconsistent geometry.
    */
   [[nodiscard]] std::optional<models::host_sbs_v2_geometry_t> geometry_constants(
     float content_scale_x,
     float content_scale_y,
     const models::depth_input_region_t *input_region = nullptr,
-    const models::depth_tensor_content_rect_t *field_content = nullptr
+    const models::depth_tensor_content_rect_t *field_content = nullptr,
+    video_dom::normalized_rect_t video_picture = {}
   ) noexcept;
 
   /** b3 for one draw over the completed region's source rectangle. */
@@ -122,6 +126,12 @@ namespace platf::dxgi::host_sbs_pipeline {
 
     // ---- Setup ----
 
+    /** Prepare the scene edge pass once per device. On failure the V2 draw still works. */
+    [[nodiscard]] bool initialize_soft_edges(ID3D11Device *device, const models::host_sbs_shader_cache::bytecode_t &code);
+    void reset_soft_edges() noexcept {
+      edges_ = {};
+    }
+
     /** Adopt the programs a build prepared, before the estimator's first input. */
     void adopt(subtitle_programs_t programs);
 
@@ -165,6 +175,16 @@ namespace platf::dxgi::host_sbs_pipeline {
 
     // ---- Per-frame dispatch ----
 
+    /** Attach evidence for this draw only. S_FALSE skips unsupported routes or a retry delay.
+     * A failure discards the temporary surfaces but keeps the device's shader.
+     * The view remains valid for the draw and its diagnostics until the next picture. */
+    [[nodiscard]] HRESULT prepare_soft_edges(
+      ID3D11Device *device, ID3D11DeviceContext *context, host_sbs_v2_draw_command_t &draw,
+      const models::depth_input_region_t &region, ID3D11Buffer *display_transform = nullptr,
+      ID3D11Buffer **observed_display = nullptr,
+      std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()
+    );
+
     /** Cut this picture's texts out and place them, so that `draw` lays them over the scene.
      * Network masks and given masks take the same way; the scene's fields are only read.
      * Returns the groups for a dump, empty when the draw gets no letters. */
@@ -183,6 +203,13 @@ namespace platf::dxgi::host_sbs_pipeline {
     ) const noexcept;
 
   private:
+    struct edge_pass_t {
+      Microsoft::WRL::ComPtr<ID3D11PixelShader> shader;
+      Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+      UINT width = 0u, height = 0u;
+      std::chrono::steady_clock::time_point retry_after {};
+    } edges_;
     models::host_sbs_text_groups::pass_t groups_;
     bool subtitles_ready_ = false;
     Microsoft::WRL::ComPtr<ID3D11Buffer> geometry_buffer_, subtitle_buffer_;

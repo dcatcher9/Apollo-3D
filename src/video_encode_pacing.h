@@ -230,6 +230,52 @@ namespace video::detail {
    */
   inline constexpr std::chrono::milliseconds pending_conversion_advance_margin {1};
 
+  // A slider wake just ahead of a capture would otherwise run a retained conversion,
+  // leaving too little time for the actual picture. Give that picture one period and
+  // a little handoff jitter. No timer is restarted by subsequent control messages.
+  [[nodiscard]] constexpr std::chrono::nanoseconds depth_edit_wait(
+    std::chrono::steady_clock::time_point now,
+    std::optional<std::chrono::steady_clock::time_point> last_picture,
+    std::chrono::nanoseconds frame_interval
+  ) noexcept {
+    using namespace std::chrono_literals;
+    if (!last_picture || *last_picture > now || frame_interval <= 0ns) {
+      return 0ns;
+    }
+    const auto window = std::min(frame_interval + 2ms, std::chrono::nanoseconds {16ms});
+    return std::max(window - (now - *last_picture), 0ns);
+  }
+
+  // A 60 fps player on a 90 Hz desktop alternates gaps of two and one
+  // refreshes. After observing that pair, a slider wake in the second
+  // refresh would otherwise start a retained conversion in front of the
+  // next picture. Only real captures can establish or move this deadline.
+  struct depth_edit_cadence_t {
+    using clock = std::chrono::steady_clock;
+    std::optional<clock::time_point> previous;
+    bool two_ticks = false;
+    bool expect_two_ticks = false;
+
+    void captured(clock::time_point at, std::chrono::nanoseconds interval) noexcept {
+      using namespace std::chrono_literals;
+      const auto gap = previous ? at - *previous : clock::duration::zero();
+      previous = at;
+      expect_two_ticks = two_ticks && gap >= interval - 2ms && gap <= interval + 2ms;
+      two_ticks = interval >= 11ms && interval <= 11200us &&
+                  gap >= 2 * interval - 2ms && gap <= 2 * interval + 2ms;
+    }
+
+    std::chrono::nanoseconds wait(clock::time_point now, std::optional<clock::time_point> delivered,
+                                  std::chrono::nanoseconds interval) const noexcept {
+      using namespace std::chrono_literals;
+      if (expect_two_ticks && previous && delivered && now >= *previous && now >= *delivered) {
+        const auto window = std::min(2 * interval + 2ms, std::chrono::nanoseconds {24ms});
+        return std::max(window - (now - *previous), 0ns);
+      }
+      return depth_edit_wait(now, delivered, interval);
+    }
+  };
+
   /** The bound of the encode loop's image wait, without hiding pending conversion behind the idle
    * heartbeat.
    *

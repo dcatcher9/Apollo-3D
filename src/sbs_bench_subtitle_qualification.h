@@ -71,6 +71,7 @@ namespace sbs_bench::subtitle_qualification {
         self.matched = pixel.Get() == draw.pixel_shader && geometry.Get() == draw.geometry_constants &&
                        subtitle.Get() == draw.subtitle_constants && field &&
                        bound<3u>(context, 0u, draw.shader_resources) && bound<4u>(context, 8u, draw.letters) &&
+                       bound<1u>(context, platf::dxgi::host_sbs_soft_edge_slot, {draw.soft_edges}) &&
                        bound<1u>(context, eye::rows_pixel_slot, {field.rows.Get()}) &&
                        bound<1u>(context, eye::eyes_pixel_slot, {field.eyes.Get()});
       }
@@ -152,10 +153,11 @@ namespace sbs_bench::subtitle_qualification {
       std::size_t width, height;
       float x, y;
 
-      /** Smallest and largest value of any texel a linear sample here can touch. */
-      std::array<std::uint8_t, 2> reach(const std::span<const std::uint8_t> values, const std::size_t stride, const std::size_t channel) const {
-        const auto [left, right] = range(x, margin, width);
-        const auto [top, bottom] = range(y, margin, height);
+      /** Smallest and largest value a linear footprint extended by `beside` texels can touch. */
+      std::array<std::uint8_t, 2> reach(const std::span<const std::uint8_t> values, const std::size_t stride,
+                                       const std::size_t channel, const float beside = margin) const {
+        const auto [left, right] = range(x, beside, width);
+        const auto [top, bottom] = range(y, beside, height);
         std::array<std::uint8_t, 2> found {255u, 0u};
         for (auto row = top; row <= bottom; ++row) {
           for (auto column = left; column <= right; ++column) {
@@ -185,6 +187,57 @@ namespace sbs_bench::subtitle_qualification {
         return {inside(std::floor(place - 0.5f - beside)), inside(std::floor(place - 0.5f + beside) + 1.0f)};
       }
     };
+
+    // A hole just outside the linear sample can veto cubic reconstruction in the draw with
+    // letters. Check only differing pixels. Use the recorded source places of the same fine
+    // derivative quad, without estimating the warp or reconstructing the cubic colour here.
+    inline bool hole_can_change_filter(const picture_t &picture, const around_t &place, std::uint32_t px, std::uint32_t py) {
+      const float cell_x = std::floor(place.x - 0.5f), cell_y = std::floor(place.y - 0.5f);
+      if (cell_x < 1.0f || cell_y < 1.0f || cell_x + 2.0f >= float(place.width) || cell_y + 2.0f >= float(place.height) ||
+          (place.x == cell_x + 0.5f && place.y == cell_y + 0.5f) || !place.reach(picture.behind, 4u, 3u, 1.0f)[1]) {
+        return false;
+      }
+
+      const auto other_x = px ^ 1u, other_y = py ^ 1u, eye_width = picture.packed_width / 2u;
+      const float columns = float(eye_width) * picture.content_scale_x;
+      const float rows = float(picture.packed_height) * picture.content_scale_y;
+      if (!eye_width || other_x >= picture.packed_width || other_y >= picture.packed_height ||
+          other_x / eye_width != px / eye_width ||
+          std::abs(2.0f * float(other_x % eye_width) + 1.0f - float(eye_width)) > columns ||
+          std::abs(2.0f * float(other_y) + 1.0f - float(picture.packed_height)) > rows) {
+        return false;
+      }
+      const auto output = std::size_t(py) * picture.packed_width + px;
+      float footprint = 0.0f, displacement = 0.0f;
+      const auto measure = [&](std::uint32_t x, std::uint32_t y) {
+        const auto peer = std::size_t(y) * picture.packed_width + x;
+        const float du = picture.places[2u * peer] - picture.places[2u * output];
+        const float dv = picture.places[2u * peer + 1u] - picture.places[2u * output + 1u];
+        const float sx = du * float(place.width), sy = dv * float(place.height);
+        const float dx = du * columns - (float(x) - float(px)), dy = dv * rows - (float(y) - float(py));
+        footprint += sx * sx + sy * sy;
+        displacement += dx * dx + dy * dy;
+      };
+      measure(other_x, py);
+      measure(px, other_y);
+      if (footprint >= 2.0f || displacement > 0.5f || picture.drawn[4u * output + 3u] != picture.scene[4u * output + 3u]) {
+        return false;
+      }
+
+      // Both colours stay within the central four texels. A common soft-edge blend can only
+      // reduce their difference. A constant channel in particular must be byte-identical.
+      for (std::size_t channel = 0u; channel < 3u; ++channel) {
+        const auto [low, high] = place.reach(picture.source, 4u, channel, 0.0f);
+        const auto index = 4u * output + channel;
+        const int change = int(picture.drawn[index]) - int(picture.scene[index]);
+        const float linear = place.sample(picture.source, channel);
+        if (std::abs(change) > high - low || change < linear - high - largest_colour_error ||
+            change > linear - low + largest_colour_error) {
+          return false;
+        }
+      }
+      return true;
+    }
   }  // namespace detail
 
   /**
@@ -347,8 +400,12 @@ namespace sbs_bench::subtitle_qualification {
         }
 
         if (!cover[1] && !taken[1]) {
+          const bool different = !std::equal(drawn, drawn + 4u, scene);
+          if (different && detail::hole_can_change_filter(picture, place, px, py)) {
+            continue;
+          }
           ++findings.scene_pixels;
-          changed += !std::equal(drawn, drawn + 4u, scene);
+          changed += different;
         } else if (cover[0] == 255u) {
           ++findings.letter_pixels;
           for (std::size_t channel = 0u; channel < 3u; ++channel) {

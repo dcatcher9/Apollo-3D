@@ -941,6 +941,7 @@ namespace models {
       bool dump_forced;
       bool remap_on_reuse;
       stereo_depth::setting_t depth_setting;
+      std::array<float, 4> picture_inset;
       Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> submitted_source;
       // The frame's mask is a given one, made at submission for these rows of the analysed picture.
       bool text_given;
@@ -955,6 +956,7 @@ namespace models {
       std::uint64_t frame_id = 0u;
       depth_input_region_t region {};
       subtitle_context_t subtitle_context;
+      std::array<float, 4> picture_inset {};
     } completed_input;
     bool completion_dump_snapshot_requested = false;
     std::uint64_t force_infer_transaction_sequence = 0u;
@@ -975,7 +977,6 @@ namespace models {
     bool fused_input_region_error_logged = false;
     bool execution_context_poisoned = false;
     bool readiness_preflighted = false;  // can_accept_frame() already counted/queried this source opportunity
-    bool depth_context_pooled = false;  // context reused from the pool (modules already loaded -> skip warmup)
     bool context_warmed = false;  // only warmed contexts may return to context_pool
 
     static depth_input_region_t resolved_input_region(
@@ -2432,7 +2433,8 @@ namespace models {
       const std::filesystem::path &assets_dir,
       cuda_driver_api &cuda,
       CUdevice cuda_device,
-      CUcontext cuda_ctx
+      CUcontext cuda_ctx,
+      bool live
     ) {
       auto prepared = std::make_unique<prepared_text_mask_t>();
       auto &text_mask_engine_key = prepared->key;
@@ -2483,12 +2485,11 @@ namespace models {
         }
         BOOST_LOG(info) << "The text mask network context holds "
                         << (text_mask_engine->getDeviceMemorySizeV2() >> 20) << " MiB of device memory.";
-        if (!warmup_text_mask_execution_context(cuda, cuda_ctx, text_mask_exec_context)) {
-          return {};  // The unwarmed checkout is quarantined by the lease.
-        }
-        std::lock_guard<std::mutex> lock(g_trt_mutex);
-        mark_execution_context_warmed_locked(text_mask_engine_key);
-        prepared->warmed = true;
+      }
+      if (text_mask_exec_context) {
+        prepared->warmed = prepare_checked_out_context(
+          cuda, cuda_ctx, text_mask_engine_key, text_mask_exec_context, prepared->warmed, live
+        );
       }
       warmup_owner.unlock();
       if (!text_mask_exec_context || !prepared->warmed) {
@@ -2531,7 +2532,7 @@ namespace models {
             if (!lease || !api.is_valid() || !primary || api.cuCtxSetCurrent(primary) != CUDA_SUCCESS) {
               return {};
             }
-            return prepare_text_mask_context(assets_dir, api, adapter, primary);
+            return prepare_text_mask_context(assets_dir, api, adapter, primary, true);
           },
           std::move(wake)
         );
@@ -2606,11 +2607,11 @@ namespace models {
       const auto &runtime_model = depth_runtime.model;
 
       engine_artifact artifact;
+      std::unique_lock<std::mutex> warmup_owner;
       engine = acquire_validated_engine(
-        assets_dir, &runtime_model, cuda, cuda_device, artifact, engine_key, exec_context
+        assets_dir, &runtime_model, cuda, cuda_device, artifact, engine_key, exec_context, &warmup_owner
       );
-      depth_context_pooled = exec_context != nullptr;
-      context_warmed = depth_context_pooled;
+      context_warmed = exec_context != nullptr;
       if (!engine) {
         return;
       }
@@ -2640,7 +2641,6 @@ namespace models {
           if (!slot.context_pool.empty()) {
             exec_context = slot.context_pool.back();
             slot.context_pool.pop_back();
-            depth_context_pooled = true;
             context_warmed = true;
             BOOST_LOG(info) << "Reusing pooled TensorRT execution context (freed by a racing teardown).";
           }
@@ -2679,7 +2679,6 @@ namespace models {
           if (engine && !slot.context_pool.empty()) {
             exec_context = slot.context_pool.back();
             slot.context_pool.pop_back();
-            depth_context_pooled = true;
             context_warmed = true;
             BOOST_LOG(info) << "Reusing pooled TensorRT execution context after bounded wait.";
           } else if (engine) {
@@ -2699,6 +2698,19 @@ namespace models {
             release_context_reservation_locked(engine_key);
           }
         }
+      }
+
+      // Startup can find the sole depth context still checked out by a direct
+      // estimator. Check this exact checkout before handing it to a live stream,
+      // including a context returned during either wait above. Release the key
+      // before loading shaders or acquiring the independent text engine.
+      context_warmed = prepare_checked_out_context(
+        cuda, cuda_ctx, engine_key, exec_context, context_warmed, static_cast<bool>(on_text_mask_ready)
+      );
+      warmup_owner.unlock();
+      if (!context_warmed) {
+        BOOST_LOG(error) << "Depth estimator failed: TensorRT execution context unavailable or warmup failed.";
+        return;
       }
 
       // The preprocessing the depth model was calibrated with.
@@ -2900,7 +2912,7 @@ namespace models {
       // execution context are isolated from depth; without it nothing is protected and the
       // renderer draws Base.
       if (!on_text_mask_ready) {
-        text_mask_available = adopt_text_mask_context(prepare_text_mask_context(assets_dir, cuda, cuda_device, cuda_ctx));
+        text_mask_available = adopt_text_mask_context(prepare_text_mask_context(assets_dir, cuda, cuda_device, cuda_ctx, false));
         if (!text_mask_available) {
           BOOST_LOG(warning) << "Text mask unavailable for this estimator; using depth alone.";
         }
@@ -2939,14 +2951,6 @@ namespace models {
       // known: every field is fixed for the session, so they are built once (immutable)
       // instead of being re-mapped on the encode thread every frame.
 
-      // Warm up here so TensorRT's CUDA lazy kernel load / JIT (~20 s on the big models)
-      // happens during construction -- which ensure_depth_estimator() runs on a background
-      // thread -- rather than stalling the first real convert() on the encode thread and
-      // freezing the stream when Host SBS first becomes active.
-      if (!warmup_inference()) {
-        BOOST_LOG(error) << "Depth estimator failed: TensorRT execution-context warmup failed.";
-        return;
-      }
       lifecycle_state = lifecycle_state_e::operational;
       if (!publish_active_engine_manifest(
             assets_dir, runtime_model.name, artifact, depth_engine_io_kind
@@ -2963,36 +2967,6 @@ namespace models {
       if (on_text_mask_ready) {
         start_live_text_mask(assets_dir, std::move(on_text_mask_ready));
       }
-    }
-
-    // Run one throwaway inference at the engine's optimization shape so TensorRT loads its
-    // CUDA modules now. The bulk of the "first inference" cost is module loading, which is
-    // shape-independent, so a warmup at the OPT shape spares the first real frame the stall
-    // even if its resolution differs. Uses its own scratch device buffers because the per-
-    // frame D3D-interop buffers aren't allocated until convert() knows the frame resolution.
-    // Pure CUDA + TensorRT (no D3D immediate context), so it's safe on the construction thread.
-    bool warmup_inference() {
-      if (!exec_context || !cu_stream) {
-        return false;
-      }
-      if (depth_context_pooled) {
-        return true;  // only successfully warmed contexts are admitted to the pool
-      }
-      auto &cuda = cuda_driver_api::get();
-      if (!cuda.is_valid()) {
-        return false;
-      }
-      if (!warmup_execution_context(cuda, cuda_ctx, exec_context)) {
-        std::lock_guard<std::mutex> lock(g_trt_mutex);
-        quarantine_execution_context_locked(engine_key, exec_context, false);
-        return false;
-      }
-      {
-        std::lock_guard<std::mutex> lock(g_trt_mutex);
-        mark_execution_context_warmed_locked(engine_key);
-      }
-      context_warmed = true;
-      return true;
     }
 
     ~impl() {
@@ -3210,10 +3184,8 @@ namespace models {
         }
       }
 
-      // Return only a successfully warmed context to the reusable pool. Construction can fail
-      // after createExecutionContext() but before warmup (shader/resource allocation is one such
-      // path); admitting that context would make the next instance skip the failed lazy load.
-      // Contexts cannot be destroyed safely across the DLL boundary, so quarantine them instead.
+      // A failed warmup already quarantined its checkout and cleared the pointer.
+      // A later shader or resource failure can still return a healthy context.
       std::lock_guard<std::mutex> lock(g_trt_mutex);
       if (exec_context) {
         if (execution_context_poisoned) {
@@ -4059,6 +4031,7 @@ namespace models {
         .frame_id = pending_root->frame_id,
         .region = pending_root->input_region,
         .subtitle_context = pending_root->subtitle_context,
+        .picture_inset = pending_root->picture_inset,
       };
       pending_root.reset();
       clear_pending_inference_event_state();
@@ -4707,7 +4680,7 @@ namespace models {
         host_sbs_gpu_trace::host_subtitle_outcome_e::ordinary_record;
       // Only the device knows whether a GPU-undecided root ran the network or keeps the last depth.
       // The passes then follow its arguments; a kept picture lays its depth out again if the
-      // setting changed, and leaves the field as it is otherwise.
+      // setting or relative video margins changed, and leaves the field as it is otherwise.
       const host_sbs_depth_field::decision_t decision {
         .infer = near_identical_transaction.uav.Get(),
         .remap = kept_dispatch_uav.Get(),
@@ -4728,6 +4701,7 @@ namespace models {
               .timestamp_us = pending_root->observation_timestamp_us,
               .in_front = pending_root->depth_setting.front,
               .behind = pending_root->depth_setting.behind,
+              .picture_inset = pending_root->picture_inset,
             },
             gpu_undecided_postprocess_pending() ? &decision : nullptr,
             marks
@@ -4875,7 +4849,8 @@ namespace models {
       const gpu_adaptive_reuse_request &adaptive_reuse_request,
       const std::uint64_t subtitle_context_generation,
       const given_text_mask_t *given_text,
-      bool focus
+      bool focus,
+      const platf::video_dom::normalized_rect_t video_picture
     ) {
       if (!is_operational() || !input_srv) {
         return {};
@@ -6113,6 +6088,8 @@ namespace models {
           // A rejected, suppressed or externally masked frame cannot steer hysteresis.
           text_mask_held_shape = text_mask_shape;
         }
+        // Compare with the last completed field, never a dropped or still pending candidate.
+        const auto picture_inset = input_region.picture_inset(video_picture);
         pending_root = accepted_inference_t {
           .frame_id = frame_id,
           .observation_timestamp_us = adaptive_reuse_request.observation_timestamp_us,
@@ -6128,8 +6105,10 @@ namespace models {
           .text_mask_armed = text_mask_armed,
           .depth_only_history = depth_only_history,
           .dump_forced = snapshot_raw_model_depth,
-          .remap_on_reuse = setting_pending && accepted_submission_class == submission_class_e::gpu_undecided,
+          .remap_on_reuse = accepted_submission_class == submission_class_e::gpu_undecided &&
+                            (setting_pending || picture_inset != completed_input.picture_inset),
           .depth_setting = depth_setting,
+          .picture_inset = picture_inset,
           .submitted_source = {},
           .text_given = given_mask.has_value(),
           .text_given_top = given_mask ? given_mask->top : 0u,
@@ -6206,11 +6185,16 @@ namespace models {
     return is_valid() && !has_terminal_failure() && pimpl->focus_rvm.available();
   }
 
+  bool video_depth_estimator::prepare_focus_model() {
+    auto &cuda = cuda_driver_api::get();
+    return is_valid() && cuda.cuCtxSetCurrent(pimpl->cuda_ctx) == CUDA_SUCCESS &&
+           pimpl->focus_rvm.prepare_model(pimpl->shader_root.parent_path().parent_path());
+  }
+
   bool video_depth_estimator::set_focus_shader(ID3D11ComputeShader *shader) {
     auto &cuda = cuda_driver_api::get();
     return is_valid() && cuda.cuCtxSetCurrent(pimpl->cuda_ctx) == CUDA_SUCCESS &&
-           pimpl->focus_rvm.initialize(pimpl->device.Get(), shader,
-                                      pimpl->shader_root.parent_path().parent_path(), cuda);
+           pimpl->focus_rvm.initialize(pimpl->device.Get(), shader, cuda);
   }
 
   bool video_depth_estimator::live_text_mask_ready_to_adopt() const {
@@ -6310,7 +6294,8 @@ namespace models {
     gpu_adaptive_reuse_request adaptive_reuse,
     std::uint64_t subtitle_context_generation,
     const given_text_mask_t *given_text,
-    bool focus
+    bool focus,
+    const platf::video_dom::normalized_rect_t video_picture
   ) {
     pimpl->configuration_locked = true;
     return pimpl->estimate(
@@ -6323,7 +6308,8 @@ namespace models {
       adaptive_reuse,
       subtitle_context_generation,
       given_text,
-      focus
+      focus,
+      video_picture
     );
   }
 

@@ -80,8 +80,14 @@ TEST(VideoDomProbeLogic, RejectsMalformedOrConflictingAttributes) {
 #ifdef _WIN32
 TEST(VideoDomExtension, WindowsReceiverDropsExpiredRevokedAndDisconnectedReports) {
   std::atomic_uint64_t generation {1};
-  ext::receiver_t receiver;
-  ASSERT_TRUE(receiver.start(generation));
+  // Keep the real WM_COPYDATA and PID checks, but control the focus signal
+  // without activating a window or depending on the desktop's current focus.
+  static thread_local HWND focused;
+  ext::receiver_t receiver([] { return focused; });
+  ASSERT_TRUE(receiver.start(generation, [](const ext::packet_t &p) {
+    const probe::rect_t viewport {0, 0, p.width, p.height};
+    return ext::select(p, viewport, viewport, false).has_value();
+  }));
   HWND target = nullptr;
   DWORD pid {};
   do {
@@ -93,8 +99,14 @@ TEST(VideoDomExtension, WindowsReceiverDropsExpiredRevokedAndDisconnectedReports
   auto packet = ext::decode("[1,1000,45,1920,1080,21,0,0,400,300]", 1000);
   ASSERT_TRUE(packet);
   packet->bridge = pid;
+  struct test_root_t {
+    HWND window = CreateWindowExW(0, L"Static", L"", WS_POPUP, 0, 0, 640, 480, nullptr, nullptr, nullptr, nullptr);
+    ~test_root_t() { if (window) DestroyWindow(window); }
+  } root;
+  ASSERT_NE(nullptr, root.window);
+  focused = root.window;
   packet->pid = pid;
-  packet->window = reinterpret_cast<std::uintptr_t>(GetForegroundWindow());
+  packet->window = reinterpret_cast<std::uintptr_t>(root.window);
   COPYDATASTRUCT data {ext::message_id, sizeof(*packet), &*packet};
   const auto send = [&]() {
     packet->sent_ms = GetTickCount64();
@@ -102,8 +114,68 @@ TEST(VideoDomExtension, WindowsReceiverDropsExpiredRevokedAndDisconnectedReports
   };
   ASSERT_TRUE(send());
   EXPECT_TRUE(receiver.fresh());
+  receiver.packet.pictures[0] = {10, 10, 300, 200};
+  data.cbData = offsetof(ext::packet_t, pictures) - 1;
+  EXPECT_FALSE(send());
+  data.cbData = offsetof(ext::packet_t, pictures);
+  ASSERT_TRUE(send());
+  EXPECT_EQ(receiver.packet.pictures[0], probe::rect_t {});
+  data.cbData = sizeof(*packet);
+  test_root_t other;
+  ASSERT_NE(other.window, nullptr);
+  const auto previous = *packet;
+  focused = other.window;
+  receiver.dirty = false;
+  packet->window = reinterpret_cast<std::uintptr_t>(other.window);
+  packet->document = 46;
+  packet->elements[0].rect = packet->elements[0].visible = {30, 40, 150, 108};
+  EXPECT_FALSE(send());
+  packet->elements[0].rect = {20, 1064, 660, 1424};
+  packet->elements[0].visible = {20, 1064, 660, 1080};
+  EXPECT_FALSE(send());
+  EXPECT_FALSE(receiver.dirty);
+  EXPECT_EQ(receiver.packet.document, previous.document);
+  const auto challenger = *packet;
+  *packet = previous;
+  data.dwData = ext::continuation_message_id;
+  EXPECT_TRUE(send());
+  data.dwData = ext::message_id;
+  *packet = challenger;
+  packet->elements[0].rect = packet->elements[0].visible = {0, 0, 1280, 720};
+  ASSERT_TRUE(send());
+  EXPECT_EQ(receiver.packet.document, challenger.document);
+  packet->document = previous.document;
+  packet->count = 0;
+  packet->release_reason = 4;
+  EXPECT_FALSE(send());
+  EXPECT_TRUE(receiver.fresh());
+  *packet = previous;
+  packet->elements[0].rect = packet->elements[0].visible = {0, 0, 1280, 720};
+  focused = root.window;
+  ASSERT_TRUE(send());
+  focused = nullptr;
+  ASSERT_TRUE(send());
+  EXPECT_TRUE(receiver.fresh());
+  packet->count = 0;
+  packet->release_reason = ext::no_visible_player;
+  ASSERT_TRUE(send());
+  EXPECT_FALSE(receiver.fresh());
+  packet->count = 1;
+  packet->release_reason = 0;
+  data.dwData = ext::continuation_message_id;
+  ASSERT_TRUE(send());
+  EXPECT_TRUE(receiver.fresh());
+  data.dwData = ext::message_id;
+  ++packet->pid;
+  EXPECT_FALSE(send());
+  --packet->pid;
+  ++receiver.packet.pid;
+  EXPECT_FALSE(receiver.fresh());
+  --receiver.packet.pid;
   ++generation;
   EXPECT_FALSE(receiver.fresh());
+  EXPECT_FALSE(send());
+  focused = root.window;
   ASSERT_TRUE(send());
   receiver.packet.sent_ms -= ext::lifetime_ms + 1;
   EXPECT_FALSE(receiver.fresh());
@@ -119,6 +191,159 @@ TEST(VideoDomExtension, WindowsReceiverDropsExpiredRevokedAndDisconnectedReports
   EXPECT_EQ(receiver.loss_reason(), "clipping");
 }
 #endif
+
+TEST(VideoDomExtension, ScopedWithdrawalOnlyReleasesTheMatchingDocument) {
+  std::int64_t reported {};
+  ASSERT_TRUE(ext::decode("[3,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,900]", 1001, nullptr, &reported));
+  EXPECT_EQ(reported, 1000);
+  auto other = ext::decode("[3,1100,0,4,46]", 1100);
+  auto owner = ext::decode("[3,1100,0,4,45]", 1100);
+  ASSERT_TRUE(other && owner);
+  ext::window_binding_t binding {45, 11};
+  EXPECT_FALSE(binding.release(*other));
+  EXPECT_EQ(binding.target(45, true, 12), 11u);
+  EXPECT_TRUE(binding.release(*owner));
+  EXPECT_EQ(binding.target(45, true, 12), 0u);
+  EXPECT_FALSE(ext::decode("[3,1100,0,4,0]", 1100));
+  EXPECT_FALSE(ext::decode("[4,1100,0,4,45]", 1100));
+}
+
+TEST(VideoDomExtension, OffscreenReleaseKeepsOnlyOneLiveDocumentBindingForFourSeconds) {
+  const auto sample = ext::decode("[3,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,900]", 1000);
+  ASSERT_TRUE(sample);
+  auto first = *sample;
+  first.bridge = 10;
+  first.window = 11;
+  first.pid = 12;
+  first.sent_ms = 1000;
+  const auto release = ext::decode("[3,1100,0,5]", 1100);
+  ASSERT_TRUE(release);
+  auto notice = *release;
+  notice.sent_ms = 1100;
+  notice.bridge = first.bridge;
+  notice.pid = first.pid;
+  ext::window_binding_t binding {first.document, first.window};
+  binding.release(notice);
+  ASSERT_EQ(notice.document, first.document);
+  ASSERT_EQ(notice.window, first.window);
+  notice.elements[0] = first.elements[0];
+  const auto held = ext::released_packet(first, notice, 1100, true);
+  EXPECT_FALSE(ext::valid(held));
+  EXPECT_EQ(held.count, 0u);
+  EXPECT_EQ(held.width, 0);
+  EXPECT_EQ(held.elements[0].id, 0);
+  EXPECT_EQ(held.frame_count, 0u);
+
+  auto fresh = first;
+  fresh.sent_ms = 1100 + ext::suspension_ms - 1;
+  binding.expire(fresh.sent_ms);
+  EXPECT_EQ(binding.target(first.document, true, 22), first.window);
+  EXPECT_EQ(binding.target(first.document + 1, true, 22), 0u);
+  EXPECT_TRUE(ext::accepts_window(held, fresh, 0, fresh.sent_ms, true));
+  EXPECT_FALSE(ext::accepts_window(held, fresh, 0, fresh.sent_ms, false));
+  ++fresh.bridge;
+  EXPECT_FALSE(ext::accepts_window(held, fresh, 0, fresh.sent_ms, true));
+  --fresh.bridge;
+  ++fresh.pid;
+  EXPECT_FALSE(ext::accepts_window(held, fresh, 0, fresh.sent_ms, true));
+  --fresh.pid;
+  ++fresh.window;
+  EXPECT_FALSE(ext::accepts_window(held, fresh, 0, fresh.sent_ms, true));
+  --fresh.window;
+  ++fresh.document;
+  EXPECT_FALSE(ext::accepts_window(held, fresh, 0, fresh.sent_ms, true));
+  --fresh.document;
+  EXPECT_FALSE(ext::accepts_window(held, fresh, 0, fresh.sent_ms + 1, true));
+  binding.expire(fresh.sent_ms + 1);
+  EXPECT_EQ(binding.target(first.document, true, 22), 0u);
+  EXPECT_EQ(binding.target(first.document, false, first.window), first.window);
+  EXPECT_TRUE(ext::accepts_window(held, fresh, first.window, fresh.sent_ms + 1, false));
+}
+
+TEST(VideoDomExtension, ASecondReleaseOrInvalidPreviousBindingCannotSuspend) {
+  ext::packet_t previous {};
+  previous.count = 1;
+  previous.sent_ms = 1000;
+  previous.pid = 12;
+  previous.window = 11;
+  previous.document = 45;
+  previous.bridge = 10;
+  auto notice = previous;
+  notice.count = 0;
+  notice.sent_ms = 1100;
+  notice.release_reason = ext::no_visible_player;
+  const auto held = ext::released_packet(previous, notice, 1100, true);
+  ASSERT_EQ(held.window, previous.window);
+  EXPECT_EQ(ext::released_packet(previous, notice, 1100, false).window, 0u);
+  EXPECT_EQ(ext::released_packet(previous, notice, 1000 + ext::lifetime_ms + 1, true).window, 0u);
+  ++notice.document;
+  EXPECT_EQ(ext::released_packet(previous, notice, 1100, true).window, 0u);
+  --notice.document;
+  for (std::uint32_t reason = 0; reason < ext::release_reasons.size(); ++reason) {
+    auto again = notice;
+    again.release_reason = reason;
+    again.sent_ms = 1200;
+    ext::window_binding_t binding {previous.document, previous.window};
+    binding.release(notice);
+    binding.release(again);
+    EXPECT_EQ(binding.target(previous.document, true, 22), 0u);
+    const auto released = ext::released_packet(held, again, 1200, true);
+    EXPECT_EQ(released.window, 0u);
+    EXPECT_EQ(released.document, 0);
+    auto incoming = previous;
+    incoming.sent_ms = 1300;
+    EXPECT_FALSE(ext::accepts_window(released, incoming, 0, 1300, true));
+  }
+}
+
+TEST(VideoDomExtension, ContinuationOnlyRefreshesAnAlreadyBoundDocument) {
+  bool continuation = false;
+  auto packet = ext::decode("[4,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,900]", 1000, &continuation);
+  ASSERT_TRUE(packet);
+  ASSERT_TRUE(continuation);
+  EXPECT_EQ(packet->document, 45);
+  EXPECT_EQ(packet->elements[0].rect, (probe::rect_t {0, 0, 900, 900}));
+  const ext::window_binding_t empty;
+  const ext::window_binding_t bound {45, 11};
+  EXPECT_EQ(empty.target(45, continuation, 22), 0u);
+  EXPECT_EQ(bound.target(45, continuation, 22), 11u);
+  EXPECT_EQ(bound.target(46, continuation, 22), 0u);
+  // A delayed focused sample cannot move the same document to a sibling window.
+  EXPECT_EQ(bound.target(45, false, 22), 0u);
+  EXPECT_EQ(bound.target(46, false, 22), 22u);
+  ASSERT_TRUE(ext::decode("[3,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,900]", 1000, &continuation));
+  EXPECT_FALSE(continuation);
+  EXPECT_FALSE(ext::decode("[4,1000,0,4]", 1000));
+  EXPECT_FALSE(ext::decode("[4,1000,45,1920,1080,1,21,42,1,0,0,900,900]", 1000));
+}
+
+TEST(VideoDomExtension, BackgroundHeartbeatsCannotTakeOverOrReviveAReleasedSelection) {
+  ext::packet_t first {};
+  first.bridge = 10;
+  first.window = 11;
+  first.pid = 12;
+  first.document = 13;
+  first.count = 1;
+  first.sent_ms = 1000;
+  auto next = first;
+  next.sent_ms = 1100;
+  EXPECT_TRUE(ext::accepts_window(first, next, 22, 1100, true));
+  EXPECT_FALSE(ext::accepts_window(first, next, 22, 1100, false));
+  EXPECT_FALSE(ext::accepts_window({}, next, 22, 1100, true));
+  EXPECT_FALSE(ext::accepts_window(first, next, 22, 1000 + ext::lifetime_ms + 1, true));
+  auto released = first;
+  released.count = 0;
+  EXPECT_FALSE(ext::accepts_window(released, next, 22, 1100, true));
+  ++next.bridge;
+  EXPECT_FALSE(ext::accepts_window(first, next, 22, 1100, true));
+  --next.bridge;
+  ++next.document;
+  EXPECT_FALSE(ext::accepts_window(first, next, 22, 1100, true));
+  next.window = 22;
+  EXPECT_TRUE(ext::accepts_window(first, next, 22, 1100, false));
+  first.sent_ms = 1200;
+  EXPECT_FALSE(ext::accepts_window(next, first, 22, 1200, true));
+}
 
 TEST(VideoDomExtension, RejectsMalformedStaleAndUnboundedReports) {
   EXPECT_TRUE(ext::decode("[1,1000,0]", 1000));
@@ -141,6 +366,116 @@ TEST(VideoDomExtension, RejectsMalformedStaleAndUnboundedReports) {
     EXPECT_FALSE(ext::decode(line, 1000)) << line;
   }
   EXPECT_FALSE(ext::decode(std::string(3000, '0'), 1000));
+}
+
+TEST(VideoDomExtension, PictureFollowsWinningElementAndVerifiedScreenOrigin) {
+  const auto sample = ext::decode(
+    "[5,1000,45,3840,1956,2,"
+    "19,7,1,0,0,400,300,0,0,400,300,0,0,400,300,"
+    "21,42,1,277,284,2811,1709,277,284,2811,1709,277,453,2811,1540,"
+    "3000,0,3400,300]", 1020);
+  ASSERT_TRUE(sample);
+  EXPECT_EQ(sample->frame_count, 1u);
+  const auto selected = ext::select(*sample, {0, 0, 3840, 2088}, {0, 132, 3840, 2088}, false);
+  ASSERT_TRUE(selected);
+  EXPECT_EQ(selected->id, 21);
+  EXPECT_EQ(selected->media_id, 42);
+  EXPECT_EQ(selected->rect, (probe::rect_t {277, 416, 2811, 1841}));
+  EXPECT_EQ(selected->picture, (probe::rect_t {277, 585, 2811, 1672}));
+  EXPECT_FALSE(selected->clipped);
+  EXPECT_FALSE(selected->fullscreen);
+}
+
+TEST(VideoDomExtension, FullscreenAndContinuedPlayersKeepIndependentPictureBounds) {
+  bool continuation = false;
+  auto fullscreen = ext::decode("[6,1000,45,1920,1080,1,21,42,1,0,0,1920,1080,0,0,1920,1080,240,0,1680,1080]",
+                                1020, &continuation);
+  ASSERT_TRUE(fullscreen && continuation);
+  const probe::rect_t client {-1920, 0, 0, 1080};
+  const auto selected = ext::select(*fullscreen, client, client, true);
+  ASSERT_TRUE(selected && selected->fullscreen);
+  EXPECT_EQ(selected->rect, client);
+  EXPECT_EQ(selected->picture, (probe::rect_t {-1680, 0, -240, 1080}));
+  auto clipped = ext::decode("[5,1000,45,1920,1080,1,21,42,5,100,-100,1380,620,100,0,1380,620,100,0,1380,540]",
+                             1020, &continuation);
+  ASSERT_TRUE(clipped && !continuation);
+  const auto moved = ext::select(*clipped, browser, browser, false);
+  ASSERT_TRUE(moved && moved->clipped);
+  EXPECT_EQ(moved->picture, (probe::rect_t {100, 0, 1380, 540}));
+  EXPECT_EQ(moved->cause, "buffering");
+}
+
+TEST(VideoDomExtension, UnavailableBoundsRemainUnknownAndCannotWidenVisibility) {
+  for (const auto line : {"[3,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,900]",
+                          "[5,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,900,0,0,0,0]",
+                          "[5,1000,45,1920,1080,1,21,0,1,0,0,900,900,0,0,900,900,0,0,0,0]"}) {
+    const auto report = ext::decode(line, 1020);
+    ASSERT_TRUE(report);
+    const auto selected = ext::select(*report, browser, browser, false);
+    ASSERT_TRUE(selected);
+    EXPECT_EQ(selected->picture, probe::rect_t {});
+  }
+  for (const auto line : {"[5,1000,0,5]", "[6,1000,0,5]", "[5,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,900]",
+                          "[5,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,900,1,0,1,900]",
+                          "[6,1000,45,1920,1080,1,21,42,1,0,0,900,900,0,0,900,700,0,0,900,701]",
+                          "[5,1000,45,1920,1080,1,21,0,1,0,0,900,900,0,0,900,900,0,0,900,900]"}) {
+    EXPECT_FALSE(ext::decode(line, 1020)) << line;
+  }
+}
+
+TEST(VideoDomExtension, EmptyWinnerWithdrawsGeometryWithoutPromotingAnAdvert) {
+  auto report = ext::decode(
+    "[5,1000,45,1920,1080,2,"
+    "21,42,1,0,-580,800,220,0,0,800,220,-1,-1,-1,-1,"
+    "22,43,1,850,0,1250,300,850,0,1250,300,850,0,1250,300]", 1020);
+  ASSERT_TRUE(report);
+  ext::selection_detail_t detail;
+  EXPECT_FALSE(ext::select(*report, browser, browser, false, &detail));
+  EXPECT_EQ(detail.reason, "empty-picture");
+  EXPECT_EQ(detail.visible, (probe::rect_t {0, 0, 800, 220}));
+  EXPECT_TRUE(detail.known_clipped_player);
+  // A credible embedded player still requires independent verification.
+  report->frame_count = 1;
+  report->frames[0] = {1400, 0, 1900, 500};
+  EXPECT_FALSE(ext::select(*report, browser, browser, false, &detail));
+  EXPECT_FALSE(detail.known_clipped_player);
+  // The empty marker belongs only to the player which supplied it.
+  report->pictures[0] = {0, 0, 800, 66};
+  report->pictures[1] = ext::empty_picture;
+  const auto selected = ext::select(*report, browser, browser, false, &detail);
+  ASSERT_TRUE(selected);
+  EXPECT_EQ(selected->id, 21);
+  EXPECT_EQ(selected->picture, report->pictures[0]);
+}
+
+TEST(VideoDomExtension, PosterCannotClaimFullscreenBeforeOrAfterPreloading) {
+  bool continuation = false;
+  auto report = ext::decode("[6,1000,45,1920,1080,1,21,0,1,0,0,1920,1080,0,0,1920,1080,-1,-1,-1,-1]",
+                            1020, &continuation);
+  ASSERT_TRUE(report && continuation);
+  ext::selection_detail_t detail;
+  for (const auto media : {0, 42}) {
+    report->elements[0].media_id = media;
+    EXPECT_FALSE(ext::select(*report, browser, browser, true, &detail));
+    EXPECT_TRUE(detail.known_clipped_player);
+  }
+  report->pictures[0] = {0, 200, 1920, 880};
+  const auto selected = ext::select(*report, browser, browser, true, &detail);
+  ASSERT_TRUE(selected && selected->fullscreen);
+  EXPECT_EQ(selected->picture, report->pictures[0]);
+  report->pictures[0] = {-1, -1, -1, 0};
+  EXPECT_FALSE(ext::valid(*report));
+  report->pictures[0] = {-2, -2, -2, -2};
+  EXPECT_FALSE(ext::valid(*report));
+}
+
+TEST(VideoDomExtension, FinalRendererClipCannotExpandALostPictureToThePlayer) {
+  const auto report = ext::decode("[5,1000,45,1920,1081,1,21,42,1,0,0,1920,1081,0,0,1920,1081,0,1080,1920,1081]", 1020);
+  ASSERT_TRUE(report);
+  ext::selection_detail_t detail;
+  EXPECT_FALSE(ext::select(*report, browser, browser, true, &detail));
+  EXPECT_EQ(detail.reason, "empty-picture");
+  EXPECT_TRUE(detail.known_clipped_player);
 }
 
 TEST(VideoDomExtension, LoadingAndReadyClipsShareTheSelectedPlayer) {
@@ -274,6 +609,7 @@ TEST(VideoDomExtension, LabScrollKeepsHalfVisiblePlayerAndWaitsForRecoveryWithou
     if (selected) {
       EXPECT_EQ(selected->rect, visible);
       EXPECT_EQ(selected->media_id, 42);
+      EXPECT_EQ(selected->clipped, height < 1425);
     } else {
       EXPECT_EQ(detail.visible, visible);
       EXPECT_EQ(detail.player, full);
@@ -426,6 +762,93 @@ TEST(VideoDomProbeLogic, ReturningTabRejectsStaleForeignAndUnverifiablePaths) {
   EXPECT_FALSE(history.find(1, 2, 0, browser, {}, accept));
 }
 
+TEST(VideoDomProbeLogic, ScrollLookupKeepsOnlyAPathAndRequiresTheSameLivePlayer) {
+  using namespace std::chrono_literals;
+  const auto now = std::chrono::steady_clock::now();
+  probe::tab_history_t history;
+  history.remember({1, 2, -10, -11, browser, browser, false, {{3, 5, 6}, 2, true}, now});
+  probe::scroll_lookup_t scroll;
+  ASSERT_TRUE(history.find(1, 2, 0, browser, now, [&](const auto &hint) {
+    return scroll.arm(hint, 7, 100, now);
+  }));
+  history.forget_documents(1, std::array {-10L});
+  EXPECT_FALSE(history.find(1, 2, 0, browser, now, [](const auto &) { return true; }));
+  EXPECT_EQ(scroll.hint.viewport, probe::rect_t {});
+  EXPECT_EQ(scroll.hint.path.children, (std::vector<long> {3, 5, 6}));
+  EXPECT_TRUE(scroll.same_root(1, 2, browser));
+  EXPECT_FALSE(scroll.same_root(3, 2, browser));
+  EXPECT_FALSE(scroll.same_root(1, 3, browser));
+  EXPECT_FALSE(scroll.same_root(1, 2, {}));
+  const probe::rect_t moved {160, 270, 960, 720};
+  EXPECT_TRUE(scroll.matches(-10, -11, browser, moved, false));
+  EXPECT_FALSE(scroll.matches(-10, -11, browser, {}, false));
+  EXPECT_FALSE(scroll.matches(-10, -11, browser, moved, true));
+  EXPECT_FALSE(scroll.matches(-10, -12, browser, moved, false));
+  EXPECT_FALSE(scroll.matches(-20, -11, browser, moved, false));
+  EXPECT_FALSE(scroll.matches(-10, -11, {}, moved, false));
+}
+
+TEST(VideoDomProbeLogic, ScrollLookupIsBoundedByActivityTimeAndPageGeneration) {
+  using namespace std::chrono_literals;
+  const auto now = std::chrono::steady_clock::now();
+  probe::scroll_lookup_t scroll;
+  const probe::tab_hint_t hint {1, 2, -10, -11, browser, browser, false, {{3, 5}, 1, true}, now};
+  ASSERT_TRUE(scroll.arm(hint, 7, 100, now));
+  EXPECT_TRUE(scroll.active(7, now + 4s));
+  EXPECT_FALSE(scroll.active(8, now + 4s));
+  EXPECT_FALSE(scroll.active(7, now + 5s));
+  EXPECT_FALSE(scroll.due(7, 100, now));
+  EXPECT_TRUE(scroll.due(7, 101, now));
+  EXPECT_FALSE(scroll.due(7, 102, now + 199ms));
+  EXPECT_TRUE(scroll.due(7, 102, now + 200ms));
+  EXPECT_FALSE(scroll.due(7, 102, now + 1s));
+  EXPECT_FALSE(scroll.due(7, 103, now + 5s));
+  EXPECT_FALSE(scroll.same_root(1, 2, browser));
+  ASSERT_TRUE(scroll.arm(hint, 8, 103, now));
+  EXPECT_FALSE(scroll.due(9, 104, now + 1ms));
+  EXPECT_FALSE(scroll.due(8, 105, now + 2ms));
+}
+
+TEST(VideoDomProbeLogic, ScrollLookupCannotPreemptACensusWithAnotherPlayer) {
+  const auto now = std::chrono::steady_clock::now();
+  probe::tab_hint_t hint {1, 2, -10, -11, browser, browser, false, {{3, 5}, 1}, now};
+  probe::scroll_lookup_t scroll;
+  EXPECT_FALSE(scroll.arm(hint, 7, 100, now));
+  hint.path.sole_windowed_player = true;
+  hint.fullscreen = true;
+  EXPECT_FALSE(scroll.arm(hint, 7, 100, now));
+  hint.fullscreen = false;
+  ASSERT_TRUE(scroll.arm(hint, 7, 100, now));
+  scroll.observe_candidate(-10, -11);
+  EXPECT_TRUE(scroll.active(7, now));
+  scroll.observe_candidate(-10, -12);
+  EXPECT_FALSE(scroll.due(7, 101, now));
+  ASSERT_TRUE(scroll.arm(hint, 7, 100, now));
+  scroll.observe_candidate(-20, -11);
+  EXPECT_FALSE(scroll.due(7, 101, now));
+}
+
+TEST(VideoDomProbeLogic, ResampleOnlyTheChangedVerifiedPlayerAndRankTheEntirePage) {
+  const auto live = candidate(-11, {100, 100, 1100, 800});
+  const auto needs_refresh = [&](const auto &seen, long document) {
+    return probe::needs_player_resample(seen, document, -10, live.unique_id, live.element_rect, live.visible_rect);
+  };
+  auto earlier = live;
+  EXPECT_FALSE(needs_refresh(earlier, -10));
+  earlier.visible_rect.top += 100;
+  EXPECT_TRUE(needs_refresh(earlier, -10));
+  EXPECT_FALSE(needs_refresh(earlier, -20));
+  earlier = live;
+  earlier.available = false;
+  EXPECT_TRUE(needs_refresh(earlier, -10));
+  const auto competitor = candidate(-12, {0, 0, 1200, 800});
+  EXPECT_FALSE(needs_refresh(competitor, -10));
+  const std::array both {live, competitor};
+  EXPECT_EQ(probe::select_authority_candidate(both, browser).index, 1u);
+  const std::array tied {live, candidate(-12, live.element_rect)};
+  EXPECT_EQ(probe::select_authority_candidate(tied, browser).reason, probe::selection_reason_e::ambiguous);
+}
+
 TEST(VideoDomProbeLogic, NegativeCensusKeepsUnvisitedTabsAndRevokesInspectedDocuments) {
   probe::tab_history_t history;
   history.remember({1, 2, -10, -11, browser, browser, false, {{3, 5}, 1}});
@@ -529,6 +952,25 @@ TEST(VideoDomProbeLogic, MatchingEstablishedSelectionRetainsEstablishedAuthority
   EXPECT_FALSE(policy.revoke_cached_selection);
   EXPECT_EQ(policy.phase, probe::cached_selection_phase_e::established);
   EXPECT_TRUE(policy.publish_ok);
+}
+
+TEST(VideoDomProbeLogic, SmallerVideoInPageAuditDoesNotInterruptRestagedWindowedPlayer) {
+  const auto player = candidate(-6130, {137, 442, 1220, 1051});
+  const auto preview = candidate(-6140, {1300, 300, 1800, 600});
+  const auto restaged = probe::select_authority_candidate(std::array {player}, browser);
+  const auto audited = probe::select_authority_candidate(std::array {preview, player}, browser);
+  ASSERT_EQ(restaged.reason, probe::selection_reason_e::single);
+  ASSERT_EQ(audited.reason, probe::selection_reason_e::largest);
+  ASSERT_EQ(audited.index, 1u);
+  const auto windowed = probe::semantic_selection_reason(restaged.reason);
+  EXPECT_EQ(probe::semantic_selection_reason(audited.reason), windowed);
+  EXPECT_NE(probe::semantic_selection_reason(probe::selection_reason_e::fullscreen), windowed);
+
+  const auto rival = candidate(-6150, player.element_rect);
+  const auto tied = probe::select_authority_candidate(std::array {player, rival}, browser);
+  EXPECT_EQ(tied.reason, probe::selection_reason_e::ambiguous);
+  EXPECT_NE(probe::semantic_selection_reason(tied.reason), windowed);
+  EXPECT_TRUE(probe::complete_census_policy(tied, true).revoke_cached_selection);
 }
 
 TEST(VideoDomProbeLogic, CompleteNegativeOrAmbiguousCensusRevokesCachedSelection) {
@@ -1086,6 +1528,34 @@ TEST(VideoDomProbeLogic, FirstUncachedProviderFailureGetsOnePromptRestart) {
   EXPECT_EQ(probe::uncached_scan_retry_delay(warming_up, false), 1s);
   EXPECT_EQ(probe::uncached_scan_retry_delay(accessibility_unavailable, false), 15s);
   EXPECT_EQ(probe::uncached_scan_retry_delay(accessibility_unavailable, true), 15s);
+}
+
+TEST(VideoDomProbeLogic, ScrollDuringOrAfterNegativeCensusGetsOnePromptAudit) {
+  using namespace std::chrono_literals;
+  const std::array documents {-40L, -41L};
+  const auto churn = probe::machine_event_policy({7, 1}, {7, 3});
+  ASSERT_FALSE(churn.discard_completed_scan);
+  for (const auto reason : {probe::selection_reason_e::none, probe::selection_reason_e::clipped_strip}) {
+    const auto lost = probe::census_schedule_t::after_negative(reason, -41, documents);
+    EXPECT_EQ(lost.delay(churn.request_follow_up_audit), 200ms);
+    EXPECT_EQ(lost.delay(false), 15s);
+    EXPECT_EQ(lost.on_activity, 200ms);
+    // The complete negative cleared last_published_document. Repeated DOM
+    // activity on an empty page cannot keep triggering fast tree walks.
+    const auto still_empty = probe::census_schedule_t::after_negative(reason, 0, documents);
+    EXPECT_EQ(still_empty.delay(true), 3s);
+    EXPECT_EQ(still_empty.delay(false), 15s);
+  }
+}
+
+TEST(VideoDomProbeLogic, OrdinaryPagesAndOtherDocumentsKeepNormalAuditCadence) {
+  using namespace std::chrono_literals;
+  using enum probe::selection_reason_e;
+  const std::array documents {-41L};
+  EXPECT_EQ(probe::census_schedule_t {}.delay(true), 3s);
+  EXPECT_EQ(probe::census_schedule_t::after_negative(none, -40, documents).delay(true), 3s);
+  EXPECT_EQ(probe::census_schedule_t::after_negative(none, -41, {}).delay(true), 3s);
+  EXPECT_EQ(probe::census_schedule_t::after_negative(ambiguous, -41, documents).delay(true), 3s);
 }
 
 TEST(VideoDomProbeLogic, RectangleMathHandlesPartialAndNegativeCoordinates) {

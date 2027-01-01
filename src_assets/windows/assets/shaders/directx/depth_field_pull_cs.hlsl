@@ -10,23 +10,18 @@
 // width it has standing still: first on a grid of a few hundred cells, then on ever finer ones up to
 // every fourth cell. The last answer is touched up on every second cell and in full.
 //
-// The depth beside an outline trembles, and all that lies around would sway with it, in both eyes
-// alike. So where the answer has moved by less than a few cells over a wide place it follows
-// slowly; where it has moved further it follows at once. The place up and down goes the same way.
-//
 //   gaps_main       which share of its strip an outline gets: of a gap between two near things a
 //                   quarter can be pulled away, and behind a thing lies no more than what it hides
 //   sides_main      how far the picture has to reach beyond its own two sides
-//   equation_main   link right (-1: outline), link down, wanted step right, tie
+//   equation_main   link right, link down, wanted step right, tie
 //   coarser_main    the same on a grid half as fine
 //   system_main     which outline links and sides hold with an answer, and what is then to be solved
-//   wide_main, steady_main   how far the answer is from what was used last, what is used now
 #include "include/depth_field_warp.hlsl"
 
 Texture2D<float> Gaps : register(t3);
 Texture2D<float> Sides : register(t4);                      // two columns: left, right side per row, in cells
 Texture2D<float4> Equation : register(t5);
-Texture2D<float> Used : register(t6);                       // what was used last; for steady_main how far the answer is from it
+Texture2D<float4> Reference : register(t6);                 // shared derivative targets
 Texture2D<float> Answer : register(t7);                     // a coarser grid's or this one's
 
 SamplerState Linear : register(s0);
@@ -35,12 +30,9 @@ RWTexture2D<float> X : register(u0);
 RWTexture2D<float4> EquationOut : register(u1);
 RWTexture2D<float> Output : register(u2);
 
-static const float REACH = 130.0f;                          // what is pulled in comes from about this far
 static const float OF_A_GAP = 0.25f;                        // of its width, from both sides together
 static const float PULLED_BY = 6.0f;                        // % of the width: more bends what lies behind too much
 static const float SLACK = 0.02f;                           // a link lets go beyond this
-static const float LOOSE = 1.0e-4f;
-static const float WIDE_CHANGE = 6.0f;                      // cells: from here on the answer is followed at once
 static const float OUTLINE_FROM = 0.6f;                     // cells from one cell to the next: from here on an outline,
 static const float OUTLINE_TO = 1.2f;                       // from here on nothing else. A round rim stays below
 static const uint FROM_NOTHING = 0u;                        // modes of system_main: every link holds,
@@ -52,84 +44,11 @@ static const uint ON_FINER = 4u;                            // or every outline 
 
 #define LINE_LIMIT 2080
 #define LINE_THREADS 256
-#define TREE_LEVELS 12
+#define SLOTS ((LINE_LIMIT + LINE_THREADS - 1) / LINE_THREADS)
 #define EACH_CELL(i, count) [loop] for (uint i = thread; i < count; i += LINE_THREADS)
-static const float NEARER = 1.5f;                           // cells
-static const int BESIDE = 8;                                // how far around an outline its two levels are looked for
-static const float NOTHING = -1.0e6f;
-// A row and above it the larger of every two, of every four and so on.
-groupshared float tree[2 * LINE_LIMIT + 16];
-groupshared float asked[LINE_LIMIT];
-
-struct TreeShape {
-    uint begin[TREE_LEVELS];
-    uint count[TREE_LEVELS];
-};
-
-TreeShape ShapeOfTree() {
-    TreeShape shape;
-    uint begin = 0u;
-    uint count = min(cells.x, (uint)LINE_LIMIT);
-    [unroll] for (uint level = 0u; level < TREE_LEVELS; ++level) {
-        shape.begin[level] = begin;
-        shape.count[level] = count;
-        begin += count;
-        count = (count + 1u) >> 1;
-    }
-    return shape;
-}
-
-// Fills the tree with a row; sign -1 turns it upside down, and the lower ones are found.
-void PlantTree(uint thread, TreeShape shape, int y, float sign) {
-    EACH_CELL(a, shape.count[0]) tree[a] = sign * Widened(int2(a, y)) * (float)cells.x;
-    GroupMemoryBarrierWithGroupSync();
-    [unroll] for (uint level = 1u; level < TREE_LEVELS; ++level) {
-        EACH_CELL(b, shape.count[level]) {
-            uint below = shape.begin[level - 1u] + 2u * b;
-            tree[shape.begin[level] + b] = max(tree[below], 2u * b + 1u < shape.count[level - 1u] ? tree[below + 1u] : NOTHING);
-        }
-        GroupMemoryBarrierWithGroupSync();
-    }
-}
-
-// The next cell in one direction that stands higher than `height`, or -1.
-int NextHigher(TreeShape shape, uint x, float height, bool leftwards) {
-    uint level = 0u;
-    uint i = x;
-    bool found = false;
-    [loop] while (level < TREE_LEVELS && !found && (leftwards ? i > 0u : i + 1u < shape.count[level])) {
-        // Only one of the two cells below a common one has its neighbour in this direction beside it.
-        if (((i & 1u) != 0u) == leftwards) {
-            uint beside = leftwards ? i - 1u : i + 1u;
-            if (tree[shape.begin[level] + beside] > height) {
-                i = beside;
-                found = true;
-            }
-        }
-        if (!found) {
-            i >>= 1;
-            ++level;
-        }
-    }
-    if (!found) return -1;
-    [loop] while (level > 0u) {
-        --level;
-        uint closer = 2u * i + (leftwards ? 1u : 0u);
-        uint other = 2u * i + (leftwards ? 0u : 1u);
-        bool take = closer < shape.count[level] && tree[shape.begin[level] + closer] > height;
-        i = take ? closer : other;
-    }
-    return (int)i;
-}
-
-float HighestFrom(uint place, bool leftwards, uint count) {
-    float highest = NOTHING;
-    [unroll] for (int k = 0; k < 8; ++k) {
-        int i = (int)place + (leftwards ? -k : k);
-        if (i >= 0 && i < (int)count) highest = max(highest, tree[i]);
-    }
-    return highest;
-}
+groupshared float2 peaks[LINE_LIMIT];  // maximum of shift and of its negative
+groupshared uint asked[LINE_LIMIT];
+groupshared uint row_max_abs_shift;
 
 // What an outline asks for against what there is. In the fourth power: little of it changes nothing,
 // and an outline that asks for more and more comes closer and closer to all there is.
@@ -138,122 +57,167 @@ float Asked(float strip, float most) {
     return share * share * share * share;
 }
 
+// Walk in the direction of increasing parallax for each eye. Only a
+// disconnected surface can expose an interval. The first cell crossing
+// that interval in source order owns the edge, even if a different
+// layer is the closest projected endpoint.
+// Restrict the negative search by the shift span, and the positive
+// search by twice that bound to allow intervening layers to fold back.
+void MeasureUncovered(int i, int n, int dir, int radius) {
+    float s = peaks[i].x;
+    int ahead = i + dir;
+    if (ahead >= 0 && ahead < n && abs(peaks[clamp(ahead, 0, n - 1)].x - s) <= OUTLINE_FROM) return;
+    int start = max(-radius, dir > 0 ? -i : i+1-n);
+    int stop  = min( 2*radius, dir > 0 ? n-1-i : i);
+    float nearest = 1.0e9f, prior = 0.0f;
+    int owner = -1;
+    // Test the exposed end at i against *every* layer that can reach it.
+    // d is the distance of a projected centre from this projected centre.
+    [loop] for (int k=start; k<=stop; ++k) {
+        int j = i + k*dir;
+        float v = peaks[j].x;
+        float d = k + (v - s);
+        if (d > 0.0f) {
+            if (d <= 1.0f || (k > start && abs(v - prior) <= OUTLINE_FROM && (k-1) + (prior-s) <= 0.0f)) return;
+            if (owner < 0) owner = j;
+            nearest = min(nearest, d);
+        } else if (k>0 && d == 0.0f) return;
+        if (k - radius > nearest) break;
+        prior = v;
+    }
+    if (owner >= 0) {
+        int edge = owner - (dir>0 ? 1 : 0);
+        if (edge >= 0 && edge+1<n) InterlockedAdd(asked[edge], (uint)round((nearest-1.0f)*65536.0f));
+    }
+}
+
 [numthreads(LINE_THREADS, 1, 1)]
 void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
     int y = (int)group.x;
-    TreeShape shape = ShapeOfTree();
-    uint count = shape.count[0];
-    PlantTree(thread, shape, y, 1.0f);
-    EACH_CELL(c, count) {
-        asked[c] = 0.0f;
-        // Only outlines ask, and they look three cells around.
-        bool outline = false;
-        [unroll] for (int k = -4; k < 4; ++k) {
-            int i = (int)c + k;
-            if (i >= 0 && i + 1 < (int)count) outline = outline || abs(tree[i + 1] - tree[i]) > OUTLINE_FROM;
-        }
-        [branch] if (outline) {
-            float height = tree[c];
-            int left = NextHigher(shape, c, height + NEARER, true);
-            int right = NextHigher(shape, c, height + NEARER, false);
-            if (left >= 0 && right >= 0) {
-                float gap = (float)(right - left - 1);
-                float depth = max(min(HighestFrom((uint)left, true, count), HighestFrom((uint)right, false, count)) - height, NEARER);
-                asked[c] = Asked(2.0f * depth, OF_A_GAP * max(gap, 1.0f));
-            }
-        }
+    uint count = min(cells.x, (uint)LINE_LIMIT);
+    float height[SLOTS], budget[SLOTS];
+    uint slot = 0u;
+    if (thread == 0u) row_max_abs_shift = 0u;
+    float magnitude = 0.0f;
+    EACH_CELL(index, count) {
+        float h = Widened(int2(index, y)) * (float)cells.x;
+        height[slot] = h;
+        budget[slot++] = 0.0f;
+        peaks[index] = float2(h, -h);
+        magnitude = max(magnitude, abs(h));
     }
     GroupMemoryBarrierWithGroupSync();
-    // What lies behind a thing is as wide as the thing. When both sides have come in by half of
-    // that, they meet: a pen hides less than a hand, however near it is.
-    PlantTree(thread, shape, y, -1.0f);
-    EACH_CELL(e, count) {
-        float far_level = tree[e], near_level = tree[e];
-        [unroll] for (int k = 1; k <= BESIDE; ++k) {
-            float before = tree[max((int)e - k, 0)], after = tree[min((int)e + k, (int)count - 1)];
-            far_level = max(far_level, max(before, after));
-            near_level = min(near_level, min(before, after));
+    InterlockedMax(row_max_abs_shift, asuint(magnitude));
+
+    // At radius r the opposing peaks bound a gap or an occluder at
+    // most 2*r-1 cells wide. Use the largest demand / available width
+    // over nested supports. Both signs use exactly the same stencil.
+    // The largest useful radius is floor((LINE_LIMIT-1)/2) = 1039.
+    // Each window starts at its index and extends r cells to the right.
+    [unroll] for (uint level = 0u; level < 11u; ++level) {
+        uint r = 1u << level;
+        float2 next[SLOTS];
+        slot = 0u;
+        EACH_CELL(i, count) {
+            float h = height[slot];
+            float2 left = peaks[i > r ? i - r : 0u];
+            float2 right = peaks[min(i + 1u, count - 1u)];
+            float2 jump = max(0.0f, min(left, right) - float2(h, -h));
+            // Require both windows to fit for a symmetric comparison.
+            if (min(i, count - 1u - i) < r) jump = 0.0f;
+            float2 ratio = 2.0f * jump / (float)(2u * r - 1u);
+            ratio.x /= OF_A_GAP;
+            float2 square = ratio * ratio;
+            budget[slot] = max(budget[slot], dot(square, square));
+            next[slot++] = max(peaks[i], peaks[min(i + r, count - 1u)]);
         }
-        float jump = far_level - near_level, middle = 0.5f * (far_level + near_level);
-        [branch] if (jump > OUTLINE_FROM && tree[e] < middle) {
-            int left = NextHigher(shape, e, middle, true);
-            int right = NextHigher(shape, e, middle, false);
-            if (left >= 0 && right >= 0) asked[e] += Asked(jump, 0.5f * max((float)(right - left - 1), 1.0f));
-        }
+        GroupMemoryBarrierWithGroupSync();
+        slot = 0u;
+        EACH_CELL(dest, count) peaks[dest] = next[slot++];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    slot = 0u;
+    EACH_CELL(c, count) {
+        peaks[c] = float2(height[slot], -height[slot]);
+        asked[c] = asuint(budget[slot++]);
     }
     GroupMemoryBarrierWithGroupSync();
     float deep = Asked(SceneDepth(in_front + behind), PULLED_BY);
+    float weight[SLOTS];
+    slot = 0u;
     EACH_CELL(d, count) {
         float most = 0.0f;
-        [unroll] for (int k = -3; k <= 3; ++k) {
+        [unroll] for (int k = -3; k <= 4; ++k) {
             int i = (int)d + k;
-            if (i >= 0 && i < (int)count) most = max(most, asked[i]);
+            if (i >= 0 && i < (int)count) most = max(most, asfloat(asked[i]));
         }
-        Output[uint2(d, y)] = rsqrt(sqrt(1.0f + most + deep));
+        weight[slot++] = rsqrt(sqrt(1.0f + most + deep));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    EACH_CELL(a, count) asked[a] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    int radius = (int)ceil(2.0f * asfloat(row_max_abs_shift)) + 2;
+    EACH_CELL(b, count) {
+        MeasureUncovered((int)b, (int)count, 1, radius);
+        MeasureUncovered((int)b, (int)count, -1, radius);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    slot = 0u;
+    EACH_CELL(j, count) {
+        float opened = asked[j] / 65536.0f;
+        Output[uint2(j, y)] = opened * weight[slot++];
     }
 }
 
 // --- sides --------------------------------------------------------------------------------------
-
-groupshared float side_rows[2][LINE_LIMIT];
 
 [numthreads(LINE_THREADS, 1, 1)]
 void sides_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
     bool right_side = group.x != 0u;
     uint count = min(cells.y, (uint)LINE_LIMIT);
     int column = right_side ? (int)cells.x - 1 : 0;
-    EACH_CELL(a, count) side_rows[0][a] = abs(Widened(int2(column, a))) * (float)cells.x;
-    GroupMemoryBarrierWithGroupSync();
-    [unroll] for (uint turn = 0u; turn < 12u; ++turn) {
-        uint from = turn & 1u;
-        uint hop = 1u << turn;
-        EACH_CELL(b, count) {
-            float value = side_rows[from][b];
-            if (b >= hop) value = max(value, side_rows[from][b - hop] - 0.02f * (float)hop);
-            if (b + hop < count) value = max(value, side_rows[from][b + hop] - 0.02f * (float)hop);
-            side_rows[1u - from][b] = value;
-        }
-        GroupMemoryBarrierWithGroupSync();
-    }
-    EACH_CELL(c, count) {
-        float sum = 0.0f, weights = 0.0f;
-        [loop] for (int k = -90; k <= 90; ++k) {
-            float weight = exp(-0.5f * (float)(k * k) / 900.0f);
-            sum += weight * side_rows[0][(uint)clamp((int)c + k, 0, (int)count - 1)];
-            weights += weight;
-        }
-        // Half of it: the other half is left to the picture's edge.
-        Output[uint2(group.x, c)] = (right_side ? 0.5f : -0.5f) * sum / weights;
+    EACH_CELL(a, count) {
+        // Share this row's stereo step with the existing edge taper.
+        // Let the placement solve handle continuity between rows.
+        float shift = abs(Widened(int2(column, a))) * (float)cells.x;
+        Output[uint2(group.x, a)] = (right_side ? 0.5f : -0.5f) * shift;
     }
 }
 
 // --- equation -----------------------------------------------------------------------------------
 
+float HorizontalTarget(int2 p) {
+    float2 at = (float2)p + float2(1.0f, 0.5f);
+    float2 extent = 4.0f * (float2)((cells + 3u) / 4u);
+    return Reference.SampleLevel(Linear, at / extent, 0.0f).x;
+}
+
 [numthreads(8, 8, 1)]
 void equation_main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= cells)) return;
     int2 p = (int2)id.xy;
-    bool has_right = p.x + 1 < (int)cells.x;
-    bool has_down = p.y + 1 < (int)cells.y;
     float far_shift = DepthFieldFarShift(State[0].page);
     float top = FirmnessTop();
     float here = Widened(p), right = Widened(p + int2(1, 0)), below = Widened(p + int2(0, 1));
     float firm = Firmness(DepthFieldNearness(here, far_shift), top);
-
+    bool has_right = p.x + 1 < (int)cells.x;
+    bool has_down = p.y + 1 < (int)cells.y;
     float4 e = 0.0f;
     if (has_right) {
         float jump = abs(right - here) * (float)cells.x;
         float outline = DepthFieldStep(OUTLINE_FROM, OUTLINE_TO, jump);
-        float strip = jump * outline * min(Gaps[p], Gaps[p + int2(1, 0)]);
-        bool one_sided = strip > 0.2f;
-        e.x = one_sided ? -1.0f : 0.5f * (firm + Firmness(DepthFieldNearness(right, far_shift), top));
-        e.z = one_sided ? -strip : 0.5f * (Larger(here, far_shift) + Larger(right, far_shift)) * (1.0f - outline) - strip;
+        float strip = outline * min(jump, Gaps[p]);
+        // Match the corrected horizontal derivative on surfaces, closing only the remaining gap.
+        float stiffness = 0.5f * (firm + Firmness(DepthFieldNearness(right, far_shift), top));
+        e.x = lerp(2.0f * stiffness, 1.0f, outline);
+        e.z = (1.0f - outline) * HorizontalTarget(p) - strip;
     }
     if (has_down) {
         float jump = abs(below - here) * (float)cells.x;
-        e.y = max(1.0f - DepthFieldStep(1.2f, 2.4f, jump), 0.002f) * 0.5f * (firm + Firmness(DepthFieldNearness(below, far_shift), top));
+        float link = 0.5f * (firm + Firmness(DepthFieldNearness(below, far_shift), top));
+        e.y = 2.0f * max(1.0f - DepthFieldStep(1.2f, 2.4f, jump), 0.002f) * link;
     }
-    e.w = firm / (REACH * REACH);
+    e.w = 2.0f * PlacementTie(firm, GROWTH_REACH, p.x, cells.x - 1u, picture_inset.xz * (float)cells.x);
     EquationOut[p] = e;
 }
 
@@ -261,8 +225,7 @@ void equation_main(uint3 id : SV_DispatchThreadID) {
 // other inner link; what all of it wants adds up. A cell beyond an odd edge has no inner way.
 float LinkRight(int2 p) {
     if (p.x + 1 >= (int)size.x) return 1.0e6f;
-    float k = Equation[p].x;
-    return k < 0.0f ? 1.0f : k;
+    return Equation[p].x;
 }
 
 float LinkDown(int2 p) {
@@ -279,7 +242,6 @@ void coarser_main(uint3 id : SV_DispatchThreadID) {
     bool has_down = id.y + 1u < coarse.y;
     float link = 0.0f, pull = 0.0f, below = 0.0f, tie = 0.0f;
     float2 inner = 0.0f, outer = 0.0f;
-    bool one_sided = false;
     [unroll] for (int r = 0; r < 2; ++r) {
         int2 row = p + int2(0, r);
         float4 a = Equation[row], b = Equation[row + int2(1, 0)], c = Equation[row + int2(2, 0)];
@@ -287,7 +249,6 @@ void coarser_main(uint3 id : SV_DispatchThreadID) {
             float way = 1.0f / (0.5f / (LinkRight(row) + e) + 1.0f / (LinkRight(row + int2(1, 0)) + e) + 0.5f / (LinkRight(row + int2(2, 0)) + e));
             link += way;
             pull += way * (0.5f * a.z + b.z + 0.5f * c.z);
-            one_sided = one_sided || a.x < 0.0f || b.x < 0.0f || c.x < 0.0f;
         }
         int2 column = p + int2(r, 0);
         if (has_down && column.x < end.x) {
@@ -299,7 +260,7 @@ void coarser_main(uint3 id : SV_DispatchThreadID) {
         outer[r] = (end.x & 1) == 0 ? Equation[int2(end.x - 2, y)].z : 0.0f;
     }
     float wanted = pull / max(link, 1.0e-12f);
-    EquationOut[id.xy] = float4(one_sided && wanted < -0.2f ? -link : link, below, wanted, tie);
+    EquationOut[id.xy] = float4(link, below, wanted, tie);
     if (id.x == 0u) {
         // The outermost coarse cell stands in the middle of two: half a step inside the side.
         int first = p.y, second = min(p.y + 1, end.y - 1);
@@ -310,9 +271,12 @@ void coarser_main(uint3 id : SV_DispatchThreadID) {
 
 // --- what holds ----------------------------------------------------------------------------------
 
-// Weight of a link, and weight times wanted step.
-float2 InUse(float4 e, bool held) {
-    return e.x < 0.0f ? (held ? float2(1.0f, e.z) : float2(LOOSE, 0.0f)) : float2(e.x, e.x * e.z);
+// Only negative steps can release. Blend towards zero residual as the
+// requested closure grows from zero to a full outline on this grid.
+float2 InUse(float4 e, float current_step) {
+    float release = DepthFieldStep(0.0f, OUTLINE_FROM, -e.z);
+    float target = e.z - release * max(e.z - current_step, 0.0f);
+    return e.x * float2(1.0f, target);
 }
 
 // Links to the right and left as used, the grid's own link down, the ties, and the right side.
@@ -320,6 +284,15 @@ void WriteSystem(int2 p, float2 right, float2 left, float2 left_side, float2 rig
     float4 here = Equation[p];
     float tie = here.w;
     float wish = left.y - right.y;
+    // Both cross derivatives use the same correction. stride is the spacing of
+    // this grid in depth cells. Coarse initialization has no shear correction.
+    if (stride > 0.0f) {
+        float2 extent = 4.0f * (float2)((cells + 3u) / 4u);
+        float2 edge = float2(p.x + 0.5f, p.y) * stride / extent;
+        float cross0 = Reference.SampleLevel(Linear, edge, 0.0f).z;
+        float cross1 = Reference.SampleLevel(Linear, edge + float2(0, stride / extent.y), 0.0f).z;
+        wish -= stride * (here.y * cross1 - Equation[p - int2(0,1)].y * cross0);
+    }
     if (p.x == 0) {
         tie += left_side.x;
         wish += left_side.x * left_side.y;
@@ -338,7 +311,7 @@ float FromCoarser(int2 p) {
 }
 
 float Value(int2 p) {
-    return mode == FROM_VALUES ? Answer[p] : FromCoarser(p);
+    return (mode & FROM_VALUES) != 0u ? Answer[p] : FromCoarser(p);
 }
 
 [numthreads(8, 8, 1)]
@@ -348,43 +321,13 @@ void system_main(uint3 id : SV_DispatchThreadID) {
     int2 before = p - int2(1, 0), after = p + int2(1, 0);
     float4 here = Equation[p], left = Equation[before];
     float first = Sides[int2(0, p.y)], last = Sides[int2(1, p.y)], x = 0.0f;
-    bool2 links = true, sides = true;
+    float2 steps = float2(here.z, left.z);
+    float2 sides = 1.0f;
     [branch] if (mode != FROM_NOTHING) {
         x = Value(p);
-        sides = bool2(x > first - SLACK, x < last + SLACK);
-        [branch] if (mode != ON_FINER) links = bool2(Value(after) - x > here.z - SLACK, x - Value(before) > left.z - SLACK);
+        sides = saturate(1.0f + float2(x - first, last - x) / SLACK);
+        [branch] if (mode != ON_FINER) steps = float2(Value(after) - x, x - Value(before));
     }
-    WriteSystem(p, InUse(here, links.x), InUse(left, links.y), float2(sides.x ? 1.0f : 0.0f, first), float2(sides.y ? 1.0f : 0.0f, last));
+    WriteSystem(p, InUse(here, steps.x), InUse(left, steps.y), float2(sides.x, first), float2(sides.y, last));
     X[p] = x;
-}
-
-// --- steady --------------------------------------------------------------------------------------
-
-// Means over 8 x 8 cells of this grid.
-[numthreads(8, 8, 1)]
-void wide_main(uint3 id : SV_DispatchThreadID) {
-    uint2 begin = 8u * id.xy;
-    if (any(begin >= size)) return;
-    uint2 end = min(begin + 8u, size);
-    float sum = 0.0f;
-    [loop] for (uint y = begin.y; y < end.y; ++y) {
-        [loop] for (uint x = begin.x; x < end.x; ++x) sum += Answer[uint2(x, y)] - Used[uint2(x, y)];
-    }
-    uint2 part = end - begin;
-    Output[id.xy] = sum / (float)(part.x * part.y);
-}
-
-// What is held back is as smooth as those means, so nothing old stays beside an outline. Another
-// scene or another setting is simply taken.
-[numthreads(8, 8, 1)]
-void steady_main(uint3 id : SV_DispatchThreadID) {
-    if (any(id.xy >= size)) return;
-    float held = 0.0f;
-    DepthFieldState last = State[0];
-    [branch] if (last.fresh == 0u && last.in_front == in_front && last.behind == behind) {
-        float2 tiles = (float2)((size + 7u) / 8u);
-        float change = Used.SampleLevel(Linear, ((float2)id.xy + 0.5f) / (8.0f * tiles), 0.0f);
-        if (DepthFieldNumber(change)) held = change * exp(-last.elapsed / 0.4f) * (1.0f - DepthFieldStep(0.0f, WIDE_CHANGE, abs(change)));
-    }
-    X[id.xy] = Answer[id.xy] - held;
 }

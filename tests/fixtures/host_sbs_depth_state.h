@@ -9,8 +9,7 @@
 namespace host_sbs_test {
   /** What include/scene_depth.hlsl makes of In front + Behind, in the same unit. */
   inline float scene_depth(const float total) {
-    const float asked = total / 1.15f;
-    return asked / std::hypot(1.0f, asked / 16.0f);
+    return 6.0f * std::tanh(total / 6.9f);
   }
 
   /** The record that the producer's passes leave for a picture of an ordinary scene. Tests that only

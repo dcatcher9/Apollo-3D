@@ -84,6 +84,7 @@ namespace {
     models::depth_tensor_shape_t field {770, 434};
     models::depth_tensor_content_rect_t content {0u, 0u, 770u, 434u};
     int page_width = 0, page_height = 0, left = 0, top = 0;  ///< the page around a video, and where the video is
+    std::optional<bar_t> video_picture;  ///< visible bounds within the analysed picture
     std::vector<text_t> texts;  ///< in reading order, which is also how they are numbered
     std::vector<bar_t> repainted;  ///< where the picture no longer is the one the mask was made from
     pixel_t paint {0.1f, 0.6f, 0.1f, 1.0f};  ///< and what is there instead
@@ -392,6 +393,13 @@ namespace {
         geometry.tensor_content_right = scene.content.right;
         geometry.tensor_content_bottom = scene.content.bottom;
       }
+      if (scene.video_picture) {
+        const auto &box = *scene.video_picture;
+        geometry.picture_left = float(scene.left + box.left) / page_width;
+        geometry.picture_top = float(scene.top + box.top) / page_height;
+        geometry.picture_right = float(scene.left + box.right) / page_width;
+        geometry.picture_bottom = float(scene.top + box.bottom) / page_height;
+      }
       const auto geometry_buffer = buffer(geometry, D3D11_BIND_CONSTANT_BUFFER);
       const auto subtitle_buffer = buffer(
         models::host_sbs_subtitle_render_constants_t {
@@ -644,6 +652,55 @@ namespace {
       EXPECT_NEAR(952 + std::max(letters.ways[1][0], letters.ways[1][2]), 0.996 * scene.width, 0.01);
       expect_calculated(scene, letters);
     }
+  }
+
+  TEST_F(HostSbsLettersGpuTest, InsetVideoKeepsBothEyesLettersInsideItsVisibleEdges) {
+    scene_t scene;
+    scene.page_width = 1280;
+    scene.page_height = 720;
+    scene.left = 131;
+    scene.top = 77;
+    scene.texts = {line(182, 82, 20), line(400, 230, 20), line(622, 434, 20)};
+    scene.across = .003;
+    for (const double percent : {4.0, -4.0}) {
+      ++scene.cuts;
+      scene.depth = even(percent);
+      scene.down = percent > 0.0 ? -.01 : .01;
+      const auto whole = next(scene);
+      ASSERT_EQ(whole.seen(), (std::set<std::uint32_t> {1u, 2u, 3u}));
+      // The outer lines are two pixels from the visible edges. The ordinary shift
+      // moves them 19.2 pixels sideways in each eye, well inside the analysis.
+      ASSERT_LT(182 + std::min(whole.ways[0][0], whole.ways[0][2]), 180);
+      ASSERT_GT(778 + std::max(whole.ways[2][0], whole.ways[2][2]), 780);
+      scene.video_picture = bar_t {180, 80, 780, 460};
+      const auto inset = show(scene);
+      ASSERT_EQ(inset.seen(), (std::set<std::uint32_t> {1u, 2u, 3u}));
+      EXPECT_NEAR(inset.depth(0), percent, 1e-3);
+      EXPECT_NEAR(inset.depth(2), percent, 1e-3);
+      EXPECT_NEAR(182 + std::min(inset.ways[0][0], inset.ways[0][2]), 180 + .004 * 600, .01);
+      EXPECT_NEAR(778 + std::max(inset.ways[2][0], inset.ways[2][2]), 780 - .004 * 600, .01);
+      for (const auto y : {1, 3}) {
+        EXPECT_NEAR(inset.ways[0][y], std::max(-2.f, whole.ways[0][y]), .01);
+        EXPECT_NEAR(inset.ways[2][y], std::min(2.f, whole.ways[2][y]), .01);
+      }
+      EXPECT_EQ(inset.ways[1], whole.ways[1]);
+      scene.video_picture.reset();
+      const auto restored = show(scene);
+      for (std::size_t text = 0; text < scene.texts.size(); ++text) {
+        EXPECT_EQ(restored.ways[text], whole.ways[text]) << "A change of fit must not change the held movement.";
+      }
+    }
+  }
+
+  TEST_F(HostSbsLettersGpuTest, ALineTooWideForInsetVideoKeepsItsDepthAndSharesTheOverflow) {
+    scene_t scene;
+    scene.video_picture = bar_t {300, 0, 460, scene.height};
+    scene.texts = {line(302, 400, 20)};
+    scene.across = .003;
+    const auto inset = show(scene);
+    ASSERT_EQ(inset.seen(), std::set<std::uint32_t> {1u});
+    EXPECT_NEAR(inset.depth(), 2.0, 1e-3);
+    EXPECT_NEAR(inset.move().first, 0., 1e-6);
   }
 
   TEST_F(HostSbsLettersGpuTest, ATextHoldsStillWhileItsDepthFits) {

@@ -12,6 +12,8 @@
 
 namespace platf::dxgi {
 
+  inline constexpr UINT host_sbs_soft_edge_slot = 12u;
+
   /**
    * Non-owning operands for one already-authorized Host-SBS draw.
    *
@@ -35,6 +37,8 @@ namespace platf::dxgi {
     ID3D11Buffer *subtitle_constants = nullptr;
     /** The texts laid over the scene at t8..t11: map, ink, picture behind, shifts. Borrowed until the draw. */
     std::array<ID3D11ShaderResourceView *, 4u> letters {};
+    /** The current full picture's soft-edge evidence at t12, null for the ordinary single lookup. */
+    ID3D11ShaderResourceView *soft_edges = nullptr;
     /** Optional native matte, reference RGB and identity at t3..t5 for both Focus passes. */
     std::array<ID3D11ShaderResourceView *, 3u> focus_text {};
     /** Focus samples the matched RVM coefficients at t6 with their shape at b4. */

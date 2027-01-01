@@ -131,18 +131,6 @@
       "source_target": "cs_5_0"
     },
     {
-      "name": "depth_field_pull_wide",
-      "source_file": "depth_field_pull_cs.hlsl",
-      "source_entrypoint": "wide_main",
-      "source_target": "cs_5_0"
-    },
-    {
-      "name": "depth_field_pull_steady",
-      "source_file": "depth_field_pull_cs.hlsl",
-      "source_entrypoint": "steady_main",
-      "source_target": "cs_5_0"
-    },
-    {
       "name": "depth_field_height_pool",
       "source_file": "depth_field_height_cs.hlsl",
       "source_entrypoint": "pool_main",
@@ -263,6 +251,12 @@
       "source_target": "ps_5_0"
     },
     {
+      "name": "sbs_soft_edge",
+      "source_file": "sbs_soft_edge_ps.hlsl",
+      "source_entrypoint": "main_ps",
+      "source_target": "ps_5_0"
+    },
+    {
       "name": "parallax_v2_p010_y_renderer",
       "source_file": "sbs_reprojection_v2_p010_y_ps.hlsl",
       "source_entrypoint": "main_p010_y_ps",
@@ -278,6 +272,66 @@
       "name": "parallax_v2_live_mask",
       "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
       "source_entrypoint": "mask_ps",
+      "source_target": "ps_5_0"
+    },
+    {
+      "name": "parallax_v2_left_tap",
+      "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
+      "source_entrypoint": "left_tap_ps",
+      "source_target": "ps_5_0"
+    },
+    {
+      "name": "parallax_v2_right_tap",
+      "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
+      "source_entrypoint": "right_tap_ps",
+      "source_target": "ps_5_0"
+    },
+    {
+      "name": "parallax_v2_soft_tap",
+      "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
+      "source_entrypoint": "soft_tap_ps",
+      "source_target": "ps_5_0"
+    },
+    {
+      "name": "parallax_v2_upper_center",
+      "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
+      "source_entrypoint": "upper_center_ps",
+      "source_target": "ps_5_0"
+    },
+    {
+      "name": "parallax_v2_upper_left",
+      "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
+      "source_entrypoint": "upper_left_ps",
+      "source_target": "ps_5_0"
+    },
+    {
+      "name": "parallax_v2_upper_right",
+      "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
+      "source_entrypoint": "upper_right_ps",
+      "source_target": "ps_5_0"
+    },
+    {
+      "name": "parallax_v2_lower_center",
+      "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
+      "source_entrypoint": "lower_center_ps",
+      "source_target": "ps_5_0"
+    },
+    {
+      "name": "parallax_v2_lower_left",
+      "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
+      "source_entrypoint": "lower_left_ps",
+      "source_target": "ps_5_0"
+    },
+    {
+      "name": "parallax_v2_lower_right",
+      "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
+      "source_entrypoint": "lower_right_ps",
+      "source_target": "ps_5_0"
+    },
+    {
+      "name": "parallax_v2_cubic_tap",
+      "source_file": "sbs_reprojection_v2_diagnostics_ps.hlsl",
+      "source_entrypoint": "cubic_tap_ps",
       "source_target": "ps_5_0"
     },
     {
@@ -468,8 +522,6 @@
         "depth_field_pull_equation",
         "depth_field_pull_coarser",
         "depth_field_pull_system",
-        "depth_field_pull_wide",
-        "depth_field_pull_steady",
         "depth_field_height_pool",
         "depth_field_height_links",
         "depth_field_height_rows",
@@ -485,7 +537,7 @@
         "host_sbs_text_identity",
         "host_sbs_text_mask_resolve"
       ],
-      "source_closure_sha256": "cbf0d922fcb19397cb4af92b2da06f0b8b8e80d866d8ff7eced0105595c4b5fc"
+      "source_closure_sha256": "56e7ee8b1e312af3e5e9bb0efc1a6cce2e6ceb18a893a847536b2717c283bb59"
     },
     {
       "name": "near_identical_detector",
@@ -504,12 +556,13 @@
     },
     {
       "name": "parallax_v2_live_renderer",
-      "description": "Authenticated live signed-parallax renderer and shared fullscreen vertex shader.",
+      "description": "Authenticated live signed-parallax renderer, soft-edge prepass and shared fullscreen vertex shader.",
       "specs": [
         "parallax_v2_live_renderer",
-        "sbs_reprojection_vertex"
+        "sbs_reprojection_vertex",
+        "sbs_soft_edge"
       ],
-      "source_closure_sha256": "7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21"
+      "source_closure_sha256": "754e0ca9a13beed82a0d26cfeba9912e390df242a328386f93d54a79a8caac28"
     },
     {
       "name": "parallax_v2_p010_y",
@@ -528,10 +581,20 @@
     },
     {
       "name": "parallax_v2_live_diagnostic",
-      "description": "Dump-only live inverse-map and mask renderers.",
+      "description": "Diagnostic centre map, mask and offline scene sample locations and weights.",
       "specs": [
         "parallax_v2_live_mapping",
-        "parallax_v2_live_mask"
+        "parallax_v2_live_mask",
+        "parallax_v2_left_tap",
+        "parallax_v2_right_tap",
+        "parallax_v2_soft_tap",
+        "parallax_v2_upper_center",
+        "parallax_v2_upper_left",
+        "parallax_v2_upper_right",
+        "parallax_v2_lower_center",
+        "parallax_v2_lower_left",
+        "parallax_v2_lower_right",
+        "parallax_v2_cubic_tap"
       ]
     },
     {

@@ -7,6 +7,11 @@ from typing import TYPE_CHECKING, Sequence
 import numpy as np
 from PIL import Image
 
+if __package__:
+    from .sbsbench_io import LINEAR_TAPS, rgb_luma
+else:
+    from sbsbench_io import LINEAR_TAPS, rgb_luma
+
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
@@ -75,6 +80,82 @@ def _sample_rgb_uv(image: ArrayLike, u: ArrayLike, v: ArrayLike) -> np.ndarray:
             + (wx * (1.0 - wy))[..., None] * image[y0, x1]
             + ((1.0 - wx) * wy)[..., None] * image[y1, x0]
             + (wx * wy)[..., None] * image[y1, x1]).astype(np.float32)
+
+
+def _sample_cubic_uv(source, u, v):
+    """Cardinal cubic from the source, clamped per channel to the central four texels."""
+    def axis(uv, extent):
+        texel = uv * extent - 0.5
+        cell = np.floor(texel)
+        if np.any((cell < 1) | (cell + 2 >= extent)):
+            raise ValueError("cubic scene sample outside source support")
+        f = texel - cell
+        if source.ndim == 3:
+            f = f[:, None]
+        g = 1.0 - f
+        return cell.astype(np.intp), (-0.5 * f * g * g, 1.0 - f * f * (2.5 - 1.5 * f),
+                                      1.0 - g * g * (2.5 - 1.5 * g), -0.5 * g * f * f)
+
+    x, cx = axis(u, source.shape[1])
+    y, cy = axis(v, source.shape[0])
+    value = np.zeros((len(u), *source.shape[2:]), dtype=np.float32)
+    low, high = np.full_like(value, np.inf), np.full_like(value, -np.inf)
+    for j, wy in enumerate(cy):
+        row = np.zeros_like(value)
+        for i, wx in enumerate(cx):
+            texel = source[y + j - 1, x + i - 1]
+            row += texel * wx
+            if i in (1, 2) and j in (1, 2):
+                np.minimum(low, texel, out=low)
+                np.maximum(high, texel, out=high)
+        value += row * wy
+    return np.clip(value, low, high)
+
+
+def _compose_scene_samples(expected, source, valid, taps, *, source_pair=None):
+    """Combine linear or cubic contributions at the original centre, then blend the soft edge."""
+    sample = _sample_rgb_uv if expected.ndim == 3 else _sample_scalar_uv
+    if len(taps) != 10:
+        raise ValueError("scene sample evidence requires all ten TAP2 lists")
+    additions = []
+    for kind in LINEAR_TAPS:
+        group = taps[kind]
+        if not group.size:
+            continue
+        y, x = np.divmod(group["pixel"], expected.shape[1])
+        if valid is not None and not valid[y, x].all():
+            raise ValueError("side sample outside content")
+        weight = group["weight"][:, None] if expected.ndim == 3 else group["weight"]
+        delta = sample(source, group["u"], group["v"]) - expected[y, x]
+        additions.append((y, x, delta * weight))
+    for y, x, change in additions:
+        expected[y, x] += change
+    # A magnified interior can span most of a UHD image. Bound all gathers
+    # to a strip's worth of records. Cubic and linear extras are disjoint.
+    for start in range(0, taps[9].size, 65536):
+        group = taps[9][start:start + 65536]
+        y, x = np.divmod(group["pixel"], expected.shape[1])
+        if valid is not None and not valid[y, x].all():
+            raise ValueError("cubic scene sample outside content")
+        u, v = group["u"], group["v"]
+        if source_pair is None:
+            value = _sample_cubic_uv(source, u, v)
+        else:
+            # Static jitter holds the previous footprint fixed. Clamping
+            # is nonlinear, so subtract only after reconstructing each image.
+            now, before = source_pair
+            value = _sample_cubic_uv(now, u, v) - _sample_cubic_uv(before, u, v)
+            if now.ndim == 3:
+                value = rgb_luma(value)
+        weight = group["weight"][:, None] if expected.ndim == 3 else group["weight"]
+        expected[y, x] += (value - expected[y, x]) * weight
+    soft = taps[2]
+    if soft.size:
+        y, x = np.divmod(soft["pixel"], expected.shape[1])
+        if valid is not None and not valid[y, x].all():
+            raise ValueError("soft-edge sample outside content")
+        weight = soft["weight"][:, None] if expected.ndim == 3 else soft["weight"]
+        expected[y, x] += (sample(source, soft["u"], soft["v"]) - expected[y, x]) * weight
 
 
 def _srgb_to_linear(rgb: ArrayLike) -> np.ndarray:

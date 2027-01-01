@@ -68,6 +68,78 @@ namespace {
     EXPECT_FALSE(original.same_output(next));
   }
 
+  TEST(WindowsVirtualCaptureRecoveryTest, IndirectTargetDoesNotSelectTheRenderAdapter) {
+    platf::dxgi::detail::virtual_capture_t original {};
+    original.capture_adapter_id = {73, 1};
+    original.target.adapter_id = {9, 2};
+    original.target.device_path = L"virtual-a";
+    original.target.display_name = L"DISPLAY5";
+    original.output.AttachedToDesktop = TRUE;
+    EXPECT_TRUE(original.same_capture_adapter({73, 1}));
+    EXPECT_FALSE(original.same_capture_adapter({73, 2}));
+    EXPECT_FALSE(original.same_capture_adapter(original.target.adapter_id));
+    EXPECT_TRUE(original.same_output(original));
+    auto other = original;
+    other.capture_adapter_id = original.target.adapter_id;
+    EXPECT_FALSE(original.same_output(other));
+    other = original;
+    other.target.adapter_id = original.capture_adapter_id;
+    EXPECT_FALSE(original.same_output(other));
+  }
+
+  TEST(WindowsVirtualCaptureRecoveryTest, ConfirmedResizeEndsRenewalWhileDxgiIsStillUnavailable) {
+    platf::dxgi::detail::virtual_capture_t original {};
+    original.output.DesktopCoordinates = {-3840, 0, 0, 2160};
+    original.target.adapter_id = {9, 2};
+    original.target.target_id = 12;
+    platf::display_config::topology_t desktop;
+    EXPECT_FALSE(original.source_size_changed(desktop));
+    auto &path = desktop.paths.emplace_back();
+    path.flags = DISPLAYCONFIG_PATH_ACTIVE;
+    path.targetInfo.adapterId = original.target.adapter_id;
+    path.targetInfo.id = original.target.target_id;
+    path.sourceInfo.adapterId = {13, 0};
+    path.sourceInfo.id = 5;
+    path.sourceInfo.modeInfoIdx = 0;
+    EXPECT_FALSE(original.source_size_changed(desktop));
+    auto &mode = desktop.modes.emplace_back();
+    mode.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+    mode.adapterId = path.sourceInfo.adapterId;
+    mode.id = path.sourceInfo.id;
+    mode.sourceMode.width = 3840;
+    mode.sourceMode.height = 2160;
+    EXPECT_FALSE(original.source_size_changed(desktop));
+    mode.sourceMode.width = 2560;
+    mode.sourceMode.height = 1440;
+    EXPECT_TRUE(original.source_size_changed(desktop));
+    auto suspect = desktop;
+    suspect.paths.push_back(path);
+    EXPECT_FALSE(original.source_size_changed(suspect));
+    suspect = desktop;
+    suspect.paths.front().flags = 0;
+    EXPECT_FALSE(original.source_size_changed(suspect));
+    suspect = desktop;
+    ++suspect.paths.front().targetInfo.id;
+    EXPECT_FALSE(original.source_size_changed(suspect));
+    suspect = desktop;
+    ++suspect.paths.front().targetInfo.adapterId.LowPart;
+    EXPECT_FALSE(original.source_size_changed(suspect));
+    suspect = desktop;
+    suspect.paths.front().sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    EXPECT_FALSE(original.source_size_changed(suspect));
+    suspect = desktop;
+    ++suspect.modes.front().id;
+    EXPECT_FALSE(original.source_size_changed(suspect));
+    suspect = desktop;
+    ++suspect.modes.front().adapterId.HighPart;
+    EXPECT_FALSE(original.source_size_changed(suspect));
+    suspect = desktop;
+    suspect.modes.front().infoType = DISPLAYCONFIG_MODE_INFO_TYPE_TARGET;
+    EXPECT_FALSE(original.source_size_changed(suspect));
+    mode.sourceMode.width = 0;
+    EXPECT_FALSE(original.source_size_changed(desktop));
+  }
+
   TEST(WindowsVirtualCaptureRecoveryTest, RejectsChangesToCapturedMode) {
     platf::dxgi::detail::virtual_capture_t original {};
     original.duplication.ModeDesc.RefreshRate = {90, 1};

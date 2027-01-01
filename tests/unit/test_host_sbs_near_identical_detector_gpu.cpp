@@ -969,21 +969,27 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, SupportedTileThresholdIsInclusive) {
 
   const auto input = uniform_model_input();
   decision_words_t decision {};
-  ASSERT_TRUE(fixture.run_detector(input, input, health_state(), decision, error)) << error;
-
-  auto tiles = quiet_tile_records();
-  constexpr UINT supported_tile = 0u;
-  // Keep the frame-wide contrast test quiet on both sides of the 75% tile limit.
-  tiles[1] = {256u, 256u, 0u, 0u};
-  tiles[2] = {256u, 256u, 0u, 0u};
-  tiles[supported_tile] = {256u, 192u, 192u, 0u};
+  // Four columns in the right edge tile give exactly 64 admitted samples. This
+  // isolates the strong veto without exhausting the local medium allowance.
+  constexpr models::depth_tensor_content_rect_t region {0u, 0u, 100u, 80u};
+  history_result_t owner;
+  ASSERT_TRUE(fixture.run_history(
+    input, host_sbs_test::depth_state(), owner, error, {.tensor_content = region}
+  )) << error;
+  auto tiles = classify_model_inputs(input, input, region);
+  constexpr UINT supported_tile = tile_group_width - 1u;
+  ASSERT_EQ(tiles[supported_tile][0], 64u);
+  for (UINT i = 0u; i < 4u; ++i) {
+    tiles[i][1] = 32u;  // Keep the independent contrast test quiet.
+  }
+  tiles[supported_tile] = {64u, 48u, 48u, 0u};
   ASSERT_TRUE(fixture.resolve_seeded_tiles(tiles, decision, error)) << error;
   EXPECT_EQ(
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
     static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::reuse)
   );
 
-  tiles[supported_tile] = {256u, 193u, 193u, 0u};
+  tiles[supported_tile] = {64u, 49u, 49u, 0u};
   ASSERT_TRUE(fixture.resolve_seeded_tiles(tiles, decision, error)) << error;
   EXPECT_EQ(
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
@@ -1002,8 +1008,19 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, GlobalThresholdsAreInclusiveAndVetoAbo
   const auto previous = uniform_model_input();
   decision_words_t decision {};
 
+  // Distribute changes across all full tiles to isolate the global limits.
   auto current = previous;
-  add_first_content_pixel_deltas(current, 785u, 0.02f);
+  const auto distribute = [&](const UINT count, const float delta) {
+    constexpr UINT columns = content.width() / 16u;
+    constexpr UINT groups = columns * (content.height() / 16u);
+    for (UINT i = 0; i < count; ++i) {
+      const UINT tile = i % groups;
+      const UINT offset = i / groups;
+      add_red_pixel_delta(current, 16u * (tile % columns) + offset % 16u,
+                          16u * (tile / columns) + offset / 16u, delta);
+    }
+  };
+  distribute(785u, 0.02f);
   ASSERT_TRUE(fixture.run_detector(
     current, previous, health_state(), decision, error
   )) << error;
@@ -1013,7 +1030,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, GlobalThresholdsAreInclusiveAndVetoAbo
   );
 
   current = previous;
-  add_first_content_pixel_deltas(current, 786u, 0.02f);
+  distribute(786u, 0.02f);
   ASSERT_TRUE(fixture.run_detector(
     current, previous, health_state(), decision, error
   )) << error;
@@ -1024,8 +1041,8 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, GlobalThresholdsAreInclusiveAndVetoAbo
 
   current = previous;
   // Include medium-only changes so the independent contrast limit is not the deciding one.
-  add_first_content_pixel_deltas(current, 785u, 0.02f);
-  add_first_content_pixel_deltas(current, 196u, 0.21f);
+  distribute(785u, 0.02f);
+  distribute(196u, 0.21f);
   ASSERT_TRUE(fixture.run_detector(
     current, previous, health_state(), decision, error
   )) << error;
@@ -1035,8 +1052,8 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, GlobalThresholdsAreInclusiveAndVetoAbo
   );
 
   current = previous;
-  add_first_content_pixel_deltas(current, 785u, 0.02f);
-  add_first_content_pixel_deltas(current, 197u, 0.21f);
+  distribute(785u, 0.02f);
+  distribute(197u, 0.21f);
   ASSERT_TRUE(fixture.run_detector(
     current, previous, health_state(), decision, error
   )) << error;
@@ -1208,17 +1225,13 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, UnsupportedEdgeTileCannotMaskSupported
   ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
   const auto previous = uniform_model_input();
   auto current = previous;
-  for (UINT index = 0u; index < 192u; ++index) {
-    add_red_pixel_delta(current, index % 16u, index / 16u, 0.21f);
-  }
-  // Keep both global limits and the contrast limit quiet to isolate the supported tile veto.
-  for (UINT y = 0u; y < 16u; ++y) {
-    for (UINT x = 16u; x < 48u; ++x) {
+  // Each tile contributes 96 - 256/4 = 32 medium changes. The sum is
+  // exactly the 64-texel allowance. The 1/1 corner contributes nothing.
+  for (UINT y = 0u; y < 6u; ++y) {
+    for (UINT x = 0u; x < 32u; ++x) {
       add_red_pixel_delta(current, x, y, 0.02f);
     }
   }
-  // The final content tile contains exactly one admitted texel. Its 1/1 ratio outranks 193/256,
-  // but it has no local-veto authority and must not hide the supported tile.
   add_red_pixel_delta(current, 96u, 80u, 0.21f);
   decision_words_t decision {};
   ASSERT_TRUE(fixture.run_detector(
@@ -1228,7 +1241,7 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, UnsupportedEdgeTileCannotMaskSupported
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
     static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::reuse)
   );
-  add_red_pixel_delta(current, 0u, 12u, 0.21f);
+  add_red_pixel_delta(current, 0u, 6u, 0.02f);
   ASSERT_TRUE(fixture.run_detector(
     current, previous, health_state(), decision, error
   )) << error;
@@ -1236,6 +1249,35 @@ TEST(HostSbsNearIdenticalDetectorGpuTest, UnsupportedEdgeTileCannotMaskSupported
     decision[word(models::near_identical_gpu_decision_word_e::decision)],
     static_cast<std::uint32_t>(models::near_identical_gpu_branch_e::infer)
   );
+}
+
+TEST(HostSbsNearIdenticalDetectorGpuTest, MovingLowContrastSurfaceRefreshesThenReuses) {
+  near_identical_gpu_fixture_t fixture;
+  std::string error;
+  const auto initialized = initialize_fixture(fixture, error);
+  if (initialized == near_identical_gpu_fixture_t::initialize_result_e::d3d_unavailable) {
+    GTEST_SKIP() << error;
+  }
+  ASSERT_EQ(initialized, near_identical_gpu_fixture_t::initialize_result_e::ready) << error;
+  auto before = uniform_model_input();
+  auto after = before;
+  for (UINT y = 16u; y < 32u; ++y) {
+    for (UINT x = 16u; x < 32u; ++x) {
+      add_red_pixel_delta(before, x, y, 0.08f);
+      add_red_pixel_delta(after, x + 16u, y, 0.08f);
+    }
+  }
+  using branch = models::near_identical_gpu_branch_e;
+  const auto check = [&](const auto &now, const auto &owner, const branch expected) {
+    decision_words_t decision {};
+    ASSERT_TRUE(fixture.run_detector(now, owner, health_state(), decision, error)) << error;
+    EXPECT_EQ(decision[word(models::near_identical_gpu_decision_word_e::decision)],
+              static_cast<std::uint32_t>(expected));
+  };
+  // Only 512/7857 samples change, all below the strong threshold.
+  check(after, before, branch::infer);
+  check(before, after, branch::infer);
+  check(after, after, branch::reuse);
 }
 
 TEST(HostSbsNearIdenticalDetectorGpuTest, ReceiptWritesExactIndirectShapes) {

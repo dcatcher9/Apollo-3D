@@ -42,6 +42,7 @@
             build_completion_->set_value({});
           }
         }
+        converter_->begin_conversion();
         converter_->sbs_mode = inputs.mode;
         converter_->host_sbs_renderer = inputs.renderer;
         converter_->authority.set_registry_ready_observed_for_test(inputs.registry_ready_observed);
@@ -56,6 +57,26 @@
                                                     std::chrono::steady_clock::time_point::max();
         button_->store(inputs.dump_button_requested, std::memory_order_release);
 
+        bool rejected = false;
+        if (inputs.revoked_completion != revoked_completion_e::none) {
+          // The probe has no live window. Only positioned pixels depend on
+          // the revoked region, even when inference covered the full source.
+          d3d_base_encode_device::matched_frame_attribution_t slot;
+          slot.window_region.emplace();
+          slot.live_window_authority_generation = 1;
+          slot.depth_input_region = {
+            .source_width = 1920, .source_height = 1080, .right = 1920, .bottom = 1080,
+            .tensor_content = {0, 0, 960, 540},
+          };
+          if (inputs.revoked_completion == revoked_completion_e::inset_picture) {
+            slot.video_picture = {0.0f, 0.1f, 1.0f, 0.9f};
+          } else if (inputs.revoked_completion == revoked_completion_e::cropped_video) {
+            slot.depth_input_region.right = 1600;
+            slot.depth_input_region.analysis_generation = 1;
+            slot.depth_input_region.authority = models::depth_analysis_authority_e::chromium_video;
+          }
+          rejected = !converter_->validate_completion_position(slot);
+        }
         conversion_poll_model_read_t model_read {read_model_status};
         conversion_poll_model_read_scope_t scope {model_read};
         const bool needs_conversion = converter_->needs_conversion_poll();
@@ -71,6 +92,9 @@
           .device_present = static_cast<bool>(converter_->device),
           .context_present = static_cast<bool>(converter_->device_ctx),
           .model_status_reads = model_read.calls,
+          .completion_rejected = rejected,
+          .immediate_retry = converter_->advance_pending_conversion(std::chrono::steady_clock::now()),
+          .force_full_source = converter_->depth_authority_reprocess_pending,
         };
       }
 

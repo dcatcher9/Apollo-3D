@@ -53,6 +53,10 @@ namespace platf::sbs_debug {
     /// The completed mask of the picture's own text pixels, when the draw used it.
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> matte;
     Microsoft::WRL::ComPtr<ID3D11Buffer> geometry_constants, subtitle_constants;
+    /// Final t12 and the white of the verified b1 during its prepass.
+    bool edge_bound = false;
+    std::uint32_t edge_width = 0u, edge_height = 0u, edge_mip_levels = 0u;
+    float edge_white_nits = 0.0f;
     /// What the letters were drawn from, as bound at t8 to t11: LetterMap, LetterInk,
     /// LetterBehind and LetterShift. All four or none: a picture without text binds none.
     std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, 4> letters;
@@ -174,6 +178,8 @@ namespace platf::sbs_debug {
     std::uint64_t matched_observation_timestamp_us = 0;
     /** Exact authenticated analysis domain bound to every model/depth/parallax artifact. */
     models::depth_input_region_t depth_input_region {};
+    /** Matched rendering aperture in normalized desktop coordinates. Zero disables it. */
+    std::array<float, 4> video_picture_uv {};
     /** ROI planner result, present exactly when depth_input_region.is_video_region() is true. */
     std::optional<models::depth_video_region_plan_t> depth_video_plan;
     /** True when this completion was the first frame after its analysis domain was rearmed. */

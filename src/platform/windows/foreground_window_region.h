@@ -39,6 +39,8 @@ namespace platf::foreground_window {
     geometry_unavailable,
     foreground_changed,
     interactive_move_size,
+    covered,
+    outside_output,
   };
 
   [[nodiscard]] const char *status_name(status_e status) noexcept;
@@ -50,9 +52,8 @@ namespace platf::foreground_window {
   /** One synchronous Win32/DWM observation. Native handles are transported as integers. */
   struct observation_t {
     status_e status {status_e::no_foreground};
-    // `window` remains the foreground top-level root, or from sample_picture_root() the root
-    // owner that stands in for its dialog. A structurally proven direct child may narrow only
-    // the analysis source; it never replaces foreground identity authority.
+    // The selected picture root can remain visible after another window takes focus.
+    // A structural child narrows the source but does not replace that identity.
     std::uintptr_t window {};
     std::uint32_t process_id {};
     std::uintptr_t monitor {};
@@ -125,22 +126,29 @@ namespace platf::foreground_window {
   /** Sample the current foreground root with no worker, blocking IPC, or retained native handle. */
   [[nodiscard]] observation_t sample() noexcept;
 
-  /**
-   * sample(), for the Host path: the window whose client is the picture in front. That is the
-   * foreground root, or its root owner while the foreground root is a dialog of the same
-   * process drawn on the owner's client (`detail::select_picture_root`). The Game 3D add-on
-   * receiver and setup detection share their foreground rule with the game and use sample().
-   */
-  [[nodiscard]] observation_t sample_picture_root() noexcept;
+  /** A hint only. Always sample the root, its PID, its geometry and coverage again. */
+  struct picture_target_t {
+    std::uintptr_t window {};
+    std::uint32_t process_id {};
+    rect_t video {};  ///< Optional fresh Chromium video in physical screen coordinates.
+  };
 
-  /**
-   * Close the race after a matched-frame GPU copy, for a snapshot of sample_picture_root().
-   * Whole-client authority takes the exact identity/geometry revalidation fast path;
-   * structural-child authority performs an ordinary complete sample so sibling uniqueness is
-   * reproven.
-   */
-  [[nodiscard]] observation_t sample_picture_root_after_copy(
-    const snapshot_t &expected
+  struct picture_sample_t {
+    observation_t root;
+    // Another window can cover part of the client without covering the video.
+    // In that case never grant the wider fallback the video's visibility.
+    bool video_only {};
+    // Retain an obscured native window's identity for a fresh observation
+    // after the obstruction moves away. It confers no pixel authority.
+    picture_target_t obscured {};
+  };
+
+  /** Prefer an uncovered picture on this output. Revalidate the same choice after a GPU copy. */
+  [[nodiscard]] picture_sample_t sample_picture_root(
+    picture_target_t preferred,
+    rect_t output,
+    const snapshot_t *after_copy = nullptr,
+    picture_target_t native_fallback = {}
   ) noexcept;
 
   /**
@@ -266,6 +274,11 @@ namespace platf::foreground_window {
   ) noexcept;
 
   namespace detail {
+    /** Apply the desktop coverage check to a freshly measured candidate. */
+    [[nodiscard]] picture_sample_t check_picture(
+      observation_t candidate, picture_target_t target, rect_t output, std::uintptr_t included_dialog = 0
+    ) noexcept;
+
     /** One direct-child query normalized for the pure structural viewport policy. */
     struct child_window_observation_t {
       std::uintptr_t window {};

@@ -22,8 +22,8 @@ measured payload.
 Raw left/right images intentionally differ from the mono source because of stereo disparity.
 Running FLIP directly would score intended camera geometry as an error. The oracle instead:
 
-1. regenerates a clean reference for each eye from the mono source at the columns and rows of that
-   eye's exact production map;
+1. regenerates a clean reference for each eye from the mono source with that eye's production
+   map and [scene samples](README.md#scene-colour-evidence) stored beside the map
 2. inverts actual and clean eye samples onto the source raster;
 3. keeps only samples with a unique inverse in both eyes, excluding bars, clamps, folds, holes,
    and out-of-frame mappings;

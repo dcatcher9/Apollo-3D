@@ -41,6 +41,8 @@ namespace platf::dxgi {
     std::optional<sbs_debug::window_region_snapshot> window_region;
     std::optional<models::depth_video_region_plan_t> depth_video_plan;
     models::depth_input_region_t depth_input_region {};
+    // Normalized visible media on this capture, independent of DAV2 input and padding.
+    video_dom::normalized_rect_t video_picture {};
     std::string_view window_region_observer_status = "not-observed";
     std::string_view window_region_mapping_status = "not-mapped";
     std::uint64_t live_window_authority_generation = 0u;
@@ -62,6 +64,10 @@ namespace platf::dxgi {
     bool subtitle_context_suppression_eligible = false;
     bool awaiting_browser_frame = false;
     std::uint64_t test_instance = 0u;
+
+    [[nodiscard]] bool uses_positioned_pixels() const noexcept {
+      return subtitle_context_eligible || video_picture.valid();
+    }
   };
 
   class host_sbs_authority_tracker_t {
@@ -78,6 +84,8 @@ namespace platf::dxgi {
       std::chrono::steady_clock::time_point media_valid_since {};
       bool buffering = false;
       std::chrono::steady_clock::time_point resumed_at {};
+      bool clipped = false;
+      video_dom::rect_t active_picture {};
 
       bool operator==(const browser_live_authority_key_t &) const = default;
     };
@@ -100,9 +108,40 @@ namespace platf::dxgi {
       const video_player::registry_t *registry = nullptr;
       /** The estimator's pending root is an ROI completion. */
       bool pending_roi_completion = false;
+      foreground_window::picture_target_t converted_game {};
       /** The Game 3D text game in front whose helper gives its text, when this session converts one. */
       std::uint64_t text_game_window = 0u;
       std::uint32_t text_game_process_id = 0u;
+
+      // Geometry alone does not identify a player. Reuse the current native
+      // app classification, and recognize a converted game even without text.
+      [[nodiscard]] bool selects_native_picture(
+        const foreground_window::snapshot_t &root,
+        const models::host_subtitle_context::key_t &app
+      ) const noexcept {
+        if (!root.window || !root.process_id) return false;
+        if (converted_game.window) {
+          return converted_game.window == root.window && converted_game.process_id == root.process_id;
+        }
+        return models::host_subtitle_context::is_native_kind(app.kind) &&
+               app.window == root.window && app.process_id == root.process_id;
+      }
+
+      // A previously admitted player can become visible before DDup delivers
+      // its first unobscured pixels. Keep only its identity for the next poll.
+      [[nodiscard]] static foreground_window::picture_target_t retain_native_hint(
+        const foreground_window::picture_target_t &previous,
+        const foreground_window::picture_target_t &obscured,
+        const foreground_window::snapshot_t &observed,
+        std::chrono::steady_clock::time_point content_timestamp
+      ) noexcept {
+        if (!previous.window || !previous.process_id || previous.video.valid()) return {};
+        const bool covered = obscured.window == previous.window && obscured.process_id == previous.process_id;
+        const bool awaiting_pixels = observed.status == foreground_window::status_e::ok &&
+          observed.window == previous.window && observed.process_id == previous.process_id &&
+          content_timestamp < observed.geometry_valid_since;
+        return covered || awaiting_pixels ? previous : foreground_window::picture_target_t {};
+      }
     };
 
     struct observation_t {
@@ -116,8 +155,15 @@ namespace platf::dxgi {
       std::optional<browser_live_authority_key_t> browser_authority;
       std::uint64_t browser_authority_epoch = 0u;
       bool browser_region_settling = false;
+      bool native_picture = false;
       bool awaiting_browser_frame = false;
       effects_t effects;
+
+      /** Resolve the accepted player on this observation's monitor, including fullscreen. */
+      [[nodiscard]] video_dom::normalized_rect_t video_picture_for(
+        const sbs_debug::window_region_snapshot &region,
+        models::host_subtitle_context::kind_e kind
+      ) const noexcept;
     };
 
     /** The labelled converter fixture's synthetic scheduling domain; null in production. */
@@ -227,10 +273,19 @@ namespace platf::dxgi {
     }
 
     // Exercise the browser observer without an unrelated USER32 foreground loss.
-    effects_t observe_browser_for_test() {
+    effects_t observe_browser_for_test(const foreground_window::snapshot_t &foreground = {}) {
       effects_t effects;
-      observe_live_browser_authority(browser_snapshot_for_test, effects);
+      observe_live_browser_authority(check_browser_window(foreground, browser_snapshot_for_test), effects);
       return effects;
+    }
+
+    [[nodiscard]] observation_t observe_browser_frame_for_test() {
+      observation_t result;
+      result.effects = observe_browser_for_test();
+      result.browser_authority = live_browser_authority;
+      result.browser_authority_epoch = live_browser_authority_epoch;
+      result.browser_region_settling = live_browser_authority && browser_settle_until != std::chrono::steady_clock::time_point {};
+      return result;
     }
 #endif
 
@@ -275,6 +330,9 @@ namespace platf::dxgi {
     [[nodiscard]] video_dom::snapshot_ptr latest_browser_snapshot() const noexcept;
     [[nodiscard]] std::chrono::steady_clock::time_point browser_now() const noexcept;
     [[nodiscard]] std::optional<browser_live_authority_key_t> browser_key(const video_dom::snapshot_ptr &browser) const noexcept;
+    [[nodiscard]] video_dom::snapshot_ptr check_browser_window(
+      const foreground_window::snapshot_t &foreground, video_dom::snapshot_ptr browser
+    ) noexcept;
     void observe_live_browser_authority(const video_dom::snapshot_ptr &browser, effects_t &effects);
 
     subtitle_context_policy::evaluation_t observe_subtitle_context(
@@ -319,16 +377,30 @@ namespace platf::dxgi {
     std::chrono::steady_clock::time_point last_subtitle_admission_diagnostic_at {};
     models::depth_analysis_generation_tracker_t depth_analysis_generation_tracker;
     foreground_window::continuity_tracker_t foreground_window_tracker;
+    foreground_window::picture_target_t native_hint {};
+    // The client can be obscured while its smaller video remains visible.
+    std::optional<std::chrono::steady_clock::time_point> client_visible_since;
     std::optional<foreground_window::snapshot_t> live_window_authority;
     std::optional<foreground_window::snapshot_t> live_foreground_region;
     std::optional<browser_live_authority_key_t> live_browser_authority;
     // Motion history only. A withdrawn rectangle never authorizes a crop.
     std::optional<browser_live_authority_key_t> withdrawn_browser;
     std::chrono::steady_clock::time_point browser_settle_until {};
+    bool browser_revealing = false;
     std::uint64_t live_browser_authority_epoch = 0u;
     bool interactive_move_size_observed = false;
-    std::chrono::steady_clock::time_point browser_roi_not_before {};
+    struct {
+      std::uintptr_t window {};
+      std::uint32_t process_id {};
+      std::chrono::steady_clock::time_point not_before {};
+      bool moving {};
+
+      [[nodiscard]] bool stale(const video_dom::snapshot_t &browser) const noexcept {
+        return window == browser.window && process_id == browser.process_id && browser.received_at < not_before;
+      }
+    } browser_move;
     std::optional<sbs_debug::window_region_snapshot> last_window_region;
+    video_dom::normalized_rect_t last_video_picture {};
     std::optional<std::string_view> last_window_region_observer_status;
     std::optional<std::string_view> last_window_region_mapping_status;
   };

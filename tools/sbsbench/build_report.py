@@ -47,7 +47,7 @@ def _report_scoring_jobs(argv, environ):
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 import sbsbench  # noqa: E402
-import sbs_near_mid_metrics  # noqa: E402
+import sbs_relief  # noqa: E402
 import sbs_interocular_phase_chroma  # noqa: E402
 import sbs_interocular_photometric_rivalry  # noqa: E402
 import sbs_stereo_window_metrics  # noqa: E402
@@ -464,12 +464,16 @@ def _exact_source_evidence_for_run(run, clip, idx):
     expected, residuals, topology = [], [], []
     baseline_step = float(shape["source_width"]) / max(
         float(shape["content_scale_x"]) * eye_width, 1.0)
-    for eye, places in zip(eye_outputs, eye_maps):
-        # The shader looks up the source at the clamped place, so color and topology both use it.
-        live_sampled_u, live_sampled_v = np.moveaxis(np.clip(places, 0.0, 1.0), -1, 0)
-        mapped = sbsbench._sample_rgb_uv(source_rgb, live_sampled_u, live_sampled_v)
+    tap_path = artifact_path(run, clip, "warp_taps_", idx)
+    samples = sbsbench.load_scene_taps(tap_path, shape, idx) if tap_path else (None, None)
+    source_gray = sbsbench.rgb_luma(source_rgb)
+    for eye, places, taps in zip(eye_outputs, eye_maps, samples):
+        live_sampled_u = np.clip(places[..., 0], 0.0, 1.0)
+        expected_luma, mapped, valid = sbsbench._exact_expected_source_luma(
+            eye.shape[:2], source_gray, places, shape, src_rgb=source_rgb, taps=taps)
+        mapped[~valid] = 0
         expected.append(mapped)
-        residuals.append(np.abs(sbsbench.rgb_luma(eye) - sbsbench.rgb_luma(mapped)))
+        residuals.append(np.where(valid, np.abs(sbsbench.rgb_luma(eye) - expected_luma), 0.0))
         source_step = np.diff(live_sampled_u * float(shape["source_width"]), axis=1,
                               prepend=live_sampled_u[:, :1] * float(shape["source_width"]))
         topology.append(np.clip(1.0 - np.abs(source_step) / max(baseline_step, 1e-6), 0.0, 1.0))
@@ -501,6 +505,7 @@ def _detector_inputs_for_run(run, clip, idx):
     return {
         "shape": shape,
         "mapping": mapping,
+        "taps": sbsbench.taps_for_mapping(mapping_path, shape),
         "mask": mask,
         "scene": scene,
         "source": source,
@@ -567,7 +572,7 @@ def interocular_conflict_evidence(clip, idx, metric):
         left_map, right_map = sbsbench.split_eyes(data["mapping"])
         metrics, maps = sbs_interocular_phase_chroma.measure_interocular_phase_chroma(
             data["source"], data["eyes"][0], data["eyes"][1], left_map, right_map,
-            data["shape"], warp_mask=data["mask"], return_maps=True)
+            data["shape"], warp_mask=data["mask"], scene_taps=data["taps"], return_maps=True)
         measured.append((metrics, maps))
     ranked = [(float(item[0][metric]), run_index)
               for run_index, item in enumerate(measured)
@@ -611,7 +616,7 @@ def interocular_photometric_evidence(clip, idx, metric):
             sbs_interocular_photometric_rivalry
             .measure_interocular_photometric_rivalry(
                 data["source"], data["eyes"][0], data["eyes"][1],
-                left_map, right_map, data["shape"], warp_mask=data["mask"],
+                left_map, right_map, data["shape"], warp_mask=data["mask"], scene_taps=data["taps"],
                 return_maps=True))
         measured.append((metrics, maps))
     ranked = [(float(item[0][metric]), run_index)
@@ -770,7 +775,8 @@ def static_jitter_evidence(clip, idx):
     src_prev = source_path(clip, prev_idx)
     if not all(paths) or not src_now or not src_prev:
         return None
-    src, prev_src = sbsbench.load_gray(src_now), sbsbench.load_gray(src_prev)
+    src_rgb, prev_src_rgb = sbsbench.load_rgb(src_now), sbsbench.load_rgb(src_prev)
+    src, prev_src = sbsbench.rgb_luma(src_rgb), sbsbench.rgb_luma(prev_src_rgb)
     geometry = CTRL["clips"][clip]["meta"].get("preparation_geometry")
     evidence = []
     for run in (ctrl_dir, treat_dir):
@@ -782,6 +788,8 @@ def static_jitter_evidence(clip, idx):
             artifact_path(run, clip, "warp_map_", i), shape) for i in (prev_idx, idx)]
         evidence.append(sbsbench.static_jitter_maps(
             *now, *before, src, prev_src, geometry=geometry,
+            source_rgb_pair=(src_rgb, prev_src_rgb),
+            prev_taps=sbsbench.taps_for_mapping(artifact_path(run, clip, "warp_map_", prev_idx), shape),
             prev_mapping=previous, mapping=current, mapping_shape=shape))
     eh, ew = [min(support.shape[axis] for _, support, _ in evidence) for axis in (0, 1)]
     stable = np.logical_and.reduce([
@@ -983,9 +991,7 @@ def _matched_disparity(run, clip, idx, width, height):
     if mask_path:
         with Image.open(mask_path) as mask:
             coverage = np.asarray(mask.convert("RGB").getchannel("R")) < 128
-    # The geometry retains the full eye width even when only a subregion carries content.
-    geometry = sbsbench._exact_binocular_geometry(mapping, shape, coverage)
-    return sbs_near_mid_metrics.source_disparity(geometry, width, height)
+    return sbs_relief.subpixel_disparity(mapping, shape, width, height, coverage)
 
 
 def near_mid_evidence(clip, idx, metric):
@@ -1020,8 +1026,17 @@ def near_mid_evidence(clip, idx, metric):
         rgb[~np.isfinite(field)] = (42, 80, 160)
         return durl(Image.fromarray(rgb), w=480)
 
+    # Shade each frame independently. Stacking before differentiation would
+    # create a horizontal seam at each frame boundary. Compare identical support.
+    def relief(fields):
+        images = [sbs_relief.shade_relief(field * (field.shape[1] / 100.0),
+                                          np.isfinite(a) & np.isfinite(b))
+                  for field, a, b in zip(fields, control, treatment)]
+        return durl(Image.fromarray(np.vstack(images)), w=480)
+
     EVIDENCE_METADATA[(clip, idx, metric)] = {"low": low, "high": high, "frames": frames}
-    return durl(Image.fromarray(np.vstack(sources)), w=480), render(control), render(treatment)
+    return (durl(Image.fromarray(np.vstack(sources)), w=480), render(control), render(treatment),
+            relief(control), relief(treatment))
 
 
 def visual_evidence_images(clip, idx, metric=None):
@@ -2037,7 +2052,12 @@ def _evidence_card(item, kind, axis=None):
                   f'<figure><span class="tag t-treat">{TREAT_TAG} · disparity</span><img src="{imgs[2]}"></figure></div>'
                   f'<p class="sub">Frame {frames} · shared scale {metadata["low"]:.4f} to '
                   f'{metadata["high"]:.4f}% of one eye’s width. Brighter is nearer. Blue marks '
-                  f'unmatched pixels. The score summarizes the clip.</p>')
+                  f'unmatched pixels. The score summarizes the clip.</p>'
+                  f'<div class="triplet"><p>Subpixel relief · fixed light, 4× slope gain. '
+                  f'Blue marks missing shared support. The clip scores retain their original '
+                  f'sampling grid.</p><figure><span class="tag">{CTRL_TAG} · relief</span>'
+                  f'<img src="{imgs[3]}"></figure><figure><span class="tag t-treat">'
+                  f'{TREAT_TAG} · relief</span><img src="{imgs[4]}"></figure></div>')
     elif is_gt_lag and len(imgs) == 4:
         panels = (f'<div class="quad"><figure><span class="tag">previous ground-truth depth</span>'
                   f'<img src="{imgs[0]}"></figure><figure><span class="tag">current ground-truth depth</span>'

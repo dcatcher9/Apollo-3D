@@ -51,9 +51,10 @@ namespace models {
              domain.matches_analysis_domain(roi, color);
     }
 
-    bool initialize(ID3D11Device *device, ID3D11ComputeShader *shader,
-                    const std::filesystem::path &assets, cuda_driver_api &cuda) {
-      if (!shader || execution) return false;
+    // The estimator build worker owns the new model exclusively. Deserializing
+    // an engine can take hundreds of milliseconds. No D3D interop on this path.
+    bool prepare_model(const std::filesystem::path &assets) {
+      if (runtime || engine || execution) return false;
       std::ifstream file(assets / "focus_rvm_v2.engine", std::ios::binary | std::ios::ate);
       if (!file || file.tellg() <= 0 || file.tellg() > 256 * 1024 * 1024) return false;
       std::vector<char> bytes(static_cast<size_t>(file.tellg()));
@@ -76,8 +77,15 @@ namespace models {
             engine->getTensorFormat(name) != nvinfer1::TensorFormat::kLINEAR) return false;
       }
       execution.reset(engine->createExecutionContext());
+      return execution != nullptr;
+    }
+
+    // The render owner alone can register D3D resources. Never fall back to
+    // loading the engine here, even if preparation failed or was skipped.
+    bool initialize(ID3D11Device *device, ID3D11ComputeShader *shader, cuda_driver_api &cuda) {
+      if (!shader || !execution || preprocess) return false;
       clear = reinterpret_cast<clear_fn>(GetProcAddress(GetModuleHandleW(L"nvcuda.dll"), "cuMemsetD8Async"));
-      if (!execution || !clear) return false;
+      if (!clear) return false;
       preprocess = shader;
       D3D11_BUFFER_DESC desc {};
       desc.ByteWidth = 32;

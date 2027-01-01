@@ -33,6 +33,7 @@
 #include <src/depth_coordinate_v2.h>
 #include <src/host_sbs/gpu_trace.h>
 #include <src/host_sbs/shader_cache.h>
+#include <src/platform/windows/host_sbs_pipeline.h>
 #include <src/platform/windows/sbs_debug_dump.h>
 #include <src/platform/windows/sbs_debug_dump_async.h>
 #include <src/platform/windows/sbs_debug_dump_package.h>
@@ -342,12 +343,20 @@ namespace {
       word_bytes(fixture.identity), fixture.state, fixture.completed);
   }
 
-  // An ordinary draw of a picture with text: its mask, its letters and its two constant buffers.
-  void bind_letters(dump_detail::captured_dump_job &job, const UINT width, const UINT height, const std::size_t texts) {
+  void bind_geometry(dump_detail::captured_dump_job &job, const models::host_sbs_v2_geometry_t &geometry) {
     auto &draw = job.completed.actual_draw;
     draw.requested = draw.captured = true;
     draw.program = "ordinary-v2";
     draw.unavailable_reason.clear();
+    auto &bytes = job.actual_draw_buffers[1];
+    bytes.resize(sizeof(geometry));
+    std::memcpy(bytes.data(), &geometry, sizeof(geometry));
+    job.actual_draw_available[dump_detail::actual_draw_texture_count + 1u] = true;
+  }
+
+  // An ordinary draw of a picture with text: its mask, its letters and its two constant buffers.
+  void bind_letters(dump_detail::captured_dump_job &job, const UINT width, const UINT height, const std::size_t texts) {
+    bind_geometry(job, models::make_host_sbs_v2_full_frame_geometry(.75f, 1.0f));
     const auto texture = [&](const std::size_t index, const UINT columns, const UINT rows, const DXGI_FORMAT format,
                              const std::size_t pixel_bytes) {
       auto &snapshot = job.actual_draw_textures[dump_detail::actual_draw_storage_index(index)];
@@ -362,11 +371,10 @@ namespace {
     texture(dump_detail::letter_map_index, width / 2u, height, DXGI_FORMAT_R32_UINT, 4u);
     texture(dump_detail::letter_ink_index, width, height, DXGI_FORMAT_R8_UNORM, 1u);
     texture(dump_detail::letter_behind_index, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 4u);
-    const std::array<std::size_t, dump_detail::actual_draw_buffer_count> buffer_bytes {texts * 16u, 48u, 32u};
-    for (std::size_t buffer = 0u; buffer < buffer_bytes.size(); ++buffer) {
-      job.actual_draw_buffers[buffer].assign(buffer_bytes[buffer], 0u);
-      job.actual_draw_available[dump_detail::letter_shifts_index + buffer] = true;
-    }
+    job.actual_draw_buffers[0].assign(texts * 16u, 0u);
+    job.actual_draw_buffers[2].assign(sizeof(models::host_sbs_subtitle_render_constants_t), 0u);
+    job.actual_draw_available[dump_detail::letter_shifts_index] = true;
+    job.actual_draw_available[dump_detail::actual_draw_texture_count + 2u] = true;
   }
 
   class scoped_dump_trigger_environment {
@@ -1756,6 +1764,20 @@ namespace {
       return nlohmann::json::parse(std::ifstream(path / "actual_draw_evidence.json"));
     };
     const auto letters = evidence();
+    EXPECT_FALSE(letters["soft_edges"]["t12_bound"].get<bool>());
+    EXPECT_TRUE(letters["soft_edges"]["white_nits"].is_null());
+    auto &observed = job.completed.actual_draw;
+    observed.edge_bound = true;
+    observed.edge_width = 640u;
+    observed.edge_height = 384u;
+    observed.edge_mip_levels = 10u;
+    observed.edge_white_nits = 248.0f;
+    const auto edges = evidence().at("soft_edges");
+    EXPECT_EQ(edges["t12_bound"], true);
+    EXPECT_EQ(edges["width"], 640u);
+    EXPECT_EQ(edges["height"], 384u);
+    EXPECT_EQ(edges["mip_levels"], 10u);
+    EXPECT_EQ(edges["white_nits"], 248.0f);
     EXPECT_EQ(letters["binding_roles"]["pixel_t8"], "letter_map.u32");
     EXPECT_EQ(letters["binding_roles"]["pixel_t9"], "letter_ink.u8");
     EXPECT_EQ(letters["binding_roles"]["pixel_t10"], "letter_behind.bin");
@@ -1883,6 +1905,9 @@ namespace {
     };
     const auto manifest = read("dump_manifest.json");
     EXPECT_EQ(manifest["schema"], 57);
+    const auto renderer = read("depth_input_region.json").at("renderer");
+    EXPECT_EQ(renderer["inverse_iterations"], 14);
+    EXPECT_FALSE(renderer.contains("video_picture_uv"));
     EXPECT_EQ(manifest["depth_setting"], (nlohmann::json {{"in_front", 4.5}, {"behind", 1.25}}));
     EXPECT_EQ(manifest["depth_state"],
               (nlohmann::json {{"artifact", "v2_state.json"}, {"observation_timestamp_us", 1'000'041}, {"kept", false}}));
@@ -1970,7 +1995,14 @@ namespace {
     scoped_dump_trigger_environment directory;
     ASSERT_TRUE(directory.ready());
     auto frame = portrait_video_frame();
+    frame.video_picture_uv = {220.f / 1920.f, 130.f / 1080.f, 610.f / 1920.f, 830.f / 1080.f};
+    const auto &picture = frame.video_picture_uv;
+    const auto geometry = platf::dxgi::host_sbs_pipeline::geometry_constants(
+      1.f, .75f, &frame.depth_input_region, &frame.field_content, {picture[0], picture[1], picture[2], picture[3]}
+    );
+    ASSERT_TRUE(geometry);
     auto job = package_job(std::getenv("APOLLO_SBS_DUMP"), frame);
+    bind_geometry(job, *geometry);
     const auto result = dump_detail::publish_captured_dump(job);
     ASSERT_TRUE(result.success) << result.error;
     const auto read = [&](const char *name) {
@@ -1986,8 +2018,30 @@ namespace {
     EXPECT_EQ(manifest["dimensions"]["shown_rows"]["height"], 385);
 
     const auto region = read("depth_input_region.json");
-    EXPECT_EQ(region["schema"], 5);
+    EXPECT_EQ(region["schema"], 6);
     EXPECT_EQ(region["mode"], "window-region");
+    EXPECT_EQ(region["renderer"]["inverse_iterations"], 14);
+    EXPECT_EQ(region["renderer"]["source_sampling"],
+              "video texel centres with four-tap projected video coverage over the stationary desktop");
+    EXPECT_EQ(region["renderer"]["video_picture_uv"], nlohmann::json(picture));
+    const auto evidence = read("actual_draw_evidence.json");
+    constexpr auto constants = "actual_geometry_constants.u32";
+    EXPECT_EQ(evidence["binding_roles"]["pixel_b2"], constants);
+    const auto &entry = evidence["artifacts"][constants];
+    EXPECT_EQ(entry, manifest["artifacts"][constants]);
+    ASSERT_EQ(entry["available"], true);
+    EXPECT_EQ(entry["byte_count"], sizeof(*geometry));
+    const auto path = result.published_path / constants;
+    EXPECT_EQ(entry["sha256"], models::file_sha256_hex(path));
+    ASSERT_EQ(std::filesystem::file_size(path), 64u);
+    models::host_sbs_v2_geometry_t observed;
+    std::ifstream bytes(path, std::ios::binary);
+    ASSERT_TRUE(bytes.read(reinterpret_cast<char *>(&observed), sizeof(observed)));
+    EXPECT_EQ(observed.picture_left, picture[0]);
+    EXPECT_EQ(observed.picture_top, picture[1]);
+    EXPECT_EQ(observed.picture_right, picture[2]);
+    EXPECT_EQ(observed.picture_bottom, picture[3]);
+    EXPECT_EQ(observed, *geometry);
     const auto &outside = region["renderer"]["outside"];
     EXPECT_EQ(outside["loss_per_rectangle_width"].get<float>(), v2::seen_slope);
     EXPECT_FLOAT_EQ(outside["loss_per_rectangle_height"].get<float>(), v2::vertical_shift_cells * 1540.0f / 866.0f);

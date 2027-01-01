@@ -413,10 +413,13 @@ namespace models::host_sbs_shader_cache {
         return;
       }
       error.clear();
-      auto temporary = path;
-      temporary += ".tmp-" + std::to_string(GetCurrentProcessId()) + "-" +
-                   std::to_string(temporary_artifact_sequence.fetch_add(
-                     1u, std::memory_order_relaxed));
+      // Keep the temporary sibling shorter than the 64-digit key plus .dxbc.
+      // Appending to that key can exceed MAX_PATH even when the artifact fits.
+      // The process and sequence distinguish concurrent writers.
+      const auto temporary = path.parent_path() /
+        ("sbs-" + path.stem().string().substr(0, 16) + "-" +
+         std::to_string(GetCurrentProcessId()) + "-" +
+         std::to_string(temporary_artifact_sequence.fetch_add(1u, std::memory_order_relaxed)) + ".tmp");
       std::filesystem::remove(temporary, error);
       error.clear();
       std::ofstream output(temporary, std::ios::binary | std::ios::trunc);

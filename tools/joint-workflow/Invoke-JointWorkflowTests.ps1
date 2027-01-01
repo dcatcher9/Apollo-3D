@@ -129,16 +129,21 @@ try {
     Invoke-GateStage 'client-gamma-prepare' $gradle @(':app:prepareStreamGammaCore', '--console=plain') $ClientRoot
   }
   $commonC = Join-Path $ClientRoot 'app/src/main/jni/moonlight-core/moonlight-common-c'
+  $packetCore = $commonC
+  if (Test-Path -LiteralPath (Join-Path $ClientRoot 'app/src/main/jni/moonlight-core/video-decode.patch') -PathType Leaf) {
+    Invoke-GateStage 'client-packet-prepare' $gradle @(':app:prepareVideoDecodeCore', '--console=plain') $ClientRoot
+    $packetCore = Join-Path $ClientRoot 'app/build/generated/video-decode'
+  }
   $packetTest = Join-Path $resultsDirectory 'video-packet-size-test.exe'
   Invoke-GateStage 'client-packet-build' $cCompiler @(
     '-std=c11', '-DLC_DEBUG', '-DHAS_SOCKLEN_T',
     '-I', (Join-Path $commonC 'src'), '-I', (Join-Path $commonC 'reedsolomon'),
     '-I', (Join-Path $commonC 'enet/include'),
-    (Join-Path $commonC 'tests/VideoPacketSizeTest.c'),
+    (Join-Path $packetCore 'tests/VideoPacketSizeTest.c'),
     (Join-Path $commonC 'src/SdpGenerator.c'),
     (Join-Path $commonC 'src/Ds5HapticsStream.c'),
     (Join-Path $commonC 'src/RtpVideoQueue.c'), (Join-Path $commonC 'reedsolomon/rs.c'),
-    (Join-Path $commonC 'src/VideoDepacketizer.c'), (Join-Path $commonC 'src/PlatformCrypto.c'),
+    (Join-Path $packetCore 'src/VideoDepacketizer.c'), (Join-Path $commonC 'src/PlatformCrypto.c'),
     (Join-Path $commonC 'src/ByteBuffer.c'), (Join-Path $commonC 'src/LinkedBlockingQueue.c'),
     (Join-Path $commonC 'src/Platform.c'),
     '-lcrypto', '-lwinmm', '-lws2_32', '-o', $packetTest

@@ -527,7 +527,7 @@ TEST(OfflineSbsWorker, ConversionMapsAdaptiveStateBeforePostRenderHandoff) {
 TEST(OfflineSbsWorker, SharedRendererGeometryAbiIsFullFrameOnly) {
   constexpr auto geometry =
     models::make_host_sbs_v2_full_frame_geometry(0.75f, 0.5f);
-  static_assert(sizeof(geometry) == 48u);
+  static_assert(sizeof(geometry) == 64u);
   EXPECT_FLOAT_EQ(geometry.content_scale_x, 0.75f);
   EXPECT_FLOAT_EQ(geometry.content_scale_y, 0.5f);
   EXPECT_FLOAT_EQ(geometry.video_roi_active, 0.0f);
@@ -539,6 +539,10 @@ TEST(OfflineSbsWorker, SharedRendererGeometryAbiIsFullFrameOnly) {
   EXPECT_EQ(geometry.tensor_content_top, 0u);
   EXPECT_EQ(geometry.tensor_content_right, 0u);
   EXPECT_EQ(geometry.tensor_content_bottom, 0u);
+  EXPECT_FLOAT_EQ(geometry.picture_left, 0.0f);
+  EXPECT_FLOAT_EQ(geometry.picture_top, 0.0f);
+  EXPECT_FLOAT_EQ(geometry.picture_right, 0.0f);
+  EXPECT_FLOAT_EQ(geometry.picture_bottom, 0.0f);
 }
 
 TEST(OfflineSbsWorker, ParsesNativeSpecAndNeverBuildsPythonCommands) {

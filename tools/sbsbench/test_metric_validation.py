@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -32,8 +33,8 @@ from sbsbench_exact_metrics import SCENE_MIN_RANGE, scene_order  # noqa: E402
 
 
 def mapping_shape(eye_width=64, height=32):
-    """Return a complete unit-content warp-map shape contract."""
-    return harness_run.warp_map_shape((eye_width, height), (eye_width, height))
+    """These hand-built maps sample only the centre. They are not a harness run."""
+    return harness_run.warp_map_shape((eye_width, height), (eye_width, height), live_sample="centre")
 
 
 def identity_mapping(shape):
@@ -111,6 +112,108 @@ def exact_metrics(mapping, shape, **more):
     """Evaluate with a fully covered companion warp mask."""
     warp_mask = np.zeros(mapping.shape[:2], dtype=np.float32)
     return sbsbench.exact_warp_mapping_metrics(mapping, shape, warp_mask=warp_mask, **more)
+
+
+class SceneSampleTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "warp_taps_00009.bin"
+        self.shape = harness_run.warp_map_shape((4, 2), (4, 2))
+
+    def write(self, *groups):
+        groups += ((),) * (10 - len(groups))
+        self.path.write_bytes(struct.pack("<4sIIQ10I", b"TAP2", self.shape["width"], self.shape["height"],
+                                          9, *map(len, groups)) +
+                              b"".join(struct.pack("<I3f", *tap) for group in groups for tap in group))
+
+    def test_both_sides_use_the_same_centre_before_soft_blending_in_either_eye(self):
+        # Left pixel 9 and right pixel 13 are both local pixel 5.
+        self.write([(9, .125, .75, .25)], [(9, .625, .75, .5)],
+                   [(9, .875, .75, .25), (13, .875, .75, .75)])
+        left, right = sbsbench.load_scene_taps(self.path, self.shape, 9)
+        source = np.array([[0, 0, 0, 0], [0, .4, .8, 1]], np.float32)
+        rgb = np.repeat(source[..., None], 3, axis=2)
+        mapping = identity_mapping(self.shape)[:, :4]
+        for taps, value in ((left, .625), (right, .85)):
+            expected = source.copy()
+            expected[1, 1] = value
+            for colour in (None, rgb):
+                actual, full, valid = sbsbench._exact_expected_source_luma(
+                    source.shape, source, mapping, self.shape, src_rgb=colour, taps=taps)
+                np.testing.assert_allclose(actual, expected, atol=1e-6)
+                self.assertTrue(valid.all())
+                if colour is not None:
+                    np.testing.assert_allclose(full[..., 1], expected, atol=1e-6)
+
+    def test_upper_lower_and_centre_rows_use_final_linear_weights_before_soft_edge(self):
+        # Six footprint samples, one centre-row side and 1/8 left at the centre.
+        a = [(9, .125, .75, .125)]
+        b = [(9, .875, .75, .125)]
+        self.write(a, [], [(9, .875, .75, .25)], b, a, b, a, b, a)
+        left, _ = sbsbench.load_scene_taps(self.path, self.shape, 9)
+        source = np.array([[0, 0, 0, 0], [0, .4, .8, 1]], np.float32)
+        expected = source.copy()
+        sbsbench._compose_scene_samples(expected, source, None, left)
+        self.assertAlmostEqual(expected[1, 1], ((3 + .4) / 8) * .75 + .25, places=6)
+
+    def test_cubic_uses_both_axes_clamps_each_colour_and_preserves_soft_blend_order(self):
+        self.shape = harness_run.warp_map_shape((4, 4), (4, 4))
+        # The right eye's (1,1) is packed index 13. At half a cell the two
+        # central weights are both 9/16. An impulse exercises both axes.
+        mapping = identity_mapping(self.shape)
+        mapping[1, 5] = (.5, .5)
+        self.write([], [], [(13, .125, .125, .25)], *([[]] * 6), [(13, .5, .5, .5)])
+        left, right = sbsbench.load_scene_taps(self.path, self.shape, 9, centre_map=mapping)
+        self.assertEqual(left[9].size, 0)
+        source = np.zeros((4, 4, 3), np.float32)
+        source[2, 2, 0] = 1
+        source[:, (0, 3), 1] = 1
+        source[:, (1, 2), 2] = 1
+        _, full, _ = sbsbench._exact_expected_source_luma(
+            (4, 4), sbsbench.rgb_luma(source), mapping[:, 4:], self.shape, src_rgb=source, taps=right)
+        np.testing.assert_allclose(full[1, 1], [(.25 + (9/16)**2) * .5 * .75, .25, .75])
+        with self.assertRaisesRegex(ValueError, "centre map"):
+            sbsbench.load_scene_taps(self.path, self.shape, 9, centre_map=identity_mapping(self.shape))
+
+    def test_rejects_old_layout_overweight_rows_and_impossible_cubic_samples(self):
+        self.path.write_bytes(struct.pack("<4sIIQ3I", b"TAP1", 8, 2, 9, 0, 0, 0))
+        with self.assertRaises(ValueError):
+            sbsbench.load_scene_taps(self.path, self.shape, 9)
+        self.shape = harness_run.warp_map_shape((4, 4), (4, 4))
+        for kinds in ({0: (.5, .5, .3), 3: (.5, .5, .8)}, {7: (.5, .5, .6)},
+                      {4: (.5, .5, .3), 9: (.5, .5, .5)}, {9: (.1, .5, .5)},
+                      {9: (.5, .5, 1.01)}, {9: (.5, .5, float("nan"))}):
+            groups = [[] for _ in range(10)]
+            for kind, sample in kinds.items():
+                groups[kind].append((9, *sample))
+            self.write(*groups)
+            with self.subTest(kinds=kinds), self.assertRaises(ValueError):
+                sbsbench.load_scene_taps(self.path, self.shape, 9)
+
+    def test_evidence_is_bound_to_one_frame_per_eye_and_rejects_malformed_weights(self):
+        self.write([], [], [])
+        with self.assertRaises(ValueError):
+            sbsbench.load_scene_taps(self.path, self.shape, 8)
+        with self.assertRaises(ValueError):
+            sbsbench.load_scene_taps(self.path, {**self.shape, "height": 1}, 9)
+        self.path.write_bytes(self.path.read_bytes()[:-1])
+        with self.assertRaises(ValueError):
+            sbsbench.load_scene_taps(self.path, self.shape, 9)
+        tap = (2, .25, .5, .2)
+        for bad in ([tap, tap], [(16, .5, 0, .2)], [(2, float("nan"), 0, .5)],
+                    [(2, 0, 0, 0)], [(2, 0, 0, .6)], [(2, 0, 1.1, .3)]):
+            self.write(bad, [], [])
+            with self.assertRaises(ValueError):
+                sbsbench.load_scene_taps(self.path, self.shape, 9)
+
+    def test_composition_changes_both_numeric_and_scored_run_digests(self):
+        self.write([], [], [])
+        before = run_eval.scored_artifact_digests(self.path.parent)
+        self.write([], [], [(2, .25, .5, .6)])
+        after = run_eval.scored_artifact_digests(self.path.parent)
+        self.assertNotEqual(before[0], after[0])
+        self.assertNotEqual(before[1], after[1])
 
 
 class ExactWarpMapLoaderTests(unittest.TestCase):
@@ -1281,7 +1384,8 @@ class ReportEvidenceContractTests(unittest.TestCase):
         exact_calls = calls(functions["_exact_source_evidence_for_run"])
         residual_calls = calls(functions["source_residual_evidence"])
         self.assertIn("load_warp_mapping", exact_calls)
-        self.assertIn("_sample_rgb_uv", exact_calls)
+        self.assertIn("load_scene_taps", exact_calls)
+        self.assertIn("_exact_expected_source_luma", exact_calls)
         self.assertIn("_exact_source_evidence_for_run", residual_calls)
         for legacy in ("source_match_map", "source_align_map"):
             self.assertNotIn(legacy, exact_calls)
@@ -1324,7 +1428,7 @@ class ReportEvidenceContractTests(unittest.TestCase):
                     ],
                 }, stream)
 
-            shape = mapping_shape(eye_width, height)
+            shape = harness_run.warp_map_shape((eye_width, height), (eye_width, height))
             control_map = identity_mapping(shape)
             treatment_map = control_map.copy()
             for eye_index in range(2):

@@ -4,15 +4,18 @@
  */
 #include "../tests_common.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -25,6 +28,7 @@
 #include <src/host_sbs/shader_cache.h>
 #include <src/host_sbs/v2_geometry.h>
 #include <src/host_sbs/subtitle_render.h>
+#include <src/platform/windows/host_sbs_pipeline.h>
 #include <src/video_colorspace.h>
 #include <tests/fixtures/host_sbs_depth_state.h>
 #include <tests/fixtures/host_sbs_draw_fields.h>
@@ -59,12 +63,12 @@ namespace {
 
   class p010_y_mrt_fixture_t {
   public:
-    bool initialize(std::string &error) {
+    bool initialize(std::string &error, bool hardware = false) {
       constexpr D3D_FEATURE_LEVEL requested[] = {D3D_FEATURE_LEVEL_11_0};
       D3D_FEATURE_LEVEL actual {};
       auto status = D3D11CreateDevice(
         nullptr,
-        D3D_DRIVER_TYPE_WARP,
+        hardware ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP,
         nullptr,
         0,
         requested,
@@ -75,7 +79,7 @@ namespace {
         &context
       );
       if (FAILED(status) || actual < D3D_FEATURE_LEVEL_11_0) {
-        error = "D3D11 WARP feature-level 11 creation failed: " +
+        error = "D3D11 feature-level 11 creation failed: " +
           hresult_string(status);
         return false;
       }
@@ -306,6 +310,13 @@ namespace {
       if (!create_constant_buffer(rotate_constants, rotate_buffer, error)) {
         return false;
       }
+      const video::chroma_sampling_t sampling {
+        1.0f / packed_width, 1.0f / source_height, packed_width, source_height, source_width
+      };
+      ComPtr<ID3D11Buffer> sampling_buffer;
+      if (!create_constant_buffer(sampling, sampling_buffer, error)) {
+        return false;
+      }
 
       ComPtr<ID3D11Texture2D> reference_rgb_texture;
       ComPtr<ID3D11RenderTargetView> reference_rgb_rtv;
@@ -434,6 +445,7 @@ namespace {
       context->PSSetShaderResources(0, 1, reference_y_srvs);
       context->PSSetSamplers(0, 1, samplers);
       context->PSSetConstantBuffers(0, 1, color_buffers);
+      context->PSSetConstantBuffers(2, 1, sampling_buffer.GetAddressOf());
       context->VSSetConstantBuffers(1, 1, rotate_buffers);
       context->Draw(3, 0);
       unbind_outputs_and_srvs();
@@ -956,6 +968,11 @@ TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
   video_roi.video_roi_bottom = 0.8f;
   video_roi.tensor_content_right = depth_width;
   video_roi.tensor_content_bottom = depth_height;
+  auto player = video_roi;
+  player.picture_left = video_roi.video_roi_left;
+  player.picture_top = video_roi.video_roi_top;
+  player.picture_right = video_roi.video_roi_right;
+  player.picture_bottom = video_roi.video_roi_bottom;
 
   struct parity_case_t {
     const char *name;
@@ -977,9 +994,15 @@ TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
       true
     },
     parity_case_t {
-      "video in a page limited range",
+      "analysis crop without a video picture",
       &spatial,
       video_roi,
+      false
+    },
+    parity_case_t {
+      "video in a page limited range",
+      &spatial,
+      player,
       false
     },
   };
@@ -1029,6 +1052,71 @@ TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
   }
 }
 
+TEST(HostSbsP010YMrtGpuTest, InsetPictureProjectsBeyondBothSidesWithMatchingRgbAndLuma) {
+  // Power-of-two extents keep the half- and eighth-pixel probes exact.
+  constexpr UINT width = 1024, height = 512;
+  constexpr models::depth_source_rect_t roi {128, 96, 896, 416};
+  constexpr models::depth_source_rect_t picture {160, 112, 864, 400};
+  const auto plan = models::plan_host_sbs_v2_adaptive_video_region(roi, width, height);
+  ASSERT_TRUE(plan);
+  const auto shape = models::host_sbs_convex2x_field_shape(plan->tensor_shape);
+  const auto content = models::host_sbs_convex2x_content_rect(plan->tensor_content, plan->tensor_shape);
+  ASSERT_TRUE(shape);
+  ASSERT_TRUE(content);
+  const models::depth_input_region_t region {
+    width, height, roi.left, roi.top, roi.right, roi.bottom, plan->tensor_content, 1,
+    models::depth_analysis_authority_e::chromium_video,
+  };
+  const auto geometry = platf::dxgi::host_sbs_pipeline::geometry_constants(
+    1.f, 1.f, &region, &*content,
+    {float(picture.left) / width, float(picture.top) / height, float(picture.right) / width, float(picture.bottom) / height}
+  );
+  ASSERT_TRUE(geometry);
+  ASSERT_EQ(geometry->video_roi_active, 1.f);
+  ASSERT_LT(geometry->picture_left, geometry->picture_right);
+  ASSERT_LT(geometry->picture_top, geometry->picture_bottom);
+  // White on a black desktop makes the delivered FP16 intensity the actual
+  // projected area. Shift 6.5 pixels sideways and lift by a single row.
+  constexpr rgba16_bits_t black {0, 0, 0, 0x3c00}, white {0x3c00, 0x3c00, 0x3c00, 0x3c00};
+  std::vector<rgba16_bits_t> source(width * height, black);
+  for (UINT y = picture.top; y < picture.bottom; ++y) {
+    std::fill_n(source.begin() + y * width + picture.left, picture.width(), white);
+  }
+  const auto fields = host_sbs_test::make_draw_fields(
+    shape->width, shape->height, {content->left, content->top, content->right, content->bottom},
+    [=](unsigned, unsigned, int) { return 6.5f / roi.width(); },
+    [=](float, float) { return 1.f / roi.height(); }
+  );
+  const char *enabled = std::getenv("SUNSHINE_TEST_P010_Y_HARDWARE");
+  const bool hardware = enabled && std::string_view(enabled) == "1";
+  p010_y_mrt_fixture_t fixture;
+  std::string error;
+  ASSERT_TRUE(fixture.initialize(error, hardware)) << error;
+  std::vector<rgba16_bits_t> rgb, mrt_rgb;
+  std::vector<std::uint16_t> y, mrt_y;
+  ASSERT_TRUE(fixture.compare_paths(width, height, source, fields, *geometry,
+    {video::colorspace_e::bt2020, false, 10u}, rgb, mrt_rgb, y, mrt_y, error, hardware)) << error;
+  ASSERT_EQ(rgb.size(), 2u * width * height);
+  ASSERT_EQ(y.size(), rgb.size());
+  EXPECT_EQ(rgb, mrt_rgb);
+  EXPECT_EQ(y, mrt_y);
+  for (UINT eye : {0u, 1u}) {
+    SCOPED_TRACE(eye);
+    const auto outside = [=](UINT distance, UINT row) {
+      const auto x = eye ? picture.left - 1u - distance : picture.right + distance;
+      return (2u * row + eye) * width + x;
+    };
+    const auto full = outside(0, height / 2), partial = outside(6, height / 2), empty = outside(7, height / 2);
+    EXPECT_EQ(rgb[full], white);
+    EXPECT_NEAR(int(rgb[partial].r), 0x3800, 2);  // Half coverage in FP16.
+    EXPECT_EQ(rgb[empty], black);
+    EXPECT_LT(y[empty], y[partial]);
+    EXPECT_LT(y[partial], y[full]);
+    EXPECT_EQ(rgb[outside(0, picture.bottom - 1)], black);
+    EXPECT_EQ(rgb[outside(0, picture.top - 1)], white);
+  }
+}
+
 TEST(HostSbsP010YMrtGpuTest, LettersReachBothPlanesAlike) {
   constexpr UINT width = 128u, height = 4u;
   const auto source = make_hdr_source(width, height);
@@ -1049,10 +1137,12 @@ TEST(HostSbsP010YMrtGpuTest, LettersReachBothPlanesAlike) {
 }
 
 TEST(HostSbsP010YMrtGpuTest, ActualP010YPlaneMatchesAtProductionPackedWidth) {
-  // A 7680-wide packed target exercises the real 4K-SBS texcoord precision. A short height keeps
-  // this software-rasterizer qualification focused on 1:1 sampling and planar resource behavior.
+  // The short WARP path cannot reproduce the interpolation error on a full
+  // hardware triangle. Opt in to the larger GPU allocation on a test machine.
+  const char *enabled = std::getenv("SUNSHINE_TEST_P010_Y_HARDWARE");
+  const bool hardware = enabled && std::string_view(enabled) == "1";
   constexpr UINT source_width = 3840u;
-  constexpr UINT source_height = 4u;
+  const UINT source_height = hardware ? 2160u : 4u;
   constexpr UINT depth_width = 64u;
   constexpr UINT depth_height = 4u;
   const auto source = make_hdr_source(source_width, source_height);
@@ -1060,7 +1150,7 @@ TEST(HostSbsP010YMrtGpuTest, ActualP010YPlaneMatchesAtProductionPackedWidth) {
 
   p010_y_mrt_fixture_t fixture;
   std::string error;
-  ASSERT_TRUE(fixture.initialize(error)) << error;
+  ASSERT_TRUE(fixture.initialize(error, hardware)) << error;
   std::vector<rgba16_bits_t> reference_rgb;
   std::vector<rgba16_bits_t> mrt_rgb;
   std::vector<std::uint16_t> reference_y;
@@ -1091,16 +1181,10 @@ TEST(HostSbsP010YMrtGpuTest, ActualP010YPlaneMatchesAtProductionPackedWidth) {
   ASSERT_EQ(reference_y.size(), mrt_y.size());
   ASSERT_EQ(reference_rgb.size(), reference_y.size());
   ASSERT_FALSE(reference_y.empty());
-  bool observed_nonzero_luma = false;
-  bool observed_multiple_luma_codes = false;
-  for (std::size_t index = 0u; index < reference_rgb.size(); ++index) {
-    EXPECT_EQ(reference_rgb[index], mrt_rgb[index])
-      << "7680-wide packed FP16 pixel=" << index;
-    EXPECT_EQ(reference_y[index], mrt_y[index])
-      << "raw actual-P010 Y pixel=" << index;
-    observed_nonzero_luma |= reference_y[index] != 0u;
-    observed_multiple_luma_codes |= reference_y[index] != reference_y.front();
-  }
-  EXPECT_TRUE(observed_nonzero_luma);
-  EXPECT_TRUE(observed_multiple_luma_codes);
+  const auto rgb = std::mismatch(reference_rgb.begin(), reference_rgb.end(), mrt_rgb.begin());
+  EXPECT_TRUE(rgb.first == reference_rgb.end()) << "FP16 pixel=" << rgb.first - reference_rgb.begin();
+  const auto y = std::mismatch(reference_y.begin(), reference_y.end(), mrt_y.begin());
+  EXPECT_TRUE(y.first == reference_y.end()) << "P010 pixel=" << y.first - reference_y.begin();
+  const auto [low, high] = std::minmax_element(reference_y.begin(), reference_y.end());
+  EXPECT_LT(*low, *high);
 }

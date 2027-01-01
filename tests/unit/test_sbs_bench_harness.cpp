@@ -193,6 +193,46 @@ namespace {
     EXPECT_NE(picture.complaint().find("no letter reaches"), std::string::npos) << picture.complaint();
   }
 
+  TEST(SbsBenchLettersTest, ARemovedOuterTexelCanChangeOnlyAMagnifiedSceneSample) {
+    lettered_picture_t picture;
+    constexpr auto width = lettered_picture_t::width, stride = 2u * width;
+    constexpr auto pixel = 6u * stride + 7u;
+    // The left eye sees the midpoint of columns 7 and 8. Column 9 starts the hole and is
+    // the last tap of the wider filter. The two neighbours give a half-texel horizontal
+    // step and a one-texel vertical step. Only blue varies along this row.
+    picture.places[2u * pixel] = picture.places[2u * (pixel + stride)] = 8.0f / width;
+    picture.places[2u * (pixel - 1u)] = 7.5f / width;
+    picture.source[4u * (6u * width + 9u)] = 0u;
+    picture.scene[4u * pixel] = 80u;
+    picture.drawn[4u * pixel] = 75u;
+    EXPECT_EQ(picture.complaint(), "");
+
+    const auto rejected = [&] {
+      const auto error = picture.complaint();
+      EXPECT_NE(error.find("no letter reaches"), std::string::npos) << error;
+    };
+    --picture.drawn[4u * pixel + 3u];
+    rejected();
+    ++picture.drawn[4u * pixel + 3u];
+    ++picture.drawn[4u * pixel + 2u];
+    rejected();
+    --picture.drawn[4u * pixel + 2u];
+    picture.drawn[4u * pixel] = 30u;
+    rejected();
+    picture.drawn[4u * pixel] = 75u;
+    picture.places[2u * (pixel - 1u)] = 6.75f / width;  // minification
+    rejected();
+    picture.places[2u * (pixel - 1u)] = 7.875f / width;  // large displacement change
+    rejected();
+
+    // One more texel away the same magnification cannot reach the hole.
+    picture.places[2u * pixel] = picture.places[2u * (pixel + stride)] = 7.0f / width;
+    picture.places[2u * (pixel - 1u)] = 6.5f / width;
+    picture.scene[4u * pixel] = 70u;
+    picture.drawn[4u * pixel] = 65u;
+    rejected();
+  }
+
   TEST(SbsBenchLettersTest, RefusesLettersAndHolesOfTheWrongColour) {
     const auto spoiled = [](const std::uint32_t x, const std::uint32_t y) {
       lettered_picture_t picture;

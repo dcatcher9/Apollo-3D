@@ -50,7 +50,7 @@ namespace video {
     float range_uv[2];
   };
 
-  /** Shared VS offset / PS chroma constants. A zero source extent selects generic scaling. */
+  /** Shared VS offset / PS plane sampling. A zero source extent selects generic scaling. */
   struct alignas(16) chroma_sampling_t {
     float offset_x;
     float offset_y;

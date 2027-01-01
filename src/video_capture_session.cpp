@@ -312,22 +312,6 @@ namespace video {
             while (images->try_pop()) {
             }
 
-            // Adopt the newest live video mode before rebuilding the display. Without this a
-            // reinitialization triggered after a 0x3007 change would recreate the capture session
-            // with the launch-time cadence and geometry.
-            {
-              auto lg = live_video_mode.lock();
-              if (*live_video_mode) {
-                const auto &mode = **live_video_mode;
-                config.width = mode.width;
-                config.height = mode.height;
-                config.framerate = mode.framerate;
-                config.framerateX100 = mode.framerateX100;
-                config.encodingFramerate = mode.encodingFramerate;
-                config.bitrate = mode.bitrate;
-              }
-            }
-
             // The old DDUP/NVENC references are gone. Complete the owned topology
             // repair before probing outputs, rather than racing a game-exit repair
             // on the session-monitor worker and then opening a transient display.
@@ -342,6 +326,21 @@ namespace video {
             }
             generation = std::move(next_generation);
             display_epoch_at_open = platform_.display_change_epoch();
+            // Windows can revoke duplication before the live mode is verified and published.
+            // Read the latest tuple after topology repair and display lookup, immediately before
+            // each open. Never hold the mode lock over a display operation or driver retry.
+            const auto adopt_live_mode = [&] {
+              auto lg = live_video_mode.lock();
+              if (*live_video_mode) {
+                const auto &mode = **live_video_mode;
+                config.width = mode.width;
+                config.height = mode.height;
+                config.framerate = mode.framerate;
+                config.framerateX100 = mode.framerateX100;
+                config.encodingFramerate = mode.encodingFramerate;
+                config.bitrate = mode.bitrate;
+              }
+            };
             // Reopen the display this session was already capturing before looking for another
             // one, as the first open of the session does. Enumerating the outputs probes every
             // adapter and output while the viewer waits, and is only needed when that display is
@@ -349,6 +348,7 @@ namespace video {
             {
               const auto session_display_name = platform_.preferred_display_name();
               if (!session_display_name.empty() && session_display_name == active_display_name) {
+                adopt_live_mode();
                 disp = platform_.open_display(active_display_name, config, capture_failover.preferred_backend(), generation->retirement());
                 if (disp) {
                   capture_failover.note_backend_opened(disp->capture_backend(), display_epoch_at_open);
@@ -370,6 +370,7 @@ namespace video {
               }
 
               // The production reopen sleeps between its retries.
+              adopt_live_mode();
               disp = platform_.reopen_display(active_display_name, config, capture_failover.preferred_backend(), generation->retirement());
               if (disp) {
                 capture_failover.note_backend_opened(disp->capture_backend(), display_epoch_at_open);
@@ -381,6 +382,15 @@ namespace video {
               return;
             }
 
+            // Driver open can straddle publication of a verified refresh change.
+            // Do this before exposing the display to the encode thread, which
+            // owns all later cadence changes. Do not reopen or change geometry.
+            const auto opened_rate = config.framerate;
+            const auto opened_rate_x100 = config.framerateX100;
+            adopt_live_mode();
+            if (config.framerate != opened_rate || config.framerateX100 != opened_rate_x100) {
+              disp->set_client_frame_rate(config.framerate, config.framerateX100);
+            }
             if (!generations_.publish(generation, disp)) {
               return;
             }

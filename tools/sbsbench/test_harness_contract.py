@@ -253,7 +253,7 @@ class DrawnFrameTests(unittest.TestCase):
     def check(self, *, setting=harness_run.SETTING, clock=harness_run.TIME, more=None):
         contract = harness_run.contract_document(*self.SIZE, content=self.CONTENT, setting=setting)
         observations = {1: clock, **(more or {})}
-        kinds = {**harness.DRAWN_FIELD_FILES, "warp_map_": ".f32", "warp_mask_": ".png"}
+        kinds = {**harness.DRAWN_FIELD_FILES, "warp_map_": ".f32", "warp_mask_": ".png", "warp_taps_": ".bin"}
         harness.check_drawn_frames(
             harness.frame_files(self.folder, kinds, observations), contract, self.SHAPE, observations)
 

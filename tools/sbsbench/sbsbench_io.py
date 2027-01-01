@@ -5,6 +5,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import struct
 from typing import TYPE_CHECKING, Any, Iterable, Sequence
 
 import numpy as np
@@ -15,7 +16,8 @@ if TYPE_CHECKING:
 
 # How the harness writes the places of the source that the output shows. ``contract.json`` and
 # ``warp_map_shape.json`` both say it, so that a file cannot be read as something else.
-WARP_MAP_SHAPE_SCHEMA = 2
+WARP_MAP_SHAPE_SCHEMA = 3
+SCENE_SAMPLE_POLICY = "clamp centre then apply warp_taps_<frame-id>.bin (TAP2)"
 WARP_MAP_FORMAT = {
     "format": "R32G32_FLOAT",
     "dtype": "float32-le",
@@ -116,6 +118,83 @@ def load_scene_field(
     if not np.isfinite(field).all():
         raise ValueError(f"scene field contains non-finite values: {path}")
     return field
+
+
+_TAP_HEADER = struct.Struct("<4sIIQ10I")
+_TAP = np.dtype([("pixel", "<u4"), ("u", "<f4"), ("v", "<f4"), ("weight", "<f4")])
+# Centre-row sides, soft edge, upper/lower (centre and sides), cubic detail.
+_TAP_LIMITS = (0.5, 0.5, 1.0, 1.0, 0.5, 0.5, 1.0, 0.5, 0.5, 1.0)
+LINEAR_TAPS = (0, 1, 3, 4, 5, 6, 7, 8)
+
+
+def load_scene_taps(path: str | os.PathLike[str], shape: dict[str, Any], frame_id: int,
+                    *, centre_map: np.ndarray | None = None):
+    """Split verified packed sample lists into left/right eye-local pixel indices."""
+    with open(path, "rb") as stream:
+        header = stream.read(_TAP_HEADER.size)
+        if len(header) != _TAP_HEADER.size:
+            raise ValueError("truncated scene sample header")
+        tag, width, height, frame, *counts = _TAP_HEADER.unpack(header)
+        if (tag != b"TAP2" or frame != frame_id or width != shape["width"] or height != shape["height"]
+                or not width or width % 2 or not height or any(n > width * height for n in counts)
+                or os.fstat(stream.fileno()).st_size != _TAP_HEADER.size + sum(counts) * _TAP.itemsize):
+            raise ValueError("scene samples have the wrong frame, size or layout")
+        eyes = ([], [])
+        eye_width = width // 2
+        for kind, (count, limit) in enumerate(zip(counts, _TAP_LIMITS, strict=True)):
+            taps = np.fromfile(stream, dtype=_TAP, count=count)
+            pixel, u, v, weight = (taps[name] for name in _TAP.names)
+            if (len(taps) != count or (count and pixel[-1] >= width * height)
+                    or np.any(pixel[1:] <= pixel[:-1])
+                    or not np.all((u >= 0) & (u <= 1) & (v >= 0) & (v <= 1))
+                    or not np.all((weight > 0) & (weight <= limit + 1e-6))):
+                raise ValueError("invalid scene sample location, ordering or weight")
+            if kind == 9 and count:
+                # Every cubic record must have a full 4x4 source footprint at
+                # the geometric centre, never a second search for texture.
+                for axis, uv in enumerate((u, v)):
+                    size = shape[("source_width", "source_height")[axis]]
+                    cell = np.floor(uv * size - 0.5)
+                    if np.any((cell < 1) | (cell + 2 >= size)):
+                        raise ValueError("cubic scene sample outside source support")
+                    if centre_map is not None:
+                        centre = centre_map.reshape(-1, 2)[pixel, axis]
+                        if not np.all(np.abs(centre - uv) * size <= 0.02):
+                            raise ValueError("cubic scene sample differs from the centre map")
+            row, col = np.divmod(pixel, width)
+            for eye, groups in enumerate(eyes):
+                selected = (col >= eye_width) == bool(eye)
+                local = taps[selected]
+                local["pixel"] = row[selected] * eye_width + col[selected] % eye_width
+                groups.append(local)
+        for groups in eyes:
+            linear = np.concatenate([groups[k] for k in LINEAR_TAPS])
+            if not linear.size:
+                continue
+            # Compact the sparse indices before summing. A malformed header
+            # cannot force an allocation the size of the declared canvas.
+            pixels, index = np.unique(linear["pixel"], return_inverse=True)
+            if np.any(np.bincount(index.ravel(), weights=linear["weight"]) > 1.0 + 1e-6):
+                raise ValueError("scene sample weights exceed unit coverage")
+            cubic = groups[9]["pixel"]
+            matches = np.searchsorted(cubic, pixels)
+            inside = matches < cubic.size
+            if np.any(cubic[matches[inside]] == pixels[inside]):
+                raise ValueError("cubic scene sample overlaps linear extras")
+        return eyes
+
+
+def taps_for_mapping(path: str | os.PathLike[str], shape: dict[str, Any]):
+    """Resolve the mandatory companion of a current harness map in report and oracle tools."""
+    if shape.get("live_sample") != SCENE_SAMPLE_POLICY:
+        if "warp_taps_" in str(shape.get("live_sample", "")):
+            raise ValueError("unsupported scene sample evidence, rerun the harness")
+        return (None, None)
+    match = re.fullmatch(r"warp_map_(\d+)\.f32", os.path.basename(path))
+    if not match:
+        raise ValueError("a composed reference needs a numbered warp map")
+    token = match.group(1)
+    return load_scene_taps(os.path.join(os.path.dirname(path), f"warp_taps_{token}.bin"), shape, int(token))
 
 
 def load_warp_mapping(path: str | os.PathLike[str], shape: dict[str, Any]) -> np.ndarray:

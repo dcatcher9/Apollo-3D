@@ -32,6 +32,126 @@ namespace {
     EXPECT_EQ(parsed->screen_rect, (video_dom::rect_t {29, 203, 1802, 1201}));
   }
 
+  TEST(VideoDomClientProtocol, VerifiedClientBoundsAndClippingBelongToTheGeometry) {
+    const std::string head = "SUNSHINE_VIDEO_DOM_V3\t1\tok\t123\t456\t7\t8\t10\t20\t500\t300\t41";
+    const auto parse = [&](std::string suffix) { return video_dom::detail::parse_protocol_record(head + suffix); };
+    const auto record = parse("\t-10\t-4\t600\t400\t1");
+    ASSERT_TRUE(record);
+    EXPECT_TRUE(record->clipped);
+    EXPECT_EQ(record->media_id, 41);
+    EXPECT_EQ(record->browser_client, (video_dom::rect_t {-10, -4, 600, 400}));
+    for (const auto suffix : {"", "\t0\t0\t600\t400", "\t0\t0\t600\t400\t2", "\t0\t0\t600\t400\t1\t1",
+                              "\t12\t0\t600\t400\t1", "\t0\t0\t480\t400\t0", "\t0\t0\t600\t2147483648\t0"}) {
+      EXPECT_FALSE(parse(suffix)) << suffix;
+    }
+    const std::string full = "SUNSHINE_VIDEO_DOM_V3\t1\tok-fullscreen\t123\t456\t7\t8\t0\t0\t3840\t2160\t41";
+    EXPECT_TRUE(video_dom::detail::parse_protocol_record(full + "\t0\t0\t3840\t2160\t0"));
+    EXPECT_FALSE(video_dom::detail::parse_protocol_record(full + "\t0\t0\t3840\t2160\t1"));
+    EXPECT_FALSE(video_dom::detail::parse_protocol_record(full + "\t0\t0\t3900\t2160\t0"));
+    const std::string ia2 = "SUNSHINE_VIDEO_DOM_V3\t2\tok\t123\t456\t-7\t-8\t10\t20\t500\t300\tia2\t0\t0\t600\t400\t1";
+    const auto accessible = video_dom::detail::parse_protocol_record(ia2);
+    ASSERT_TRUE(accessible);
+    EXPECT_FALSE(accessible->media_id);
+    EXPECT_TRUE(accessible->clipped);
+    EXPECT_EQ(accessible->browser_client, (video_dom::rect_t {0, 0, 600, 400}));
+    EXPECT_FALSE(video_dom::detail::parse_protocol_record(
+      "SUNSHINE_VIDEO_DOM_V3\t2\tbuffering\t123\t456\t-7\t-8\t10\t20\t500\t300\tia2\t0\t0\t600\t400\t1"));
+    EXPECT_FALSE(video_dom::detail::parse_protocol_record(
+      "SUNSHINE_VIDEO_DOM_V3\t2\tok\t123\t456\t-7\t-8\t10\t20\t500\t300\t1\t0\t0\t600\t400\t1"));
+    const auto start = std::chrono::steady_clock::now();
+    video_dom::snapshot_t first {
+      .status = video_dom::status_e::ok, .window = 123, .process_id = 456,
+      .document_id = 7, .video_id = 8, .screen_rect = record->screen_rect,
+      .received_at = start, .geometry_valid_since = start, .media_id = 41,
+      .browser_client = record->browser_client, .clipped = true,
+    };
+    const auto since = [&]() { return video_dom::detail::continued_geometry_valid_since(&first, *record, start + 1s); };
+    EXPECT_EQ(since(), start);
+    first.clipped = false;
+    EXPECT_EQ(since(), start + 1s);
+    first.clipped = true;
+    ++first.browser_client.right;
+    EXPECT_EQ(since(), start + 1s);
+  }
+
+  TEST(VideoDomClientProtocol, VisibleMediaMustBelongToTheReportedPlayerAndReadyClip) {
+    using video_dom::detail::parse_protocol_record;
+    const std::string head = "SUNSHINE_VIDEO_DOM_V4\t8\tok\t123\t456\t7\t8\t-900\t40\t-200\t490\t";
+    const std::string client = "\t-960\t0\t0\t540\t1";
+    const std::string picture = "\t-900\t114\t-200\t460";
+    const auto p = parse_protocol_record(head + "41" + client + picture);
+    ASSERT_TRUE(p);
+    EXPECT_TRUE(p->clipped);
+    EXPECT_EQ(p->screen_rect, (video_dom::rect_t {-900, 40, -200, 490}));
+    EXPECT_EQ(p->active_picture, (video_dom::rect_t {-900, 114, -200, 460}));
+    for (const auto *media : {"0", "ia2"}) {
+      EXPECT_FALSE(parse_protocol_record(head + media + client + picture));
+    }
+    for (const auto *invalid : {"", "\t-900\t114\t-200", "\t-900\t114\t-200\t460\t1",
+                                "\t-901\t114\t-200\t460", "\t-900\t39\t-200\t460",
+                                "\t-900\t114\t-199\t460", "\t-900\t114\t-200\t491",
+                                "\t-900\t114\t-900\t460", "\t-900\t114\t-200\t114",
+                                "\t-2147483649\t114\t-200\t460"}) {
+      EXPECT_FALSE(parse_protocol_record(head + "41" + client + invalid)) << invalid;
+    }
+    const auto full = parse_protocol_record(
+      "SUNSHINE_VIDEO_DOM_V4\t9\tok-fullscreen\t123\t456\t7\t8\t0\t0\t3840\t2160\t41"
+      "\t0\t0\t3840\t2160\t0\t0\t257\t3840\t1905");
+    ASSERT_TRUE(full);
+    EXPECT_EQ(full->active_picture, (video_dom::rect_t {0, 257, 3840, 1905}));
+  }
+
+  TEST(VideoDomClientProtocol, NewFitIsCausalWithoutStartingANewClip) {
+    const auto start = std::chrono::steady_clock::now() - 100ms;
+    const auto now = start + 50ms;
+    video_dom::snapshot_t previous {
+      .status = video_dom::status_e::ok, .window = 123, .process_id = 456,
+      .document_id = 7, .video_id = 8, .screen_rect = {0, 0, 960, 540},
+      .received_at = start, .geometry_valid_since = start, .media_id = 41, .media_valid_since = start,
+      .browser_client = {0, 0, 960, 540}, .active_picture = {0, 64, 960, 476},
+    };
+    auto p = video_dom::detail::parse_protocol_record(
+      "SUNSHINE_VIDEO_DOM_V4\t9\tok\t123\t456\t7\t8\t0\t0\t960\t540\t41"
+      "\t0\t0\t960\t540\t0\t0\t64\t960\t476");
+    ASSERT_TRUE(p);
+    using video_dom::detail::continued_geometry_valid_since;
+    EXPECT_EQ(continued_geometry_valid_since(&previous, *p, now), start);
+    p->active_picture = previous.screen_rect;
+    EXPECT_EQ(continued_geometry_valid_since(&previous, *p, now), now);
+    EXPECT_EQ(video_dom::detail::continued_media_valid_since(&previous, *p, now), start);
+    previous.geometry_valid_since = now;
+    previous.received_at = now;
+    previous.active_picture = p->active_picture;
+    EXPECT_FALSE(video_dom::detail::usable_for_content(previous, now - 1ms, now));
+    EXPECT_TRUE(video_dom::detail::usable_for_content(previous, now, now));
+    p->active_picture = {};
+    EXPECT_EQ(continued_geometry_valid_since(&previous, *p, now + 1ms), now + 1ms);
+  }
+
+  TEST(VideoDomClientProtocol, IdenticalPictureAfterHeartbeatTimeoutNeedsFreshPixels) {
+    const auto start = std::chrono::steady_clock::time_point {10s};
+    const auto record = video_dom::detail::parse_protocol_record(
+      "SUNSHINE_VIDEO_DOM_V4\t9\tok-fullscreen\t123\t456\t7\t8\t0\t0\t960\t540\t41"
+      "\t0\t0\t960\t540\t0\t0\t64\t960\t476");
+    ASSERT_TRUE(record);
+    video_dom::snapshot_t previous {
+      .status = record->status, .window = record->window, .process_id = record->process_id,
+      .document_id = record->document_id, .video_id = record->video_id, .screen_rect = record->screen_rect,
+      .received_at = start, .geometry_valid_since = start, .media_id = record->media_id, .media_valid_since = start,
+      .browser_client = record->browser_client, .active_picture = record->active_picture,
+    };
+    using video_dom::detail::continued_geometry_valid_since;
+    EXPECT_EQ(continued_geometry_valid_since(&previous, *record, start + 2500ms), start);
+    const auto resumed = start + 2501ms;
+    auto current = previous;
+    current.received_at = resumed;
+    current.geometry_valid_since = continued_geometry_valid_since(&previous, *record, resumed);
+    EXPECT_EQ(current.geometry_valid_since, resumed);
+    EXPECT_FALSE(video_dom::detail::usable_for_content(current, resumed - 1ms, resumed));
+    EXPECT_TRUE(video_dom::detail::usable_for_content(current, resumed, resumed));
+    EXPECT_EQ(continued_geometry_valid_since(&current, *record, resumed + 100ms), resumed);
+  }
+
   TEST(VideoDomClientProtocol, ClipChangesPreserveOnlyContinuousPlayerGeometry) {
     const std::string prefix = "SUNSHINE_VIDEO_DOM_V2\t1\tok\t123\t456\t7\t8\t10\t20\t500\t300";
     for (const auto suffix : {"", "\t-1", "\t1\t2", "\t2147483648"}) {

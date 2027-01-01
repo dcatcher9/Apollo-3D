@@ -62,6 +62,8 @@ namespace platf::dxgi {
     constexpr UINT letter_slot = 8u;
     constexpr UINT letter_count = UINT(std::tuple_size_v<decltype(command.letters)>);
     context->PSSetShaderResources(letter_slot, letter_count, command.letters.data());
+    static_assert(host_sbs_soft_edge_slot == letter_slot + letter_count);
+    context->PSSetShaderResources(host_sbs_soft_edge_slot, 1u, &command.soft_edges);
     ID3D11Buffer *constants[] {command.geometry_constants, command.subtitle_constants};
     context->PSSetConstantBuffers(2u, 2u, constants);
     if (command.observe_bound_draw) {
@@ -81,6 +83,7 @@ namespace platf::dxgi {
     context->PSSetShaderResources(0u, resource_count, null_resources.data());
     context->PSSetShaderResources(eye::rows_pixel_slot, 2u, null_resources.data());
     context->PSSetShaderResources(letter_slot, letter_count, null_resources.data());
+    context->PSSetShaderResources(host_sbs_soft_edge_slot, 1u, null_resources.data());
     context->PSSetConstantBuffers(3u, 1u, null_constants.data());
     return true;
   }

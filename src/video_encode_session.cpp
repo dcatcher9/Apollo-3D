@@ -43,6 +43,10 @@ namespace video {
     return device->needs_conversion_poll();
   }
 
+  bool nvenc_encode_session_t::depth_edit_pending() const {
+    return device->depth_edit_pending();
+  }
+
   bool nvenc_encode_session_t::advance_pending_conversion(const std::chrono::steady_clock::time_point deadline) {
     return device->advance_pending_conversion(deadline);
   }

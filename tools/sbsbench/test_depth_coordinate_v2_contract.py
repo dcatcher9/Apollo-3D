@@ -59,6 +59,8 @@ class DepthCoordinateV2ContractTests(unittest.TestCase):
                 ("selected_map", {"schema": 2}),
                 ("selected_map", {"selector": "a-second-lookup"}),
                 ("selected_map", {"sample_policy": "nearest-pixel"}),
+                ("selected_map", {"sample_policy":
+                                  "native-bilinear-centre-and-covered-sides-then-soft-edge-blend-before-letters"}),
                 ("final_parallax", {"schema": 4}),
                 ("final_parallax", {"invalid_policy": "keep-the-last-field"}),
                 ("final_parallax", {"diagnostic": True})):

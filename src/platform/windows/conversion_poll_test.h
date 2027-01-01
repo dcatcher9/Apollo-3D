@@ -23,6 +23,13 @@ namespace platf::dxgi::testing {
     ready,
   };
 
+  enum class revoked_completion_e {
+    none,
+    full_source,
+    inset_picture,
+    cropped_video,
+  };
+
   // Only existing scalar owners are configured. No estimator/device/context is created.
   struct conversion_poll_inputs_t {
     video::sbs_mode_e mode = video::SBS_AI;
@@ -36,6 +43,7 @@ namespace platf::dxgi::testing {
     bool stream_gamma_conversion_pending = false;
     // Disengaged selects Windows default. Engaged selects gamma2.2 with due/future white query.
     std::optional<bool> white_query_due;
+    revoked_completion_e revoked_completion = revoked_completion_e::none;
   };
 
   struct conversion_poll_snapshot_t {
@@ -49,6 +57,9 @@ namespace platf::dxgi::testing {
     bool device_present = false;
     bool context_present = false;
     std::uint32_t model_status_reads = 0;
+    bool completion_rejected = false;
+    bool immediate_retry = false;
+    bool force_full_source = false;
   };
 
   /** Calls the actual d3d_base_encode_device::needs_conversion_poll on an uninitialized owner.

@@ -50,8 +50,10 @@ picture's own letters over the finished scene, each text at one depth. The
 output place of an eye exactly one origin. Invalid or unauthenticated scene geometry renders flat.
 
 On Desktop Duplication, a fresh exact matched-frame rectangle may replace full-frame analysis with
-one source rectangle. The unique largest fully contained `<video>` in the foreground Chrome or Edge
-document has priority; otherwise the foreground top-level root client may authorize the crop. The
+one source rectangle. A verified visible `<video>` in the active Chrome or Edge document
+has priority. Registered players, explicitly enabled Host 3D apps and host-converted games
+can also use their visible client or confirmed content child. Ordinary apps retain full-desktop
+depth through dragging and release. The
 rectangle is addressed directly inside the complete matched capture and fitted without cropping
 or stretching into a centered integer content rectangle in the current authenticated tensor.
 Edge-replicated synthetic padding is
@@ -74,7 +76,7 @@ The complete implementation contract is in [Host SBS pipeline](host-sbs.md).
 
 - No control beside the two numbers, no depth curve that follows the single picture, no plane
   anchored to a guessed main subject.
-- No damage-driven ROI selection, image-tracked ROI, background-window/tab ROI, or second-inference
+- No damage-driven ROI selection, image-tracked ROI, hidden-tab ROI, or second-inference
   ROI. The foreground window-region route replaces that frame's full analysis with at most one
   causally attributed crop. DDup damage can only retain an independently authorized exact route;
   it cannot create or alter one.
@@ -107,11 +109,11 @@ the text mask's band, although the fused map copies the complete raw padded tupl
 
 ### Foreground window-region ROI boundary
 
-The ROI is intentionally narrow in geometry and timing: Desktop Duplication, one current foreground
-root, a client on the currently captured identity-oriented output, and an exact causally
-matched frame. A valid Chromium semantic `<video>` wins; otherwise the whole foreground client is
-eligible without application classification. Paused Chromium video is supported because selection
-follows DOM identity rather than playback activity. Desktop or shell focus, hidden/minimized/cloaked
+Desktop Duplication uses one selected root on the captured identity-oriented output and one
+causally matched frame. The host keeps an uncovered browser video, player or game after focus
+moves, including a paused video. It checks the selected picture against higher windows and
+rechecks after the copy. An overlap confined to the sidebar can withdraw the whole-client
+fallback without withdrawing the video. Covered, hidden, minimized, cloaked
 or excluded windows, stale geometry, WGC, unauthenticated tensor geometry, and spanning or
 other-monitor rectangles use full-frame V2, as does a client more than slightly off the monitor.
 The route does not switch outputs. The small overhang whose visible part is still analysed, and
@@ -369,6 +371,9 @@ with five seconds of a static image; the [pipeline contract](host-sbs.md) owns t
 
 - Enter and leave both window-region ROI authorities, including Chromium priority, and acquire and
   release a structural content child.
+- Move focus from a playing video to the desktop and to a side-by-side app. Verify that the
+  video crop and depth history continue. Cover only the sidebar, then the video, and remove
+  the obstruction without refocusing. Check native players and host-converted games too.
 - Move a same-sized foreground window without changing its content, then resize it across an
   analysis-domain boundary and switch between Chromium-video and foreground-client authority.
   Pure translation must not reacquire the camera; an analysis-domain change must reset state

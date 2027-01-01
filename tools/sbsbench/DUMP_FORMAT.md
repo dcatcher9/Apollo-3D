@@ -43,7 +43,7 @@ These are there when there was something to record:
 | File | When | Contents | Numbers |
 |---|---|---|---|
 | `warp_map.f32` | The extra map pass ran. Always for a window | [The place in the source](#map-of-the-draw) that each pixel of `sbs.png` shows | 2 float32 per pixel |
-| `warp_mask.png` | Together with `warp_map.f32` | Red: the place lies beside the picture. Green: letter | |
+| `warp_mask.png` | Together with `warp_map.f32` | Red marks samples beside the picture. Green is letter coverage. Blue is exterior video coverage. | |
 | `window_region.json` | A window was observed. Always for a window | [The window](#analysis-domains-and-window-provenance) | |
 | `text_identity.u32` | The picture was looked at for text, even if it has none | Which observation the text mask belongs to | 32 uint32 |
 | `text_band.rgba16f` | As above | The rows the mask was made from, as display colours | 4 float16 per pixel |
@@ -139,6 +139,16 @@ eye's picture. In front of the screen it is negative for the left eye and positi
 The map is that of the scene. Letters lie over it at their own place. The green of `warp_mask.png`
 says how much of a pixel is letter, the red is 255 where `x` lies beside the picture.
 
+For video with `renderer.video_picture_uv`, blue records projected video coverage
+outside the visible image. It is the average of four rotated subpixel areas, rounded
+to eight bits. At each tap the area comes from the distance to the picture edges before
+clamping the colour lookup. An exterior centre can therefore have some coverage even
+when it projects outside the video. The rest of the pixel shows the unchanged desktop.
+At unrounded coverage of at least one half the map names the clamped centre projection.
+Otherwise it names the desktop. The centre cannot reconstruct the four colour samples
+at a cut. Exclude mixed pixels from single-surface disparity comparisons. Blue is zero
+inside the image and for draws without a video rectangle.
+
 `warp_map_contract` (schema `4`) in the manifest gives `width` and `height`, `eye_width` and
 `eye_height`, `source_width` and `source_height`, `content_scale_x` and `content_scale_y`, `dtype`,
 `layout` and `channels` (`source_x`, `source_y`). Without a map it has only `available: false`,
@@ -147,7 +157,7 @@ says how much of a pixel is letter, the red is 255 where `x` lies beside the pic
 ## Analysis domains and window provenance
 
 The network is shown the whole captured picture or a window in it: a video in a browser or the
-program in front. `depth_input_region.json` (schema `5`) says which. A rectangle has `left`, `top`,
+program in front. `depth_input_region.json` (schema `6`) says which. A rectangle has `left`, `top`,
 `right` and `bottom`; the last two are the first column and row outside it. A size has `width` and
 `height`.
 
@@ -156,8 +166,19 @@ program in front. `depth_input_region.json` (schema `5`) says which. A rectangle
 | `mode` | `full-source` or `window-region` |
 | `coordinate_space` | `source_extent_px`, the size of the source; `inference_rect_px`, the part that was analysed, in pixels of the source; `semantic_rect_px`, the window as it was observed, or `null` |
 | `analysis` | `tensor_extent_px` (`W x H`) and `tensor_content_rect_px`, the picture's cells inside it; `padded_area_fraction`; `analysis_generation`, 0 for the whole source and never 0 for a window; `input_domain_reset`; and in words how the picture was fitted |
-| `renderer` | `full_source_parallax_scale` turns a shift into a share of the whole source's width. `outside` says how the page around a window follows it, `null` for the whole source. `inverse_iterations` is the most reads of one lookup |
+| `renderer` | `full_source_parallax_scale` turns a shift into a share of the whole source's width. `outside` says how the page around a window follows it, `null` for the whole source. `inverse_iterations` is the limit of 14 steps in the horizontal inverse search |
 | `authorization` | Who named the window, or `null` |
+
+The optional `renderer.video_picture_uv` lists normalized full-source left, top, right and
+bottom bounds of the visible image. It may occur in either analysis mode. `outside` still
+describes the underlying horizontal field. The final lookup also applies the
+[visible video rules](../../docs/host-sbs.md#visible-video-and-its-surround).
+
+The reader also accepts schema `5` with its recorded limit of 13 and, for video,
+its original sampling description. These labels do not identify the exact projection
+used by earlier shaders. Some applied a foreground test, so a schema `5` mask cannot
+certify that all projected video area was painted. Package, contract and shader identity
+checks still apply.
 
 A window is never stretched or cut. It is fitted into the field in the middle, and what is left
 over above and below, or on both sides, is padding. The padding repeats the picture's edge for the
@@ -238,11 +259,18 @@ the identity is 0.
 
 ### Actual scene draw observation
 
-`actual_draw_evidence.json` (schema `4`) lists what the draw had bound just before it ran. It is
+`actual_draw_evidence.json` (schema `5`) lists what the draw had bound just before it ran. It is
 evidence only. When nothing could be observed, `captured` is `false` and `unavailable_reason` says
 why. `program` is `ordinary-v2`, `focus-v2`, `flat-identity`, `other-observed-draw` or
 `not-observed`. `binding_roles` says which file was bound where. Sizes are those of the analysed
 picture.
+
+The `soft_edges` observation is null for an uncaptured draw. On a captured draw
+`t12_bound` records the actual scene binding. The texture's `width`, `height` and
+`mip_levels` describe that view. `white_nits` records the verified prepass white level
+and can be null. A reader can still parse schema `4`, which lacks this observation.
+That compatibility does not waive any version or shader identity check. A live dump
+does not contain the offline harness's per-frame sparse sample lists.
 
 `conversion_frame` is the number of the draw. `model_frame` and `observation_us` are the frame whose
 colours it showed and that frame's time. `colour_key` repeats these three, with the time in
@@ -255,11 +283,16 @@ nanoseconds, and adds the colour mode as in `b3`. Addresses only tell objects of
 | `letter_ink.u8` | `t9` | How much of a pixel is letter, 255 is all of it | uint8, width x height |
 | `letter_behind.bin` | `t10` | The colour that stands in where letters were, multiplied by its fourth number: how much of the pixel is replaced | width x height, `R8G8B8A8_UNORM` as display colours, or `R16G16B16A16_FLOAT` when the source is linear |
 | `letter_shifts.f32` | `t11` | How far a text is moved, in pixels: left eye `x`, `y`, right eye `x`, `y`. Row `k - 1` is text number `k`; rows of numbers that the map does not have mean nothing | float32, `shape` in its entry |
-| `actual_geometry_constants.u32` | `b2` | `content_fit`, 1 for a window, 0, the window's rectangle as shares of the source, all float32; then its cells in the field, uint32 | 48 bytes |
+| `actual_geometry_constants.u32` | `b2` | Eight float32 values for the two content scales, window flag, reserved zero and normalized analysis rectangle. Four uint32 values for the window's cells in the field (zero for full source). Four float32 values for `video_picture_uv`, or four zeroes when absent | 64 bytes |
 | `actual_subtitle_constants.u32` | `b3` | 1 when text is on; the colour mode, 0 `srgb`, 1 `linear_sdr`, 2 `scrgb_hdr`; `analysis_generation`; left, top, width and height of the analysed part | 8 uint32 |
 
 A picture without text binds none of `t8` to `t11`. The entry of a file that is not there has an
 empty `sha256`, a `byte_count` of 0 and an `unavailable_reason`.
+
+When the host recorded `b2`, the reader compares its bytes with the content fit, analysis
+and all four picture coordinates. Schema `5` of `depth_input_region.json` also allows a
+48-byte buffer without the last four floats when there is no video rectangle. An unavailable
+observation supplies no independent evidence of the bound coordinates.
 
 ### Focus subtitle diagnostics
 
@@ -358,6 +391,11 @@ fields alike.
 7. a trace that is there is complete and its decoded form agrees with the ring;
 8. the map of the draw follows from the fields, within 0.02 pixels of the source and within 0.002
    outside a video's window, and the red of `warp_mask.png` follows from the map.
+
+For schema `6` video the reader checks blue at each exterior pixel, including zero, against
+the four projected tap areas within rounding bounds. It checks the dominant origin in the
+map separately. Where quantization leaves the half-coverage decision ambiguous, either
+the desktop or the clamped centre projection can be valid.
 
 It does not repeat the depth formula: whether the fields are right for this depth is a matter of the
 native tests and of the [evaluation](README.md).

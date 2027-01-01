@@ -32,8 +32,10 @@ import numpy as np
 
 try:
     from . import sbs_interocular_metrics as _registration
+    from .sbsbench_image_ops import _compose_scene_samples
 except ImportError:  # Direct execution from tools/sbsbench.
     import sbs_interocular_metrics as _registration
+    from sbsbench_image_ops import _compose_scene_samples
 
 
 _LUMA = np.asarray((0.2126, 0.7152, 0.0722), dtype=np.float32)
@@ -85,7 +87,7 @@ def _as_rgb(image, name):
     return value
 
 
-def _sample_source(source, places):
+def _sample_source(source, places, taps=None):
     """Bilinearly sample raw source RGB at places x, y that run 0 to 1 over the source."""
     places = np.asarray(places, dtype=np.float32)
     source_height, source_width = source.shape[:2]
@@ -99,7 +101,10 @@ def _sample_source(source, places):
     fy = (y - y0)[..., None]
     top = (1.0 - fx) * source[y0, x0] + fx * source[y0, x1]
     bottom = (1.0 - fx) * source[y1, x0] + fx * source[y1, x1]
-    return ((1.0 - fy) * top + fy * bottom).astype(np.float32)
+    expected = ((1.0 - fy) * top + fy * bottom).astype(np.float32)
+    if taps is not None:
+        _compose_scene_samples(expected, source, None, taps)
+    return expected
 
 
 def _apply_sample_transform(image, transform, expected_shape):
@@ -207,10 +212,10 @@ def _split_hole_masks(warp_mask, eye_shape):
 
 
 def _registered_evidence(source, eye, source_places, shape, width, height,
-                         source_sample_transform, hole_mask):
+                         source_sample_transform, hole_mask, taps):
     """The eye, what its map says it must show, the source rows it shows, and where they are known."""
     expected_eye = _apply_sample_transform(
-        _sample_source(source, source_places), source_sample_transform, eye.shape)
+        _sample_source(source, source_places, taps), source_sample_transform, eye.shape)
     channels = [eye, expected_eye, source_places[..., 1:]]
     if hole_mask is not None:
         channels.append(hole_mask[..., None])
@@ -251,7 +256,7 @@ def _erode_support(mask, radius):
 
 def prepare_interocular_evidence(
         source_rgb, left_rgb, right_rgb, map_left, map_right, shape, *,
-        warp_mask=None, source_sample_transform=None,
+        warp_mask=None, source_sample_transform=None, scene_taps=(None, None),
         max_analysis_width=640, max_analysis_height=360):
     """Register both rendered eyes and their exact references once.
 
@@ -279,10 +284,10 @@ def prepare_interocular_evidence(
     analysis_height = max(12, int(round(source.shape[0] * analysis_scale)))
     registered_left, expected_left, rows_left, valid_left = _registered_evidence(
         source, left, map_left, shape, analysis_width, analysis_height,
-        source_sample_transform, hole_left)
+        source_sample_transform, hole_left, scene_taps[0])
     registered_right, expected_right, rows_right, valid_right = _registered_evidence(
         source, right, map_right, shape, analysis_width, analysis_height,
-        source_sample_transform, hole_right)
+        source_sample_transform, hole_right, scene_taps[1])
     reference = _apply_sample_transform(
         _sample_source(source, _reference_places(rows_left, rows_right)),
         source_sample_transform, (analysis_height, analysis_width, 3))
@@ -425,7 +430,7 @@ def _localized_burden(values, weights, support, visibility_floor, max_components
 
 def measure_interocular_phase_chroma(
         source_rgb, left_rgb, right_rgb, map_left, map_right, shape, *,
-        warp_mask=None, source_sample_transform=None,
+        warp_mask=None, source_sample_transform=None, scene_taps=(None, None),
         max_analysis_width=640, max_analysis_height=360, min_phase_pixels=128,
         return_maps=False):
     """Measure phase/orientation conflict between synthesized eyes.
@@ -449,7 +454,7 @@ def measure_interocular_phase_chroma(
     """
     prepared = prepare_interocular_evidence(
         source_rgb, left_rgb, right_rgb, map_left, map_right, shape,
-        warp_mask=warp_mask, source_sample_transform=source_sample_transform,
+        warp_mask=warp_mask, source_sample_transform=source_sample_transform, scene_taps=scene_taps,
         max_analysis_width=max_analysis_width,
         max_analysis_height=max_analysis_height)
     return measure_interocular_phase_chroma_prepared(

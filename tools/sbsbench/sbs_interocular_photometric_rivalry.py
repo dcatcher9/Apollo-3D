@@ -93,7 +93,7 @@ def _localized_burden(values, weights, support, visibility_floor, max_components
 
 def measure_interocular_photometric_rivalry(
         source_rgb, left_rgb, right_rgb, map_left, map_right, shape, *,
-        warp_mask=None, source_sample_transform=None,
+        warp_mask=None, source_sample_transform=None, scene_taps=(None, None),
         max_analysis_width=640, max_analysis_height=360, min_pixels=256,
         return_maps=False):
     """Measure source-relative exposure and colour-gain disagreement between SBS eyes.
@@ -105,7 +105,7 @@ def measure_interocular_photometric_rivalry(
     """
     prepared = _exact.prepare_interocular_evidence(
         source_rgb, left_rgb, right_rgb, map_left, map_right, shape,
-        warp_mask=warp_mask, source_sample_transform=source_sample_transform,
+        warp_mask=warp_mask, source_sample_transform=source_sample_transform, scene_taps=scene_taps,
         max_analysis_width=max_analysis_width,
         max_analysis_height=max_analysis_height)
     return measure_interocular_photometric_rivalry_prepared(

@@ -19,6 +19,7 @@ cbuffer DepthFieldPicture : register(b0) {
     uint2 clock;          // time of this picture in microseconds, low and high word
     float in_front;       // nearest things in front of the screen, % of the width, both eyes together
     float behind;         // far end behind the screen, % of the width, both eyes together
+    float4 picture_inset; // visible margins relative to the analysis, left/top/right/bottom
 };
 
 // Mirrors depth_field::grid_constants_t.

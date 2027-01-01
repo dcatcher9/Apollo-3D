@@ -115,14 +115,92 @@ namespace host_sbs_test {
     double u, v;
   };
 
+  inline double draw_smoothstep(double low, double high, double value) {
+    const double t = std::clamp((value - low) / (high - low), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+  }
+
+  struct draw_half_row_t {
+    double lookup_v, colour_v, weight;
+  };
+
+  /** Each half keeps its colour centroid. A large local shift change pulls only the
+   * displacement lookup towards the corresponding field row, with that row's weight. */
+  inline std::array<draw_half_row_t, 2> draw_half_rows(const draw_fields_t &fields, const models::host_sbs_v2_geometry_t &geometry,
+                                                       draw_rows_t rows, double source_u, double v, double pixel_height, int eye_sign) {
+    const double w = fields.content[2] - fields.content[0], h = fields.content[3] - fields.content[1];
+    const bool page = geometry.video_roi_active != 0.0f;
+    const double left = page ? geometry.video_roi_left : 0.0;
+    const double across = (page ? geometry.video_roi_right : 1.0) - left;
+    const double pitch = (page ? geometry.video_roi_bottom - geometry.video_roi_top : 1.0) / h;
+    const double column = std::clamp((source_u - left) * w / across - 0.5, 0.0, w - 1.0);
+    const double first = std::min(std::floor(column), w - 2.0);
+    const auto index = (rows.upper + (eye_sign > 0 ? fields.height : 0u)) * fields.width + fields.content[0] + std::size_t(first);
+    const auto change = [&](std::size_t i) {
+      return (double(fields.eyes[i + fields.width]) - fields.eyes[i]) * w;
+    };
+    const double step = std::abs(std::lerp(change(index), change(index + 1u), column - first));
+    constexpr double threshold = models::depth_coordinate_v2::row_step_cells;
+    const double separate = draw_smoothstep(threshold, 2.0 * threshold, step);
+    std::array<draw_half_row_t, 2> halves;
+    for (unsigned i = 0; i < halves.size(); ++i) {
+      const double centroid = (i - 0.5) * 0.5 * pixel_height;
+      const double lookup = std::lerp(centroid, (i - rows.share) * pitch, separate);
+      halves[i] = {v + lookup, v + centroid, std::lerp(0.5, i ? rows.share : 1.0 - rows.share, separate)};
+    }
+    return halves;
+  }
+
+  /** Horizontal shift at a cell after interpolating the two source rows. */
+  inline auto draw_cell_shift(const draw_fields_t &fields, const models::host_sbs_v2_geometry_t &geometry, double v, int eye_sign) {
+    namespace v2 = models::depth_coordinate_v2;
+    const bool page = geometry.video_roi_active != 0.0f;
+    const double top = page ? geometry.video_roi_top : 0.0;
+    const double y = (v - top) / ((page ? geometry.video_roi_bottom : 1.0) - top);
+    const double w = fields.content[2] - fields.content[0], h = fields.content[3] - fields.content[1];
+    const auto rows = find_draw_rows(fields, geometry, v);
+    const double lost_down = page ? double(v2::vertical_shift_cells) * h / w * std::max({-y, y - 1.0, 0.0}) : 0.0;
+    return [=, &fields](const double c) {
+      const auto column = std::size_t(std::clamp(double(fields.content[0]) + c, 0.0, fields.width - 1.0));
+      const auto left_index = rows.upper * fields.width + column;
+      const auto right_index = left_index + std::size_t {fields.height} * fields.width;
+      const auto index = eye_sign > 0 ? right_index : left_index;
+      const double above = fields.eyes[index], below = fields.eyes[index + fields.width];
+      const double value = std::lerp(above, below, rows.share);
+      const double lost = page ? double(v2::seen_slope) * std::max({-(c + 0.5), c + 0.5 - w, 0.0}) / w + lost_down : 0.0;
+      return std::copysign(std::max(std::abs(value) - lost, 0.0), value);
+    };
+  }
+
+  /** Project every segment forward to locate occlusions independently of the inverse shader walk. */
+  inline std::vector<double> projected_cuts(const draw_fields_t &fields, const models::host_sbs_v2_geometry_t &geometry, double v, int eye_sign) {
+    const bool page = geometry.video_roi_active != 0.0f;
+    const double left = page ? geometry.video_roi_left : 0.0;
+    const double across = (page ? geometry.video_roi_right : 1.0) - left;
+    const auto w = fields.content[2] - fields.content[0];
+    const auto shift = draw_cell_shift(fields, geometry, v, eye_sign);
+    std::vector<double> cuts;
+    double previous = 0.5 / w - eye_sign * shift(0.0);
+    bool covered = false;
+    for (unsigned column = 1; column < w; ++column) {
+      const double next = (column + 0.5) / w - eye_sign * shift(column);
+      const bool collapsed = std::abs(next - previous) * w <= 1.0e-3;
+      if (collapsed && !covered) {
+        cuts.push_back(left + previous * across);
+      }
+      previous = next;
+      covered = collapsed;
+    }
+    return cuts;
+  }
+
   /**
    * The place of the source that one eye shows at `u`, `v`, all 0..1 over the source: the point with
-   * out(x) = x - eye_sign * shift(x), found by halving. Of two rows far apart the closer one alone
-   * counts; at the ends of such a step there can be several of these points, and `drawn` is the
-   * answer where it is one. Beside a video in a page the shift of the video's edge fades out at the
-   * contract's slopes.
+   * out(x) = x - eye_sign * shift(x), found by halving. Linear interpolation of the two
+   * projected rows preserves their ordering. Beside a video in a page the shift of the
+   * video's edge fades out at the contract's slopes.
    */
-  inline draw_place_t find_draw_place(const draw_fields_t &fields, const models::host_sbs_v2_geometry_t &geometry, const double u, const double v, const int eye_sign, const std::optional<double> drawn = std::nullopt) {
+  inline draw_place_t find_draw_place(const draw_fields_t &fields, const models::host_sbs_v2_geometry_t &geometry, const double u, const double v, const int eye_sign) {
     namespace v2 = models::depth_coordinate_v2;
     const bool page = geometry.video_roi_active != 0.0f;
     const double left = page ? geometry.video_roi_left : 0.0, top = page ? geometry.video_roi_top : 0.0;
@@ -130,17 +208,7 @@ namespace host_sbs_test {
     const double w = fields.content[2] - fields.content[0], h = fields.content[3] - fields.content[1];
     const double x = (u - left) / across, y = (v - top) / down;
 
-    const auto rows = find_draw_rows(fields, geometry, v);
-    const double lost_down = page ? double(v2::vertical_shift_cells) * h / w * std::max({-y, y - 1.0, 0.0}) : 0.0;
-    const auto cell = [&](const double c) {
-      const auto column = std::size_t(std::clamp(double(fields.content[0]) + c, 0.0, fields.width - 1.0));
-      const auto index = (rows.upper + (eye_sign > 0 ? fields.height : 0u)) * fields.width + column;
-      const double above = fields.eyes[index], below = fields.eyes[index + fields.width];
-      const double closer = std::clamp(std::abs(below - above) * w / v2::row_step_cells - 1.0, 0.0, 1.0);
-      const double value = std::lerp(above, below, std::lerp(rows.share, std::nearbyint(rows.share), closer));
-      const double lost = page ? double(v2::seen_slope) * std::max({-(c + 0.5), c + 0.5 - w, 0.0}) / w + lost_down : 0.0;
-      return std::copysign(std::max(std::abs(value) - lost, 0.0), value);
-    };
+    const auto cell = draw_cell_shift(fields, geometry, v, eye_sign);
     const auto shift = [&](const double place) {
       const double c = place * w - 0.5, first = std::floor(c);
       return std::lerp(cell(first), cell(first + 1.0), c - first);
@@ -149,18 +217,9 @@ namespace host_sbs_test {
       return place - eye_sign * shift(place) < x;
     };
     double low = x - 1.1 * v2::shift_limit, high = x + 1.1 * v2::shift_limit;
-    bool rising = true;
-    if (drawn) {
-      const double at = (*drawn - left) / across, reach = 1.0e-4 / across;
-      if (shown_before(at - reach) != shown_before(at + reach)) {
-        low = at - reach;
-        high = at + reach;
-        rising = shown_before(low);
-      }
-    }
     for (int step = 0; step < 50; ++step) {
       const double middle = 0.5 * (low + high);
-      (shown_before(middle) == rising ? low : high) = middle;
+      (shown_before(middle) ? low : high) = middle;
     }
     const double origin = 0.5 * (low + high);
 

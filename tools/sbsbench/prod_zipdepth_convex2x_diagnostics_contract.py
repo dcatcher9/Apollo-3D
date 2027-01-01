@@ -24,8 +24,8 @@ except ImportError:  # Direct execution from tools/sbsbench.
     import prod_zipdepth_convex2x as convex2x_contract  # type: ignore
 
 
-EVALUATOR_SCHEMA = 40
-HARNESS_CONTRACT_SCHEMA = 24
+EVALUATOR_SCHEMA = 42
+HARNESS_CONTRACT_SCHEMA = 26
 SIDECAR_SCHEMA = 2
 MANIFEST_SCHEMA = 2
 BINDING = (

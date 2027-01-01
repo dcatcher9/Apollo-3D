@@ -15,9 +15,9 @@
  * The passes are laid out once for a picture area and then only replayed. Within a stage those that
  * do not need each other stand side by side, and the card then works on them at the same time.
  *
- * Shapes, pull and height are solved from nothing on every picture. What lives on is the kept depth
- * with a small copy of the picture it belongs to, the pull and the height that were used last on
- * every fourth cell, one state record and the picture before on 48 x 27 points.
+ * Shapes and placement start from scratch on each solve. Only the scene stage carries
+ * history between observations: depth, the matching grey and signed change per tile,
+ * the range and cut state, and a small picture for cut detection.
  */
 #pragma once
 
@@ -59,8 +59,6 @@ namespace models::host_sbs_depth_field {
     pull_equation,
     pull_coarser,
     pull_system,
-    pull_wide,
-    pull_steady,
     height_pool,
     height_links,
     height_rows,
@@ -101,8 +99,6 @@ namespace models::host_sbs_depth_field {
     {"depth_field_pull_cs.hlsl", "equation_main"},
     {"depth_field_pull_cs.hlsl", "coarser_main"},
     {"depth_field_pull_cs.hlsl", "system_main"},
-    {"depth_field_pull_cs.hlsl", "wide_main"},
-    {"depth_field_pull_cs.hlsl", "steady_main"},
     {"depth_field_height_cs.hlsl", "pool_main"},
     {"depth_field_height_cs.hlsl", "links_main"},
     {"depth_field_height_cs.hlsl", "rows_main"},
@@ -163,13 +159,14 @@ namespace models::host_sbs_depth_field {
     std::uint64_t timestamp_us = 0;
     float in_front = 5.0f;  ///< % of the picture's width, both eyes together
     float behind = 0.0f;
+    std::array<float, 4> picture_inset {};  ///< Left, top, right, bottom margins as shares of the analysis width or height.
   };
 
   /** A picture whose fate only the GPU knows. Both views are of buffers with the near-identical layout. */
   struct decision_t {
     ID3D11UnorderedAccessView *infer = nullptr;
     ID3D11UnorderedAccessView *remap = nullptr;
-    bool new_setting = false;  ///< the setting has changed: redo the depth even if the last one goes on
+    bool new_setting = false;  ///< Lay out kept depth again if the setting or visible margins changed.
   };
 
   /** Borrowed until the next configure(). */

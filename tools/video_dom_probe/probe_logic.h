@@ -297,6 +297,7 @@ namespace video_dom_probe {
   struct video_path_t {
     std::vector<long> children;
     std::size_t document_depth {};
+    bool sole_windowed_player {};  // Established by a complete census only.
   };
 
   struct tab_hint_t {
@@ -354,6 +355,61 @@ namespace video_dom_probe {
 
   private:
     std::vector<tab_hint_t> entries_;
+  };
+
+  // A scroll can remove the entire player from the accessibility tree. Keep
+  // one address in that document for a short time. No COM object or video
+  // rectangle survives, and it cannot be used on a tab or window switch.
+  struct scroll_lookup_t {
+    using clock = std::chrono::steady_clock;
+    tab_hint_t hint;
+    std::uint64_t generation {};
+    clock::time_point expires {};
+    clock::time_point next_attempt {};
+    std::optional<std::uint64_t> last_activity;
+
+    bool arm(const tab_hint_t &previous, std::uint64_t epoch, std::uint64_t activity_before_scan, clock::time_point now) {
+      if (!previous.path.sole_windowed_player || previous.fullscreen) {
+        *this = {};
+        return false;
+      }
+      hint = previous;
+      hint.viewport = {};
+      generation = epoch;
+      expires = now + std::chrono::seconds {5};
+      next_attempt = now;
+      last_activity = activity_before_scan;
+      return true;
+    }
+
+    [[nodiscard]] bool active(std::uint64_t epoch, clock::time_point now) const noexcept {
+      return hint.window && generation == epoch && now < expires;
+    }
+
+    // A live walk that sees another player must finish ranking the whole page.
+    void observe_candidate(long document, long video) noexcept {
+      if (!remembered_selection_survives_census(hint.document, hint.video, document, video)) *this = {};
+    }
+
+    [[nodiscard]] bool due(std::uint64_t epoch, std::uint64_t activity, clock::time_point now) {
+      if (!active(epoch, now)) {
+        *this = {};
+        return false;
+      }
+      if (last_activity == activity || now < next_attempt) return false;
+      last_activity = activity;
+      next_attempt = now + std::chrono::milliseconds {200};
+      return true;
+    }
+
+    [[nodiscard]] bool same_root(std::uintptr_t window, std::uint32_t pid, rect_t client) const noexcept {
+      return hint.window && window == hint.window && pid == hint.process && client == hint.client;
+    }
+
+    [[nodiscard]] bool matches(long document, long video, rect_t client, rect_t viewport, bool fullscreen) const noexcept {
+      return hint.window && !fullscreen && hint.document == document && hint.video == video &&
+             hint.client == client && rect_valid(viewport);
+    }
   };
 
   // Chromium reports S_FALSE for empty bounds. Only a settled subdocument can be
@@ -625,6 +681,15 @@ namespace video_dom_probe {
     bool fullscreen_available {};
   };
 
+  [[nodiscard]] inline bool needs_player_resample(
+    const video_candidate_t &candidate, long document, long verified_document,
+    long verified_video, rect_t verified_element, rect_t verified_viewport
+  ) noexcept {
+    return document == verified_document && candidate.unique_id == verified_video &&
+           (!candidate.available || candidate.element_rect != verified_element ||
+            candidate.visible_rect != verified_viewport);
+  }
+
   [[nodiscard]] inline constexpr bool fullscreen_semantic_available(
     bool video_state_available,
     bool has_owning_document,
@@ -642,6 +707,13 @@ namespace video_dom_probe {
     clipped_strip,
   };
 
+  // Restaging reads one retained player. A subsequent whole-page audit can find
+  // smaller videos as well. Both rankings grant the same windowed authority to
+  // the winner, whose identity and exact bounds are checked separately.
+  [[nodiscard]] inline constexpr selection_reason_e semantic_selection_reason(selection_reason_e reason) noexcept {
+    return reason == selection_reason_e::largest ? selection_reason_e::single : reason;
+  }
+
   struct selection_t {
     std::optional<std::size_t> index;
     selection_reason_e reason {selection_reason_e::none};
@@ -649,6 +721,27 @@ namespace video_dom_probe {
     // element may still qualify via document clipping in an ordinary browser.
     std::optional<std::size_t> undersized_winner {};
     std::optional<std::size_t> clipped_winner {};
+  };
+
+  // Scrolling can take a verified player out of view during a long census.
+  // Permit one prompt follow-up on activity in that document. The negative
+  // result still clears the published document, so further empty scans back off.
+  struct census_schedule_t {
+    std::chrono::milliseconds on_activity {3000};
+
+    [[nodiscard]] static census_schedule_t after_negative(
+      selection_reason_e reason, long published_document, std::span<const long> inspected_documents
+    ) noexcept {
+      if ((reason == selection_reason_e::none || reason == selection_reason_e::clipped_strip) && published_document &&
+          std::find(inspected_documents.begin(), inspected_documents.end(), published_document) != inspected_documents.end()) {
+        return {std::chrono::milliseconds {200}};
+      }
+      return {};
+    }
+
+    [[nodiscard]] std::chrono::milliseconds delay(bool activity) const noexcept {
+      return activity ? on_activity : std::chrono::seconds {15};
+    }
   };
 
   [[nodiscard]] inline bool selection_can_stage_provisional(

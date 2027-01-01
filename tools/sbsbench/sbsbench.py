@@ -68,11 +68,12 @@ import sbs_warp_shear_metrics  # noqa: E402
 from sbsbench_io import (  # noqa: E402,F401
     CURRENT_REQUIRED_GT_KEYS, WARP_MAP_FORMAT, WARP_MAP_SHAPE_SCHEMA, depth_flow_evidence_requirements,
     depth_ends, indexed_files, load_binary_source_mask, load_depth, load_gray, load_rgb, load_scene_field,
-    load_warp_mapping, predecessor_frame_id, rgb_luma, scene_field_layout, split_eyes,
+    SCENE_SAMPLE_POLICY, load_scene_taps, load_warp_mapping, predecessor_frame_id, rgb_luma, scene_field_layout,
+    split_eyes, taps_for_mapping,
 )
 from sbsbench_image_ops import (  # noqa: E402,F401
     MIN_DEPTH_STEP, REF_EW, _box3, _hdr_preview_rgb, _hopen, _largest_component_pct, _linear_to_srgb,
-    _local_mean, _sample_rgb_uv, _sample_scalar_uv, _shift_x_edge, _srgb_to_linear, dilate2d, eye_scale,
+    _compose_scene_samples, _local_mean, _sample_rgb_uv, _sample_scalar_uv, _shift_x_edge, _srgb_to_linear, dilate2d, eye_scale,
     hdilate, hdist_x, resize_mask_conservative, silhouette_edges, translation_residual, weighted_pct,
     weighted_pcts,
 )
@@ -599,12 +600,14 @@ def static_jitter_maps(
         *,
         geometry: dict[str, Any] | None = None,
         prev_mapping: np.ndarray | None = None,
+        prev_taps=(None, None),
+        source_rgb_pair: tuple[np.ndarray, np.ndarray] | None = None,
         mapping: np.ndarray | None = None,
         mapping_shape: dict[str, Any] | None = None) -> tuple[list[np.ndarray], np.ndarray, float]:
     """Return signed-source-conditioned magnitudes, common support and eligible fraction.
 
-    Hold the previous source coordinates fixed while measuring source change. Sampling each
-    time at its own coordinates would also cancel motion introduced by the warp itself.
+    Hold the previous source coordinates and blend weights fixed while measuring source
+    change. Updating either with the picture would hide changes introduced by the warp.
     """
     eh, ew = left.shape
     if src.shape != prev_src.shape or any(
@@ -647,7 +650,11 @@ def static_jitter_maps(
                 stable &= ((eye_u >= x0 / sw) & (eye_u < x1 / sw)
                            & (eye_v >= y0 / sh) & (eye_v < y1 / sh)
                            & stable_source[row, column])
+        if (mapping_shape.get("live_sample") == SCENE_SAMPLE_POLICY
+                and any(taps is None for taps in prev_taps)):
+            raise ValueError("static jitter requires the previous scene samples for both eyes")
         delta = src - prev_src
+        source_pair = source_rgb_pair if source_rgb_pair is not None else (src, prev_src)
         residuals = [np.zeros_like(left, dtype=np.float32) for _ in range(2)]
         # Only sample eligible locations. Bound the temporary bilinear gather arrays even
         # on high-resolution, entirely static clips.
@@ -656,11 +663,18 @@ def static_jitter_maps(
             if not rows.size:
                 continue
             rows += start
-            for out, current, previous, places in zip(
-                    residuals, (left, right), (prev_left, prev_right), split_eyes(prev_mapping)):
-                change = _sample_scalar_uv(delta, *places[rows, cols].T)
-                out[rows, cols] = np.abs(
-                    (current[rows, cols] - previous[rows, cols]) - change) * 255.0
+            for out, places in zip(residuals, split_eyes(prev_mapping)):
+                out[rows, cols] = _sample_scalar_uv(delta, *places[rows, cols].T)
+        for out, current, previous, taps in zip(
+                residuals, (left, right), (prev_left, prev_right), prev_taps, strict=True):
+            if taps is not None:
+                _compose_scene_samples(out, delta, None, taps, source_pair=source_pair)
+            # Keep the same support as the geometry check. Colour samples do not
+            # create or erase correspondences at an occluding edge.
+            for start in range(0, eh, 64):
+                block = slice(start, start + 64)
+                out[block] = np.abs((current[block] - previous[block]) - out[block]) * 255.0
+            out[~stable] = 0.0
     support = np.count_nonzero(stable) / max(1, np.count_nonzero(content))
     return residuals, stable, support
 
@@ -677,6 +691,8 @@ def static_region_jitter(
         *,
         geometry: dict[str, Any] | None = None,
         prev_mapping: np.ndarray | None = None,
+        prev_taps=(None, None),
+        source_rgb_pair: tuple[np.ndarray, np.ndarray] | None = None,
         mapping: np.ndarray | None = None,
         mapping_shape: dict[str, Any] | None = None) -> tuple[float | None, float]:
     """Worst-eye temporal change over source regions that did not move.
@@ -691,7 +707,9 @@ def static_region_jitter(
     """
     residuals, stable, support = static_jitter_maps(
         left, right, prev_left, prev_right, src, prev_src, motion_threshold,
-        geometry=geometry, prev_mapping=prev_mapping, mapping=mapping, mapping_shape=mapping_shape)
+        geometry=geometry, prev_mapping=prev_mapping, prev_taps=prev_taps,
+        source_rgb_pair=source_rgb_pair,
+        mapping=mapping, mapping_shape=mapping_shape)
     if support < min_support or not stable.any():
         return None, support
     return max(float(np.percentile(values[stable], 95)) for values in residuals), support
@@ -988,7 +1006,8 @@ def measure_seq_frame(
         scene_field: np.ndarray | None = None,
         asked_depth: tuple[float, float] | None = None,
         subtitle_region: np.ndarray | None = None,
-        subtitle_overlay_mask: np.ndarray | None = None) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
+        subtitle_overlay_mask: np.ndarray | None = None,
+        scene_taps=(None, None)) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
     """Spatial metrics for one harness SBS frame and its authenticated sidecars.
 
     ``depth`` is the network's depth and is compared with ground truth. ``scene_field`` is what the
@@ -1037,9 +1056,9 @@ def measure_seq_frame(
     if src_gray is not None:
         if warp_mapping is not None:
             expected_left = _exact_expected_source_luma(
-                left.shape, src_gray, map_left, warp_mapping_shape, src_rgb=src_rgb)
+                left.shape, src_gray, map_left, warp_mapping_shape, src_rgb=src_rgb, taps=scene_taps[0])
             expected_right = _exact_expected_source_luma(
-                right.shape, src_gray, map_right, warp_mapping_shape, src_rgb=src_rgb)
+                right.shape, src_gray, map_right, warp_mapping_shape, src_rgb=src_rgb, taps=scene_taps[1])
             lm = exact_source_relative_metrics(
                 left, src_gray, map_left, warp_mapping_shape,
                 eye_rgb=left_rgb if src_rgb is not None else None, src_rgb=src_rgb,
@@ -1094,7 +1113,7 @@ def measure_seq_frame(
                 interocular_evidence = (
                     sbs_interocular_phase_chroma.prepare_interocular_evidence(
                         src_rgb, left_rgb, right_rgb, map_left, map_right,
-                        warp_mapping_shape, warp_mask=warp_mask))
+                        warp_mapping_shape, warp_mask=warp_mask, scene_taps=scene_taps))
                 phase_chroma = (
                     sbs_interocular_phase_chroma
                     .measure_interocular_phase_chroma_prepared(interocular_evidence))
@@ -1231,6 +1250,8 @@ def _measure_sequence_spatial_job(job):
             job["sbs_path"], depth, src, gt_depth, job["gt_kind"],
             gt_depth_valid=gt_valid, warp_mask=warp_mask,
             warp_mapping=warp_mapping, warp_mapping_shape=job["mapping_shape"],
+            scene_taps=(load_scene_taps(job["taps_path"], job["mapping_shape"], frame_id)
+                        if job.get("taps_path") else (None, None)),
             src_rgb=src_rgb, compact=job["compact"], scene_field=scene_field,
             asked_depth=job.get("asked_depth"),
             subtitle_region=subtitle_region, subtitle_overlay_mask=subtitle_overlay_mask)
@@ -1361,6 +1382,7 @@ def measure_sequence(
         raise ValueError(
             f"warp-mask/SBS frame-id mismatch: missing mask={missing_mask}, extra mask={extra_mask}")
     mapping_by_id = indexed_files(os.path.join(seq_dir, "warp_map_*.f32"), "warp_map_")
+    taps_by_id = indexed_files(os.path.join(seq_dir, "warp_taps_*.bin"), "warp_taps_")
     mapping_shape = None
     if mapping_by_id:
         missing_mapping = sorted(set(frame_ids) - set(mapping_by_id))
@@ -1377,6 +1399,9 @@ def measure_sequence(
             raise ValueError(f"invalid warp-map shape contract {shape_path}: {exc}") from exc
     elif os.path.exists(os.path.join(seq_dir, "warp_map_shape.json")):
         raise ValueError("warp-map shape contract exists without frame maps")
+    if taps_by_id or (mapping_shape and mapping_shape.get("live_sample") == SCENE_SAMPLE_POLICY):
+        if not mapping_by_id or set(taps_by_id) != set(frame_ids):
+            raise ValueError("scene sample/SBS frame-id mismatch")
     gt_by_id = indexed_files(
         os.path.join(frames_dir, "gt_depth", "frame_*.*"), "frame_") if frames_dir else {}
     if gt_by_id and set(gt_by_id) != set(frame_ids):
@@ -1494,6 +1519,7 @@ def measure_sequence(
             if require_subtitle_tight_mask or require_subtitle_oracle else None),
         "warp_mask_path": mask_by_id.get(frame_id),
         "warp_mapping_path": mapping_by_id.get(frame_id),
+        "taps_path": taps_by_id.get(frame_id),
         "mapping_shape": mapping_shape,
         "gt_kind": gt_kind,
         "compact": compact,
@@ -1520,7 +1546,8 @@ def measure_sequence(
     state_by_id = indexed_files(os.path.join(seq_dir, "v2_state_*.json"), "v2_state_")
     if state_by_id and set(state_by_id) != set(frame_ids):
         raise ValueError("depth-state/SBS frame-id mismatch")
-    prev_left = prev_right = prev_src = prev_gt_depth = prev_gt_valid = prev_mapping = None
+    prev_left = prev_right = prev_src = prev_src_rgb = prev_gt_depth = prev_gt_valid = prev_mapping = None
+    prev_taps = (None, None)
     if len(frame_ids) > 1:
         for row, frame_id in zip(rows, frame_ids):
             sbs = rgb_luma(load_rgb(sbs_by_id[frame_id]))
@@ -1530,8 +1557,8 @@ def measure_sequence(
             # already measured depth for every frame above.
             depth = (load_depth(depth_by_id[frame_id])
                      if frame_id in depth_by_id and gt_by_id else None)
-            src = (rgb_luma(load_rgb(src_by_id[frame_id]))
-                   if frame_id in src_by_id else None)
+            src_rgb = load_rgb(src_by_id[frame_id]) if frame_id in src_by_id else None
+            src = rgb_luma(src_rgb) if src_rgb is not None else None
             mapping = (load_warp_mapping(mapping_by_id[frame_id], mapping_shape)
                        if src is not None and mapping_by_id else None)
             gt_depth = load_depth(gt_by_id[frame_id]) if frame_id in gt_by_id else None
@@ -1560,7 +1587,9 @@ def measure_sequence(
                     jitter, support = static_region_jitter(
                         left, right, prev_left, prev_right, src, prev_src,
                         geometry=clip_meta.get("preparation_geometry"),
-                        prev_mapping=prev_mapping, mapping=mapping, mapping_shape=mapping_shape)
+                        prev_mapping=prev_mapping, prev_taps=prev_taps,
+                        source_rgb_pair=(src_rgb, prev_src_rgb),
+                        mapping=mapping, mapping_shape=mapping_shape)
                     row["static_support"] = support
                     if support >= TEMPORAL_MIN_SUPPORT:
                         transition_counts["static_applicable_transition_count"] += 1
@@ -1606,7 +1635,9 @@ def measure_sequence(
                         transition_counts["gt_depth_lag_measured_transition_count"] += 1
             prev_left, prev_right = left, right
             prev_mapping = mapping
-            prev_src, prev_gt_depth = src, gt_depth
+            prev_taps = (load_scene_taps(taps_by_id[frame_id], mapping_shape, frame_id)
+                         if mapping is not None and frame_id in taps_by_id else (None, None))
+            prev_src, prev_src_rgb, prev_gt_depth = src, src_rgb, gt_depth
             prev_gt_valid = gt_valid
             if track_surfaces:
                 previous_field, previous_truth = field, truth

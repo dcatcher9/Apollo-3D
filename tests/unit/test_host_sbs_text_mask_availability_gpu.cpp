@@ -177,6 +177,7 @@ namespace {
     ComPtr<ID3D11ShaderResourceView> source;
 
     void exercise_video_profiles(bool with_mask);
+    void exercise_prepared_profiles(bool with_mask);
 
     void SetUp() override {
       const auto *enabled = std::getenv("APOLLO_RUN_TENSORRT_TESTS");
@@ -373,6 +374,141 @@ TEST_F(TensorRtTextMaskAvailabilityGpuTest, VideoProfilesRetireOldRootAndPublish
 
 TEST_F(TensorRtTextMaskAvailabilityGpuTest, PackagedMaskFollowsVideoProfileTransitions) {
   exercise_video_profiles(true);
+}
+
+// Run alone in a fresh process for first-use timings. Record the values for comparison
+// without making a functional test depend on driver version, clocks or system load.
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, PreparedDepthPublishesEveryWindowProfile) {
+  exercise_prepared_profiles(false);
+}
+
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, PreparedDepthAndTextPublishEveryWindowProfile) {
+  exercise_prepared_profiles(true);
+}
+
+void TensorRtTextMaskAvailabilityGpuTest::exercise_prepared_profiles(bool with_mask) {
+  using clock = std::chrono::steady_clock;
+  const auto root = with_mask ? std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets" : assets.path;
+  const auto &calibration = v2::model_calibrations.front();
+  const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
+  const auto started = clock::now();
+  ASSERT_TRUE(models::prepare_tensorrt_model(root, model, {}));
+  RecordProperty("prepare_ms", std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - started).count()));
+  if (with_mask) {
+    const auto mask_started = clock::now();
+    ASSERT_TRUE(models::prepare_text_mask_tensorrt_model(root, {}));
+    RecordProperty("prepare_mask_ms", std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - mask_started).count()));
+  }
+  models::video_depth_estimator target(device, context, root, config::video_t::sbs_t {}, model);
+  ASSERT_TRUE(target.is_valid());
+  if (with_mask) {
+    std::string error;
+    const models::text_protection_configuration_t protection {(root / "shaders" / "directx").string()};
+    ASSERT_TRUE(target.configure_text_protection(protection, error)) << error;
+  }
+  const auto mode = with_mask ? models::depth_optional_work_mode_e::ordinary :
+                                models::depth_optional_work_mode_e::disable_subtitle;
+  std::uint64_t frame = 0;
+  for (const auto shape : models::prod_zipdepth_convex2x::fixed_profile_shapes) {
+    ++frame;
+    SCOPED_TRACE(frame);
+    // Every high grid is divisible by four. Use its exact aspect inside the fixture.
+    const models::depth_source_rect_t rect {0u, 0u, shape.width / 4u, shape.height / 4u};
+    const auto plan = models::plan_host_sbs_v2_adaptive_video_region(rect, width, height);
+    ASSERT_TRUE(plan);
+    const models::depth_input_region_t region {
+      width, height, rect.left, rect.top, rect.right, rect.bottom, plan->tensor_content,
+      1u, models::depth_analysis_authority_e::chromium_video
+    };
+    const auto deadline = clock::now() + std::chrono::seconds {5};
+    while (!target.can_accept_frame() && !target.has_terminal_failure() && clock::now() < deadline) {
+      std::this_thread::yield();
+    }
+    ASSERT_TRUE(target.can_accept_frame());
+    const auto before = clock::now();
+    const auto sent = target.estimate_depth(source.Get(), models::input_color_space::srgb, frame, true, region,
+      mode, {.observation_timestamp_us = frame * 33333u}, 1u);
+    const auto submit_us = std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - before).count();
+    RecordProperty("submit_us_" + std::to_string(shape.width) + "x" + std::to_string(shape.height), std::to_string(submit_us));
+    ASSERT_TRUE(sent.submission.inference_enqueued);
+    const auto completed = target.finish_pending_depth_for_evaluation();
+    ASSERT_TRUE(models::parallax_v2_result_is_authenticated(completed.observation));
+    EXPECT_EQ(completed.observation.completed_frame_id, frame);
+    EXPECT_EQ(completed.observation.raw_width, shape.width);
+    EXPECT_EQ(completed.observation.raw_height, shape.height);
+    EXPECT_EQ(models::subtitle_evidence_is_exact_frame(completed.observation), with_mask);
+    if (with_mask) {
+      const auto mask = models::text_mask_shape_for(region.width(), region.height());
+      EXPECT_EQ(completed.observation.text_mask_width, static_cast<UINT>(mask.width));
+      EXPECT_EQ(completed.observation.text_mask_height, static_cast<UINT>(mask.height));
+    }
+    ASSERT_FALSE(target.has_terminal_failure());
+  }
+}
+
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, LivePreparationUpgradesAnIdleDirectContextOnce) {
+  namespace pool = models::tensorrt_engine_pool;
+  const auto &calibration = v2::model_calibrations.front();
+  const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
+  {
+    models::video_depth_estimator target(device, context, assets.path, config::video_t::sbs_t {}, model);
+    ASSERT_TRUE(target.is_valid());
+  }
+  const auto find_depth_context = [](bool prepared) -> nvinfer1::IExecutionContext * {
+    std::lock_guard lock(pool::g_trt_mutex);
+    for (const auto &[key, slot] : pool::g_engines) {
+      if (slot.io_kind == models::prod_zipdepth_convex2x::engine_io_e::production_dav2_zipdepth_convex2x &&
+          !slot.context_pool.empty()) {
+        EXPECT_EQ(slot.context_pool.size(), 1u);
+        EXPECT_EQ(slot.context_accounting.warmed(), 1u);
+        if (prepared) {
+          EXPECT_TRUE(slot.live_profiles_warmed.contains(slot.context_pool.back()));
+        }
+        return slot.context_pool.back();
+      }
+    }
+    return nullptr;
+  };
+  const auto *direct = find_depth_context(false);
+  ASSERT_NE(direct, nullptr);
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_TRUE(models::prepare_tensorrt_model(assets.path, model, {}));
+    EXPECT_EQ(find_depth_context(true), direct);
+  }
+}
+
+TEST_F(TensorRtTextMaskAvailabilityGpuTest, LiveMaskPreparationUpgradesTheReturnedDirectContextOnce) {
+  namespace pool = models::tensorrt_engine_pool;
+  const auto root = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets";
+  const auto &calibration = v2::model_calibrations.front();
+  const config::depth_model_info model {std::string {calibration.depth_model}, std::string {calibration.depth_model_url}};
+  {
+    models::video_depth_estimator direct(device, context, root, config::video_t::sbs_t {}, model);
+    ASSERT_TRUE(direct.is_valid());
+    std::string error;
+    ASSERT_TRUE(direct.configure_text_protection({(root / "shaders" / "directx").string()}, error)) << error;
+  }
+  auto &api = cuda_driver_api::get();
+  CUdevice adapter = -1;
+  ASSERT_TRUE(pool::cuda_device_for_d3d(api, device.Get(), adapter));
+  pool::engine_artifact artifact;
+  ASSERT_TRUE(pool::ensure_text_mask_tensorrt_engine_for_device(root, api, adapter, artifact));
+  const auto key = std::to_string(adapter) + ":" + artifact.name;
+  const auto mask_context = [&](bool prepared) -> nvinfer1::IExecutionContext * {
+    std::lock_guard lock(pool::g_trt_mutex);
+    const auto &slot = pool::g_engines.at(key);
+    if (slot.context_pool.empty()) return nullptr;
+    if (prepared) {
+      EXPECT_TRUE(slot.live_profiles_warmed.contains(slot.context_pool.back()));
+    }
+    return slot.context_pool.back();
+  };
+  const auto *direct = mask_context(false);
+  ASSERT_NE(direct, nullptr);
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_TRUE(models::prepare_text_mask_tensorrt_model(root, {}));
+    EXPECT_EQ(mask_context(true), direct);
+  }
 }
 
 TEST_F(TensorRtTextMaskAvailabilityGpuTest, OverBudgetSquareCannotStartAProfileOrPoisonTheNextFrame) {

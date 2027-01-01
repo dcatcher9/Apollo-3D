@@ -152,11 +152,14 @@ namespace platf::dxgi {
   void host_sbs_authority_tracker_t::reset() {
     depth_analysis_generation_tracker = {};
     foreground_window_tracker.reset();
+    native_hint = {};
+    client_visible_since.reset();
     live_window_authority.reset();
     live_foreground_region.reset();
     live_browser_authority.reset();
     withdrawn_browser.reset();
     browser_settle_until = {};
+    browser_revealing = false;
     live_browser_authority_epoch = 0u;
     subtitle_context_ = {};
     waiting_for_browser_geometry = false;
@@ -166,8 +169,9 @@ namespace platf::dxgi {
     last_subtitle_admission_diagnostic_at = {};
     video_player_registry_ready_observed = false;
     interactive_move_size_observed = false;
-    browser_roi_not_before = {};
+    browser_move = {};
     last_window_region.reset();
+    last_video_picture = {};
     last_window_region_observer_status.reset();
     last_window_region_mapping_status.reset();
   }
@@ -204,6 +208,38 @@ namespace platf::dxgi {
            );
   }
 
+  video_dom::normalized_rect_t host_sbs_authority_tracker_t::observation_t::video_picture_for(
+    const sbs_debug::window_region_snapshot &region,
+    const models::host_subtitle_context::kind_e kind
+  ) const noexcept {
+    const bool browser = region.authority_kind == sbs_debug::window_region_authority_kind_e::chromium_video;
+    if (!browser && kind != models::host_subtitle_context::kind_e::registered_video_player) {
+      return {};
+    }
+    // The authenticated player itself is the fallback for accessibility,
+    // older extensions and registered players. Never infer edges from colour.
+    video_dom::rect_t pixels {region.left, region.top, region.right, region.bottom};
+    if (browser && browser_authority && browser_authority->active_picture != video_dom::rect_t {}) {
+      if (!capture_target || !capture_target->identity_orientation) return {};
+      const auto &desktop = capture_target->screen_rect;
+      const auto mapped = video_dom::map_screen_rect_to_capture(
+        browser_authority->active_picture,
+        {desktop.left, desktop.top, desktop.right, desktop.bottom},
+        region.source_width, region.source_height);
+      if (!mapped) return {};
+      pixels = mapped.capture_pixels;
+      if (pixels.left < region.left || pixels.top < region.top ||
+          pixels.right > region.right || pixels.bottom > region.bottom) return {};
+    }
+    const auto width = static_cast<float>(region.source_width);
+    const auto height = static_cast<float>(region.source_height);
+    if (width <= 0 || height <= 0 ||
+        (pixels.left == 0 && pixels.top == 0 && pixels.right == region.source_width && pixels.bottom == region.source_height)) {
+      return {};
+    }
+    return {pixels.left / width, pixels.top / height, pixels.right / width, pixels.bottom / height};
+  }
+
   void host_sbs_authority_tracker_t::attribute_window_generations(
     host_sbs_region_attribution_t &attribution,
     const observation_t &matched_authority
@@ -224,6 +260,9 @@ namespace platf::dxgi {
             sbs_debug::window_region_authority_kind_e::chromium_video ?
         matched_authority.browser_authority_epoch :
         0u;
+    attribution.video_picture = attribution.live_window_authority_generation != 0u ?
+      matched_authority.video_picture_for(*attribution.window_region, subtitle_context_.kind()) :
+      video_dom::normalized_rect_t {};
     if (attribution.live_browser_authority_generation != 0u && video_dom_lease) {
       if (matched_authority.browser_authority) {
         attribution.live_browser_screen_left =
@@ -272,6 +311,10 @@ namespace platf::dxgi {
     bool sampling_for_attribution
   ) {
     if (test_context) {
+      // The native pacing fixture uses a real registry and substitutes only the
+      // picture identity. Consume the ready edge just as a live observation does,
+      // or every control wake looks like a new registry discovery.
+      video_player_registry_ready_observed = inputs.registry && inputs.registry->ready();
       if (source_desc.Width != test_context->width || source_desc.Height != test_context->height || !test_context->instance) {
         subtitle_context_.update({});
       } else {
@@ -284,22 +327,71 @@ namespace platf::dxgi {
       live_browser_authority.reset(); live_browser_authority_epoch = 0u;
       withdrawn_browser.reset();
       browser_settle_until = {};
+      browser_revealing = false;
       interactive_move_size_observed = false;
+      native_hint = {};
+      browser_move = {};
       return {};
     }
     auto *const display = inputs.display;
     effects_t effects;
     foreground_window::snapshot_t observed;
+    // Use the same immutable report to choose the visible picture and later to
+    // attribute the captured pixels. A refreshed report is a new observation.
+    auto browser_snapshot = latest_browser_snapshot();
+    bool video_only = false;
     if (content_timestamp) {
-      // The picture in front: the game or player stays the root while its own dialog is in
-      // front of it, as it does where a text game's own text is taken (text_game_text.cpp).
-      const auto observation = revalidate_expected ?
-                                 foreground_window::sample_picture_root_after_copy(
-                                   *revalidate_expected
-                                 ) :
-                                 foreground_window::sample_picture_root();
-      observed = foreground_window_tracker.update(observation);
+      const auto screen = display ? display->screen_rect() : RECT {};
+      const foreground_window::rect_t output {screen.left, screen.top, screen.right, screen.bottom};
+      auto native = native_hint;
+      if (!native.window && live_foreground_region &&
+          inputs.selects_native_picture(*live_foreground_region, subtitle_context_.key())) {
+        native = {live_foreground_region->window, live_foreground_region->process_id};
+      }
+      auto preferred = native;
+      foreground_window::picture_target_t native_fallback;
+      if (revalidate_expected) {
+        preferred = {revalidate_expected->window, revalidate_expected->process_id};
+      } else if (inputs.converted_game.window) {
+        preferred = inputs.converted_game;
+      }
+      if (!inputs.converted_game.window && output.valid() && browser_key(browser_snapshot) &&
+          (!revalidate_expected || (preferred.window == browser_snapshot->window &&
+                                    preferred.process_id == browser_snapshot->process_id))) {
+        const auto mapped = video_dom::map_screen_rect_to_capture(
+          browser_snapshot->screen_rect, {output.left, output.top, output.right, output.bottom},
+          source_desc.Width, source_desc.Height, video_dom::rotation_e::identity);
+        if (mapped) {
+          const auto &box = mapped.capture_pixels;
+          if (!revalidate_expected && preferred.window != browser_snapshot->window) {
+            native_fallback = preferred;
+          }
+          preferred = {browser_snapshot->window, browser_snapshot->process_id,
+                       {box.left + output.left, box.top + output.top, box.right + output.left, box.bottom + output.top}};
+        }
+      }
+      const auto picture = foreground_window::sample_picture_root(preferred, output, revalidate_expected, native_fallback);
+      observed = foreground_window_tracker.update(picture.root);
+      // Rechecking a different window's copy says nothing about the player
+      // behind it. Recheck registration normally once its own pixels catch up.
+      if (!revalidate_expected || (revalidate_expected->window == native.window &&
+                                   revalidate_expected->process_id == native.process_id)) {
+        native_hint = inputs.retain_native_hint(native, picture.obscured, observed, *content_timestamp);
+      }
+      video_only = picture.video_only;
+      if (video_only) {
+        client_visible_since.reset();
+      } else {
+        // After uncovering only the sidebar, the uninterrupted root still
+        // admits the video. Its wider client needs a newer desktop present.
+        if (!client_visible_since) {
+          client_visible_since = observed.observed_at;
+        }
+        video_only = *content_timestamp < *client_visible_since && observed.geometry_valid_since < *client_visible_since;
+      }
     } else {
+      native_hint = {};
+      client_visible_since.reset();
       const bool interactive_move_size =
         foreground_window::interactive_move_size_active();
       observed = foreground_window_tracker.update({
@@ -312,6 +404,7 @@ namespace platf::dxgi {
 
     const bool interactive_move_size =
       observed.status == foreground_window::status_e::interactive_move_size;
+    browser_snapshot = check_browser_window(observed, std::move(browser_snapshot));
     if (interactive_move_size) {
       if (!interactive_move_size_observed) {
         BOOST_LOG(info)
@@ -325,12 +418,10 @@ namespace platf::dxgi {
         }
       }
       interactive_move_size_observed = true;
-      browser_roi_not_before = observed.observed_at;
     } else if (interactive_move_size_observed) {
       BOOST_LOG(info)
         << "Host SBS foreground-window move/resize ended; waiting for fresh ROI authority."sv;
       interactive_move_size_observed = false;
-      browser_roi_not_before = observed.observed_at;
     }
 
     std::optional<foreground_window::snapshot_t> next_root;
@@ -375,8 +466,13 @@ namespace platf::dxgi {
       // authorizing a new foreground ROI. This separation preserves the position-independent
       // DAV2 domain.
       foreground_mapping = foreground_projection;
-      if (foreground_mapping) {
+      if (foreground_mapping && !video_only) {
         next_region = observed;
+      }
+      if (video_only) {
+        // Keep the raw target evidence for semantic video admission, but the
+        // larger client may contain another window and cannot be a fallback.
+        foreground_projection.route = foreground_window::route_e::none;
       }
     }
 
@@ -449,16 +545,13 @@ namespace platf::dxgi {
     }
     if (
       analysis_authority_changed ||
-      (live_foreground_region && !next_region) ||
+      (live_foreground_region && !next_region && !video_only) ||
       !next_root
     ) {
       depth_analysis_generation_tracker.select_full_source();
     }
     live_window_authority = next_root;
     live_foreground_region = next_region;
-    // Read the helper exactly once for this Win32 observation. The immutable shared snapshot,
-    // the live epoch derived from it, and any later ROI mapping remain one attribution unit.
-    const auto browser_snapshot = latest_browser_snapshot();
     observe_live_browser_authority(browser_snapshot, effects);
     const auto subtitle_admission = observe_subtitle_context(
       observed, browser_snapshot, output_desc, source_desc, content_timestamp, foreground_mapping, inputs, effects);
@@ -472,6 +565,7 @@ namespace platf::dxgi {
       .browser_authority = live_browser_authority,
       .browser_authority_epoch = live_browser_authority_epoch,
       .browser_region_settling = settling,
+      .native_picture = inputs.selects_native_picture(observed, subtitle_context_.key()),
       .awaiting_browser_frame = subtitle_admission.retained_for_browser_geometry || subtitle_admission.retained_for_buffering ||
                                 (settling && subtitle_admission.browser_identity_matches),
       .effects = effects,
@@ -487,10 +581,38 @@ namespace platf::dxgi {
     return video_dom_lease ? video_dom_lease->latest() : nullptr;
   }
 
+  video_dom::snapshot_ptr host_sbs_authority_tracker_t::check_browser_window(
+    const foreground_window::snapshot_t &foreground, video_dom::snapshot_ptr browser
+  ) noexcept {
+    // Dragging another window over the video revokes visibility, but does
+    // not move the browser's geometry or require a fresh helper heartbeat.
+    const bool moving = foreground.status == foreground_window::status_e::interactive_move_size;
+    const auto same_window = [&](const auto &target) {
+      return foreground.window == target.window && foreground.process_id == target.process_id;
+    };
+    if (browser_move.moving && (!moving || !same_window(browser_move))) {
+      browser_move.not_before = foreground.observed_at;
+      browser_move.moving = false;
+    }
+    if (moving && foreground.window && foreground.process_id &&
+        (same_window(browser_move) || (browser && same_window(*browser)) ||
+         (live_browser_authority && same_window(*live_browser_authority)))) {
+      browser_move = {foreground.window, foreground.process_id, foreground.observed_at, true};
+    }
+    // A fullscreen toggle or snap can resize the client before the helper
+    // reports the change. An old crop can still fit inside the larger window.
+    const auto &client = foreground.client_screen_rect;
+    if (browser && same_window(*browser) && foreground_window::carries_geometry(foreground.status) &&
+        !browser->matches_client({client.left, client.top, client.right, client.bottom})) {
+      return {};
+    }
+    return browser;
+  }
+
   std::optional<host_sbs_authority_tracker_t::browser_live_authority_key_t>
   host_sbs_authority_tracker_t::browser_key(const video_dom::snapshot_ptr &browser) const noexcept {
     constexpr auto maximum_age = std::chrono::milliseconds {2500};
-    if (!browser || browser->received_at < browser_roi_not_before ||
+    if (!browser || browser_move.stale(*browser) ||
         !video_dom::usable(*browser, std::chrono::steady_clock::now(), maximum_age)) {
       return std::nullopt;
     }
@@ -506,6 +628,8 @@ namespace platf::dxgi {
       .media_valid_since = browser->media_valid_since,
       .buffering = browser->buffering,
       .resumed_at = browser->resumed_at,
+      .clipped = browser->clipped,
+      .active_picture = browser->active_picture,
     };
   }
 
@@ -538,24 +662,37 @@ namespace platf::dxgi {
     // Revoke moved pixels immediately. While scrolling, keep using the ordinary
     // foreground fallback instead of alternating between it and transient crops.
     // One more epoch at rest rechecks even a paused frame against the latest bounds.
-    constexpr auto quiet = std::chrono::milliseconds {120};
     const auto now = browser_now();
     if (!next) {
       withdrawn_browser = live_browser_authority;
-      browser_settle_until = now + quiet;
+      browser_settle_until = {};
+      browser_revealing = false;
     } else {
       const auto &previous = live_browser_authority ? live_browser_authority : withdrawn_browser;
       const bool same_video = previous && previous->window == next->window &&
         previous->process_id == next->process_id && previous->document_id == next->document_id &&
         previous->video_id == next->video_id && previous->media_id == next->media_id;
-      if (!same_video || next->status != video_dom::status_e::ok ||
-          (!live_browser_authority && now >= browser_settle_until)) {
-        browser_settle_until = {};
-      } else if (!live_browser_authority || previous->screen_rect != next->screen_rect ||
-                 previous->geometry_valid_since != next->geometry_valid_since) {
-        browser_settle_until = now + quiet;
+      if (!same_video || next->status != video_dom::status_e::ok) {
+        browser_revealing = false;
+        // A first glimpse can be a moving strip. A complete new player
+        // still has no minimum age.
+        browser_settle_until = next->clipped ? now + (next->media_id ? 40ms : 320ms) :
+                                              std::chrono::steady_clock::time_point {};
+      } else if (!live_browser_authority || previous->screen_rect != next->screen_rect || previous->clipped != next->clipped ||
+                 (previous->geometry_valid_since != next->geometry_valid_since && previous->active_picture == next->active_picture)) {
+        // A fit or aspect change alone revokes old draws without triggering scroll settling.
+        // Scroll wheels can pause for several ticks on a partially hidden
+        // player. Once the whole element is back, two or three display frames
+        // suffice. Unrelated motion and ordinary heartbeats do not restart it.
+        // A few last scroll events can move a fully visible player. Keep
+        // the short return delay through this motion and end it at rest.
+        browser_revealing = next->media_id && !next->clipped &&
+                            (previous->clipped || (browser_revealing && now < browser_settle_until));
+        const auto delay = next->clipped ? 400ms : !next->media_id ? 320ms : browser_revealing ? 40ms : 120ms;
+        browser_settle_until = now + delay;
       } else if (now >= browser_settle_until) {
         browser_settle_until = {};
+        browser_revealing = false;
       }
       withdrawn_browser.reset();
     }
@@ -606,8 +743,8 @@ namespace platf::dxgi {
     return cached.path;
   }
 
-  // Subtitle permission is independent of the generic foreground depth ROI. Fullscreen keeps
-  // its semantic video identity even when depth analysis canonicalizes to the whole source.
+  // Classify the observed app once. A converted game needs no text permission to use
+  // its picture. A fullscreen video retains its identity under full-source analysis.
   subtitle_context_policy::evaluation_t host_sbs_authority_tracker_t::observe_subtitle_context(
     const foreground_window::snapshot_t &foreground,
     const video_dom::snapshot_ptr &browser,
@@ -715,7 +852,7 @@ namespace platf::dxgi {
                                          browser->received_at.time_since_epoch().count() != 0;
     const bool browser_heartbeat_fresh = heartbeat_age_available && now >= browser->received_at &&
                                          now - browser->received_at <= std::chrono::milliseconds {2500};
-    const bool browser_after_move = browser && browser->received_at >= browser_roi_not_before;
+    const bool browser_after_move = browser && !browser_move.stale(*browser);
     // Count gaps, not observations. The before/after-copy checks can see the same
     // gap repeatedly and the rate-limited log can otherwise miss it entirely.
     if (admission.retained_for_browser_geometry && !waiting_for_browser_geometry) {
@@ -867,11 +1004,7 @@ namespace platf::dxgi {
       const auto browser = latest_browser_snapshot();
       return live_window_authority->generation == slot.live_window_authority_generation &&
              slot.live_browser_authority_generation == live_browser_authority_epoch &&
-             browser && video_dom::carries_video_geometry(browser->status) &&
-             live_browser_authority && browser->media_id == live_browser_authority->media_id &&
-             browser->media_valid_since == live_browser_authority->media_valid_since &&
-             browser->buffering == live_browser_authority->buffering &&
-             browser->resumed_at == live_browser_authority->resumed_at &&
+             live_browser_authority && browser_key(browser) == live_browser_authority &&
              browser->window == slot.window_region->hwnd &&
              browser->process_id == slot.window_region->process_id &&
              browser->document_id == slot.window_region->document_id &&
@@ -985,7 +1118,7 @@ namespace platf::dxgi {
       video_status = video_dom::status_e::changed;
       return std::nullopt;
     }
-    if (observed->received_at < browser_roi_not_before) {
+    if (browser_move.stale(*observed)) {
       if (video_dom::carries_video_geometry(video_status)) {
         video_status = video_dom::status_e::stale;
       }
@@ -1012,10 +1145,11 @@ namespace platf::dxgi {
       static_cast<std::uintptr_t>(observed->window)
     );
     DWORD foreground_process_id = 0;
-    const auto foreground_window = GetAncestor(GetForegroundWindow(), GA_ROOT);
+    const auto &picture = authority.foreground;
     if (
       !observed_window || !IsWindow(observed_window) ||
-      foreground_window != observed_window ||
+      picture.window != observed->window || picture.process_id != observed->process_id ||
+      !foreground_window::usable_for_content(picture, content_timestamp, captured_at) ||
       GetWindowThreadProcessId(observed_window, &foreground_process_id) == 0 ||
       foreground_process_id != observed->process_id
     ) {
@@ -1093,6 +1227,15 @@ namespace platf::dxgi {
     constexpr auto maximum_age = std::chrono::milliseconds {250};
     observer_status = foreground_window::status_name(snapshot.status);
     mapping_status = "not-mapped";
+    // Keep observing ordinary windows for visibility and player discovery.
+    // Their contents alone must not replace desktop depth on mouse-up, or
+    // become a browser-sized crop while a moving player is being verified.
+    if (!authority.native_picture) {
+      if (snapshot.status == foreground_window::status_e::ok) {
+        observer_status = "desktop";
+      }
+      return std::nullopt;
+    }
     if (
       !display ||
       !foreground_window::usable_for_content(
@@ -1142,6 +1285,7 @@ namespace platf::dxgi {
       if (
         !last_window_region ||
         !same_window_region(*last_window_region, *slot.window_region) ||
+        last_video_picture != slot.video_picture ||
         observer_state_changed
       ) {
         const auto &region = *slot.window_region;
@@ -1151,7 +1295,9 @@ namespace platf::dxgi {
           << sbs_debug::window_region_authority_kind_name(region.authority_kind)
           << " capture="sv << region.left << ':' << region.top << '-'
           << region.right << ':' << region.bottom << " source="sv
-          << region.source_width << 'x' << region.source_height << " hwnd=0x"sv
+          << region.source_width << 'x' << region.source_height
+          << " video_picture_uv="sv << slot.video_picture.left << ':' << slot.video_picture.top << '-'
+          << slot.video_picture.right << ':' << slot.video_picture.bottom << " hwnd=0x"sv
           << util::hex(region.hwnd).to_string_view() << " pid="sv
           << region.process_id << " document="sv << region.document_id
           << " video="sv << region.video_id << " observation_age_ms="sv
@@ -1193,6 +1339,7 @@ namespace platf::dxgi {
         }
       }
       last_window_region = slot.window_region;
+      last_video_picture = slot.video_picture;
       last_window_region_observer_status = slot.window_region_observer_status;
       last_window_region_mapping_status = slot.window_region_mapping_status;
       return;

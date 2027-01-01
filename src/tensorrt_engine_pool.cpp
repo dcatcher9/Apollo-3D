@@ -18,6 +18,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <dxgi.h>
 #include <fstream>
@@ -245,6 +246,7 @@ namespace models::tensorrt_engine_pool {
       return;
     }
     auto &slot = g_engines[engine_key];
+    slot.live_profiles_warmed.erase(context);
     slot.context_accounting.quarantine(was_warmed);
     context = nullptr;
     g_trt_context_available.notify_all();
@@ -605,6 +607,7 @@ namespace models::tensorrt_engine_pool {
 
     slot.context_accounting.detach_pooled(slot.context_pool.size());
     slot.context_pool.clear();
+    slot.live_profiles_warmed.clear();
     slot.engine = nullptr;  // intentionally leaked; see the ABI note above
     slot.io_validated = false;
     slot.io_compatible = false;
@@ -658,11 +661,10 @@ namespace models::tensorrt_engine_pool {
     const bool fits = required > 0 && static_cast<std::uint64_t>(required) <= spec.output_capacity;
     const bool input_bound = fits && context->setTensorAddress(spec.input, reinterpret_cast<void *>(input));
     const bool output_bound = input_bound && context->setTensorAddress(spec.output, reinterpret_cast<void *>(output));
-    bool enqueued = false;
-    if (output_bound) {
-      std::lock_guard lock(g_trt_mutex);
-      enqueued = context->enqueueV3(stream);
-    }
+    // The preparation worker exclusively owns this context and its nonblocking
+    // stream. A first enqueue can load kernels for tens of milliseconds. Never
+    // hold the live frame submission lock while doing that on a private context.
+    const bool enqueued = output_bound && context->enqueueV3(stream);
     const auto result = cuda.cuStreamSynchronize(stream);
     const bool idle = models::detail::asynchronous_operands_may_be_released(
       true, true, result == CUDA_SUCCESS ?
@@ -687,31 +689,103 @@ namespace models::tensorrt_engine_pool {
     return true;
   }
 
-  bool warmup_execution_context(
+  static bool warmup_depth_profile(
     cuda_driver_api &cuda,
     CUcontext cuda_ctx,
-    nvinfer1::IExecutionContext *exec_context
+    nvinfer1::IExecutionContext *exec_context,
+    std::size_t profile
   ) {
-    constexpr auto shape = prod_zipdepth_convex2x::fixed_profile_shapes[0];
+    const auto shape = prod_zipdepth_convex2x::fixed_profile_shapes[profile];
     const auto capacity = models::detail::checked_tensorrt_output_allocation_bytes(
       sizeof(float) * shape.height * shape.width
     );
     return capacity && warmup_model(cuda, cuda_ctx, exec_context, {
       "Fused DAV2 + convex2x", prod_zipdepth_convex2x::input.data(), prod_zipdepth_convex2x::refined_output.data(),
-      0, static_cast<int>(shape.height), static_cast<int>(shape.width), *capacity
+      static_cast<int>(profile), static_cast<int>(shape.height), static_cast<int>(shape.width), *capacity
     });
   }
 
-  bool warmup_text_mask_execution_context(
+  static bool warmup_depth_context(
     cuda_driver_api &cuda,
     CUcontext cuda_ctx,
-    nvinfer1::IExecutionContext *exec_context
+    nvinfer1::IExecutionContext *exec_context,
+    bool live
   ) {
+    if (!live) {
+      return warmup_depth_profile(cuda, cuda_ctx, exec_context, 0);
+    }
+    // Each fixed profile pays its own first enqueue cost. Do this on the preparation
+    // worker while it exclusively owns the context. Finish on the usual desktop grid.
+    const auto started = std::chrono::steady_clock::now();
+    constexpr auto count = prod_zipdepth_convex2x::fixed_profile_shapes.size();
+    for (std::size_t i = 1; i <= count; ++i) {
+      if (!warmup_depth_profile(cuda, cuda_ctx, exec_context, i % count)) {
+        return false;
+      }
+    }
+    BOOST_LOG(info) << "Prepared " << count << " depth profiles in "
+                    << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms.";
+    return true;
+  }
+
+  static bool warmup_text_mask_execution_context(
+    cuda_driver_api &cuda,
+    CUcontext cuda_ctx,
+    nvinfer1::IExecutionContext *exec_context,
+    bool live
+  ) {
+    constexpr auto &shapes = depth_coordinate_v2::text_mask_picture_shapes;
     constexpr auto capacity = sizeof(float) * text_mask_output_planes * text_mask_engine_height * text_mask_engine_width;
-    return warmup_model(cuda, cuda_ctx, exec_context, {
-      "Text mask", text_mask_input_tensor.data(), text_mask_output_tensor.data(),
-      text_mask_engine_profile, text_mask_engine_height, text_mask_engine_width, capacity
-    });
+    // Finish on the default profile even though it sits in the middle of
+    // the training list. Only live streams change aspect during a session.
+    const auto started = std::chrono::steady_clock::now();
+    for (std::size_t i = live ? shapes.size() : 1u; i > 0; --i) {
+      const auto index = (text_mask_engine_profile + i - 1) % shapes.size();
+      const auto &shape = shapes[index];
+      if (!warmup_model(cuda, cuda_ctx, exec_context, {
+            "Text mask", text_mask_input_tensor.data(), text_mask_output_tensor.data(),
+            static_cast<int>(index), static_cast<int>(shape[1]), static_cast<int>(shape[0]), capacity
+          })) {
+        return false;
+      }
+    }
+    if (live) {
+      BOOST_LOG(info) << "Prepared " << shapes.size() << " text mask profiles in "
+                      << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms.";
+    }
+    return true;
+  }
+
+  bool prepare_checked_out_context(
+    cuda_driver_api &cuda,
+    CUcontext cuda_ctx,
+    const std::string &engine_key,
+    nvinfer1::IExecutionContext *&context,
+    bool pooled,
+    bool live
+  ) {
+    if (!context) {
+      return false;
+    }
+    bool depth;
+    {
+      std::lock_guard lock(g_trt_mutex);
+      const auto &slot = g_engines.at(engine_key);
+      if (pooled && (!live || slot.live_profiles_warmed.contains(context))) {
+        return true;
+      }
+      depth = slot.io_kind == prod_zipdepth_convex2x::engine_io_e::production_dav2_zipdepth_convex2x;
+    }
+    const bool warmed = depth ? warmup_depth_context(cuda, cuda_ctx, context, live) :
+                                warmup_text_mask_execution_context(cuda, cuda_ctx, context, live);
+    std::lock_guard lock(g_trt_mutex);
+    if (!warmed) {
+      quarantine_execution_context_locked(engine_key, context, pooled);
+      return false;
+    }
+    if (!pooled) mark_execution_context_warmed_locked(engine_key);
+    if (live) g_engines.at(engine_key).live_profiles_warmed.insert(context);
+    return true;
   }
 
   static bool prepare_startup_context(
@@ -719,50 +793,46 @@ namespace models::tensorrt_engine_pool {
     CUcontext cuda_ctx,
     const std::string &engine_key,
     nvinfer1::ICudaEngine &engine,
-    nvinfer1::IExecutionContext *&context,
-    bool (*warmup)(cuda_driver_api &, CUcontext, nvinfer1::IExecutionContext *)
+    nvinfer1::IExecutionContext *&context
   ) {
     {
       std::lock_guard lock(g_trt_mutex);
-      if (context) {
-        return_execution_context_locked(engine_key, context);
-        return true;
-      }
       // A live session can return a warmed context between acquisition and reservation.
       auto &slot = g_engines.at(engine_key);
-      if (!slot.context_pool.empty()) {
-        return true;
+      if (!context && !slot.context_pool.empty()) {
+        context = slot.context_pool.back();
+        slot.context_pool.pop_back();
       }
-      switch (reserve_startup_context_locked(slot)) {
-        case startup_context_reservation_e::resident_warmed:
-          return true;
-        case startup_context_reservation_e::unavailable:
-          if (slot_context_limit(slot) == models::detail::fused_tensorrt_context_limit &&
-              slot.context_accounting.quarantined() != 0u) {
-            BOOST_LOG(error) << "The sole fused TensorRT execution context is quarantined. Restart the host.";
-          } else {
-            BOOST_LOG(error) << "No warmed TensorRT context or available capacity for " << engine_key;
-          }
-          return false;
-        case startup_context_reservation_e::create:
-          break;
+      if (!context) {
+        switch (reserve_startup_context_locked(slot)) {
+          case startup_context_reservation_e::resident_warmed:
+            return true;
+          case startup_context_reservation_e::unavailable:
+            if (slot_context_limit(slot) == models::detail::fused_tensorrt_context_limit &&
+                slot.context_accounting.quarantined() != 0u) {
+              BOOST_LOG(error) << "The sole fused TensorRT execution context is quarantined. Restart the host.";
+            } else {
+              BOOST_LOG(error) << "No warmed TensorRT context or available capacity for " << engine_key;
+            }
+            return false;
+          case startup_context_reservation_e::create:
+            break;
+        }
       }
     }
 
     // Never hold the runtime lock while allocating scratch space or waiting for CUDA.
-    context = engine.createExecutionContext();
+    const bool pooled = context != nullptr;
+    if (!pooled) context = engine.createExecutionContext();
     if (!context) {
       std::lock_guard lock(g_trt_mutex);
       release_context_reservation_locked(engine_key);
       return false;
     }
-    const bool warmed = warmup(cuda, cuda_ctx, context);
-    std::lock_guard lock(g_trt_mutex);
-    if (!warmed) {
-      quarantine_execution_context_locked(engine_key, context, false);
+    if (!prepare_checked_out_context(cuda, cuda_ctx, engine_key, context, pooled, true)) {
       return false;
     }
-    mark_execution_context_warmed_locked(engine_key);
+    std::lock_guard lock(g_trt_mutex);
     return_execution_context_locked(engine_key, context);
     return true;
   }
@@ -1382,12 +1452,14 @@ namespace models {
     engine_artifact artifact;
     std::string engine_key;
     nvinfer1::IExecutionContext *exec_context = nullptr;
+    std::unique_lock<std::mutex> owner;
     auto *engine = acquire_validated_engine(
-      assets_dir, &runtime_model, cuda, cuda_device, artifact, engine_key, exec_context
+      assets_dir, &runtime_model, cuda, cuda_device, artifact, engine_key, exec_context, &owner
     );
-    if (!engine || !prepare_startup_context(cuda, cuda_ctx, engine_key, *engine, exec_context, warmup_execution_context)) {
+    if (!engine || !prepare_startup_context(cuda, cuda_ctx, engine_key, *engine, exec_context)) {
       return false;
     }
+    owner.unlock();
     const auto engine_io_kind = prod_zipdepth_convex2x::engine_io_e::production_dav2_zipdepth_convex2x;
     if (!publish_active_engine_manifest(
           assets_dir, runtime_model.name, artifact, engine_io_kind
@@ -1431,7 +1503,7 @@ namespace models {
       auto *engine = acquire_validated_engine(
         assets_dir, nullptr, cuda, cuda_device, artifact, engine_key, exec_context, &owner
       );
-      if (!engine || !prepare_startup_context(cuda, cuda_ctx, engine_key, *engine, exec_context, warmup_text_mask_execution_context)) {
+      if (!engine || !prepare_startup_context(cuda, cuda_ctx, engine_key, *engine, exec_context)) {
         return false;
       }
     }

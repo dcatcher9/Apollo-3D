@@ -78,6 +78,12 @@ namespace platf::dxgi {
       return route_ == route_e::host;
     }
 
+    // A converted game can own the picture even when it has no text helper.
+    [[nodiscard]] foreground_window::picture_target_t picture_target() const noexcept {
+      return source_ ? foreground_window::picture_target_t {window_, source_->process_id} :
+                       foreground_window::picture_target_t {};
+    }
+
     /**
      * The window in front and the process of a game whose helper is loaded, or zero: what names
      * the context its text is given in. A text game without a helper has no such context; to
@@ -195,6 +201,7 @@ namespace platf::dxgi {
     [[nodiscard]] bool recently_protected() const;
 
     std::optional<identity_t> source_;
+    foreground_window::picture_target_t obscured_game_ {};
     time_point_t checked_at_ {};
     route_e route_ = route_e::none;
     // Where the text game's picture is in the captured source, and the text its helper reports.

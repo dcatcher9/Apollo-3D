@@ -63,10 +63,11 @@ EXPECTED_SHADER_SPEC_KEYS = {
     "source_file", "source_entrypoint", "source_target",
 }
 CANONICAL_SELECTED_MAP = {
-    "schema": 3,
+    "schema": 4,
     "authority": "authenticated-eye-fields-inverse-v3",
     "base_inverse": "exact-cell-by-cell-search-in-the-output-row-then-one-row-lookup",
-    "sample_policy": "one-native-bilinear-color-sample-at-the-scene-place-or-at-the-letter-place",
+    "sample_policy": "bilinear-with-clamped-catmull-rom-blend-in-magnified-interiors-"
+                     "or-footprint-filter-then-soft-edge-before-letters",
     "subtitle_policy": "letters-are-the-frames-own-pixels-moved-flat-over-the-finished-scene",
     "shared_map": "one-row-map-for-both-eyes-and-one-sideways-field-per-eye",
     "invalid_subtitle_policy": "the-scene-stays-as-it-is-and-letters-stay-in-it",

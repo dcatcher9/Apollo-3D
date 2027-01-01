@@ -3,23 +3,42 @@
   const randomId = () => (crypto.getRandomValues(new Uint32Array(1))[0] & 0x7fffffff) || 1;
   const documentId = randomId();
   const identities = new WeakMap();
+  // A preload can reach HAVE_ENOUGH_DATA while Chromium still paints the
+  // poster. Even a seek to zero clears it without creating a played range.
+  const posterDismissed = new WeakSet();
+  // V5/V6 reserve zero for unknown bounds. Keep a known empty picture in
+  // the candidate list so a smaller advert cannot win during a scroll.
+  const emptyPicture = [-1, -1, -1, -1];
   const cause = {initial: 1, load: 2, route: 3, source: 4, buffering: 5};
   let lastMedia = 0;
   function nextMedia() {
     lastMedia = lastMedia ? lastMedia % 2147483647 + 1 : randomId();
     return lastMedia;
   }
-  let timer, frame, fullscreenRetry, active = false, hiddenPage = false, previous = '';
+  let timer, frame, fullscreenRetry, active = false, offscreen = false, hiddenPage = false, previous = '';
   let recovery, attempts = 0;
   const retryDelays = [50, 120, 250, 500, 1000];
   const videos = document.getElementsByTagName('video');
   const frames = document.getElementsByTagName('iframe');
+  // Match extension_protocol.h. An out-of-range report would be discarded
+  // by the bridge and leave the previous crop live until its timeout.
+  const coordinateLimit = 65536;
+  const maxVideoNodes = 128;
   // loadstart can fire before the site has laid out the player. Observe only
   // the currently sampled set so detached elements never keep a page active.
   const sizes = new ResizeObserver(schedule);
   const layers = new MutationObserver(schedule);
+  const layerNodes = new Set();
   let watched = [], watchedFrames = [];
-  const layersChanged = () => videos.length !== watched.length || watched.some((video, i) => video !== videos[i]) ||
+  function resetLayers() {
+    sizes.disconnect();
+    layers.disconnect();
+    layerNodes.clear();
+    watched = [];
+    watchedFrames = [];
+  }
+  const layersChanged = () => (videos.length <= maxVideoNodes ? videos.length : 0) !== watched.length ||
+    watched.some((video, i) => video !== videos[i]) ||
     Math.min(frames.length, 16) !== watchedFrames.length || watchedFrames.some((frame, i) => frame !== frames[i]);
 
   // These comparisons stay in the isolated content script. The worker only
@@ -61,6 +80,7 @@
     }
     // The first resolved currentSrc belongs to the load already observed.
     // A transient empty source is not itself another positive clip identity.
+    if (source && state.source && source !== state.source) posterDismissed.delete(video);
     if (source) state.source = source;
     state.route = currentRoute;
     return state;
@@ -69,9 +89,68 @@
   const area = r => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top);
   const visibility = {checkOpacity: true, checkVisibilityCSS: true};
 
+  function axisAligned(style) {
+    if ((style.rotate && style.rotate !== 'none') || (style.perspective && style.perspective !== 'none') ||
+        (style.scale && style.scale.includes('-'))) return false;
+    if (!style.transform || style.transform === 'none') return true;
+    const matrix = new DOMMatrixReadOnly(style.transform);
+    return matrix.is2D && !matrix.b && !matrix.c && matrix.a > 0 && matrix.d > 0;
+  }
+
+  // Chromium resolves object-position to percentage and pixel offsets. An
+  // edge-relative value like "right 8px" can serialize as calc(100% - 8px).
+  function offset(value, space) {
+    const simple = /^(-?[\d.]+)(%|px)$/.exec(value);
+    if (simple) return Number(simple[1]) * (simple[2] === '%' ? space / 100 : 1);
+    const calc = /^calc\((-?[\d.]+)% ([+-]) ([\d.]+)px\)$/.exec(value);
+    if (calc) return Number(calc[1]) * space / 100 + Number(calc[2] + calc[3]);
+    return NaN;
+  }
+
+  // Fit the decoded video in the *unclipped content box*. Scrolling only
+  // intersects this result, never scales or re-centres the picture.
+  function pictureBox(video, rect, visible, px) {
+    const style = getComputedStyle(video);
+    if (!visible.aligned || !axisAligned(style) || (style.clipPath && style.clipPath !== 'none') ||
+        (style.objectViewBox && style.objectViewBox !== 'none')) return null;
+    const inset = side => parseFloat(style['border' + side + 'Width']) + parseFloat(style['padding' + side]);
+    const left = inset('Left'), top = inset('Top');
+    const horizontal = left + inset('Right'), vertical = top + inset('Bottom');
+    const borderBox = style.boxSizing === 'border-box';
+    const w = parseFloat(style.width) - (borderBox ? horizontal : 0);
+    const h = parseFloat(style.height) - (borderBox ? vertical : 0);
+    if (!(w > 0 && h > 0 && video.videoWidth > 0 && video.videoHeight > 0)) return null;
+    const sx = rect.width / (w + horizontal), sy = rect.height / (h + vertical);
+    const x = rect.left + left * sx, y = rect.top + top * sy;
+    const fx = w / video.videoWidth, fy = h / video.videoHeight;
+    let scale;
+    switch (style.objectFit) {
+      case 'contain': scale = Math.min(fx, fy); break;
+      case 'cover': scale = Math.max(fx, fy); break;
+      case 'none': scale = 1; break;
+      case 'scale-down': scale = Math.min(1, fx, fy); break;
+      case 'fill': break;
+      default: return null;
+    }
+    const width = scale === undefined ? w : video.videoWidth * scale;
+    const height = scale === undefined ? h : video.videoHeight * scale;
+    const position = style.objectPosition.match(/calc\([^()]*\)|\S+/g);
+    if (position?.length !== 2) return null;
+    const u = x + offset(position[0], w - width) * sx;
+    const v = y + offset(position[1], h - height) * sy;
+    if (!Number.isFinite(u) || !Number.isFinite(v)) return null;
+    // Chromium snaps the video layer's origin and extent separately. Rounding
+    // the far edge instead can admit one extra row or column of the matte.
+    const l = px(Math.max(visible.left, x, u)), t = px(Math.max(visible.top, y, v));
+    const r = Math.min(px(Math.min(visible.right, x + w * sx)), px(u) + px(width * sx));
+    const b = Math.min(px(Math.min(visible.bottom, y + h * sy)), px(v) + px(height * sy));
+    return r > l && b > t ? [l, t, r, b] : emptyPicture;
+  }
+
   // Intersect in CSS pixels before rounding. The client box excludes borders
   // and scrollbars. A transform which tilts the clip has no exact rectangle.
   function visibleBox(element, rect) {
+    let aligned = true;
     let left = Math.max(0, rect.left), top = Math.max(0, rect.top);
     let right = Math.min(innerWidth, rect.right), bottom = Math.min(innerHeight, rect.bottom);
     // The fullscreen subtree is painted in the top layer. Ancestors above
@@ -80,8 +159,12 @@
     for (let parent = element.parentElement; parent && parent !== stop && parent !== document.documentElement; parent = parent.parentElement) {
       const style = getComputedStyle(parent);
       if (style.display === 'contents') continue;
+      aligned &&= axisAligned(style);
       if (style.clipPath && style.clipPath !== 'none') return null;
-      const clipX = style.overflowX !== 'visible', clipY = style.overflowY !== 'visible';
+      // Paint containment clips both axes even when overflow is visible.
+      // content-visibility:auto also applies paint containment when shown.
+      const paint = /\b(paint|content|strict)\b/.test(style.contain) || style.contentVisibility === 'auto';
+      const clipX = paint || style.overflowX !== 'visible', clipY = paint || style.overflowY !== 'visible';
       if (!clipX && !clipY) continue;
       if (style.rotate && style.rotate !== 'none') return null;
       if (style.transform && style.transform !== 'none') {
@@ -102,7 +185,7 @@
         bottom = Math.min(bottom, y + parent.clientHeight * sy);
       }
     }
-    return {left, top, right, bottom};
+    return {left, top, right, bottom, aligned};
   }
 
   // A tab can keep the outgoing video mounted underneath its replacement.
@@ -162,32 +245,31 @@
   }
 
   function sample() {
-    // The address bar and tab strip can own keyboard focus while the video
-    // is visible. The worker verifies active tab AND foreground window.
+    // A visible player may lose keyboard focus. The worker checks that its
+    // tab is active and only the original window may continue unfocused.
     if (hiddenPage || document.hidden) return [4];
     if (window.visualViewport?.scale !== 1) return [8];
     const scale = window.devicePixelRatio;
     const px = value => Math.round(value * scale);
     const result = [documentId, px(innerWidth), px(innerHeight), 0];
     if (layersChanged()) {
-      sizes.disconnect();
-      layers.disconnect();
-      watched = videos.length <= 128 ? Array.from(videos) : [];
+      resetLayers();
+      watched = videos.length <= maxVideoNodes ? Array.from(videos) : [];
       watchedFrames = Array.prototype.slice.call(frames, 0, 16);
       for (const video of watched) sizes.observe(video);
-      // Paused players and embedded overlays can swap stacking order without
-      // a playback event. Recheck on the next frame rather than a heartbeat.
-      if (watched.length && watched.length <= 16 && (watched.length > 1 || watchedFrames.length)) {
-        const nodes = new Set();
+      // A single hidden player can appear when an ancestor changes class,
+      // even after the last retry. Other layers may change stacking order.
+      if (watched.length && watched.length <= 16) {
         for (const iframe of watchedFrames) sizes.observe(iframe);
         for (const element of [...watched, ...watchedFrames]) {
-          for (let node = element; node && !nodes.has(node); node = node.parentElement) nodes.add(node);
+          for (let node = element; node && !layerNodes.has(node); node = node.parentElement) layerNodes.add(node);
         }
-        for (const node of nodes) layers.observe(node, {attributeFilter: ['style', 'class', 'hidden']});
+        for (const node of layerNodes) layers.observe(node, {attributeFilter: ['style', 'class', 'hidden']});
       }
     }
     if (!videos.length) return [5];
-    if (videos.length > 128) return [9];
+    if (videos.length > maxVideoNodes) return [9];
+    if (!(result[1] > 0 && result[1] <= coordinateLimit && result[2] > 0 && result[2] <= coordinateLimit)) return [7];
     const candidates = [];
     const fullscreen = document.fullscreenElement;
     for (const video of videos) {
@@ -203,9 +285,9 @@
       // A genuine first load can expose a sized player before metadata.
       // Never promote a dormant, empty video placeholder on the page.
       if (video.error) continue;
-      if (!metadata && !identities.has(video) && video.networkState !== HTMLVideoElement.NETWORK_LOADING) {
+      if (!metadata && video.networkState !== HTMLVideoElement.NETWORK_LOADING) {
         if (video.networkState === HTMLVideoElement.NETWORK_EMPTY && !video.currentSrc && !video.srcObject && !video.src) continue;
-        return [10];
+        if (!identities.has(video)) return [10];
       }
       if (candidates.length === 16) return [9];
       const state = identify(video);
@@ -225,6 +307,8 @@
       candidates.filter(({video, visible}) => !behindPlayer(video, visible, candidates));
     result[3] = players.length;
     for (const {video, visible, rect, state, ready, buffering} of players) {
+      const bounds = [px(rect.left), px(rect.top), px(rect.right), px(rect.bottom)];
+      if (!bounds.every(value => Math.abs(value) <= coordinateLimit)) return [7];
       if (ready) {
         state.reportedReady = true;
         state.readyMedia = state.media;
@@ -233,9 +317,15 @@
         state.readyMedia = undefined;
         state.readySource = undefined;
       }
+      // A player can be inserted after it was already paused or sought off-page.
+      const poster = video.paused && video.getAttribute('poster')?.trim() &&
+        !posterDismissed.has(video) && !video.played.length &&
+        !(ready && !video.seeking && video.currentTime > 0);
+      const picture = poster ? emptyPicture : ready || buffering ? pictureBox(video, rect, visible, px) : null;
       result.push(state.player, ready || buffering ? state.media : 0, buffering ? cause.buffering : state.cause,
-                  px(rect.left), px(rect.top), px(rect.right), px(rect.bottom),
-                  px(visible.left), px(visible.top), px(visible.right), px(visible.bottom));
+                  ...bounds,
+                  px(visible.left), px(visible.top), px(visible.right), px(visible.bottom),
+                  ...(picture ?? [0, 0, 0, 0]));
     }
     if (!result[3]) return [5];
     // Send only the visible boxes. The native helper ranks the videos once
@@ -281,11 +371,14 @@
         }, retryDelays[attempts++]);
       }
     }
-    if (!visible && !active) return;
+    // After a fully scrolled-out player, a hide or another rejection must
+    // end the worker's brief document binding even though no crop remains.
+    if (!visible && !active && (!offscreen || report[0] === 5)) return;
     if (!heartbeat && key === previous) return;
     active = visible;
+    offscreen = !visible && report[0] === 5;
     previous = key;
-    chrome.runtime.sendMessage(report).catch(() => {});
+    chrome.runtime.sendMessage(visible ? {version: 5, report} : report).catch(() => {});
     clearInterval(timer);
     if (active) timer = setInterval(() => update(true), 250);
   }
@@ -297,15 +390,36 @@
     });
   }
 
+  // Hover can reveal a dormant player through CSS alone. Its controls may
+  // receive the pointer, so listen above them. Coalesce crossings between
+  // controls and reuse the bounded retries if the reveal takes a few frames.
+  let lastHover = -Infinity;
+  document.addEventListener('pointerover', event => {
+    if (!event.isTrusted || active || hiddenPage || document.hidden || !watched.length ||
+        event.timeStamp - lastHover < 250) return;
+    lastHover = event.timeStamp;
+    schedule();
+  }, {capture: true, passive: true});
+
   // A site can insert a preloaded player or swap two paused players with
   // no media events. Coalesce DOM changes into one sample per display frame.
   const changes = new MutationObserver(records => {
     if (hiddenPage || document.hidden || (!watched.length && !videos.length)) return;
+    // Reparenting a player or its container can leave both element lists
+    // unchanged. Rebind the style observers to its new clipping ancestors.
+    if (layerNodes.size && records.some(record => record.removedNodes?.length &&
+        Array.prototype.some.call(record.removedNodes, node => layerNodes.has(node)))) {
+      resetLayers();
+      schedule();
+      return;
+    }
     if (layersChanged() ||
         records.some(record => record.type === 'attributes' &&
           (record.target instanceof HTMLVideoElement || record.target.localName === 'source'))) schedule();
   });
-  changes.observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['src']});
+  changes.observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'poster']});
+  // A pinch can end without resizing the layout viewport or player.
+  window.visualViewport?.addEventListener('resize', schedule);
   window.navigation?.addEventListener('currententrychange', () => update());
   document.addEventListener('fullscreenchange', () => {
     // Renderer and Win32 client sizes can settle on different ticks.
@@ -314,13 +428,14 @@
     clearTimeout(fullscreenRetry);
     fullscreenRetry = setTimeout(() => update(true), 80);
   }, true);
-  for (const name of ['play', 'pause', 'resize', 'durationchange', 'seeked',
+  for (const name of ['pause', 'resize', 'durationchange',
                        'popstate', 'hashchange', 'DOMContentLoaded', 'scroll', 'transitionend', 'animationend']) {
     window.addEventListener(name, schedule, {capture: true, passive: true});
   }
   for (const name of ['loadstart', 'emptied']) {
     document.addEventListener(name, event => {
       if (event.isTrusted && event.target instanceof HTMLVideoElement) {
+        posterDismissed.delete(event.target);
         const state = identities.get(event.target);
         if (state && !state.awaitingData) {
           if (state.reportedReady) {
@@ -336,9 +451,10 @@
       }
     }, true);
   }
-  for (const name of ['waiting', 'seeking', 'loadedmetadata', 'loadeddata', 'canplay', 'playing', 'error']) {
+  for (const name of ['waiting', 'seeking', 'seeked', 'play', 'loadedmetadata', 'loadeddata', 'canplay', 'playing', 'error']) {
     document.addEventListener(name, event => {
       if (!event.isTrusted || !(event.target instanceof HTMLVideoElement)) return;
+      if (name === 'play' || name === 'playing' || name === 'seeked') posterDismissed.add(event.target);
       const state = identities.get(event.target);
       if (state && ['loadeddata', 'canplay', 'playing'].includes(name) && event.target.readyState >= 2) state.awaitingData = false;
       update();
@@ -346,17 +462,17 @@
   }
   window.addEventListener('pagehide', () => {
     hiddenPage = true;
-    sizes.disconnect();
-    layers.disconnect();
-    watched = [];
-    watchedFrames = [];
+    resetLayers();
     update();
   });
   window.addEventListener('pageshow', () => {
     hiddenPage = false;
     update(true);
   });
-  document.addEventListener('visibilitychange', () => update(true));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetLayers();
+    update(true);
+  });
   window.addEventListener('focus', () => update(true));
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message === 'sample') {

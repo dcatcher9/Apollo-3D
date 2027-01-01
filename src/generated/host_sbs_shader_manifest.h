@@ -39,8 +39,6 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec depth_field_pull_equation {"depth_field_pull_cs.hlsl", "equation_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_coarser {"depth_field_pull_cs.hlsl", "coarser_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_system {"depth_field_pull_cs.hlsl", "system_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_wide {"depth_field_pull_cs.hlsl", "wide_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_steady {"depth_field_pull_cs.hlsl", "steady_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_height_pool {"depth_field_height_cs.hlsl", "pool_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_height_links {"depth_field_height_cs.hlsl", "links_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_height_rows {"depth_field_height_cs.hlsl", "rows_main", "cs_5_0"};
@@ -61,9 +59,20 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec host_sbs_near_identical_finalize {"host_sbs_near_identical_detector_cs.hlsl", "finalize_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_gpu_trace {"host_sbs_gpu_trace_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec parallax_v2_live_renderer {"sbs_reprojection_v2_live_ps.hlsl", "main_ps", "ps_5_0"};
+  inline constexpr shader_spec sbs_soft_edge {"sbs_soft_edge_ps.hlsl", "main_ps", "ps_5_0"};
   inline constexpr shader_spec parallax_v2_p010_y_renderer {"sbs_reprojection_v2_p010_y_ps.hlsl", "main_p010_y_ps", "ps_5_0"};
   inline constexpr shader_spec parallax_v2_live_mapping {"sbs_reprojection_v2_diagnostics_ps.hlsl", "mapping_ps", "ps_5_0"};
   inline constexpr shader_spec parallax_v2_live_mask {"sbs_reprojection_v2_diagnostics_ps.hlsl", "mask_ps", "ps_5_0"};
+  inline constexpr shader_spec parallax_v2_left_tap {"sbs_reprojection_v2_diagnostics_ps.hlsl", "left_tap_ps", "ps_5_0"};
+  inline constexpr shader_spec parallax_v2_right_tap {"sbs_reprojection_v2_diagnostics_ps.hlsl", "right_tap_ps", "ps_5_0"};
+  inline constexpr shader_spec parallax_v2_soft_tap {"sbs_reprojection_v2_diagnostics_ps.hlsl", "soft_tap_ps", "ps_5_0"};
+  inline constexpr shader_spec parallax_v2_upper_center {"sbs_reprojection_v2_diagnostics_ps.hlsl", "upper_center_ps", "ps_5_0"};
+  inline constexpr shader_spec parallax_v2_upper_left {"sbs_reprojection_v2_diagnostics_ps.hlsl", "upper_left_ps", "ps_5_0"};
+  inline constexpr shader_spec parallax_v2_upper_right {"sbs_reprojection_v2_diagnostics_ps.hlsl", "upper_right_ps", "ps_5_0"};
+  inline constexpr shader_spec parallax_v2_lower_center {"sbs_reprojection_v2_diagnostics_ps.hlsl", "lower_center_ps", "ps_5_0"};
+  inline constexpr shader_spec parallax_v2_lower_left {"sbs_reprojection_v2_diagnostics_ps.hlsl", "lower_left_ps", "ps_5_0"};
+  inline constexpr shader_spec parallax_v2_lower_right {"sbs_reprojection_v2_diagnostics_ps.hlsl", "lower_right_ps", "ps_5_0"};
+  inline constexpr shader_spec parallax_v2_cubic_tap {"sbs_reprojection_v2_diagnostics_ps.hlsl", "cubic_tap_ps", "ps_5_0"};
   inline constexpr shader_spec sbs_reprojection_vertex {"sbs_reprojection_vs.hlsl", "main_vs", "vs_5_0"};
   inline constexpr shader_spec sbs_flat_identity {"sbs_flat_identity_ps.hlsl", "main_ps", "ps_5_0"};
   inline constexpr shader_spec host_sbs_letters_begin {"host_sbs_letters_memory_cs.hlsl", "begin_main", "cs_5_0"};
@@ -121,8 +130,6 @@ namespace models::host_sbs_shader_cache {
     depth_field_pull_equation,
     depth_field_pull_coarser,
     depth_field_pull_system,
-    depth_field_pull_wide,
-    depth_field_pull_steady,
     depth_field_height_pool,
     depth_field_height_links,
     depth_field_height_rows,
@@ -139,7 +146,7 @@ namespace models::host_sbs_shader_cache {
     host_sbs_text_mask_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "cbf0d922fcb19397cb4af92b2da06f0b8b8e80d866d8ff7eced0105595c4b5fc";
+    "56e7ee8b1e312af3e5e9bb0efc1a6cce2e6ceb18a893a847536b2717c283bb59";
 
   inline constexpr std::array near_identical_detector_specs {
     host_sbs_near_identical_resolve,
@@ -153,9 +160,10 @@ namespace models::host_sbs_shader_cache {
   inline constexpr std::array parallax_v2_live_renderer_specs {
     parallax_v2_live_renderer,
     sbs_reprojection_vertex,
+    sbs_soft_edge,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21";
+    "754e0ca9a13beed82a0d26cfeba9912e390df242a328386f93d54a79a8caac28";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,
@@ -169,6 +177,16 @@ namespace models::host_sbs_shader_cache {
   inline constexpr std::array parallax_v2_live_diagnostic_specs {
     parallax_v2_live_mapping,
     parallax_v2_live_mask,
+    parallax_v2_left_tap,
+    parallax_v2_right_tap,
+    parallax_v2_soft_tap,
+    parallax_v2_upper_center,
+    parallax_v2_upper_left,
+    parallax_v2_upper_right,
+    parallax_v2_lower_center,
+    parallax_v2_lower_left,
+    parallax_v2_lower_right,
+    parallax_v2_cubic_tap,
   };
 
   inline constexpr std::array text_group_planes_specs {

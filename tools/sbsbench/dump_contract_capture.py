@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import struct
 from typing import Any, Dict
 
 try:
@@ -229,7 +230,8 @@ def validate_depth_input_region_document(
             "schema", "capture", "role", "matched_frame_id", "mode",
             "coordinate_space", "analysis", "renderer", "authorization"}:
         raise ValueError("depth_input_region.json has an unknown layout")
-    if document["schema"] != DEPTH_INPUT_REGION_SCHEMA:
+    legacy = document["schema"] == 5
+    if type(document["schema"]) is not int or (not legacy and document["schema"] != DEPTH_INPUT_REGION_SCHEMA):
         raise ValueError("depth_input_region.json has an unknown serialization schema")
     if (document["capture"] !=
             "same matched source/color/model/depth/render frame as the parent Dump 3D package" or
@@ -276,13 +278,34 @@ def validate_depth_input_region_document(
         raise ValueError("depth_input_region.json input_domain_reset must be boolean")
 
     renderer = document["renderer"]
-    if not isinstance(renderer, dict) or set(renderer) != {
-            "final_parallax_units", "full_source_parallax_scale",
-            "inside_inference_rect", "outside", "source_sampling", "inverse_iterations"}:
+    renderer_keys = {"final_parallax_units", "full_source_parallax_scale", "inside_inference_rect",
+                     "outside", "source_sampling", "inverse_iterations"}
+    if not isinstance(renderer, dict) or set(renderer) not in (renderer_keys, renderer_keys | {"video_picture_uv"}):
         raise ValueError("depth_input_region.json has an unknown renderer layout")
-    if (renderer["inside_inference_rect"] != "no taper" or
-            renderer["source_sampling"] != "full matched source; never clamp to inference rectangle" or
-            renderer["inverse_iterations"] != 13):
+    picture = {}
+    inside, sampling = "no taper", "full matched source; never clamp to inference rectangle"
+    if "video_picture_uv" in renderer:
+        uv = renderer["video_picture_uv"]
+        if not isinstance(uv, list) or len(uv) != 4:
+            raise ValueError("video_picture_uv needs four normalized coordinates")
+        uv = tuple(_finite_number(v, "video_picture_uv") for v in uv)
+        if not all(0 <= v <= 1 for v in uv):
+            raise ValueError("video_picture_uv falls outside the source")
+        sizes = width, height, width, height
+        pixels = tuple(round(v * size) for v, size in zip(uv, sizes))
+        if (not all(v == _float32(p / size) for v, p, size in zip(uv, pixels, sizes)) or
+                not inference[0] <= pixels[0] < pixels[2] <= inference[2] or
+                not inference[1] <= pixels[1] < pixels[3] <= inference[3] or pixels == (0, 0, width, height)):
+            raise ValueError("video_picture_uv does not describe an inset pixel rectangle inside the analysis")
+        picture["video_picture_rect"] = pixels
+        inside = "bounded video samples"
+        sampling = "video texel centres with four-tap projected video coverage over the stationary desktop"
+        if legacy:
+            # Schema 5 describes the earlier projection with its original, imprecise label.
+            sampling = "video texel centres; zero-disparity exterior with projected foreground"
+            picture["legacy_video_projection"] = True
+    if (renderer["inside_inference_rect"] != inside or renderer["source_sampling"] != sampling or
+            type(renderer["inverse_iterations"]) is not int or renderer["inverse_iterations"] != (13 if legacy else 14)):
         raise ValueError("depth_input_region.json has unknown renderer semantics")
 
     if window:
@@ -308,6 +331,7 @@ def validate_depth_input_region_document(
     if embedding != (renderer["full_source_parallax_scale"], renderer["outside"]):
         raise ValueError("depth_input_region.json places the field in the source by another rule")
     return {
+        "schema": document["schema"],
         "matched_frame_id": frame_id,
         "mode": mode,
         "source_width": width,
@@ -323,7 +347,24 @@ def validate_depth_input_region_document(
         "input_domain_reset": analysis["input_domain_reset"],
         "authorization": authorization,
         "outside": renderer["outside"],
+        **picture,
     }
+
+
+def verify_geometry_constants(payload: bytes, region: Dict[str, Any], fit: Dict[str, float]) -> None:
+    """Compare the optional literal b2 readback with the independently recorded placement."""
+    window = region["mode"] == "window-region"
+    sizes = (region["source_width"], region["source_height"]) * 2
+    roi = [p / size for p, size in zip(region["inference_rect"], sizes)]
+    zero = (0, 0, 0, 0)
+    cells = region["tensor_content_rect"] if window else zero
+    expected = struct.pack("<8f4I", fit["scale_x"], fit["scale_y"], float(window), 0., *roi, *cells)
+    # Before the picture register, full scenes and ordinary windows bound only the first three.
+    if region["schema"] == 5 and "video_picture_rect" not in region and payload == expected:
+        return
+    picture = [p / size for p, size in zip(region.get("video_picture_rect", zero), sizes)]
+    if payload != expected + struct.pack("<4f", *picture):
+        raise ValueError("actual_geometry_constants.u32 disagrees with the content fit, analysis or video picture")
 
 
 def validate_window_region_document(

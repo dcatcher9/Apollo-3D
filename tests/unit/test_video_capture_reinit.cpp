@@ -126,6 +126,7 @@ namespace {
     unsigned release_waits = 0;
     manual_event_t topology_entered, topology_release;
     bool hold_topology = false;
+    std::function<void()> during_reopen;
     std::function<platf::capture_e(const platf::display_t::pull_free_image_cb_t &)> capture_images;
     std::atomic<bool> timed_out {false}, unexpected_operation {false};
   };
@@ -256,6 +257,8 @@ namespace {
           state->order.push_back("open-" + std::to_string(generation));
         }
         auto display = platf::make_unarmed_capture_display<scripted_display_t>(state, generation, backend);
+        display->set_client_frame_rate(config.framerate, config.framerateX100);
+        if (generation && state->during_reopen) state->during_reopen();
         if (!platf::arm_capture_display_retirement(display, std::move(retirement))) {
           state->unexpected_operation = true;
           return {};
@@ -551,6 +554,55 @@ TEST(VideoCaptureReinitTest, NoBorrowerPathDiscardsTheOldImageBeforeTheNextCaptu
   EXPECT_FALSE(fixture.images->try_pop());
   EXPECT_TRUE(fixture.state->generations[0].image.expired());
   expect_reopen_order(fixture, 0, 1);
+}
+
+TEST(VideoCaptureReinitTest, ModePublishedDuringTopologyRepairIsUsedForTheFirstReopenedFrame) {
+  fixture_t fixture;
+  fixture.state->hold_topology = true;
+  fixture.start();
+  ASSERT_TRUE(fixture.state->generations[0].entered.wait());
+  fixture.worker->set_live_video_mode(video::video_mode_change_t {2560, 1440, 30, 3000, 30000, 50000, 1, 1});
+  fixture.emit(0);
+  ASSERT_TRUE(fixture.state->generations[0].emitted.wait());
+  fixture.finish(0);
+  ASSERT_TRUE(fixture.state->topology_entered.wait());
+
+  // A Windows mode change can revoke duplication before the control thread
+  // finishes verifying the display and publishes its new stream settings.
+  const video::video_mode_change_t newest {3840, 2160, 72, 7200, 72000, 82836, 2, 2};
+  fixture.worker->set_live_video_mode(newest);
+  fixture.state->topology_release.set();
+  ASSERT_TRUE(fixture.state->generations[1].entered.wait());
+  expect_reopen_order(fixture, 0, 1);
+  const auto reopened = fixture.state->offered(1);
+  EXPECT_EQ(reopened.width, newest.width);
+  EXPECT_EQ(reopened.height, newest.height);
+  EXPECT_EQ(reopened.framerate, newest.framerate);
+  EXPECT_EQ(reopened.framerateX100, newest.framerateX100);
+  EXPECT_EQ(reopened.encodingFramerate, newest.encodingFramerate);
+  EXPECT_EQ(reopened.bitrate, newest.bitrate);
+}
+
+TEST(VideoCaptureReinitTest, CadencePublishedInsideTheDriverOpenIsAdoptedBeforeCapture) {
+  fixture_t fixture;
+  fixture.state->during_reopen = [&] {
+    fixture.worker->set_live_video_mode(video::video_mode_change_t {3840, 2160, 72, 7200, 72000, 82836, 2, 2});
+  };
+  fixture.start();
+  ASSERT_TRUE(fixture.state->generations[0].entered.wait());
+  fixture.worker->set_live_video_mode(video::video_mode_change_t {3840, 2160, 90, 9000, 90000, 82836, 1, 1});
+  fixture.emit(0);
+  ASSERT_TRUE(fixture.state->generations[0].emitted.wait());
+  fixture.finish(0);
+  ASSERT_TRUE(fixture.state->generations[1].entered.wait());
+  expect_reopen_order(fixture, 0, 1);
+  ASSERT_EQ(fixture.state->offered(1).framerate, 90);
+  const auto display = fixture.state->displays[1].lock();
+  ASSERT_TRUE(display);
+  std::lock_guard lock(display->client_frame_rate_mutex);
+  EXPECT_EQ(display->client_frame_rate, 72);
+  EXPECT_EQ(display->client_frame_rate_strict.Numerator, 72u);
+  EXPECT_EQ(display->client_frame_rate_strict.Denominator, 1u);
 }
 
 TEST(VideoCaptureReinitTest, StopDuringTopologyReconciliationJoinsAfterTheHookReturnsWithoutReopening) {

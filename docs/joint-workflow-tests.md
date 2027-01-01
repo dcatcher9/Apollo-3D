@@ -31,6 +31,9 @@ official Windows Node, and installs nothing. It builds `sunshine` and `test_suns
 The packet test compiles the actual client ANNOUNCE writer, receive queue, AES-GCM, Reed–Solomon and depacketizer
 implementations with the host's configured C compiler. It checks first, interior and final data-shard
 loss at three packet sizes for HEVC and AV1 through the decoder callback.
+When the client carries `video-decode.patch`, the gate runs `:app:prepareVideoDecodeCore` with
+Git on PATH and compiles the same generated depacketizer as the APK, including its matching
+packet tests. These check bounded catch-up after delivery gaps and recovery from overflow.
 The control test compiles the production control writer, parser and callback queue through
 `ControlTelemetryTest.c`, checking Game provider capability negotiation, exact mode-request bytes,
 provider-status validation and delivery, and telemetry subscription bounds and coalescing.

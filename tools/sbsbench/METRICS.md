@@ -200,8 +200,10 @@ where the depth has slowed down; what needs more than all of it is a fault. `B` 
 sum because the scene has the same shape however the setting is shared out. So with 0 in front and
 something behind, the very nearest things may still stand slightly in front of the screen.
 
-Conformance proves that the renderer reproduced its selected coordinate. It does not prove that
-the monocular depth or selected disparity is perceptually ideal.
+Source conformance checks the rendered colour against the centre and the
+[additional scene samples](README.md#scene-colour-evidence) recorded by the GPU.
+The centre alone defines the projected location. A correct blend can still show
+the wrong depth or disparity.
 
 Vertical alignment uses exact per-eye source-map references on overlapping texture tiles. Each
 tile first ranks all finite, nondegenerate vertical NCC candidates, then applies the existing
@@ -225,8 +227,12 @@ both frames must sample static content at a retained output pixel. The denominat
 unwarped content area. A transition below 10% support abstains. Clip `static_support` records
 the maximum transition support, so an eligible transition survives adjacent camera moves.
 
-The scorer samples the signed source change through each eye's **previous** exact warp map,
-holding that coordinate fixed across both source frames. Static nonzero disparity therefore
+The scorer samples the signed source change through each eye's **previous** exact warp map
+and sample lists, holding all locations and weights fixed across both source frames.
+At cubic samples it reconstructs and clamps each source image in RGB before taking
+their signed luma difference. Clamping the difference itself would change that signal.
+The common support still comes from the two frames' geometric centres. A change in the
+renderer’s blend remains measurable. Static nonzero disparity therefore
 preserves reproduced source noise without subtracting genuine motion of the warp. It takes the
 worse eye's p95 absolute residual in 8-bit luma steps, then p95 over eligible transitions. A
 standalone sequence without maps can only diagnose unwarped images. Canonical runs require maps.

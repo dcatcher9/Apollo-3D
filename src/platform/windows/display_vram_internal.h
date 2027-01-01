@@ -58,6 +58,7 @@ namespace platf::dxgi {
 #undef DISPLAY_SHADER_BLOB_EXTERN
 
   extern models::host_sbs_shader_cache::bytecode_t sbs_reprojection_v2_live_ps_hlsl;
+  extern models::host_sbs_shader_cache::bytecode_t sbs_soft_edge_ps_hlsl;
   extern std::string sbs_reprojection_v2_live_source_closure_sha256;
   extern models::host_sbs_shader_cache::bytecode_t sbs_reprojection_v2_p010_y_ps_hlsl;
   extern std::string sbs_reprojection_v2_p010_y_source_closure_sha256;

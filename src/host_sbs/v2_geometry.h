@@ -23,6 +23,11 @@ namespace models {
     std::uint32_t tensor_content_top = 0u;
     std::uint32_t tensor_content_right = 0u;
     std::uint32_t tensor_content_bottom = 0u;
+    // Visible video pixels, in full-source UV. All zero keeps the unbounded scene.
+    float picture_left = 0.0f;
+    float picture_top = 0.0f;
+    float picture_right = 0.0f;
+    float picture_bottom = 0.0f;
 
     [[nodiscard]] constexpr bool operator==(const host_sbs_v2_geometry_t &) const = default;
   };
@@ -40,10 +45,11 @@ namespace models {
   }
 
   static_assert(alignof(host_sbs_v2_geometry_t) == 16u);
-  static_assert(sizeof(host_sbs_v2_geometry_t) == 48u);
+  static_assert(sizeof(host_sbs_v2_geometry_t) == 64u);
   static_assert(offsetof(host_sbs_v2_geometry_t, content_scale_x) == 0u);
   static_assert(offsetof(host_sbs_v2_geometry_t, video_roi_active) == 8u);
   static_assert(offsetof(host_sbs_v2_geometry_t, video_roi_left) == 16u);
   static_assert(offsetof(host_sbs_v2_geometry_t, tensor_content_left) == 32u);
+  static_assert(offsetof(host_sbs_v2_geometry_t, picture_left) == 48u);
 
 }  // namespace models

@@ -1,13 +1,12 @@
 // The network's depth without its tremble, and the range it is shown in.
 //
-// The kept depth belongs to a picture, and a small copy of that picture is kept with it. Where the
-// picture still is the same, the depth follows slowly (0.4 s). Where it is another one, or where
-// the depth changes much, it follows at once, so a face takes its relief along.
+// Only this filter uses earlier observations of a surface. A cut starts with
+// the new observation, and all placement and warp passes use this frame alone.
 //
-//   picture_main    tiles of 4 x 4 cells: grey, what it has more than the kept one, change of the depth
-//   structure_main  how alike both pictures are in every 32 x 32 cells
-//   change_main     on every eighth cell: how much speaks for another scene, 1 is enough
-//   calm_main       the kept depth and the kept picture follow by that much
+//   picture_main    current depth and change in grey and depth per 4 x 4 tile
+//   structure_main  picture agreement per 32 x 32 block
+//   change_main     local response and common depth drift every eight cells
+//   calm_main       update depth and tile evidence once per observation
 //   tails_main      counts every fourth cell of the calmed depth; black points say nothing about a scene
 //   state_main      far end, scale and page from the farthest and nearest twentieth, over one second
 #include "include/depth_field.hlsl"
@@ -15,18 +14,19 @@
 StructuredBuffer<float> RawDepth : register(t0);            // the network's answer, nearer = larger, field positions
 StructuredBuffer<float> ModelInput : register(t1);
 StructuredBuffer<DepthFieldState> State : register(t2);
-Texture2D<float> KeptIn : register(t3);
-Texture2D<float> Change : register(t4);
+Texture2D<float> DepthIn : register(t3);                    // kept depth
+Texture2D<float4> Change : register(t4);                    // local response, surface depth, transient drift, unused
 Texture2D<float4> Picture : register(t5);                   // grey, more than the kept one; change of the depth: mean, largest
-Texture2D<float4> Structure : register(t6);                 // of the picture, of the kept one, shared by both
-StructuredBuffer<float> PictureKept : register(t7);
+Texture2D<float4> Structure : register(t6);                 // structure now, kept, shared, change of light
+StructuredBuffer<float2> PictureKept : register(t7);        // kept grey, previous signed residual
 SamplerState Linear : register(s0);
 
-RWTexture2D<float> Output : register(u0);                   // the kept depth
+RWTexture2D<float> Output : register(u0);                   // kept depth
 RWStructuredBuffer<uint> Tails : register(u1);              // counts, sums inside the boxes, looked at, numbers
 RWStructuredBuffer<DepthFieldState> StateOut : register(u2);
 RWTexture2D<float4> Tiles : register(u3);
-RWStructuredBuffer<float> PictureKeptOut : register(u4);
+RWTexture2D<float4> Response : register(u3);                // change_main only
+RWStructuredBuffer<float2> PictureKeptOut : register(u4);
 
 static const float DEPTH_LIMIT = 50.0f;                     // the largest answer ever seen is 15
 static const uint BOXES = 2048u;
@@ -40,6 +40,8 @@ static const float STRONG = 400.0f;                         // stronger one no m
 static const float GRAIN = 25.0f;                           // and up to this what a tile has for itself may be grain
 static const float SURROUNDINGS = 0.4f;                     // weight of the structure around beside a place's own
 static const float PICTURE_CHANGE = 3.0f;                   // of 255: more is a change at a single place, twice as much a full one
+static const float COHERENT_CHANGE = 0.025f;               // of the depth scale when evidence agrees across the neighbourhood
+static const float LIGHT_CHANGE = 0.05f;                    // difference / sum, beyond this strong light changes count less
 static const float BLACK = 5.0f;                            // of 255: a bar or a black picture, where nothing is seen
 static const float BESIDE_BLACK = 0.001f;                   // weight of a tile where a bar may end
 static const float3 GREY = float3(0.299f, 0.587f, 0.114f);
@@ -63,7 +65,7 @@ float3 Colour(uint index) {
     return float3(ModelInput[index], ModelInput[index + plane], ModelInput[index + 2u * plane]) * INPUT_SPREAD + INPUT_MEAN;
 }
 
-// A point that is no number keeps the value it had.
+// Invalid samples can borrow depth only from the same scene.
 float Clean(float raw, float kept) {
     return DepthFieldNumber(raw) ? clamp(raw, 0.0f, DEPTH_LIMIT) : kept;
 }
@@ -73,19 +75,23 @@ void picture_main(uint3 id : SV_DispatchThreadID) {
     uint2 begin = 4u * id.xy;
     if (any(begin >= cells)) return;
     uint2 end = min(begin + 4u, cells), part = end - begin;
+    bool fresh = State[0].fresh != 0u;
     float grey = 0.0f, change = 0.0f, most = 0.0f;
     [loop] for (uint y = begin.y; y < end.y; ++y) {
         [loop] for (uint x = begin.x; x < end.x; ++x) {
             uint index = FieldIndex(uint2(x, y));
             grey += dot(Colour(index), GREY);
-            float kept = KeptIn[uint2(x, y)], more = Clean(RawDepth[index], kept) - kept;
+            float kept = fresh ? 0.0f : DepthIn[uint2(x, y)];
+            float current = Clean(RawDepth[index], kept);
+            float more = current - kept;
             change += more;
             most = max(most, abs(more));
         }
     }
     float count = (float)(part.x * part.y);
     grey /= count;
-    Tiles[id.xy] = float4(grey, grey - PictureKept[SmallIndex(id.xy)], change / count, most);
+    float before = fresh ? grey : PictureKept[SmallIndex(id.xy)].x;
+    Tiles[id.xy] = float4(grey, grey - before, change / count, most);
 }
 
 static const int2 CROSS[5] = {int2(0, 0), int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
@@ -104,6 +110,10 @@ bool Black(int2 tile) {
 [numthreads(8, 8, 1)]
 void structure_main(uint3 id : SV_DispatchThreadID) {
     if (any(32u * id.xy >= cells)) return;
+    if (State[0].fresh != 0u) {
+        Tiles[id.xy] = 0.0f;
+        return;
+    }
     float3 seen[64], sum = 0.0f;                            // now, kept, weight
     [unroll] for (uint i = 0u; i < 64u; ++i) {
         int2 tile = 8 * (int2)id.xy + int2(i % 8u, i / 8u);
@@ -132,51 +142,154 @@ void structure_main(uint3 id : SV_DispatchThreadID) {
     products.xy = max(products.xy, 0.0f);
     float most = sqrt(products.x * products.y);             // both cannot share more than each has
     products.z = clamp(products.z, -most, most);
-    // A subtitle that stands still does not hold back all that moves around it.
-    Tiles[id.xy] = float4(products / (1.0f + most / STRONG), 0.0f);
+    // A smooth moving surface may change grey but keep the same texture.
+    // Weigh each block before averaging: ignore grain and discount a large
+    // change of light, which by itself says little about a change of depth.
+    float difference = abs(mean.x - mean.y);
+    float photo = DepthFieldStep(PICTURE_CHANGE, 2.0f * PICTURE_CHANGE, difference);
+    float relative = difference / max(LIGHT_CHANGE * (mean.x + mean.y), 1.0f);
+    photo *= 1.0f - DepthFieldStep(1.0f, 2.0f, relative);
+    float normalizer = 1.0f + most / STRONG;
+    float signal = DepthFieldStep(0.0f, GRAIN, max(0.0f, 2.0f * (most - products.z) / normalizer));
+    Tiles[id.xy] = float4(products / normalizer, saturate(photo + signal));
+}
+
+static const float KERNEL5[5] = {1.0f / 16.0f, 4.0f / 16.0f, 6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
+
+float SameSurface(float distance, float scale) {
+    return 1.0f - DepthFieldStep(0.25f * FULL_CHANGE * scale, 0.5f * FULL_CHANGE * scale, distance);
+}
+
+// A texture can move while the model shifts an entire surface in depth.
+// Estimate only the part shared by nearby tiles on the same surface. A
+// large within-tile jump marks an unreliable match across observations.
+float2 SurfaceDrift(int2 centre, float scale) {
+    float reference = DepthIn[min(4u * (uint2)centre, cells - 1u)];
+    float4 moments = 0.0f;
+    float surface = 0.0f;
+    [loop] for (int y = -2; y <= 2; ++y) {
+        [unroll] for (int x = -2; x <= 2; ++x) {
+            int2 tile = clamp(centre + int2(x, y) * 4, 0, (int2)SmallPicture() - 1);
+            float2 change = Picture[tile].zw;
+            float kept = DepthIn[min(4u * (uint2)tile + 2u, cells - 1u)];
+            float previous = PictureKept[SmallIndex((uint2)tile)].y;
+            float w = SameSurface(max(abs(reference - kept), change.y), scale);
+            moments += w * float4(change.x, change.x * change.x, previous, 1.0f);
+            surface += w * (kept + change.x);
+        }
+    }
+    float inv = 1.0f / max(1.0f, moments.w);
+    float mean = moments.x * inv, power = mean * mean;
+    float variance = max(moments.y * inv - power, 0.0f);
+    float continuing = max(0.0f, moments.z * inv * mean);
+    // A spread of one eighth of the mean or a preceding step of the
+    // same sign at a quarter of its size rules out a uniform transient.
+    float unit = COHERENT_CHANGE * scale;
+    float floorPower = max(unit * unit, 64.0f * variance + 4.0f * continuing);
+    float support = DepthFieldStep(4.0f, 8.0f, moments.w);
+    float transient = support * DepthFieldStep(1.0f, 2.0f, power / floorPower);
+    return float2(surface * inv, mean * transient);
 }
 
 [numthreads(8, 8, 1)]
 void change_main(uint3 id : SV_DispatchThreadID) {
     if (any(8u * id.xy >= cells)) return;
-    // Signed mean over 24 x 24 cells: an outline that only trembles comes and goes in it.
-    float depth = 0.0f;
+    if (State[0].fresh != 0u) {
+        Response[id.xy] = 0.0f;
+        return;
+    }
+    // A bilinear fetch averages four tiles. The nine fetches cover 24 x 24 cells.
+    float2 evidence = 0.0f;
     [unroll] for (int v = -1; v <= 1; ++v) {
-        [unroll] for (int u = -1; u <= 1; ++u) depth += Picture.SampleLevel(Linear, (2.0f * (float2)((int2)id.xy + int2(u, v)) + 1.0f) / (float2)SmallPicture(), 0.0f).z;
+        [unroll] for (int u = -1; u <= 1; ++u) {
+            float2 uv = (2.0f * ((float2)id.xy + float2(u, v)) + 1.0f) / (float2)SmallPicture();
+            evidence += Picture.SampleLevel(Linear, uv, 0.0f).zw;
+        }
     }
-    // A cheek has hardly any structure of its own, so it moves with what is around it.
     float2 blocks = (float2)((cells + 31u) / 32u), place = ((float2)id.xy + 0.5f) / 4.0f;
-    float3 around = 0.0f;
+    float4 around = 0.0f;
     [unroll] for (int j = -2; j <= 2; ++j) {
-        [unroll] for (int i = -2; i <= 2; ++i) around += Structure.SampleLevel(Linear, (place + float2(i, j)) / blocks, 0.0f).xyz;
+        [unroll] for (int i = -2; i <= 2; ++i) {
+            float w = KERNEL5[i + 2] * KERNEL5[j + 2];
+            float2 uv = (place + float2(i, j)) / blocks;
+            around += w * Structure.SampleLevel(Linear, uv, 0.0f);
+        }
     }
-    float3 structure = Structure.SampleLevel(Linear, place / blocks, 0.0f).xyz + SURROUNDINGS / 25.0f * around + FAINT;
+    float3 structure = Structure.SampleLevel(Linear, place / blocks, 0.0f).xyz + SURROUNDINGS * around.xyz + FAINT;
     float alike = structure.z / sqrt(structure.x * structure.y);
-    Tiles[id.xy] = abs(depth) / (9.0f * FULL_CHANGE * State[0].scale) + max(1.0f - alike, 0.0f) / OTHER_PICTURE;
+
+    float scale = State[0].scale;
+    float coherent = saturate(abs(evidence.x) / max(evidence.y, 1.0e-5f));
+    float depth = abs(evidence.x / 9.0f) / (FULL_CHANGE * scale);
+    float structural = max(1.0f - alike, 0.0f) / OTHER_PICTURE;
+    // Coherent changes use the shorter depth scale. Limit their contribution
+    // before interpolation so an isolated large step cannot pull its neighbours.
+    float gain = FULL_CHANGE / COHERENT_CHANGE - 1.0f;
+    float agreement = DepthFieldStep(0.5f, 1.0f, coherent);
+    float response = depth + structural + coherent * (agreement * saturate(gain * depth) + gain * around.w);
+    Response[id.xy] = float4(response, SurfaceDrift(2 * (int2)id.xy + 1, scale), 0.0f);
 }
 
-// The sixteen depths of a tile and their grey value follow by one weight: none of them is left behind
-// without the picture that says so.
+// Interpolate at each cell to avoid tile steps. Use the current depth
+// as the guide so newly visible cells join their own surface immediately.
+float DriftAt(uint2 cell, float current, float scale) {
+    float2 local = ((float2)cell + 0.5f) / 8.0f - 0.5f;
+    int2 anchor = (int2)round(local);
+    float2 sum = 0.0f;
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            int2 at = anchor + int2(x, y);
+            float2 guide = Change[clamp(at, 0, (int2)((cells + 7u) / 8u) - 1)].yz;
+            float2 tent = max(0.0f, 1.5f - abs((float2)at - local));
+            float w = SameSurface(abs(guide.x - current), scale) * (tent.x * tent.y);
+            sum += w * float2(guide.y, 1.0f);
+        }
+    }
+    return sum.x / max(0.05f, sum.y);
+}
+
 [numthreads(8, 8, 1)]
 void calm_main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= cells)) return;
     int2 tile = (int2)(id.xy / 4u);
     float4 small = Picture[tile];
-    float kept = State[0].authorised == V2_CONTRACT_TAG ? Output[id.xy] : 0.0f, follow = 1.0f;
-    if (State[0].fresh == 0u) {
-        float change = Change.SampleLevel(Linear, (4.0f * (float2)tile + 2.0f) / (8.0f * (float2)((cells + 7u) / 8u)), 0.0f);
-        // A single place where both have changed: an outline that moves on leaves nothing behind.
-        float picture = 0.0f;
-        [unroll] for (uint i = 0u; i < 5u; ++i) picture = max(picture, abs(Picture[clamp(tile + CROSS[i], 0, (int2)SmallPicture() - 1)].y));
-        float here = saturate(picture / PICTURE_CHANGE - 1.0f) * DepthFieldStep(0.0f, FULL_CHANGE * State[0].scale, small.w);
-        // Weak changes are mostly tremble and count for less than their share.
-        follow = lerp(1.0f - exp(-State[0].elapsed / 0.4f), 1.0f, max(DepthFieldStep(0.0f, 1.0f, change), here));
+    float raw = RawDepth[FieldIndex(id.xy)];
+    uint place = SmallIndex((uint2)tile);
+    bool first = all(id.xy % 4u == 0u);
+    if (State[0].fresh != 0u) {
+        Output[id.xy] = Clean(raw, 0.0f);
+        if (first) PictureKeptOut[place] = float2(small.x, 0.0f);
+        return;
     }
-    Output[id.xy] = lerp(kept, Clean(RawDepth[FieldIndex(id.xy)], kept), follow);
-    if (all(id.xy % 4u == 0u)) {
-        uint place = SmallIndex((uint2)tile);
-        float before = PictureKeptOut[place];
-        PictureKeptOut[place] = follow < 1.0f && DepthFieldNumber(before) ? lerp(before, small.x, follow) : small.x;
+
+    float kept = Output[id.xy], current = Clean(raw, kept);
+    float scale = State[0].scale;
+    float2 uv = (4.0f * (float2)tile + 2.0f) / (8.0f * (float2)((cells + 7u) / 8u));
+    float response = Change.SampleLevel(Linear, uv, 0.0f).x;
+    float picture = 0.0f;
+    [unroll] for (uint i = 0u; i < 5u; ++i) picture = max(picture, abs(Picture[clamp(tile + CROSS[i], 0, (int2)SmallPicture() - 1)].y));
+    float here = saturate(picture / PICTURE_CHANGE - 1.0f) * DepthFieldStep(0.0f, FULL_CHANGE * scale, small.w);
+    float slow = 1.0f - exp(-State[0].elapsed / 0.4f);
+    // A quintic ramp has zero first and second derivatives at both
+    // ends. Kinks here would be amplified by the later shape solve.
+    float x = saturate(response);
+    float eased = saturate(x * x * x * (10.0f + x * (6.0f * x - 15.0f)));
+    float follow = lerp(slow, 1.0f, max(eased, here));
+
+    // Only slow the common component of the fast update. On an existing
+    // surface never cancel more than the local step in the same direction.
+    // Across an occlusion the old depth belongs to a different surface.
+    float drift = DriftAt(id.xy, current, scale);
+    float delta = current - kept;
+    float agreed = saturate(delta * drift / max(drift * drift, 1.0e-5f));
+    float newSurface = DepthFieldStep(0.25f * FULL_CHANGE * scale, FULL_CHANGE * scale, abs(delta));
+    float correction = (follow - slow) * drift * max(agreed, newSurface);
+    Output[id.xy] = clamp(lerp(kept, current, follow) - correction, 0.0f, DEPTH_LIMIT);
+    if (first) {
+        float before = PictureKeptOut[place].x;
+        float grey = follow < 1.0f && DepthFieldNumber(before) ? lerp(before, small.x, follow) : small.x;
+        float reliable = 1.0f - DepthFieldStep(0.5f * FULL_CHANGE * scale, FULL_CHANGE * scale, small.w);
+        PictureKeptOut[place] = float2(grey, reliable * small.z);
     }
 }
 
@@ -196,7 +309,7 @@ void tails_main(uint3 id : SV_DispatchThreadID, uint thread : SV_GroupIndex) {
         InterlockedAdd(group_looked_at, 1u);
         if (DepthFieldNumber(RawDepth[index])) InterlockedAdd(group_numbers, 1u);
         if (any(Colour(index) > BLACK)) {
-            float place = KeptIn[cell] * BOXES_PER_UNIT;
+            float place = DepthIn[cell] * BOXES_PER_UNIT;
             uint box = min((uint)place, BOXES - 1u);
             InterlockedAdd(Tails[box], 1u);
             InterlockedAdd(Tails[BOXES + box], (uint)(frac(place) * BOX_STEPS));
@@ -286,7 +399,7 @@ void state_main(uint thread : SV_GroupIndex) {
         state.page = first ? page : lerp(state.page, page, share);
         state.far_tail = far_tail;
         state.near_tail = near_tail;
-    } else if (!begun || state.authorised != V2_CONTRACT_TAG) {
+    } else if (state.fresh != 0u || !begun || state.authorised != V2_CONTRACT_TAG) {
         state.far_end = 0.0f;
         state.scale = LEAST_SCALE;
         state.page = 0.0f;

@@ -100,8 +100,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 39 | `cbf0d922fcb19397cb4af92b2da06f0b8b8e80d866d8ff7eced0105595c4b5fc` |
-| `parallax_v2_live_renderer` | 2 | `7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21` |
+| `parallax_v2_producer` | 37 | `56e7ee8b1e312af3e5e9bb0efc1a6cce2e6ceb18a893a847536b2717c283bb59` |
+| `parallax_v2_live_renderer` | 3 | `754e0ca9a13beed82a0d26cfeba9912e390df242a328386f93d54a79a8caac28` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -115,7 +115,7 @@ The contract admits the following production calibration:
 | Fused public/analysis/live shapes | Exactly twice each internal width and height |
 | Shift of one eye | at most `0.18` of the picture's width |
 | Horizontal slope per cell | `1.0` on the covered side, `0.5` on the uncovered side |
-| Two rows of an eye's field | blended evenly up to `4.0` cells apart, from `8.0` on the closer one alone |
+| Two rows of an eye's field | linear projection, with separate colour samples across large steps |
 | [Depth setting](#depth-setting) | In front `0` to `12.0`, Behind `0` to `3.1`, together at most `12.0` |
 
 The embedded DAV2 bytes and calibration, composite ONNX bytes, ZipDepth checkpoint, engine recipe,
@@ -141,33 +141,72 @@ network saw, the picture's time and the [depth setting](#depth-setting). The con
 the shaders named here, each of which says at its head what it does.
 
 `B = In front + Behind` and `P = Behind`, both in percent of the picture's width between the two eyes.
-From its far end to where its near things begin a scene gets the depth `D = A / sqrt(1 + (A / 16)^2)`
-with `A = B / 1.15` (`include/scene_depth.hlsl`): 96 % of `A` at 5, 92 % at 8 and 84 % at 12.
+The scene span is `D = 6 tanh(B / 6.9)`. Relief has its own response
+`V = B (0.5 + 2.4 / sqrt(1 + B²))`. The shader works per unit of strength, so
+`r = D/B` and `v = V/B` use the limits `1/1.15` and `2.9` at zero. Both rates
+come from `include/scene_depth.hlsl`.
 
-1. **Calm** (`depth_field_range_cs.hlsl`). The network's depth trembles, so where the picture
-   stands still the depth follows with a time constant of 0.4 s. The kept depth belongs to a
-   picture, and a small copy of that picture, one grey value per 4 x 4 cells, is kept with it. The
-   16 depths and their grey value follow by one weight, so no depth is left behind without the
-   picture that says so. The less alike the picture and the copy are in 32 x 32 cells and a little
-   around them, the faster both follow, and at once from 0.4 less than fully alike. What moves
-   therefore takes its relief along, and slow movement adds up until it counts.
-   How alike they are is measured on products of grey values beside each other, less their mean, so
-   neither another light nor film grain, which is every value's own, is another picture. What a
-   value has for itself counts only beyond what grain can be, about 5 of 255: then it is a fine
-   texture. A subtitle or a film's bar stands still and must not hold back what moves beside it: so
-   strong structure hardly counts more than moderate one, and black values do not count. A bar may
-   end inside the 4 x 4 cells of a value, so the values beside black ones count only where there is
-   nothing else, as in letters on black.
-   The depth also follows at once where it changes much over a neighbourhood of about 24 cells, and
-   at a single place where the picture has changed with it. There another light does count: from 3
-   of 255 on, fully at 6. Weaker changes of the depth are mostly tremble and count for less than
-   their share. No movement is estimated. At a cut the depth is simply taken. A value that is not
-   finite is replaced by the kept one, everything else is held to 0..50.
+1. **Calm** (`depth_field_range_cs.hlsl`). The network depth and picture have
+   one shared history. A cut takes the new observation immediately. A non-finite
+   depth keeps its previous value within a scene and starts at zero on a cut.
+   Finite values stay in 0..50. The slow response is
+   `a₀ = 1 − exp(−elapsed / 0.4 s)`. Each 4 × 4 tile keeps its grey value and
+   one signed residual (observed minus kept depth before the update). A cut
+   sets the residual to zero. Only a new observation advances this shared
+   state. Reprojecting at a new strength leaves the estimate and clock alone.
+
+   A 32 × 32 block compares the kept picture with the current picture by
+   correlations of neighbouring greys about the two local means. Uncorrelated
+   grain up to about 5 levels, black bars and isolated high contrast details
+   carry little weight. A smooth moving surface can change its mean grey
+   and keep its texture. Combine a bounded correlation loss and the change
+   of mean, discounting both small fluctuations and strong light changes.
+   Pool the result over 5 × 5 blocks with separable weights [1, 4, 6, 4, 1]/16.
+   The screen-wide match score belongs to cut detection. It cannot switch
+   local motion response on or off.
+
+   On a grid spaced eight cells apart, divide the magnitude of the mean
+   signed depth step over 24 × 24 cells by 0.2 times the scene scale N to
+   get `d`. The ratio of that magnitude to the mean of the unsigned tile
+   maxima is the agreement `c` in [0, 1]. For picture evidence `p` pooled
+   above and structural loss `s`, use one local response
+   `d + s + c (smoothstep(0.5, 1, c) saturate(g d) + g p)`,
+   where `g = 0.2 / 0.025 − 1`. A coherent change can therefore follow at
+   0.025 N. Limit the extra depth term before interpolation to keep a large
+   step from forcing an immediate update in a neighbouring tile.
+
+   Interpolate the response to each 4 × 4 tile and apply the quintic
+   smoothstep. The larger of this and the fine grey and depth response
+   gives a fraction `a` between `a₀` and 1. This updates the tile grey.
+
+   Moving texture can coincide with a transient shift of the entire surface
+   in model depth. At each response point collect 5 × 5 tiles spaced 16 cells
+   apart. Fade their weight from one to zero between 0.05 N and 0.1 N for
+   the larger of the kept depth difference and the tile's maximum change.
+   Let `m` and `V` be the weighted mean and variance of signed tile changes
+   and `p₀` the weighted mean previous residual. The previous residual fades
+   out for tile maxima between 0.1 N and 0.2 N to discard occlusion history.
+   Estimate the transient as
+   `m smoothstep(4, 8, total weight) smoothstep(1, 2, m² / F)`,
+   with `F = max((0.025 N)², 64 V + 4 max(0, m p₀))`.
+   Local variation and sustained motion in the same direction both reduce it.
+
+   Interpolate this estimate at each cell on the 3 × 3 surrounding response
+   points with a tent of radius 1.5 grid steps. Weight by agreement between
+   current depth and estimated surface depth using the same 0.05–0.1 N fade.
+   Call the result `b`. For signed change `δ`, advance by
+   `a δ − (a − a₀) b max(saturate(δ b / max(b², 10⁻⁵)), smoothstep(0.05 N, 0.2 N, |δ|))`.
+   This slows the shared fluctuation while retaining local relief. At a
+   newly covered cell the current surface can supply the correction even
+   if the old surface lay on the opposite side. Camera, shape, placement
+   and both eyes receive the same updated depth. Warp has no history.
+
 2. **Cut** (`depth_field_cut_cs.hlsl`). The picture itself decides, not the depth, on about
    48 x 27 points. More than 0.3 of the picture finds no similar piece within five points of the
    picture before; this share and the change of the colours are both more than 1.5 times what they
    were in the last 0.3 s; and the pictures differ by more than 5 of 255 on average. A cut resets
-   the calming and the range in the same picture. The state counts the cuts, and the
+   the calming and the range in the same picture. A cut to black starts with the same
+   neutral range as a black first frame. The state counts the cuts, and the
    [letters](#letters) follow that count.
 3. **Range** (`depth_field_range_cs.hlsl`). One fixed stereo camera: `t = (depth - F) / N`.
    The far and the near tail are the means of the farthest and the nearest 5 % of every fourth
@@ -183,31 +222,100 @@ with `A = B / 1.15` (`include/scene_depth.hlsl`): 96 % of `A` at 5, 92 % at 8 an
    towards one outline, and then one eye sees it wide and the other one narrow. Where a thing has an
    outline on both sides and stands in front of both, its shift falls from its nearest part by at
    most 0.04 cells per cell. This holds in full up to 3% of the picture's width and no longer from 6%
-   on, so broad things keep their shape. A thing counts as wide as its widest part, less half a cell
+   on. A thing counts as wide as its widest part, less half a cell
    for every row to there, so an arm turns into a body without a seam.
+
+   For corresponding endpoints, the left width minus the right width equals the disparity at
+   the right end minus the disparity at the left end. A tilted plane needs that difference.
+   A depth estimate biased to one side can exaggerate it. The row pass fits a straight line
+   at every position, on the same grid as the shape calculation. The weight of a sample is the
+   product of the weights along the row from here to there. For a step of magnitude
+   `h = |Δz|` in scaled depth, use `(1 - smoothstep(0.03, 0.07, h)) exp(-h / 0.3)`.
+   An outline stops the fit in either direction, so a nearby surface cannot enter the
+   fit from just one side of a gap.
+
+   Let `x` be position on that grid, `z` scaled depth and `d` the layout including shape and
+   near compression. Write `S` for weighted central sums. The unexplained fraction of depth
+   variance is `r = 1 - Sxz² / (Sxx Szz)` and the layout slope is `b = Sxd / Sxx`. A constant
+   or affine depth needs no change. For other surfaces express `b` in cells of one eye's
+   shift per cell as `q` (one grid step spans two cells). The slope that minimises
+   `(b' - b)² + r (q / 0.04)² b'²` is `b' = b / (1 + r (q / 0.04)²)`.
+
+   A second scan converts the desired changes of slope to offsets. On each link take
+   `a` as the mean of `b - b'` at its two ends, signed in the direction of the scan, and
+   `h` as the absolute step in layout there. Accumulate `a h / sqrt(a² + h²)`, zero at a
+   flat link. The change is bounded by both the fitted correction and the step already
+   present. Take the weighted mean of the offsets from this point to every other point
+   in the fit using the same weights as above. This protects the sign of a step within
+   a fit. Fits vary from point to point and smoothing follows, so local order, real tilt
+   and relief on partly hidden or curved surfaces can still change.
+
+   When the available width changes between rows, the fitted offsets can jump even
+   where the surface stays flat. Average only the signed correction up and down the
+   column. Reuse the bidirectional scan, with step weight
+   `(1 - smoothstep(0.03, 0.07, h)) exp(-1 / (0.06 W) - h / 0.03)` for grid width `W`.
+   Weights multiply along the path, so a gap interrupts the average even when the
+   depth beyond it happens to match. Count the centre once. This leaves the original
+   depth and fine detail in place. Use the complement of the existing thin-surface
+   blend above and fade in over layout 0 to 0.3. Apply before the far tail and the
+   final shift limit.
 5. **Shapes** (`depth_field_shape_cs.hlsl`). A correction `c`, [solved](#one-solver) over the whole
    picture on every second cell, makes weak slopes inside surfaces stronger, sideways and up and
    down alike. Slopes and outline statistics use a triangular filter along each axis. Two
-   seven-place means give the weights 1 through 7 and back to 1, divided by 49. Pairing adjacent
-   weights in each bilinear sample keeps seven reads and avoids gaps that can reverse fine detail.
+   eleven-place means give the weights 1 through 11 and back to 1, divided by 121. Pairing adjacent
+   weights in each bilinear sample uses eleven reads and avoids gaps that can reverse fine detail.
+   For slopes, multiply each tap by the product of the surface shares sampled along
+   that direction up to and including the tap. Accumulate the two directions independently
+   and normalise by the surviving weight, which always includes the centre. This keeps
+   the slope of a foreground surface from crossing its outline onto a stationary wall.
+   The outline statistics use the original triangular weights.
    On a broad convex surface the steeper sides can otherwise gain more depth than the shallow
    middle. To carry relief across the middle, the solver's interior weight towards zero is
-   `min(1, 0.01 + (s / 0.004)²) / 20²`, where `s` is the length of the smoothed slope on this grid.
+   `min(1, 0.01 + (s / 0.004)²) / 20²`, where `s` is the length of the curved part of the smoothed slope below.
    The small minimum anchors flat areas. Full weight from half that slope on would let wide
    surfaces sway less, but dig a trench twice as deep around a small bump. Outlines keep their
    full weight on both sides.
-   Where all vertical slopes within about 60 cells go the same way, a floor or ceiling asks for
-   no vertical correction. To limit changes in strong relief as objects move, the magnitude of
+   A sloping plane has a constant gradient. A curved surface can also slope
+   the same way everywhere. Measure how the gradient changes in both directions
+   to distinguish the two. Take second differences from adjacent slope samples,
+   weighting each difference by the product of the two surface shares. The mixed
+   entry averages the change of the down step across and the change of the right
+   step down. Weight it by the connecting left and upper shares as well.
+
+   On each sample let `H` denote this symmetric matrix times `10 / 0.016`,
+   using half the reach of the solve. A sharp break is weak evidence of curvature
+   on either side, so take `B = H exp(−4 ‖H‖²)` using the Frobenius norm. Store the
+   three independent entries of `BᵀB` in the outline buffer. Average over 2 × 2
+   samples, then eleven adjacent positions and the triangular filter along each
+   axis. Call the resulting matrix `Q`.
+
+   For a smoothed gradient `g`, use the curved component
+   `v = Q (Q + r I)⁻¹ g`, where
+   `r = (max(|g| / 0.016, 1/20) / 16)² + trace(Q) / 4`.
+   The first term sets a minimum and requires stronger evidence on a steep slope.
+   The second limits the response when changes are spread across directions.
+   A direction with energy `e` gets the fraction `e / (e + r)`. Both vanish on an
+   ideal plane. A straight tilt along a curved surface does not raise the gain's
+   input or tighten the tie in the curved direction. Use `v` at link midpoints
+   for the requested extra step and gain, and at cell centres for the tie.
+
+   The requested extra gradient before outline weighting is
+   `(G − 1) v / (1 + (G − 1) |v| / L)` with `G = 12`,
+   `S = 0.016` and `L = S (ln G − 1 + 1/G)`. Its magnitude grows continuously
+   towards the peak of the earlier response `S ln(1 + G |v| / S) − |v|`.
+   The same bound and the same initial gain now apply without a falling
+   branch, a hard cutoff or a division by the local slope.
+   To limit changes in strong relief as objects move, the magnitude of
    `c` becomes `0.125 ln(1 + |c| / 0.125)`, keeping its sign. The correction fades in at the far end.
-   Its multiplier is `r = 0.75 + 2.4 / sqrt(1 + B²)`. The nearer a body
-   stands, the rounder the same relief looks, so roundness follows the setting more gently than
-   depth does. There is no near end. What comes nearer than 1 goes on coming nearer, only ever more
-   slowly: a surface `x` beyond it stands at `1 + 0.3 ln(1 + x / 0.3)`, and shapes that stand out
-   from it by `x` by `0.4 ln(1 + x / 0.4)`, so a face in front of everything keeps its relief.
-   Below 0.02 the result becomes `0.02 exp((y - 0.02) / 0.02)` so points beyond the far tail still
-   respect **Behind**.
-6. **Shift.** `d = D a y - P a` in percent for both eyes together, and `s = d / 200` for one eye as a
-   share of the width. This is `Base`.
+   For base layout `y` above one, compress the excess to
+   `0.3 ln(1 + (y - 1) / 0.3)` and add one. Combine the resulting base and
+   signed correction as `z = r y + v c`. Above `s = r max(1,y)`, replace
+   the excess `z - s` by `0.4 r ln(1 + (z - s) / (0.4 r))`. Apply the fitted
+   slope adjustment with its fade between zero and `0.3 r`. Below `t = 0.02 r`,
+   use `t exp((z - t) / t)` to keep the far tail within **Behind**.
+6. **Shift.** The disparity in percent for both eyes is `d = (B z - P) a`.
+   The shift for one eye is `d / 200` as a share of picture width, bounded
+   by the renderer's shift limit. The outline pass publishes `Base`.
 
 When fewer than half the sampled depths are finite the picture publishes `authorised = 0`
 and is drawn flat. The depth-health record counts it. The range, picture and cut counts
@@ -215,31 +323,94 @@ and the depth owner's clock stay unchanged. The next valid picture starts a fres
 
 ### Near things larger, background pulled in
 
-An output place looks into the source at `x = u -+ s + m(u, v)` and `y = v + n(u, v)`, with `m` and
-`n` the same in both eyes. They are always on and grow with the setting.
+A source point has shared displacement `(m,n)` in depth cells and an opposite
+horizontal shift in each eye. The renderer inverts that projection. Uniform
+scale and in-plane rotation should cost less than a change of aspect or shear.
 
-- `depth_field_pull_cs.hlsl` solves `m`. A surface asks to be 2 % wider for every percent it stands
-  in front of the far end, and gets a little more than half of that, narrow things more. The percent
-  are those of `A`: size goes on evenly with the setting where the depth slows down.
-  At an outline the background comes in by a share of what the eyes would otherwise uncover beside
-  it. The share is `(1 + a^4 + b^4 + c^4)^(-1/4)`. `b` is that step against half the width of the thing in
-  front, because the two sides must not cross behind something thin; everything nearer than the
-  middle of the depths within 8 cells counts as that thing. `a` is what both sides of a gap between
-  two near things ask for against a quarter of the gap. `c` is `D / 6`: what lies behind is bent
-  along with it, so a deep scene brings in a smaller share. So nothing is cut off: an outline that asks
-  for more and more comes closer and closer to all there is. An outline is a step of about one cell
-  in shift from one cell to the next (0.6 to 1.2); the steep rim of a round thing is none.
-  Inside surfaces a cell keeps its width. At the picture's own sides `m` keeps both eyes filled,
-  which is why a flat picture with something Behind is moved by up to half a percent there.
-- `depth_field_height_cs.hlsl` solves `n`. Near things are drawn about 1.5 % taller for every percent
-  of depth from the far end, each about its own middle, and what lies around gives way softly.
+- `depth_field_height_cs.hlsl` pools firmness and requested growth on a four-cell
+  grid. Growth starts at 4.1 times the one-eye shift above the far end, weighted
+  by firmness. Compare the corresponding shift with 32 samples on each side out
+  to 300 cells. Limit growth to the largest positive difference in cells divided
+  by 300. Call this bound `g`. Solve the vertical displacement for that target.
+- An anchored column expands more at its ends than at its centre. Matching
+  only that local rate can pinch an otherwise straight surface. For `∂y n`
+  blend the local derivative with the secant over the same 300-cell reach above
+  and below, clipped to the grid. The secant weight is the product of eight
+  firmness ratios, four evenly spaced probes in each direction. Each ratio
+  divides the smaller of probe and centre firmness by the larger. This reduces
+  coupling across depth breaks, though a narrow intervening layer can be missed.
+  Use that scale for both initialization and the normal strain corrections.
+- `depth_field_pull_cs.hlsl` starts with horizontal target `c = clamp(∂y n,0,g)`.
+  Trace both projected eyes along each row, joining
+  neighbours whose shifts differ by at most 0.6 cells. Each disconnected end
+  extends half a cell. Assign the remaining gap to the first crossing in source
+  order in that eye. An intervening layer can cover some or all of the gap.
+- Two corrections use both components of the previous solution within this
+  picture. Estimate the local derivatives from adjacent grid points. Each
+  four-cell step `u = (Δm,Δn) / 4` has weight equal to the smaller endpoint
+  firmness divided by `1 + |u|² / max(g²,1e-12)`. This limits the contribution
+  of jumps at occlusions. Accumulate the error
+  `((∂x m - ∂y n)/2, (∂y m + ∂x n)/2)` into a pair `p` starting at zero.
+  Bound it by multiplying by `g / sqrt(|p|² + g² + 1e-12)` and cap its first
+  component at `c`. The new normal targets are `c - p.x` and `g + p.x`.
+  Their sum stays fixed. Both cross derivatives target `-p.y`. Resolve both
+  axes with these targets. Refine the horizontal field at half and full resolution.
+  This finite solve reduces anisotropy without guaranteeing an exact similarity.
+  A foreground surface may extend less far beyond the visible frame as a result.
 
-Solving `m` and `n` afresh has a price: the depth beside an outline trembles, and the still
-surroundings would sway with it in both eyes alike, which no measure of the disparity shows. Both
-are therefore compared with the ones used last, on every fourth cell, in means over 32 x 32 cells.
-Where one has moved by little it follows with a time constant of 0.4 s, and at once from 6 cells
-on. What is held back is smooth and at most about 1.5 cells, or 4 of 3840 pixels. After a cut and
-with another setting both are simply taken.
+  At an outline, multiply the uncovered width by the local share, cap it at the shift
+  jump and apply the outline weight `o = smoothstep(0.6, 1.2, jump)`. The target
+  step is `w = (1-o) * growth - strip`. Blend the surface stiffness towards unit
+  stiffness with the outline weight. Merge positive stiffness and signed targets
+  on each coarser grid. Start each finer grid at the requested step. For a current
+  step `v`, use `w - smoothstep(0, 0.6, -w) * max(w-v, 0)` on later iterations.
+  A fully one-sided link releases if the gap is already covered. The side constraints
+  also release continuously over their 0.02-cell allowance.
+
+  Measure a gap and an occluder symmetrically. For each radius `r = 1, 2, 4, ...`
+  with a complete window on both sides, find the largest one-eye shift in each
+  window. The smaller of these two maxima minus the centre shift, floored at zero,
+  is the depth `h` of the gap. Negating the shifts gives the occluder height `k`.
+  The span between opposing peaks is at most `L = 2r-1` cells. Compare both sides'
+  demand against one quarter of the gap and one half of the occluder width.
+  The budget is the maximum of `(2h / (0.25 L))^4 + (2k / L)^4` over these radii
+  and the four cells on each side of the link. The share is
+  `(1 + budget + (D/6)^4)^(-1/4)`. This keeps support independent of any depth
+  threshold. A small change in shift gives a continuous change in budget.
+  Each side asks for half the magnitude of that row's one-eye shift at its
+  own edge, directed outwards. The horizontal solve couples adjacent rows.
+  A large shift on one row no longer sets a lower bound for distant rows.
+
+Both axes use the same boundary condition for the normal component of the shared
+displacement. For firmness `f > 0`, reach `R` in the current grid's cells and
+`b` the sum of the two visible edge weights on this cell, add this diagonal coefficient to the
+placement equation (the reference position has zero displacement).
+
+    a = sqrt(f) / R² + b * FAR_SOFTNESS * max(1/f - 1, 0) / R
+
+The first term anchors every cell. The second models a continuation of the
+displacement outside the solved domain. An exponential decay with length `R`
+contributes a boundary spring proportional to `1/R`. Its chosen weight uses
+the relative compliance of the surface. A surface with unit firmness has a
+free end. A more compliant surface returns towards its original position more
+strongly. This keeps the interior solve intact and adds no pass. The vertical
+grid has a four-cell pitch and uses a reach of 75 grid steps. A one-cell axis
+receives both weights. The producer's 64-byte picture buffer at b0 ends with the
+matched picture's four margins in analysis-relative units. Recover integer source
+edges before subtracting the analysis origin. Translation alone leaves the margins
+unchanged. A new inset on a reused depth triggers the existing placement remap.
+Each margin moves the corresponding spring inwards from the outermost grid centre.
+Split its weight linearly across adjacent cells. Missing bounds or a zero inset
+leave that spring at the grid edge. This affects shared displacement on both axes.
+Even at zero shared displacement a horizontal eye shift can cross the frame.
+
+The shared scene passes own temporal filtering and cut detection. Placement uses
+only the current depth field, its range and the requested settings. The final vertical solution maps each source row knot to
+its displaced height. Bisect the ordered grid indices to bracket the output row,
+invert the segment by linear interpolation, then clamp to the source. The end
+segments extend the nearest displacement. A local fold can give multiple possible
+origins. The bracket selects one and cannot recover hidden content. Neither axis
+reads an earlier displacement, including on a setting-only remap of a kept depth.
 
 ### One solver
 
@@ -295,7 +466,9 @@ The model and the rendered color have different color requirements:
 - FP16 scRGB HDR capture remains linear Rec.709/scRGB for rendering. DAV2 preprocessing applies
   the luminance-preserving absolute tone map and sRGB transfer to the full highlight range.
 - The stereo warp applies no transfer function, gamut conversion, sharpening, or post-warp blur.
-  Each eye takes one sample from the original source texture in its native linear or encoded domain.
+  Each eye samples the original scene in its native linear or encoded domain. At partial
+  coverage it can include samples on either side of the centre. The optional soft-edge
+  pass can then blend in a point on the near surface.
 - The encoder conversion stage produces SDR YUV or Rec.2100 PQ and carries the validated HDR
   metadata. On the live native-encoder path, an authenticated FP16-to-HDR-P010 encode may use an
   optional MRT that writes the packed FP16 warp and its bit-equivalent P010 luma together; the
@@ -306,7 +479,9 @@ The model and the rendered color have different color requirements:
   and packed width is divisible by four so no chroma cell serves both eyes. This final pass is
   always 1:1 with the packed intermediate; any source resizing already happened in the warp, or,
   for Game 3D eyes authored at another size, in a resample pass that reads each output eye only
-  from its own source half.
+  from its own source half. With this exact packed layout, the separate luma pass loads
+  the texel at the integer output position before applying the transfer function. Even a
+  fraction of a texel of interpolation can make identical highlights differ between eyes.
   On native HDR Host AI output, a supported P010 chroma-plane UAV lets one compute tile share the
   transfer-converted texels across neighboring samples. The tile and raster shaders use the same
   filter and matrix, and surfaces without the UAV use the raster shader.
@@ -586,7 +761,7 @@ stores the Base field after the limiter as `base_parallax.f32`.
 Live text protection runs only in Host AI 3D with authenticated video context.
 The Chromium helper must supply current positive semantic video evidence, including its distinct
 fullscreen result; a generic foreground depth ROI or fullscreen geometry alone grants nothing.
-For native players, the current causal foreground process must match the full executable path of
+For native players, the process owning the selected visible picture must match the full executable path of
 a Windows `Software\Clients\Media` registration with a video file-association capability. A bounded
 background registry census supplies this application classification without a player-name list.
 It proves a registered video-player application, not that media is loaded or playing; an empty or
@@ -594,15 +769,15 @@ audio-only window in that application remains eligible. Players without qualifyi
 including unregistered portable installations, and unavailable evidence fail closed unless the
 owner lists that executable in [`sbs_3d_subtitle_apps`](configuration.md#sbs_3d_subtitle_apps).
 The list is empty by default, so no application, including the Windows shell, gains subtitle
-protection on its own. The current foreground executable is compared with it on every foreground
+protection on its own. The selected executable is compared with it on every picture
 observation, so the Web UI changes a running stream at once. A listed application is admitted,
-when it is the causal whole-client foreground, as a `foreground-app` context keyed by root HWND and
+when its visible client is authorized for this frame, as a `foreground-app` context keyed by root HWND and
 process. It carries no video evidence: the owner's per-application choice is its only authority, and
 it changes admission only. The [text mask](#text-mask) and the [letters](#letters) are the same
 for every context kind; there is no per-kind text rule. Registration is evaluated first, so a
 registered player keeps its kind. A browser window whose helper identity matches still requires
 its own video evidence and never falls through to this route. A Game 3D text game the session
-converts is a `game-text` context while it is in front, whatever the list says: its text is the
+converts is a `game-text` context while its picture is selected, whatever the list says. Its text is the
 [mask it gives](#given-text-mask), and the mask network does not run for it. Game 3D with the
 add-on does not use this mask or protection path.
 
@@ -615,15 +790,20 @@ and their foreground/browser epochs remain independently authenticated per match
 For extension reports, the host tracks the ready clip's start independently of the rectangle.
 Scrolling can put a new rectangle ahead of the captured desktop. An already admitted clip keeps
 its generation during this gap only with the same root, process, document, player, clip
-and uninterrupted clip identity. The foreground must still be causal, the heartbeat fresh,
+and uninterrupted clip identity. The selected root must still be causal, the heartbeat fresh,
 the new bounds valid for this output and the captured content at least as recent as the clip.
 The host withholds the browser projection and temporarily suppresses text on these frames.
-Each geometry change retires positioned output immediately. For a moving windowed video
-the depth crop falls back to the ordinary foreground or full source until the rectangle
-has been stable for 120 ms. A brief withdrawal and return of the same video also starts
-this interval. Unchanged heartbeats do not extend it. Changes to the clipped video
-revoke the video crop and positioned text immediately. They preserve the depth history
-of an unchanged foreground client that is already serving as the fallback. Changing the
+Each geometry change retires positioned output immediately. The host uses full-source depth
+until a moving windowed video settles. A first full view, a new fully visible clip and verified
+fullscreen have no delay. A first clipped view needs 40 ms of stable extension geometry
+or 320 ms of stable accessibility geometry. Once the player moves, a partial view needs
+400 ms so pauses between scroll steps do not flash the crop. The extension can restore
+a complete picture after 40 ms, including the last few scroll updates before rest. Other
+windowed motion needs 120 ms for the extension or 320 ms for accessibility. The latter
+allows for three 100 ms checks and scheduling jitter. A return of the same video starts
+the timer when valid bounds return. Time without bounds does not count. Unchanged
+heartbeats do not extend it. Changes to the clipped video revoke the crop and positioned text immediately.
+They preserve the depth history of an unchanged fallback. Changing the
 actual analysis region still resets its history. At rest the tracker requests one new observation even on
 a paused desktop and checks pixel causality and authority again before using the crop.
 Loading, loss of video, a stale heartbeat or a player change breaks clip
@@ -657,50 +837,40 @@ its engine recipe and its preprocessing profile.
 
 ## Depth setting
 
-Two numbers in percent of the picture's width between the left and the right picture
-(`src/stereo_depth.h`): **In front** says about where the nearest things of a scene stand, **Behind**
-where its far end lies. The scene's shape between them is fixed. 0 and 0 is the untouched flat picture.
+The controls in `src/stereo_depth.h` set the requested scene strength.
+**In front** and **Behind** contribute to the total. **Behind** also shifts
+the scene back by a percentage of the analysed width. Zero for both is flat.
 
 | | Range | Default |
 |---|---|---|
 | In front | 0 to 12.0 in steps of 0.1 | 5.0; on a screen wider than 3.56 m `5.0 * 3.56 / width` |
 | Behind | 0 to 6.3 % divided by the screen's width in metres, at most 3.1 | 0 |
 
-Both together are at most 12: on a screen 3.56 m wide the nearest things then stand at a seventh of
-the way from the eyes to the screen, and much nearer than that eyes do not follow. The far limit is the
-distance between two eyes on the real screen: beyond it they would have to turn outwards. While the
-width is unknown Behind ends at 1.7. The limits are rules for what a control offers and for what a
-picture uses, not for what is stored.
+Both together are at most 12. While the width is unknown the maximum for
+**Behind** is 1.7. These limits apply to the visible controls and the numbers sent.
 
-Four things grow with the setting: depth, the size of near things, how far the background comes in
-beside them, and roundness. Each has a curve of its own, because they differ in what they give and in
-what they cost, and no one of them may spoil the picture while the others still have something to give.
-Towards the top it is the depth that tears outlines and smears the sides, and things hardly look nearer
-for it, so it slows down. The background that comes in is bent, so its share falls. Size gives the most
-nearness for the least damage and goes on evenly. Roundness comes early and then keeps up with the
-nearness, so bodies look as round at the top as in the middle. It harms no still picture, but in motion
-the network's own errors inside a body grow with it, which is why there is no more of it.
-How a scene follows, mean of 24 pictures. Depth is in percent of the width between the eyes.
-Covered is the share of what the eyes would uncover beside a near thing that the background covers.
-Relief is what stands out of a near surface within 49 cells, as felt on a 3.56 m screen from 2 m
-against 5 / 0: the nearer a body stands, the rounder the same relief looks.
+The [depth formula](#from-the-networks-depth-to-a-shift) compresses the scene
+span at higher strengths while letting relief inside surfaces keep increasing.
+The following values are coefficients before the local shape and projection
+constraints. They are percentages of the analysed picture width for a unit
+layout or a unit shape correction. They do not predict the physical distance
+of a particular object.
 
-| In front / Behind | far | middle | near | near things larger, wide / high | covered | relief |
-|---|---|---|---|---|---|---|
-| 1 / 0 | 0.05 | 0.45 | 0.90 | 0.8 / 1.3 % | 38 % | 0.75 |
-| 2 / 0 | 0.11 | 0.90 | 1.78 | 1.6 / 2.5 % | 34 % | 0.92 |
-| 3.5 / 0 | 0.21 | 1.56 | 3.05 | 2.9 / 4.4 % | 34 % | 0.98 |
-| 5 / 0 | 0.33 | 2.21 | 4.27 | 4.1 / 6.3 % | 38 % | 1 |
-| 8 / 0 | 0.57 | 3.40 | 6.46 | 6.3 / 10.0 % | 36 % | 1.01 |
-| 12 / 0 | 0.91 | 4.73 | 8.84 | 9.0 / 15.0 % | 33 % | 1.00 |
+| Total strength | Scene span D | Relief coefficient V |
+|---|---:|---:|
+| 0 | 0.00 | 0.00 |
+| 1 | 0.86 | 2.20 |
+| 2 | 1.69 | 3.15 |
+| 3.5 | 2.81 | 4.06 |
+| 4 | 3.13 | 4.33 |
+| 5 | 3.72 | 4.85 |
+| 8 | 4.93 | 6.38 |
+| 10 | 5.37 | 7.39 |
+| 12 | 5.64 | 8.39 |
 
-With Behind the same scene stands farther back, and the rest is that of the same sum.
-
-Nothing lies farther than Behind, and 0 and 0 is flat. In front is where the near things of a scene
-stand and no wall: the very nearest may come a little closer, and from about 8 on they stay short of
-it, because the depth slows down. So with 0 in front and something behind they may still stand
-slightly in front of the screen. How far they may go is
-[the evaluator's rule](../tools/sbsbench/METRICS.md#renderer-and-state-conformance).
+The far tail stays within **Behind**. Near surfaces can reach beyond the nominal
+scene span. The [evaluation contract](../tools/sbsbench/METRICS.md#renderer-and-state-conformance)
+specifies the final shift limits.
 
 Every screen has one pair for Host 3D and one for Game 3D. Whoever presents a live conversion owns
 them and may change them while the conversion runs.
@@ -732,8 +902,17 @@ numbers are therefore no percent of the picture's width in a game. A text game c
 pipeline uses the setting like any other picture.
 
 Changing the setting asks for a new depth root even on a paused capture or an unchanged video
-region, but never for a new inference. While the estimator is busy the latest value stays
-pending. With authenticated DDup lineage the ordinary GPU detector may keep the depth; a paused
+region. During streaming a new slider value can ride the next capture. If a control packet
+wakes the encoder between pictures, an edit alone waits until one frame interval plus 2 ms
+after the last delivery, capped at 16 ms. A 60 fps video on a 90 Hz display alternates
+two refreshes and one between captures. After observing that pair (within 2 ms per gap),
+the encoder allows the next real capture two refreshes plus 2 ms, capped at 24 ms from
+the last capture. Another one-refresh gap or a pause breaks that pattern. Control wakes
+and retained conversions cannot extend that capture deadline.
+A fresh capture uses the latest value immediately. A stopped picture still updates, and completion
+polls, retries, recovery and independent game exports keep their own deadlines.
+While the estimator is busy the latest value stays pending. With authenticated DDup lineage
+the ordinary GPU detector may keep the depth. A paused
 capture may then present the identical content timestamp and identical nonzero token from the same
 history. Focus changes, missing proof, domain changes and forced dumps keep the ordinary
 inference path. On a valid reuse the finalizer enables only the passes that depend on the
@@ -753,7 +932,7 @@ something or inventing missing pixels. Sunshine 3D invents nothing. Five rules b
 | Reach of a near thing's shift beyond it | 2 cells all round |
 | Gap above or below that goes along with near things | up to 12 rows between two of them, up to 6 between one and the picture's edge |
 | Slope per cell beside a near thing | 1 where it covers the background, 0.5 where background is uncovered |
-| Between two rows of an eye's field | even up to 4 cells apart, from 8 cells on the closer row alone |
+| Between two rows of the eye fields | the fractional output row gives the same linear weight for both eyes at all columns |
 
 The first is a guard and one fixed number in every program: 24 pictures use at most 0.091 of it.
 It does not flatten the setting's upper end: in steps of 0.5 from 0.5 to 12 the depth, the size and
@@ -773,11 +952,146 @@ gentler slope would show them squeezed into a line of stray pixels. On the other
 eye looks behind the thing, the background is stretched at most 1.5 times, less where it was
 pulled in. No slope is above one, so every output place has one origin.
 
-A field has fewer rows than the picture. Between two of them the shift runs evenly, which keeps
-slanted outlines smooth. Right above a tip two rows belong to different things, and there is nothing
-half way between them: a blend would show a line of dashes there. At the ends of such a step, where
-the choice changes from one column to the next, a few output pixels have more than one origin; the
-lookup takes one of them.
+A field can have fewer rows than the picture. The inverse draw interpolates both projected
+rows with the same fractional height at every source column and in both eyes. This preserves
+the ordering of each row and keeps disparity between the two rows' disparities. Choosing
+the nearest row at large steps could move a contour by the entire displacement in one
+output row. The field producer still uses its own step limit when resampling the base
+field before the slope constraints. The draw handles sharp changes in colour separately.
+
+### Subpixel coverage at an occlusion
+
+A covered span projects to one point. As it crosses the centre of a pixel, the source
+lookup can jump between two distant positions. A narrow visible interval may even
+have a cut on each side inside the same pixel. Choosing just the closer cut makes the
+colour jump when the two distances tie.
+
+For each side of the centre sample, take the distance `d` to the first cut in output
+pixels. The fraction of the pixel beyond that cut is `a = max(0, 0.5 - d)`. Where that
+fraction is positive, sample the other surface at `(1 - a) / 2` pixels from the centre
+on that side. The centre and the two outer colours receive weights `1 - aL - aR`,
+`aL` and `aR`. The weights sum to one. This integrates constant colours exactly up to
+one cut per side. Blending source coordinates would sample hidden material.
+
+The inverse walk remembers the closest collapsed span it visits (absolute projected
+slope at most 0.001). Source order selects its side even at zero distance. Starting
+at the centre solution, inspect projected endpoints by increasing distance, with at
+most 14 more steps in total. Stop a side at the pixel edge, a cut or a reversal of
+projected order. A missed cut or further cuts on the same side can still alias.
+
+For a footprint spanning a cut or a large change in displacement, integrate those horizontal
+intervals again at the centres of the upper and lower half-pixels. The blend towards this
+two-dimensional estimate is the larger of two smooth steps. The first rises from zero to
+one over the first eighth of a pixel of covered width. The second rises over 0.5 to 2 in
+the sum of squared horizontal and vertical differences of displacement in output pixels.
+Exclude differences across packed eye and padding boundaries.
+
+Where the adjacent field rows differ by 4 to 8 horizontal cells, smoothly move the two
+displacement lookups from the half-pixel centres to their own field rows and transition
+from equal colour weights to the fractional row weights. Apply each row's lift at the
+original subpixel height. This avoids sampling a strip of hidden material at a tip.
+Both RGB and P010 resolve the colours before soft-edge restoration and lettering.
+The diagnostic map, Focus lookup and letter positions retain the centre sample. Side-tap
+diagnostics describe the horizontal centre interval only. Inspect final RGB for the full filter.
+
+### Visible video and its surround
+
+An observed player can contain an inset picture. The last four floats of the 64-byte
+geometry buffer at b2 give its visible left, top, right and bottom in full-source UV.
+Zeroes disable the operation. The inference window, tensor fit and both depth fields keep
+their previous meaning. A fullscreen player can supply these bounds even while inference
+covers the whole desktop. A fit change retires the old positioned draw without changing
+the analysis generation for an otherwise unchanged video. If the last pending completion
+loses its position, schedule one conversion of the retained source with fresh authorization.
+This allows a paused desktop to recover even when no more captures arrive.
+
+Inside the picture, a backward step of magnitude `s` towards an inset edge has `d` units of
+room from the output point to that edge. Reduce the step by
+`s * max(0, 1 - d / (3s))²` when `s > 0`, separately on both axes. This joins the ordinary
+lookup at unit slope and leaves a slope of one third at the edge. First limit the horizontal
+step and sample the row field at that visible column. Apply the same limit to the full row
+step before clamping to pixel centres. This keeps the vertical displacement in both eyes
+even when the initial lookup leaves the analysis rectangle in just one eye. Centre, side and soft
+samples stay between the first and last pixel centres. An overlay cannot draw an outside
+letter into the image.
+
+For subtitles, fit the visible part of the group inside the inset after looking
+up its motion. Keep the same disparity in both views and allow a 0.4% horizontal
+margin when space permits. Centre an oversized line to share unavoidable clipping.
+The fit correction stays out of the stored letter motion.
+
+Outside, both eyes start with the same original screen pixel. At the top
+or bottom of a cropped analysis, extend the last row's displacement. Sample that
+field at the clamped column even at corners. Preserve the signed source position
+for coverage and clamp only the subsequent colour lookup. Apply
+the same per-eye backward map at four rotated subpixel positions. Their
+offsets on each axis are the centres of four equal intervals spanning one
+output pixel. For each tap, let `r` be the signed distance to the nearest
+source picture edge on each axis in source pixels, positive inside.
+
+    coverage = saturate(0.5 + 4*r.x) * saturate(0.5 + 4*r.y)
+
+The projection tap pitch comes from the full-screen triangle's UV divided by
+its raster position in the zero-origin packed viewport, adjusted for eye width
+and content scale. This works even across a mixed interior/exterior quad.
+Reuse the validated picture for all taps and skip pixels horizontally beyond
+the inverse search reach plus one output pixel.
+
+Average premultiplied scene colour and coverage over the four taps, then
+composite over the stationary desktop. The RGB and P010 draws use the same
+function in `include/sbs_video_picture.hlsl`. A fully covered pixel hides the
+desktop regardless of the depth profile. Only the projected area sets opacity.
+A background surface can extend past the picture when its projection reaches
+there. No object label, separate foreground decision or projection history is
+used. Geometry authorization, source bounds and physical output clipping
+remain in force.
+
+### Colour at a soft horizontal edge
+
+A covered interval can collapse to a point in the forward projection. The inverse lookup can
+therefore skip a large part of a photographed blur from one row to the next. The ordinary
+renderer can retain that transition in the scene colour on a full picture or a selected region.
+This applies to RGB and the P010 luma draw before lettering. Focus and the separate game text
+path keep the ordinary lookup. Discovery, depth history and both eye fields are unchanged.
+
+The evidence texture covers the analysed picture. Each axis needs one sample per four source
+pixels and at least one per three active depth cells. Round up to a multiple of 64 so six mip
+levels halve evenly. This keeps a narrow break from falling between probes or vanishing when
+an odd dimension is reduced. The guide and the extra colour lookup clamp to the region's pixel
+centres. Only the eye fields include tensor padding. With a video picture, exterior pixels
+use the shared screen layer described above. Other scenes retain their ordinary warp.
+
+`sbs_soft_edge_ps.hlsl` checks the current picture. A mipmapped RGBA16F texture holds both
+eyes' risks, source detail and evidence of an aligned horizontal break. The risk and row test
+must agree at the same location in the same eye before averaging. Along the displacement strip,
+use the strongest of nine filtered samples of this joint evidence. A short break on a curved
+surface then keeps its support as it passes between probes. The fine contrast probes span at most
+one depth cell. Dark or varying backgrounds, bright ramps and sharp texture reduce support.
+For scRGB the check uses the converter's SDR white at b1 (203 nits
+without a display) and retains contrast above white. This guide never replaces the native colour.
+
+`include/sbs_soft_edge.hlsl` reads that texture at t12. On a supported break it estimates an
+additional origin on the near surface from nearby eye shifts. The search contracts horizontally
+for small displacements. A single probe moving onto a nearer surface can abruptly change
+the weighted origin, and the nonlinear risk response can change opacity within a few rows.
+Evaluate both functions at the same fixed row boundaries, dividing the analysed height into
+`ceil(active height in cells / 8)` equal intervals. Linearly interpolate both values to the
+displayed row before evaluating detail confidence. This keeps the response continuous as a
+row crosses an interval boundary. The primary sample and the final colour lookup retain
+full resolution. Each eye blends the two scene colours according to its own support.
+Both samples respect removed letters. No earlier colour, depth or confidence is added to history.
+An unavailable or skipped pass leaves t12 empty, which selects the original scene sample.
+If allocation or recording fails, keep the shader, release the failed views and retry no
+sooner than 250 ms later. The draw stays usable while the pass is unavailable. A captured
+draw records the actual t12 binding, dimensions, mip count and the prepass white level
+when it can be verified. A successful initialization alone cannot establish any of these.
+
+The diagnostic warp map and mask describe the centre of the inverse projection.
+For scene-only benchmarks the harness records the centre-row side taps, both rows of the
+occlusion filter, cubic reconstruction and soft-edge weights in
+[sparse sample lists](../tools/sbsbench/README.md#scene-colour-evidence) outside
+the timed draw. The evaluator reconstructs colour from the original source. Check
+rendered SBS pixels alongside the fields when judging contours, glints and motion.
 
 The trade-off remains visible on hair, glass rims and thin things: the background beside them
 bends. Upright lines right beside a near thing bend most. More lookup steps do not help; they only
@@ -952,8 +1266,24 @@ guess and solves that line. If the answer lies between them it is exact and the 
 otherwise it goes on there, and from the fifth read on the range that is left is halved. At most 14
 reads, 2.1 to 2.5 on average, and never more than 0.004 pixels off at 3840 on fields built to be as
 bad as possible. The range is 1.07 times the [shift of one eye](#limits-at-outlines) to both sides, so
-twice that limit would take one read more. The row comes from the field of shown rows. The renderer
-then takes one linear-filtered sample from the original source texture.
+twice that limit would take one read more. The row comes from the field of shown rows. Both
+ordinary RGB and fused P010 start from a bilinear sample of the original texture.
+
+### Colour in magnified interiors
+
+Let `dx` and `dy` be the fine horizontal and vertical differences in the centre lookup,
+measured in source texels per output pixel. The blend weight is
+`smoothstep(0, 0.2, 1 - (dot(dx, dx) + dot(dy, dy)) / 2)`. At positive weight, reconstruct
+RGB with separable Catmull–Rom interpolation on the surrounding 4 × 4 texels. Limit each
+channel to the range of the central 2 × 2 samples before blending with the bilinear
+colour. This preserves negative values and highlights in linear HDR. Alpha stays bilinear.
+
+The full kernel must fit inside the source, active analysis rectangle and visible video.
+A removed letter anywhere in the kernel keeps the bilinear background reconstruction.
+Skip the blend at packed-eye and padding transitions, outside the video, during an
+unauthorised draw, or when any [occlusion coverage](#subpixel-coverage-at-an-occlusion)
+or displacement filtering applies. Soft-edge restoration and lettering follow in the
+same draw. No previous frame enters the filter. Focus retains its own sampling path.
 
 There is no forward owner, multi-root visibility choice, inpaint pass, or synthetic internal fill
 of the scene. Only samples outside the finite source rectangle clamp to its nearest edge; the
@@ -1175,9 +1505,18 @@ value is finite, and all of these inclusive limits hold:
 - medium delta `>= 1/64` on at most `10%` of admitted texels
 - strong delta `>= 0.20` on at most `2.5%` of admitted texels
 - every tile with at least `64` admitted texels has a strong-change ratio of at most `75%`
+- `sum(max(M_i - A_i / 4, 0)) <= max(64, A / 1024)` over those supported tiles,
+  where `A_i` and `M_i` count admitted texels and medium changes in tile `i` and
+  `A` counts all admitted texels. The shader compares in quarter-texel units.
 - `4 * sum(max(S_i - 4, 0)) <= M + 64`, where `S_i` counts strong changes in a supported
   tile (at least `64` admitted texels) and `M` counts all medium changes across the frame,
   including strong ones and changes in unsupported slivers.
+
+The local medium test detects a moving surface even when no change reaches the strong
+threshold and the rest of the picture is still. Only the excess above quarter occupancy
+contributes, so scattered noise and small isolated updates can still reuse depth. Motion
+below the color threshold or too sparse to exceed this allowance can still be missed.
+All tests compare against the input that produced the retained depth.
 
 The last test catches a thin high-contrast change spread across several tiles. Such a change
 can occupy little of the frame and little of any single tile. Discounting four strong changes
@@ -1461,7 +1800,15 @@ game that the host converts. The process-scoped owner admits
 one background sequence of depth, then the optional text mask, under its own live GPU workload reservation and
 joins that worker before logging teardown. A denied reservation leaves the request unconsumed
 and the global preparation state unchanged. Ready depth remains usable without another request.
-First AI use streams flat during depth preparation, context creation and depth warmup. A missing
+First AI use streams flat during depth preparation, context creation and depth warmup. Each fixed
+depth profile pays a first-enqueue cost. The live worker warms all 25 profiles serially on the
+single checked-out context, ending on the desktop grid before publishing readiness. This moves
+the one-time cost out of window changes and scrolling. The optional text mask worker does the same
+for all seven supported text profiles before handing off each isolated context. Its private stream
+can warm up while depth is running without holding the live submission lock. Direct offline estimators
+warm the default profile only. Readiness belongs to the individual execution context, so live
+preparation upgrades a returned direct context once, with the same quarantine and synchronization
+requirements as a new context. A missing
 depth engine cache can make this wait take minutes. Healthy engines and pooled contexts remain
 resident for later AI use until process exit. Context isolation, physical limits and quarantine are
 unchanged. Depth and text mask cache lookups have separate locks. Cold builds still run one at a
@@ -1480,6 +1827,10 @@ pool or quarantine. Offline conversion and evaluation prepare the optional netwo
 Live text group programs prepare on the tracked per-device
 background build worker before its future becomes ready; the encode thread only adopts the
 prepared handles.
+When the output supports Focus, that same worker authenticates the optional person matte
+engine and creates the estimator's private TensorRT execution context. Ordinary flat frames
+can keep streaming during this step. The render owner only attaches a prepared model.
+An unavailable model disables Focus for the stream while leaving ordinary depth available.
 That worker makes no immediate-context calls, and CUDA's D3D11 registration reaches the
 immediate context, so every registration runs on the thread that draws with the device. A
 registration on the worker beside the
@@ -1984,12 +2335,41 @@ browser video lease and the analysis region of each matched frame. It holds no d
 state. An observation reports its consequences (a depth reprocess request, packed output to
 revoke, a new subtitle context), and the converter applies them to its completions and caches.
 
-Windows Host SBS selects at most one optional analysis region for a matched Desktop Duplication
-frame. A causally authenticated Chromium `<video>` has first priority. When no Chromium video route
-is eligible, the root client of `GetForegroundWindow()` may authorize the same ROI-local V2 path.
-The selected analysis rectangle is normally that complete client; a conservatively proven native
-content child may narrow it as described below. This is geometric routing only: the generic route
-has no executable allowlist, media/game classifier, playback test, or occlusion reconstruction.
+Windows Host SBS selects at most one analysis region for each matched Desktop Duplication frame.
+A verified Chromium `<video>` has priority in Host AI. The native route can use a registered
+video player, an application the owner explicitly enabled for Host 3D text, or the current
+host-converted Game 3D window. Its client or a confirmed content child supplies the bounds.
+The game can qualify without a text helper. Ordinary desktop apps use full-source depth
+before, during and after a drag. An unverified browser page, including one waiting for its
+first video report, also uses full-source depth. The host still checks window geometry to
+discover players. Focus discovers a new window. The selected picture can then keep its
+region and depth history when focus goes to a different application, the desktop or another
+monitor. Initial discovery and the check after copying pixels both reject an active window
+outside the captured output. Otherwise a window on a second monitor could repeatedly
+invalidate the depth of an unchanged desktop. In this contract and in diagnostics,
+`foreground-client` names that native route and its selected root even after focus moves.
+The native player can remain a discovery candidate after another window moves away until
+the host sees fresh desktop pixels. This retains only the HWND and process ID. Moving an
+unrelated window does not invalidate a stationary browser's geometry report.
+
+The host checks the current picture against the top-level windows above it before and after
+retaining the frame. Even a one-pixel overlap by another application counts as coverage. A window
+over a sidebar can disqualify the larger client while leaving the video eligible. Hidden,
+minimized, cloaked and provably invisible windows do not cover the picture. Visible frame
+bounds exclude invisible resize borders. Unknown transparency can conservatively count as
+coverage. This bounded check cannot reconstruct hidden pixels or detect every overlay drawn
+inside one window. A covered picture loses positioned authority. The host can remember its
+window and process to check again after uncovering, but must establish a new geometry run
+before attaching a crop to fresh desktop pixels. Host-converted games use the same check.
+The direct Game 3D add-on and setup detection retain their separate foreground rules.
+
+Moving the pointer into a Chromium player can create separate popup windows for its controls.
+The video and client checks both include those controls in the picture while they stay inside
+the verified video. They must be inactive, borderless Chromium widgets or tooltips owned
+directly by the browser root in the same process. Each control may occupy up to 5% of the
+video. Together they may cover up to 20%, counting overlapping pixels once. The same rule
+applies anywhere inside the player regardless of how many controls appear. The visibility
+check continues past those controls to catch unrelated windows.
 
 The foreground observer resolves the top-level root, uses its client rather than the title bar or
 DWM frame as the outer authority boundary, and validates physical screen geometry under per-monitor
@@ -1997,7 +2377,8 @@ DPI awareness. Screen rectangles are compared against raw
 `DXGI_OUTPUT_DESC::DesktopCoordinates`, including negative virtual-desktop origins, rather than a
 pointer-normalized offset. Distinct `HMONITOR` values from a duplicated output are equivalent only
 when `GetMonitorInfo` reports an `rcMonitor` exactly equal to those selected-output coordinates.
-No rectangle is published for a null foreground, the shell or desktop, Sunshine's own window, an
+Without an eligible retained picture, no rectangle is published for a null foreground, the shell
+or desktop, Sunshine's own window, an
 invalid/hidden/minimized/cloaked root, an excluded tool/no-activate style, or invalid geometry. A
 layered root is admitted only when `GetLayeredWindowAttributes` positively proves uniform alpha
 255 with no color key; unknown, partially transparent, color-keyed, and per-pixel-alpha layered
@@ -2020,8 +2401,7 @@ dialog, so the analysis rectangle, the continuity run and the subtitle context a
 owner and do not change when the dialog opens or closes. A window whose owner is hidden,
 minimized or of another process, an unowned window and an owned window that reaches past its
 owner's client are their own roots, as before. No window class, style or size takes part. The
-Chromium route still requires the browser root itself in front. The Game 3D add-on receiver and
-setup detection share their foreground rule with the game and keep the plain top-level root.
+Chromium route checks the actual video for coverage by a dialog as by any other window.
 
 The root HWND, process, complete client, and its place on the output remain the foreground authority. A
 census of at most 32 direct children may select a separate analysis source only when one visible
@@ -2047,7 +2427,7 @@ Each authority observation uses one selected-output description for foreground l
 admission, and matched-frame attribution. These consumers share the foreground projection and any
 browser projection already computed for the same observation. Output-query failure rejects the
 target for that observation. Matched-frame attribution still checks capture timing and current
-browser foreground identity.
+browser window identity and coverage.
 
 ### Chromium semantic source
 
@@ -2056,7 +2436,7 @@ supervised helper prefers an optional local browser extension and otherwise obta
 element and foreground-client rectangles through Chromium's IAccessible2 tree.
 Sunshine never performs accessibility traversal or waits for the helper on the
 capture, inference, encode, or render thread. The host accepts only a fresh, identity-bearing result
-from the foreground Chrome or Edge root, maps its half-open authority rectangle to an
+from the selected Chrome or Edge root, maps its half-open authority rectangle to an
 identity-oriented single-output capture, and tolerates at most one physical pixel of browser
 endpoint rounding before clipping.
 
@@ -2091,7 +2471,17 @@ The extension reads video layout on HTTP and HTTPS top-level pages. It sends num
 document, player and clip IDs, viewport size, video rectangles and a timestamp over
 [native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging).
 It sends no URLs, titles, audio or video frames. The service worker checks the active
-tab and focused window. A visible player can supply geometry during network loading,
+tab on every sample. The first report binds the focused browser window to its process and
+document. V4 carries the same layout as V3 for subsequent unfocused updates. Only the same
+active tab, document, browser window and native bridge can continue the existing binding.
+A different focused browser window takes over a live or suspended binding only after
+its actual viewport and player pass the same native selection used for capture. Until
+the receiver accepts it, the old document can still refresh. A tiny player, an ambiguous
+layout or a clipped strip in another window cannot cancel it. A negative sample in
+the retained window still withdraws its own geometry. The bridge echoes the numeric
+document token, sample time and acceptance bit for focused reports. Releases include
+the document token so a late cancellation cannot revoke a different window.
+A visible player can supply geometry during network loading,
 before metadata arrives. An existing element keeps its player ID across media loads.
 Each report checks its current layout, including clipping and visibility. A page
 hide releases the document. Moving keyboard focus to the address bar leaves a
@@ -2099,6 +2489,14 @@ visible player eligible. The worker validates each document independently so an
 outgoing tab's late release cannot cancel the incoming tab's validation. Tab
 activation requests a sample immediately and again after 80 ms to cover a late
 Windows page event. Existing tabs still require a refresh after extension reload.
+
+When the last visible player scrolls away, the worker immediately withdraws all
+geometry. Only the `no-visible-player` release can retain the document binding
+for up to four seconds. The worker, native bridge and receiver check that binding
+independently. A new sample in the same active tab can then restore a visible
+player without keyboard focus. A hidden page, another rejection, a changed tab,
+document, window, process or bridge, or expiry requires a fresh focused binding.
+An unfocused continuation cannot initialize a new receiver.
 
 The content script observes video element replacement and compares navigation,
 current source and stream identity locally. A change can produce a new clip ID
@@ -2110,8 +2508,13 @@ Hidden previews and empty placeholders do not consume the sixteen candidate slot
 Pages with more than 128 video nodes use accessibility. A temporary loss of
 visibility or trustworthy geometry releases the player immediately. Up to five
 bounded retries check for recovery even when a paused player emits no events.
+Changes to a single player's ancestor styles and a pointer entering its controls can
+wake a dormant player. Pointer crossings are coalesced for 250 ms. While the worker
+checks the active tab, more samples from that document update the pending geometry.
+The check keeps its original deadline, so steady scrolling cannot starve delivery.
 
-On `emptied` or `loadstart`, the player reports clip ID zero. This revokes subtitle
+An emptied element with no media source withdraws its bounds. During a new load,
+a visible player reports clip ID zero. This revokes subtitle
 permission and previously packed output while continuous geometry stays usable for
 depth. Current frame data gives the clip a fresh positive ID. Subtitle permission
 requires capture at or after the host first observed that ready clip. A direct
@@ -2130,9 +2533,9 @@ and recovery retire positioned output. Protection can resume only on pixels
 captured at or after the host observed recovery. A buffering report alone cannot
 admit an unseen clip.
 
-The helper independently checks the foreground process, client and renderer viewport.
+The helper independently checks the selected process, client and renderer viewport.
 The extension reports physical offsets relative to the top-level viewport. The
-V3 browser message includes both the full element and its visible intersection
+browser message includes both the full element and its visible intersection
 with the viewport and rectangular overflow containers. The content script clips
 each axis against the ancestor's client box before rounding to physical pixels.
 The helper uses the same selection and clipping rules as accessibility. It ranks
@@ -2167,11 +2570,33 @@ matching the reported viewport takes precedence over a moving renderer child.
 On viewport mismatch the helper withdraws the old rectangle immediately and
 rechecks for up to 120 ms before handing off to accessibility.
 
+The private helper's V3 geometry records include the verified physical browser client
+bounds and whether the usable rectangle clips the player. The media field is the
+extension's clip ID or `ia2` for accessibility, which has no clip identity. V1 negative
+observations and older V1/V2 geometry remain readable. On capture, a changed client
+rectangle invalidates V3 geometry even when the old crop still fits in the new window.
+Fullscreen must cover precisely the verified client. This check also applies to cached
+accessibility observations.
+
+Extension 0.6.2 sends V5 (focused) or V6 (continuation) geometry to the native bridge.
+Each player also reports its visible video pixels. Fit the intrinsic media size into the
+CSS content box using `object-fit` and `object-position`, snap the origin and extent to
+device pixels, then intersect with the visible player. Paint containment clips both axes.
+Fitting before clipping avoids a change in scale while scrolling. Four zeros mean unknown
+geometry. Four minus ones mean the visible box contains no video pixels, for example
+when only matte remains after scrolling or a poster is still visible. Rank the player
+before withdrawing its video geometry so a smaller ad cannot take its place.
+The helper checks containment and passes the selected
+picture in screen coordinates in a V4 positive record. V3 records remain usable when
+the inner rectangle is unknown. A confirmed player can then use its own visible rectangle.
+The extension cannot distinguish encoded mattes from the rest of the decoded image.
+After a helper heartbeat timeout, even identical geometry needs a fresh capture.
+
 A visible Chromium rendering child must match the viewport dimensions within two pixels, or
 the viewport must match the complete client. The ordinary selection rules below
 choose among up to sixteen videos. A new report can interrupt an accessibility walk.
 The extension sends heartbeats every 250 ms while active. A release, expired report
-(800 ms), foreground change or failed validation retires extension authority.
+(800 ms), tab change or failed validation retires extension authority.
 Embedded players, complex clipping, pinch zoom, missing site permissions and unavailable
 extension data use the existing accessibility fallback. Both sources share the host's
 capture-time check. Accessibility and legacy reports use eleven-field V1 records.
@@ -2190,7 +2615,7 @@ eligible through 634 visible rows. A 2182×363 remnant of a 2182×1225
 player would otherwise use a grid with 60% padding. A fully visible video with the same wide
 aspect remains eligible. The retained-object check uses the same rule. A rejected winner cannot
 promote a smaller advert or another full-client clone in an ordinary browser window. The host
-uses its usual foreground-client or full-frame fallback until the player is visible again.
+uses full-frame depth until the player is visible again.
 Accessibility reports `skipped=clipped-strip` in its diagnostic note. For a verified
 extension player below the area or strip limit with no credible embedded alternative,
 the helper publishes `no-video` with no geometry and keeps listening for scroll updates.
@@ -2208,11 +2633,12 @@ area drops below five percent, only that same video can qualify for this fallbac
 semantic `<video>` qualifies by covering the complete foreground client.
 The element may overscan that client, the available owning document's rectangle may be clipped, and
 multiple full-cover Chromium clones do not make fullscreen ambiguous; the helper retains a stable
-semantic identity and publishes the client rectangle. Only the foreground browser root is scanned,
-so background browser windows and tabs cannot authorize either route. Playback state is not
-required, and a paused retained identity remains eligible.
+semantic identity and publishes the client rectangle. The helper keeps querying the established
+browser after focus moves. Only its active document is eligible. A paused video can keep its
+identity. An audit that discovers smaller videos leaves the same unique winner in place when
+its document, element and bounds are unchanged.
 
-Within the foreground browser window, a confirmed tab selection on the browser root or a
+Within the tracked browser window, a confirmed tab selection on the browser root or a
 hidden Chromium render widget revokes the previous video. The helper pumps these events
 during the normal refresh wait. It discards any in-progress census and forgets the window's
 retained objects, since the previous tab can still report its old geometry. Ordinary page controls and unrelated child
@@ -2222,17 +2648,17 @@ as a diagnostic note. This measures time since the Windows event, excluding disp
 For the four most recent established documents the helper keeps child indices from the
 browser root to the video, the owning document's depth, both identities and the verified
 viewport. These hints expire after ten minutes. On a tab switch it skips the outgoing
-document and follows matching paths from a freshly opened foreground root in the same
+document and follows matching paths from a freshly opened browser root in the same
 window, process and client geometry. It checks the live document and video identities,
 availability, tag, viewport and fullscreen classification. The search has a 50 ms budget
-between provider calls. A foreground or page change during the lookup vetoes the result.
+between provider calls. A browser root or page change during the lookup vetoes the result.
 On success the next tick runs immediately and must independently refresh the provisional
 selection. The helper publishes that result before auditing the whole page, logging
 `returning tab verified` and the age of the switch event. The host still requires fresh
 desktop content. A miss takes the ordinary complete census route. A complete negative
 census revokes live authority and removes hints for the documents it inspected, including
 nested documents. Visiting a page without video preserves paths to other tabs in the same
-window. Returning to one of them still requires fresh verification from the foreground root.
+window. Returning to one of them still requires fresh verification from the selected root.
 
 When a paused tab stops producing desktop frames, local and streaming Host 3D still check
 the last observed browser video against the helper during conversion polling. Losing that
@@ -2269,20 +2695,23 @@ When it failed only because the same available document and video report another
 rectangle for the video, as when a page resizes or moves its player, the helper stages the
 selection again from them in that same tick. The next iteration immediately checks for
 matching geometry before publishing `ok`. A
-complete no-video or windowed ambiguity revokes an existing selection immediately. Foreground
-changes are hard vetoes, while unrelated descendant-object churn only requests a coalesced
-three-second audit. On the first uncached provider failure, the helper schedules a retry after
+complete no-video or windowed ambiguity revokes an existing selection immediately. Browser
+root changes veto the selection, while unrelated descendant-object churn only requests a coalesced
+three-second audit. When the same document loses a verified video or clips it to a narrow strip,
+the next audit requested by page activity can start after 200 ms. Activity during the census
+counts. Another empty result restores the ordinary cadence. On the first uncached provider failure,
+the helper schedules a retry after
 100 ms. Repeated failures and other incomplete traversals use a one-second retry. Confirmed
 accessibility unavailability retains the 15-second backoff.
 
-A selection that had been established is not forgotten when it is dropped for a foreground or
+A selection that had been established is not forgotten when it is dropped for a browser root or
 geometry change or a failed refresh: the helper keeps it, with its retained document and video
 objects, for each of the last four browser windows and for at most ten minutes. When such a
 window is in front and nothing is selected, the helper asks those objects again before any
 census. If they are the same available document and video, it stages the selection from them
 with the geometry they have now, exactly as a census stages one: provisional, published only
 after the next tick's exact refresh, and followed at once by a census as its audit, which keeps
-it, replaces it or revokes it by the rules above. After a foreground change the remembered
+it, replaces it or revokes it by the rules above. After a browser root change the remembered
 objects have one attempt. A census that finds no video to select also forgets what was
 remembered for its window. A selection staged again three times in a row without
 being established, as on a page whose geometry never rests, is not remembered again: the census
@@ -2291,7 +2720,7 @@ takes over.
 When the same page loads a new clip, the established player can briefly lose its bounds
 or accessibility state. The helper revokes the old selection immediately. After a failed
 poll it retries the player after 20 ms. If a full scan is running, its regular checkpoints
-can retry the player while the scan continues. Each retry requires the same foreground
+can retry the player while the scan continues. Each retry requires the same browser root
 generation, window, process, document and video. If the retained objects stop answering,
 the helper can reopen the saved path from the live root for that exact identity.
 It recomputes the visible rectangle and independently refreshes the provisional selection
@@ -2299,6 +2728,17 @@ before publishing. The host still requires a fresh frame for the new geometry ob
 The helper logs `same-page player verified` with attempts and elapsed recovery time.
 A retry series ends after two seconds or twenty attempts. A page change or complete
 negative census vetoes recovery. Partial candidates from the scan remain private.
+
+If a complete scan sees the same document and no video nodes after a sole windowed
+player disappeared, the helper can retain its child indices and IDs separately for five
+seconds. It drops the video rectangle, live objects and tab history for the inspected
+document. Fresh activity can trigger a lookup from the current root every 200 ms at
+most. This also works during the next scan. It must find the same window, process,
+client, document and player. A page switch or a competing player cancels the lookup.
+The helper computes the current visible bounds, checks them independently before
+publication and immediately audits the page. An audit that already visited a player
+before it moved can re-read that candidate's own live objects before ranking the
+complete set. A cached rectangle alone cannot restore a crop.
 
 After a web document and its tags have appeared, the machine-mode census can skip detailed
 IA2 queries on childless elements with a confirmed non-document role. Their full bounds
@@ -2324,7 +2764,7 @@ A census retains its traversal progress for up to 15 seconds instead of restarti
 prefix of a larger accessibility tree. Approximately every 100 ms, the same scan thread services
 foreground events, revalidates the original browser root/process/client, and independently refreshes
 any established selection before sending its normal heartbeat. An uncached walk publishes only
-`warming` until the complete census and next-tick exact refresh succeed. Foreground changes abort
+`warming` until the complete census and next-tick exact refresh succeed. Browser root changes abort
 the census; node, depth, child-count, provider-error and total-lifetime bounds still fail closed.
 A page replaces nodes while the walk is on its way to them: a player's clock is a new text node
 every second, and the old one answers no query once the walk reaches it. A failed step of a
@@ -2382,9 +2822,10 @@ Compare these rates with the encoder's new-content rate over a stable interval.
 An accumulated update can reflect the requested pacing or a late acquisition.
 These counters cannot establish how often the game called Present.
 
-Immediately before attribution, the host also rechecks that the helper HWND still exists, remains
-the foreground root window, and still belongs to the reported process. This cheap Win32 guard
-closes the helper-heartbeat gap on Alt-Tab, close, and HWND reuse without putting COM on the stream.
+Immediately before attribution, the host checks that the helper HWND still exists, matches the
+visible picture root and belongs to the reported process. The post-copy observation must be
+fresh at attribution and the geometry run must predate the captured content. No COM traversal
+runs on the stream thread.
 
 After exact frame attribution, DAV2 and text mask preprocessing sample the selected rectangle directly
 from the full matched source with one exact integer source offset. Resize, center, and history
@@ -2423,13 +2864,13 @@ continues unchanged.
 
 The foreground-client observer applies the same causal rule without a helper heartbeat. It records
 the start of each uninterrupted exact `{root HWND, process, client rectangle, selected content
-HWND, selected content rectangle}` run. A newly focused, moved, resized, or structurally changed
+HWND, selected content rectangle}` run. A newly selected, moved, resized, or structurally changed
 client cannot authorize content presented before that run began; the Desktop
 Duplication content timestamp must be at least as new as the run. The root and geometry must still
 be current when bound. This one-observation continuity gate prevents an Alt-Tab or window move from
 attaching new geometry to old pixels while avoiding a blocking drain or second capture. The current
 root/client is also sampled while inference is busy. Every ROI matched slot carries that exact live
-observation generation: focus, move, resize, desktop focus, and monitor changes revoke older pending
+observation generation. Coverage, movement, resize and monitor changes revoke older pending
 completions and cached ROI output before warp or dump. A pure translation may reuse the DAV2
 analysis history for a newly authorized source at the new position.
 
@@ -2522,7 +2963,7 @@ profile. A transposed grid that disagrees with the selected domain fails authent
   foreground-client route analyzes either its high-confidence structural content child or the
   complete client. Single-surface/custom-drawn chrome, overlays inside the selected content child,
   and ambiguous layouts remain included. It does not classify applications or reconstruct pixels
-  hidden by other windows. Shell, desktop, invalid, stale, spanning and background-window
+  hidden by other windows. Shell, desktop, invalid, stale, spanning and covered-window
   rectangles, and one more than a fiftieth of whose width or height is off the monitor, do not
   authorize an ROI. A window that owns the dialog in front of it keeps its ROI only while that
   dialog lies wholly on its client; an unowned window of the same application is its own root.

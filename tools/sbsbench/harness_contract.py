@@ -21,7 +21,8 @@ from dump_contract_geometry import validate_depth_fields, verify_warp_map
 from dump_contract_schema import LIVE_RENDERER_SOURCE_CLOSURE_SHA256, V2_STATE_DUMP_SCHEMA
 from dump_contract_state import validate_v2_state_document
 from generate_depth_coordinate_v2_contract import PARALLAX_V2_SHADER_SPECS, shader_source_closure_sha256
-from sbsbench_io import WARP_MAP_FORMAT, WARP_MAP_SHAPE_SCHEMA, indexed_files, scene_field_layout
+from sbsbench_io import (SCENE_SAMPLE_POLICY, WARP_MAP_FORMAT, WARP_MAP_SHAPE_SCHEMA, indexed_files,
+                         load_scene_taps, scene_field_layout)
 
 # What the harness converts with when it gets neither option: stereo_depth::setting_t.
 DEPTH_FRONT_DEFAULT = 5.0
@@ -30,6 +31,7 @@ DEPTH_BEHIND_DEFAULT = 0.0
 # One file of each kind for every picture. The measures read the scored ones.
 SCORED_FRAME_FILES = {
     "sbs_": ".png", "depth_": ".png", "warp_mask_": ".png", "warp_map_": ".f32", "base_parallax_": ".f32",
+    "warp_taps_": ".bin",
     # The reset diagnostic reads the state even when both eyes are pixel-identical.
     "v2_state_": ".json",
 }
@@ -44,7 +46,7 @@ WARP_MASK = {
     "red": "finite_boundary_extrapolation",
     "green": "letters",
 }
-_LIVE_SAMPLE = "clamp(source, 0, 1)"
+_LIVE_SAMPLE = SCENE_SAMPLE_POLICY
 WARP_MAPPING = {
     "file_pattern": "warp_map_<frame-id>.f32",
     "shape_contract": "warp_map_shape.json",
@@ -190,12 +192,15 @@ def _check_drawn_frame(
             raise ValueError(f"the depth is of the picture at {state['observation_timestamp_us']} us, "
                              f"not of the one at {depth_observation_us} us")
         with open(files["warp_map_"][frame_id], "rb") as warp_map, open(files["warp_mask_"][frame_id], "rb") as mask:
+            packed = warp_map.read()
             verify_warp_map(
-                warp_map.read(), mask.read(), map_shape,
+                packed, mask.read(), map_shape,
                 # The harness analyses whole pictures.
                 {"tensor_content_rect": content, "outside": None,
                  "inference_rect": (0, 0, map_shape["source_width"], map_shape["source_height"])},
                 fields["eye_shifts_"], fields["shown_rows_"])
+            load_scene_taps(files["warp_taps_"][frame_id], map_shape, frame_id,
+                            centre_map=np.frombuffer(packed, dtype="<f4"))
     except (OSError, ValueError) as exc:
         raise ValueError(f"frame {frame_id}: {exc}") from exc
 

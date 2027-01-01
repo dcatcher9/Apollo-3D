@@ -1126,6 +1126,7 @@ namespace video {
     // The presentation time of the last conversion: one frame interval later the next capture
     // of a source at the stream's rate is due.
     std::optional<std::chrono::steady_clock::time_point> last_delivery_timestamp;
+    detail::depth_edit_cadence_t depth_edit_cadence;
     detail::optional_frame_time_point_t processing_started;
     // Used by the encode thread with one picture at a time, else only by the retrieving thread.
     encoded_queue_drop_report_t drop_report;
@@ -1526,6 +1527,9 @@ namespace video {
                                  keepalive_wait;
         bool captured = false;
         auto image_wait = detail::encode_image_wait(idle_wait, encode_frame_threshold, last_img && !hold_startup_input, depth_pipeline_ready, conversion_poll_pending, pending_source_wait);
+        if (last_img && !hold_startup_input && !provider_paced && !conversion_poll_pending && session->depth_edit_pending()) {
+          image_wait = std::min(image_wait, depth_edit_cadence.wait(wait_started, last_delivery_timestamp, encode_frame_threshold));
+        }
         if (pending_picture_ready) {
           // The picture is finished: a capture already here takes it along, and without one the
           // retained source is converted at once below. Neither waits out a frame interval.
@@ -1571,6 +1575,7 @@ namespace video {
           }
 
           auto current_timestamp = *frame_timestamp;
+          if (!provider_paced) depth_edit_cadence.captured(current_timestamp, encode_frame_threshold);
           auto time_diff = current_timestamp - encode_frame_timestamp;
 
           // Defer an early presentation, but retain the source until conversion. If capture
@@ -1665,7 +1670,14 @@ namespace video {
       // pending and suppresses duplicate inference for those same pixels. An independent provider
       // also converts for its keepalive, which re-checks the export while no frame arrives.
       const bool provider_keepalive_due = provider_paced && std::chrono::steady_clock::now() >= last_encode_at + keepalive_interval;
-      if (!conversion_ran && last_img && (provider_keepalive_due || session->needs_conversion_poll())) {
+      const auto depth_edit_due = [&] {
+        if (!session->depth_edit_pending()) return false;
+        const auto now = std::chrono::steady_clock::now();
+        return provider_paced || pending_picture_ready || recovery_frame_requested ||
+               now >= last_encode_at + keepalive_interval ||
+               depth_edit_cadence.wait(now, last_delivery_timestamp, encode_frame_threshold) == 0ns;
+      };
+      if (!conversion_ran && last_img && (provider_keepalive_due || session->needs_conversion_poll() || depth_edit_due())) {
         const auto now = std::chrono::steady_clock::now();
         // A faster minimum-FPS heartbeat may encode retained output before this deadline,
         // but must not advance an independent provider's schedule ahead of actual time.

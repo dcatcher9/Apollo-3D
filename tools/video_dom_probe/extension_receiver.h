@@ -7,15 +7,19 @@
 
 namespace video_dom_probe::extension {
   // All access is on the helper's WinEvent thread. The window procedure can
-  // run inside a COM call, so it only copies a fixed-size, untrusted record.
+  // run inside a COM call. Handoffs may check Win32 geometry, never call IA2.
   class receiver_t {
   public:
-    receiver_t() = default;
+    explicit receiver_t(decltype(&GetForegroundWindow) foreground = GetForegroundWindow):
+        foreground_(foreground) {}
     receiver_t(const receiver_t &) = delete;
     receiver_t &operator=(const receiver_t &) = delete;
 
-    bool start(const std::atomic_uint64_t &generation) {
+    using handoff_check_t = bool (*)(const packet_t &);
+
+    bool start(const std::atomic_uint64_t &generation, handoff_check_t can_take_over) {
       generation_ = &generation;
+      can_take_over_ = can_take_over;
       WNDCLASSW wc {};
       wc.hInstance = GetModuleHandleW(nullptr);
       wc.lpfnWndProc = receive;
@@ -39,19 +43,25 @@ namespace video_dom_probe::extension {
 
     bool fresh() const {
       return packet.count && generation_ && epoch_ == generation_->load(std::memory_order_relaxed) &&
-             GetTickCount64() - packet.sent_ms <= lifetime_ms &&
-             reinterpret_cast<std::uintptr_t>(GetForegroundWindow()) == packet.window;
+             GetTickCount64() - packet.sent_ms <= lifetime_ms && same_window(packet);
     }
 
     std::string_view loss_reason() const {
       if (!packet.count && packet.release_reason < release_reasons.size()) return release_reasons[packet.release_reason];
       if (GetTickCount64() - packet.sent_ms > lifetime_ms) return "expired";
-      if (reinterpret_cast<std::uintptr_t>(GetForegroundWindow()) != packet.window) return "foreground-changed";
+      if (!same_window(packet)) return "window-changed";
       if (!fresh()) return "page-or-focus-event";
       return "validation-failed";
     }
 
   private:
+    static bool same_window(const packet_t &report) {
+      const auto root = reinterpret_cast<HWND>(report.window);
+      DWORD pid {};
+      return root && IsWindow(root) && GetAncestor(root, GA_ROOT) == root &&
+             GetWindowThreadProcessId(root, &pid) && pid == report.pid;
+    }
+
     static LRESULT CALLBACK receive(HWND window, UINT msg, WPARAM w, LPARAM l) {
       if (msg == WM_NCCREATE) {
         auto *create = reinterpret_cast<CREATESTRUCTW *>(l);
@@ -60,21 +70,41 @@ namespace video_dom_probe::extension {
       if (msg != WM_COPYDATA) return DefWindowProcW(window, msg, w, l);
       auto *self = reinterpret_cast<receiver_t *>(GetWindowLongPtrW(window, GWLP_USERDATA));
       const auto *data = reinterpret_cast<const COPYDATASTRUCT *>(l);
-      if (!self || !data || data->dwData != message_id || data->cbData != sizeof(packet_t) || !data->lpData) return FALSE;
+      if (!self || !data || !data->lpData ||
+          (data->cbData != sizeof(packet_t) && data->cbData != offsetof(packet_t, pictures))) return FALSE;
+      const bool continuation = data->dwData == continuation_message_id;
+      if (!continuation && data->dwData != message_id) return FALSE;
       packet_t incoming {};
-      std::memcpy(&incoming, data->lpData, sizeof(incoming));
-      if (!incoming.bridge || !incoming.pid || GetTickCount64() - incoming.sent_ms > 300) return FALSE;
+      // A bridge already running during a helper update can send the old
+      // prefix. Keep the missing per-player picture bounds empty.
+      std::memcpy(&incoming, data->lpData, data->cbData);
+      const auto now = GetTickCount64();
+      const auto epoch = self->generation_->load(std::memory_order_relaxed);
+      if (!incoming.bridge || !incoming.pid || now - incoming.sent_ms > 300) return FALSE;
       if (!incoming.count) {
-        if (incoming.release_reason >= release_reasons.size() || self->packet.bridge != incoming.bridge) return FALSE;
-      } else if (!valid(incoming) || incoming.window != reinterpret_cast<std::uintptr_t>(GetForegroundWindow())) {
+        if (continuation || incoming.release_reason >= release_reasons.size() || self->packet.bridge != incoming.bridge ||
+            self->packet.pid != incoming.pid ||
+            (incoming.document && self->packet.document != incoming.document)) return FALSE;
+        incoming = released_packet(self->packet, incoming, now, self->epoch_ == epoch && same_window(incoming));
+      } else if (!valid(incoming) || !same_window(incoming) ||
+                 !accepts_window(self->packet, incoming, continuation ? 0u : reinterpret_cast<std::uintptr_t>(self->foreground_()),
+                                 now, self->epoch_ == epoch)) {
+        return FALSE;
+      } else if (self->packet.window && self->packet.window != incoming.window &&
+                 self->epoch_ == epoch && binding_alive(self->packet, now) && same_window(self->packet) &&
+                 (!self->can_take_over_ || !self->can_take_over_(incoming))) {
+        // A negative observation belongs to its own window. It cannot
+        // revoke a visible player or a suspended binding in another one.
         return FALSE;
       }
       self->packet = incoming;
-      self->epoch_ = self->generation_->load(std::memory_order_relaxed);
+      self->epoch_ = epoch;
       self->dirty = true;
       return TRUE;
     }
 
+    decltype(&GetForegroundWindow) foreground_;
+    handoff_check_t can_take_over_ {};
     HWND window_ {};
     const std::atomic_uint64_t *generation_ {};
     std::uint64_t epoch_ {};

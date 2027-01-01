@@ -59,6 +59,11 @@ namespace platf::dxgi::testing {
     void (*record_poll)(void *, const native_pacing_poll_t &) noexcept = nullptr;
     bool scrgb = false;
     converter_test_observer::context_t text_context {};
+    models::depth_source_rect_t video_rect {};
+    // Observe picture selection on stereo draws. Only an explicit untimed sample
+    // repeats the draw's lookup and borrows its b2 and coverage mask for readback.
+    bool (*sample_video_projection)(void *, bool visible) noexcept = nullptr;
+    void (*record_video_projection)(void *, ID3D11Buffer *, ID3D11ShaderResourceView *) noexcept = nullptr;
   };
 
   // No desktop duplication or output window. The native encoder sees the same shared

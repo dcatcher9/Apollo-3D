@@ -7,6 +7,7 @@ checks it: it searches for the place that a pixel shows.
 from __future__ import annotations
 
 import json
+import struct
 from pathlib import Path
 from typing import Any
 
@@ -80,7 +81,7 @@ def contract_document(
     left, top, right, bottom = content = content or (0, 0, width, height)
     in_front, behind = (float(np.float32(value)) for value in setting)
     return {
-        "schema": 24,
+        "schema": 26,
         "model": calibration.depth_model,
         "depth_step": "current-once",
         "depth_reuse_interval": 1,
@@ -139,7 +140,7 @@ def contract_document(
             "layout": "row-major",
             "channels": 2,
             "channel_names": ["source_x", "source_y"],
-            "live_sample": "clamp(source, 0, 1)",
+            "live_sample": "clamp centre then apply warp_taps_<frame-id>.bin (TAP2)",
         },
         **changes,
     }
@@ -150,7 +151,7 @@ def warp_map_shape(
         **changes: Any) -> dict[str, Any]:
     """``warp_map_shape.json`` for a source and an eye of these sizes, the picture filling ``fit`` of the eye."""
     return {
-        "schema": 2,
+        "schema": 3,
         "width": 2 * eye[0], "height": eye[1],
         "eye_width": eye[0], "eye_height": eye[1],
         "source_width": source[0], "source_height": source[1],
@@ -162,7 +163,7 @@ def warp_map_shape(
             "content": "derive from content_scale_x/content_scale_y and packed output coordinate; 0, 0 outside",
             "beside_the_picture": "warp_mask_<frame-id>.png red == 1, where source_x left [0,1]",
         },
-        "live_sample": "clamp(source, 0, 1)",
+        "live_sample": "clamp centre then apply warp_taps_<frame-id>.bin (TAP2)",
         **changes,
     }
 
@@ -178,37 +179,14 @@ def straight_between(plane: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndar
             (plane[below, left] * (1 - across) + plane[below, right] * across) * down)
 
 
-def between_rows(plane: np.ndarray, x: np.ndarray, y: np.ndarray, even_cells: float, half_way: float) -> np.ndarray:
-    """Like ``straight_between``, but only while two rows are at most ``even_cells`` cells apart.
-
-    From twice as many on the closer row alone counts. ``half_way`` between them it is the upper one
-    for 0 and the lower one for 1.
-    """
-    height, width = plane.shape
-    x, y = np.clip(x - .5, 0, width - 1), np.clip(y - .5, 0, height - 1)
-    left, top = np.floor(x).astype(int), np.floor(y).astype(int)
-    right, below = np.minimum(left + 1, width - 1), np.minimum(top + 1, height - 1)
-    across, down = x - left, y - top
-    closest = np.select([down < .5 - 1e-9, down > .5 + 1e-9], [0., 1.], half_way)
-
-    def column(at):
-        upper, lower = plane[top, at], plane[below, at]
-        even = np.interp(np.abs(upper - lower) * width, (even_cells, 2 * even_cells), (1., 0.))
-        part = even * down + (1 - even) * closest
-        return upper * (1 - part) + lower * part
-
-    return column(left) * (1 - across) + column(right) * across
-
-
 def drawn_map(
         eyes: np.ndarray, rows: np.ndarray, content: tuple[int, int, int, int], source: tuple[int, int],
         eye: tuple[int, int], fit: tuple[float, float], *, area: tuple[int, int, int, int] | None = None,
-        page: dict[str, float] | None = None, even_cells: float = coordinate.FIELD_LIMITS.row_step_cells,
-        half_way: float = 0.) -> tuple[np.ndarray, np.ndarray]:
+        page: dict[str, float] | None = None) -> tuple[np.ndarray, np.ndarray]:
     """The place in the source that each output pixel shows, found by going back step by step, and the mask.
 
     ``area`` is the analysed part of the source, its whole when there is none. ``page`` says how the
-    shift is lost outside of that part. ``even_cells`` and ``half_way`` are those of ``between_rows``.
+    shift is lost outside of that part.
     """
     left, top, right, bottom = content
     cells_x, cells_y = right - left, bottom - top
@@ -221,14 +199,13 @@ def drawn_map(
     beyond_y = np.maximum(np.maximum(-out_y, out_y - 1), 0)
 
     def shift(field, x):
-        inside = between_rows(field, x * cells_x, out_y * cells_y, even_cells, half_way)
         if page is None:
-            return inside
+            return straight_between(field, x * cells_x, out_y * cells_y)
 
         def at_middle(cell):
             beyond_x = np.maximum(np.maximum(-(cell + .5), cell + .5 - cells_x), 0) / cells_x
             loss = page["loss_per_rectangle_width"] * beyond_x + page["loss_per_rectangle_height"] * beyond_y
-            edge = between_rows(field, cell + .5, out_y * cells_y, even_cells, half_way)
+            edge = straight_between(field, cell + .5, out_y * cells_y)
             return np.sign(edge) * np.maximum(np.abs(edge) - loss, 0)
 
         cell = np.floor(x * cells_x - .5)
@@ -239,11 +216,11 @@ def drawn_map(
                         at_middle(cell) * (1 - share) + at_middle(cell + 1) * share)
 
     places = np.zeros((eye[1], 2, eye[0], 2), dtype="<f4")
+    fields = eyes[:, top:bottom, left:right].astype(float)
     for index, sign in enumerate((1, -1)):
-        field = eyes[index, top:bottom, left:right].astype(float)
         x, change = out_x.copy(), 1
         while change > 1e-10:
-            x, before = out_x - sign * shift(field, x), x
+            x, before = out_x - sign * shift(fields[index], x), x
             change = np.abs(x - before).max()
         lifted = np.clip(out_y + straight_between(
             rows.astype(float), np.clip(x, 0, 1) * cells_x / 4, out_y * cells_y / 4), 0, 1)
@@ -272,6 +249,9 @@ def write_drawn_frame(
     np.concatenate((base, base)).tofile(folder / f"eye_shifts_{name}.f32")
     rows.tofile(folder / f"shown_rows_{name}.f32")
     write_json(folder / f"v2_state_{name}.json", state_document(clock=clock, setting=setting))
+    packed_size = (shape["width"], shape["height"]) if shape else (width * 2, height)
+    (folder / f"warp_taps_{name}.bin").write_bytes(
+        struct.pack("<4sIIQ10I", b"TAP2", *packed_size, int(name), *([0] * 10)))
     if shape is not None:
         places, mask = drawn_map(
             np.stack((base, base)), rows, content, (shape["source_width"], shape["source_height"]),

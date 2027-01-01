@@ -95,6 +95,17 @@ namespace platf::video_dom {
     // A verified same-source stall keeps the clip but retires positioned text.
     bool buffering = false;
     std::chrono::steady_clock::time_point resumed_at {};
+    // The physical Win32 client used to map this extension report. Earlier
+    // helpers and accessibility reports do not provide this extra proof.
+    rect_t browser_client {};
+    bool clipped = false;
+    // The visible media pixels within screen_rect, in physical desktop
+    // coordinates. An empty value denotes an older or layout-blind reporter.
+    rect_t active_picture {};
+
+    [[nodiscard]] bool matches_client(rect_t current) const noexcept {
+      return browser_client == rect_t {} || browser_client == current;
+    }
 
     [[nodiscard]] std::int32_t subtitle_video_id() const noexcept {
       return media_id.value_or(video_id);
@@ -142,6 +153,11 @@ namespace platf::video_dom {
     float bottom {};
 
     [[nodiscard]] bool operator==(const normalized_rect_t &) const = default;
+
+    [[nodiscard]] bool valid() const noexcept {
+      return left >= 0.0f && top >= 0.0f && left < right && top < bottom &&
+             right <= 1.0f && bottom <= 1.0f;
+    }
   };
 
   struct mapping_result_t {
@@ -217,6 +233,9 @@ namespace platf::video_dom {
       rect_t screen_rect {};
       std::optional<std::int32_t> media_id;
       bool buffering = false;
+      rect_t browser_client {};
+      bool clipped = false;
+      rect_t active_picture {};
     };
 
     /**
@@ -242,7 +261,7 @@ namespace platf::video_dom {
      */
     [[nodiscard]] std::optional<std::string_view> parse_protocol_note(std::string_view line) noexcept;
 
-    /** Strict parser for one newline-free SUNSHINE_VIDEO_DOM_V1 TSV record. */
+    /** Strict parser for a newline-free SUNSHINE_VIDEO_DOM_V1 through V4 TSV record. */
     [[nodiscard]] std::optional<protocol_record_t> parse_protocol_record(
       std::string_view line
     ) noexcept;

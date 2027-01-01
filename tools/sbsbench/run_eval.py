@@ -1199,6 +1199,8 @@ def verify_results_against_artifacts(
 def normalize_cli_paths(args: argparse.Namespace) -> argparse.Namespace:
     """Resolve path arguments before constructing outputs or selecting a subprocess cwd."""
     args.build_dir = os.path.abspath(args.build_dir)
+    if getattr(args, "results_root", None):
+        args.results_root = os.path.abspath(args.results_root)
     args.conf = os.path.abspath(args.conf)
     if args.clips_root:
         args.clips_root = os.path.abspath(args.clips_root)
@@ -1709,6 +1711,7 @@ def run_engine_preflight(
 def main() -> None:
     ap = argparse.ArgumentParser(description="Run the offline SBS benchmark over a reproducible clip suite.")
     ap.add_argument("--build-dir", default=os.path.join(REPO, "cmake-build-relwithdebinfo"))
+    ap.add_argument("--results-root", help="store labelled runs here instead of <build-dir>/sbs_eval")
     ap.add_argument("--conf", default=os.path.join(SCRIPT_DIR, "bench.conf"))
     ap.add_argument("--clips", nargs="*", help="clip names (default: all in clips/)")
     ap.add_argument("--suite", choices=["core", "extended"], default="core",
@@ -1742,7 +1745,7 @@ def main() -> None:
     label = args.label or datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     try:
         label = safe_path_component(label, "run label")
-        eval_root = os.path.join(args.build_dir, "sbs_eval")
+        eval_root = args.results_root or os.path.join(args.build_dir, "sbs_eval")
         out_root = confined_child(eval_root, label, "run label")
         if args.report_out and not args.report_control:
             fail("--report-out requires --report-control")

@@ -62,8 +62,12 @@ factory or Windows reports a topology change. Either loss of duplication or a st
 factory asks the exclusive topology worker to recheck the desktop immediately. Capture
 can reopen duplication on the existing device while the worker repairs the desktop.
 Access denied and device removal still require normal recovery.
-It requires the same exclusive session, a single active target, matching adapter and
-display identities, desktop bounds, colour properties and duplication mode. A successful
+Reopening requires the same exclusive session, a single active target, matching desktop
+bounds, colour properties and duplication mode. The host verifies the original DXGI render
+adapter separately from the Windows display adapter and target. An indirect display can
+use different adapters for these roles. During a retry, a confirmed change to the source
+size on the sole active target ends the wait for the old mode immediately. This check can
+only trigger a rebuild. It cannot authorize capture of a different display. A successful
 reopen discards the old cursor and damage history and retains the encoder. The retry loop
 allows up to one second for topology changes, with at most three attempts in a burst
 separated by less than five seconds. A changed mode, lost device or failed verification
@@ -116,6 +120,14 @@ fullscreen, and its re-entry would change the mode again. The display keeps the 
 the client requests a different mode or reconnects. The host also does not enforce an earlier
 refresh rate without a client mode change; topology repair therefore cannot fight an explicit new
 mode change.
+
+Windows can revoke capture while a live mode change is still being verified. After the old
+display is released and topology repair finishes, the capture worker reads the latest published
+stream geometry, cadence and bitrate immediately before opening the display again. A fallback
+after display enumeration takes a fresh snapshot too. The mode lock is released before calling
+the driver. A request can also finish while the driver is opening. The worker checks again
+and applies a changed cadence before publishing that display for its first capture. This
+does not change Windows geometry. Subsequent live changes update pacing on the running display.
 
 A repeated request relies on the display having received the requested mode. When a live change
 fails and the host cannot prove that its rollback restored the previous mode, HDR state, and

@@ -7,12 +7,20 @@
 namespace video_dom_probe::extension {
   inline constexpr wchar_t receiver_class[] = L"Sunshine3D.VideoGeometry.1";
   inline constexpr std::uintptr_t message_id = 0x53425631;
+  // A V4/V6 continuation must not become a new binding if the window happens
+  // to gain focus between its browser-side check and native delivery.
+  inline constexpr std::uintptr_t continuation_message_id = 0x53425632;
   inline constexpr std::size_t max_videos = 16;
   inline constexpr std::size_t max_frames = 16;
   inline constexpr std::array<std::string_view, 6> media_causes {"legacy", "initial", "load", "route", "source", "buffering"};
   inline constexpr std::size_t max_bytes = 2048;
   inline constexpr std::uint64_t lifetime_ms = 800;
+  inline constexpr std::uint32_t no_visible_player = 5;
+  inline constexpr std::uint64_t suspension_ms = 4000;
   inline constexpr long limit = 65536;
+  // V5/V6 reserve this exact value for a poster or a fully clipped video.
+  // Earlier bridges reject it as an invalid rectangle. Zero remains unknown.
+  inline constexpr rect_t empty_picture {-1, -1, -1, -1};
   // Only a release can carry a diagnostic. Never log browser-supplied text.
   inline constexpr std::array<std::string_view, 11> release_reasons {
     "disconnected", "tab-change", "window-focus", "tab-closed", "document-hidden",
@@ -42,6 +50,9 @@ namespace video_dom_probe::extension {
     std::uint32_t frame_count {};
     std::array<rect_t, max_frames> frames {};
     std::uint32_t release_reason {};
+    // Keep the old WM_COPYDATA prefix intact. A zero rectangle means the
+    // browser could not establish a separate picture within this player.
+    std::array<rect_t, max_videos> pictures {};
   };
 
   inline bool valid(const packet_t &p) {
@@ -58,6 +69,11 @@ namespace video_dom_probe::extension {
           (cause && !rect_contains(viewport, visible))) return false;
       if (id <= 0 || media < -1 || !rect_valid(r) || r.left < -limit || r.top < -limit ||
           r.right > limit || r.bottom > limit || !rect_valid(visible) || !rect_contains(r, visible)) return false;
+      const auto &picture = p.pictures[i];
+      if (picture != rect_t {}) {
+        if (!cause || media < 0) return false;
+        if (picture != empty_picture && (!media || !rect_valid(picture) || !rect_contains(visible, picture))) return false;
+      }
       for (std::size_t j = 0; j < i; ++j) {
         if (id == p.elements[j].id) return false;
       }
@@ -65,11 +81,79 @@ namespace video_dom_probe::extension {
     return true;
   }
 
-  inline std::optional<packet_t> decode(std::string_view line, std::int64_t now_ms) {
+  // Each bridge belongs to one browser process, which can own several top-level
+  // windows. A heartbeat cannot move an established document to a sibling HWND
+  // even if focus changes between the worker's check and native delivery.
+  struct window_binding_t {
+    long document {};
+    std::uintptr_t window {};
+    std::uint64_t suspended_until {};
+
+    void expire(std::uint64_t now_ms) {
+      if (suspended_until && now_ms >= suspended_until) *this = {};
+    }
+
+    bool release(packet_t &packet) {
+      // The worker may withdraw a candidate while acceptance is in flight.
+      // It must never clear the document that actually owns the bridge.
+      if (packet.document && packet.document != document) return false;
+      if (packet.release_reason == no_visible_player && window && document > 0 && !suspended_until) {
+        packet.window = window;
+        packet.document = document;
+        suspended_until = packet.sent_ms + suspension_ms;
+      } else {
+        *this = {};
+      }
+      return true;
+    }
+
+    std::uintptr_t target(long id, bool continuation, std::uintptr_t foreground) const {
+      if (continuation) return document == id ? window : 0u;
+      if (document == id && foreground != window) return 0u;
+      return foreground;
+    }
+  };
+
+  inline bool binding_alive(const packet_t &previous, std::uint64_t now_ms) {
+    const auto age = now_ms - previous.sent_ms;
+    return previous.count ? age <= lifetime_ms :
+      previous.release_reason == no_visible_player && age < suspension_ms;
+  }
+
+  // Focus grants a new binding. Without it, only the same live document
+  // from the same bridge may refresh a live or briefly suspended binding.
+  inline bool accepts_window(const packet_t &previous, const packet_t &incoming,
+                             std::uintptr_t foreground, std::uint64_t now_ms, bool same_epoch) {
+    return incoming.window && (incoming.window == foreground ||
+      (same_epoch && binding_alive(previous, now_ms) && previous.window == incoming.window && previous.pid == incoming.pid &&
+       previous.document == incoming.document && previous.bridge == incoming.bridge &&
+       incoming.sent_ms >= previous.sent_ms));
+  }
+
+  // A release always drops every rectangle. Only a live selection can
+  // suspend its identity. A repeated release cannot renew the deadline.
+  inline packet_t released_packet(const packet_t &previous, const packet_t &incoming,
+                                  std::uint64_t now_ms, bool same_epoch) {
+    packet_t result {};
+    result.bridge = incoming.bridge;
+    result.pid = incoming.pid;
+    result.sent_ms = incoming.sent_ms;
+    result.release_reason = incoming.release_reason;
+    if (incoming.release_reason == no_visible_player && previous.count &&
+        accepts_window(previous, incoming, 0u, now_ms, same_epoch)) {
+      result.window = incoming.window;
+      result.document = incoming.document;
+    }
+    return result;
+  }
+
+  inline std::optional<packet_t> decode(std::string_view line, std::int64_t now_ms, bool *continuation = nullptr,
+                                        std::int64_t *reported_ms = nullptr) {
+    if (continuation) *continuation = false;
     if (line.size() > max_bytes || line.size() < 3 || line.front() != '[' || line.back() != ']') return {};
     line.remove_prefix(1);
     line.remove_suffix(1);
-    std::array<std::int64_t, 6 + max_videos * 11 + max_frames * 4> fields {};
+    std::array<std::int64_t, 6 + max_videos * 15 + max_frames * 4> fields {};
     std::size_t n = 0;
     while (!line.empty()) {
       if (n == fields.size()) return {};
@@ -81,18 +165,23 @@ namespace video_dom_probe::extension {
       if (line.front() != ',' || line.size() == 1) return {};
       line.remove_prefix(1);
     }
-    if (fields[0] < 1 || fields[0] > 3 || fields[1] <= 0 || fields[1] > now_ms || now_ms - fields[1] > 300) return {};
+    if (fields[0] < 1 || fields[0] > 6 || fields[1] <= 0 || fields[1] > now_ms || now_ms - fields[1] > 300) return {};
     packet_t p {};
+    if (fields[0] >= 4 && fields[2] == 0) return {};
     if (n == 3 && fields[2] == 0) return p;
-    if (n == 4 && fields[0] >= 2 && fields[2] == 0 && fields[3] > 0 &&
+    if ((n == 4 || (n == 5 && fields[0] == 3 && fields[4] > 0)) &&
+        fields[0] >= 2 && fields[2] == 0 && fields[3] > 0 &&
         fields[3] < static_cast<std::int64_t>(release_reasons.size())) {
       p.release_reason = static_cast<std::uint32_t>(fields[3]);
+      if (n == 5) p.document = static_cast<long>(fields[4]);
       return p;
     }
-    // V3 carries a video count, then eleven integers per player and four
-    // per visible iframe. The latter are constraints, never video candidates.
-    const bool layout = fields[0] == 3;
-    const std::size_t stride = layout ? 11 : fields[0] == 2 ? 6 : 5;
+    // V3/V4 carry eleven integers per player and four per visible iframe.
+    // V5/V6 append a picture rectangle to each player, keeping the same
+    // focused vs. continuation distinction. Releases still use V3.
+    const bool layout = fields[0] >= 3;
+    const bool with_picture = fields[0] >= 5;
+    const std::size_t stride = with_picture ? 15 : layout ? 11 : fields[0] == 2 ? 6 : 5;
     const std::size_t header = layout ? 6 : 5;
     if (n < header + stride) return {};
     if (layout && (fields[5] <= 0 || fields[5] > static_cast<std::int64_t>(max_videos))) return {};
@@ -108,9 +197,10 @@ namespace video_dom_probe::extension {
       return rect_t {number(i), number(i + 1), number(i + 2), number(i + 3)};
     };
     for (std::size_t i = header; i < end; i += stride) {
-      const auto box = i + static_cast<std::size_t>(fields[0]);
+      const auto box = i + (layout ? 3u : static_cast<std::size_t>(fields[0]));
       if (fields[0] != 1 && number(i + 1) < 0) return {};
       if (layout && number(i + 2) <= 0) return {};
+      if (with_picture) p.pictures[p.count] = rect(box + 8);
       p.elements[p.count++] = {number(i), rect(box), fields[0] == 1 ? -1L : number(i + 1),
                                rect(layout ? box + 4 : box), layout ? number(i + 2) : 0L};
     }
@@ -118,6 +208,8 @@ namespace video_dom_probe::extension {
       p.frames[p.frame_count++] = rect(i);
     }
     if (!valid(p)) return {};
+    if (continuation) *continuation = fields[0] == 4 || fields[0] == 6;
+    if (reported_ms) *reported_ms = fields[1];
     return p;
   }
 
@@ -127,6 +219,8 @@ namespace video_dom_probe::extension {
     bool fullscreen;
     long media_id;
     std::string_view cause;
+    bool clipped;
+    rect_t picture {};
   };
 
   struct selection_detail_t {
@@ -176,11 +270,19 @@ namespace video_dom_probe::extension {
     const std::span<const video_candidate_t> videos {candidates.data(), p.count};
     const auto selection = select_authority_candidate(videos, client, 1, full_monitor);
     const auto rect = selection_authority_rect(videos, selection, client, 1);
-    if (!rect || !selection.index) {
+    // Only after ranking, apply the verified renderer origin and final clip.
+    // A known picture can also disappear in the viewport's rounding tolerance.
+    std::optional<rect_t> picture;
+    const bool known = rect && selection.index && p.pictures[*selection.index] != rect_t {};
+    if (known && p.pictures[*selection.index] != empty_picture) {
+      picture = rect_intersection(*rect, screen(p.pictures[*selection.index]));
+    }
+    if (!rect || !selection.index || (known && !picture)) {
       if (detail) {
-        const auto rejected = selection.clipped_winner ? selection.clipped_winner : selection.undersized_winner;
+        const auto rejected = known ? selection.index :
+                              selection.clipped_winner ? selection.clipped_winner : selection.undersized_winner;
         if (rejected) {
-          detail->reason = selection.clipped_winner ? "clipped-strip" : "below-minimum-area";
+          detail->reason = known ? "empty-picture" : selection.clipped_winner ? "clipped-strip" : "below-minimum-area";
           detail->player = videos[*rejected].element_rect;
           detail->visible = videos[*rejected].visible_rect;
           // A known scrolled-out player is a valid negative observation.
@@ -216,7 +318,9 @@ namespace video_dom_probe::extension {
       }
     }
     const auto &element = p.elements[*selection.index];
-    return selected_t {element.id, *rect, selection.reason == selection_reason_e::fullscreen,
-                       element.media_id, media_causes[element.cause]};
+    const bool fullscreen = selection.reason == selection_reason_e::fullscreen;
+    return selected_t {element.id, *rect, fullscreen, element.media_id, media_causes[element.cause],
+                       !fullscreen && !rect_contains_with_tolerance(*rect, winner.element_rect, 1),
+                       picture.value_or(rect_t {})};
   }
 }  // namespace video_dom_probe::extension

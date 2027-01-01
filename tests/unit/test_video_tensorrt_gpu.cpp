@@ -7,6 +7,7 @@
 #include <fstream>
 #include <src/host_sbs/eye_field.h>
 #include <src/platform/windows/scheduling_win32.h>
+#include <src/tensorrt_engine_pool.h>
 
 namespace {
   void expect_empty_depth_observation(const models::depth_observation_views_t &observation) {
@@ -35,6 +36,65 @@ namespace {
     EXPECT_EQ(observation.publication, models::host_sbs_gpu_completion_receipt::expected_t {});
   }
 }  // namespace
+
+TEST(TensorRtDepthProfileGpuTest, LiveCheckoutUpgradesAContextHeldAcrossStartup) {
+  const auto *enabled = std::getenv("APOLLO_RUN_TENSORRT_TESTS");
+  if (!enabled || std::string_view {enabled} != "1") {
+    GTEST_SKIP() << "Set APOLLO_RUN_TENSORRT_TESTS=1 for the local NVIDIA/TensorRT integration check.";
+  }
+  namespace pool = models::tensorrt_engine_pool;
+  d3d11_device_release_fixture::device_release_t device_release;
+  Microsoft::WRL::ComPtr<ID3D11Device> device;
+  Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+  ASSERT_TRUE(SUCCEEDED(D3D11CreateDevice(
+    nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    nullptr, 0u, D3D11_SDK_VERSION, &device, nullptr, &context
+  )));
+  device_release.watch(context.Get());
+  const auto assets = std::filesystem::path {SUNSHINE_TEST_BIN_DIR}.parent_path() / "assets";
+  const auto model = video::host_sbs_v2_depth_model();
+  std::string key;
+  {
+    models::video_depth_estimator direct {device, context, assets, config::video_t::sbs_t {}, model};
+    ASSERT_TRUE(direct.is_valid());
+    auto &api = cuda_driver_api::get();
+    CUdevice adapter = -1;
+    ASSERT_TRUE(pool::cuda_device_for_d3d(api, device.Get(), adapter));
+    pool::resolved_depth_runtime_t runtime;
+    pool::engine_artifact artifact;
+    ASSERT_TRUE(pool::resolve_depth_runtime(assets, model, runtime));
+    ASSERT_TRUE(pool::ensure_tensorrt_engine_for_device(assets, runtime.model, api, adapter, artifact));
+    key = std::to_string(adapter) + ":" + artifact.name;
+    {
+      std::lock_guard lock(pool::g_trt_mutex);
+      auto &slot = pool::g_engines.at(key);
+      ASSERT_TRUE(slot.context_pool.empty());
+      ASSERT_EQ(slot.context_accounting.warmed(), 1u);
+      // Earlier tests may have upgraded this same process-resident context.
+      // Restore just the preparation state of a default-profile checkout.
+      slot.live_profiles_warmed.clear();
+    }
+    ASSERT_TRUE(models::prepare_tensorrt_model(assets, model, {}));
+  }
+  nvinfer1::IExecutionContext *returned;
+  {
+    std::lock_guard lock(pool::g_trt_mutex);
+    const auto &slot = pool::g_engines.at(key);
+    ASSERT_EQ(slot.context_pool.size(), 1u);
+    returned = slot.context_pool.back();
+    ASSERT_FALSE(slot.live_profiles_warmed.contains(returned));
+  }
+  {
+    models::video_depth_estimator live {device, context, assets, config::video_t::sbs_t {}, model, [] {}};
+    ASSERT_TRUE(live.is_valid());
+    std::lock_guard lock(pool::g_trt_mutex);
+    const auto &slot = pool::g_engines.at(key);
+    EXPECT_TRUE(slot.context_pool.empty());
+    EXPECT_TRUE(slot.live_profiles_warmed.contains(returned));
+    EXPECT_EQ(slot.context_accounting.warmed(), 1u);
+    EXPECT_EQ(slot.context_accounting.allocated(), 1u);
+  }
+}
 
 TEST(TensorRtSameFramePollGpuTest, HotProductionObservationPollsWithinBudgetAndConsumesExactFrameOnce) {
   const auto *enabled = std::getenv("APOLLO_RUN_TENSORRT_TESTS");
@@ -2097,7 +2157,12 @@ TEST(TensorRtFocusGpuTest, JoinedDav2AndRvmAt90Hz) {
     device, context, assets, cfg, video::host_sbs_v2_depth_model(),
   };
   ASSERT_TRUE(estimator.is_valid());
+  EXPECT_FALSE(estimator.set_focus_shader(input.Get()));
+  ASSERT_TRUE(estimator.prepare_focus_model());
+  EXPECT_FALSE(estimator.focus_available());
   ASSERT_TRUE(estimator.set_focus_shader(input.Get()));
+  EXPECT_TRUE(estimator.focus_available());
+  EXPECT_FALSE(estimator.set_focus_shader(input.Get()));
   ComPtr<ID3D11Query> fence;
   const D3D11_QUERY_DESC desc {D3D11_QUERY_EVENT, 0};
   ASSERT_TRUE(SUCCEEDED(device->CreateQuery(&desc, &fence)));

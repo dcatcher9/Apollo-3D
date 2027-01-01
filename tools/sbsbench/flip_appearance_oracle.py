@@ -30,10 +30,10 @@ from PIL import Image
 
 try:
     from . import sbs_interocular_phase_chroma as _exact
-    from .sbsbench_io import load_warp_mapping
+    from .sbsbench_io import load_warp_mapping, taps_for_mapping
 except ImportError:  # Direct execution from tools/sbsbench.
     import sbs_interocular_phase_chroma as _exact
-    from sbsbench_io import load_warp_mapping
+    from sbsbench_io import load_warp_mapping, taps_for_mapping
 
 
 SCHEMA = 1
@@ -215,6 +215,7 @@ def measure_flip_appearance(
         min_support_pct: float = DEFAULT_MIN_SUPPORT_PCT,
         dependency: tuple[Callable[..., Any], str] | None = None,
         filter_radius_override: int | None = None, return_maps: bool = False,
+        scene_taps=(None, None),
         ) -> dict[str, Any] | tuple[dict[str, Any], dict[str, np.ndarray]]:
     """Measure exact-map-registered LDR appearance faults with official NVIDIA FLIP.
 
@@ -244,8 +245,8 @@ def measure_flip_appearance(
     if not np.isfinite(map_left).all() or not np.isfinite(map_right).all():
         raise ValueError("exact maps contain non-finite values")
 
-    expected_left = _exact._sample_source(source, map_left)
-    expected_right = _exact._sample_source(source, map_right)
+    expected_left = _exact._sample_source(source, map_left, scene_taps[0])
+    expected_right = _exact._sample_source(source, map_right, scene_taps[1])
     height, width = source.shape[:2]
     actual_left, reference_left, unique_left = _register_eye(
         left, expected_left, map_left, shape, width, height)
@@ -382,6 +383,7 @@ def _main() -> int:
         raise ValueError(f"warp map {packed.shape} does not match SBS {sbs.shape}")
     result = measure_flip_appearance(
         source, left, right, packed[:, :eye_width], packed[:, eye_width:], shape,
+        scene_taps=taps_for_mapping(args.warp_map, shape),
         ppd=args.ppd,
         return_maps=args.evidence_npz is not None,
     )

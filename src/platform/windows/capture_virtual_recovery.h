@@ -19,16 +19,41 @@ namespace platf::dxgi::detail {
   // desktop/colour contract allow the encoder and its shared image pool to survive.
   struct virtual_capture_t {
     display_config::display_target_t target;
+    // An indirect display's CCD target and DXGI render adapter can have different LUIDs.
+    // Reopen duplication on the original render adapter. Verify the CCD target separately.
+    LUID capture_adapter_id {};
     std::uint64_t generation {};
     DXGI_OUTPUT_DESC1 output {};
     DXGI_OUTDUPL_DESC duplication {};
+
+    bool same_capture_adapter(const LUID &adapter) const noexcept {
+      return display_config::same_luid(capture_adapter_id, adapter);
+    }
+
+    // A live resize can finish while the replacement DXGI output is still unavailable.
+    // This is a veto only. A match can never authorize duplicating or retaining pixels.
+    bool source_size_changed(const display_config::topology_t &desktop) const noexcept {
+      if (desktop.paths.size() != 1 || !display_config::valid_rect(output.DesktopCoordinates)) return false;
+      const auto &path = desktop.paths.front();
+      if (!(path.flags & DISPLAYCONFIG_PATH_ACTIVE) ||
+          !display_config::same_luid(path.targetInfo.adapterId, target.adapter_id) ||
+          path.targetInfo.id != target.target_id ||
+          path.sourceInfo.modeInfoIdx >= desktop.modes.size()) return false;
+      const auto &mode = desktop.modes[path.sourceInfo.modeInfoIdx];
+      if (mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE ||
+          mode.id != path.sourceInfo.id || !display_config::same_luid(mode.adapterId, path.sourceInfo.adapterId) ||
+          !mode.sourceMode.width || !mode.sourceMode.height) return false;
+      const auto &rect = output.DesktopCoordinates;
+      return mode.sourceMode.width != static_cast<UINT>(rect.right - rect.left) ||
+             mode.sourceMode.height != static_cast<UINT>(rect.bottom - rect.top);
+    }
 
     bool same_output(const virtual_capture_t &other) const {
       const auto &a = output;
       const auto &b = other.output;
       return generation == other.generation &&
-             target.adapter_id.HighPart == other.target.adapter_id.HighPart &&
-             target.adapter_id.LowPart == other.target.adapter_id.LowPart &&
+             same_capture_adapter(other.capture_adapter_id) &&
+             display_config::same_luid(target.adapter_id, other.target.adapter_id) &&
              target.target_id == other.target.target_id &&
              display_config::same_device_path(target.device_path, other.target.device_path) &&
              display_config::same_device_path(target.display_name, other.target.display_name) &&

@@ -46,6 +46,8 @@ namespace platf::video_dom {
   namespace {
     constexpr std::string_view protocol_prefix = "SUNSHINE_VIDEO_DOM_V1";
     constexpr std::string_view media_protocol_prefix = "SUNSHINE_VIDEO_DOM_V2";
+    constexpr std::string_view client_protocol_prefix = "SUNSHINE_VIDEO_DOM_V3";
+    constexpr std::string_view picture_protocol_prefix = "SUNSHINE_VIDEO_DOM_V4";
     constexpr std::size_t protocol_field_count = 11;
     constexpr std::size_t maximum_protocol_line_bytes = 512;
     constexpr auto stale_after = 2500ms;
@@ -479,6 +481,9 @@ namespace platf::video_dom {
         snapshot->document_id = record.document_id;
         snapshot->video_id = record.video_id;
         snapshot->screen_rect = record.screen_rect;
+        snapshot->browser_client = record.browser_client;
+        snapshot->clipped = record.clipped;
+        snapshot->active_picture = record.active_picture;
         snapshot->received_at = received_at;
         snapshot->geometry_valid_since = detail::continued_geometry_valid_since(
           previous.get(),
@@ -908,10 +913,13 @@ namespace platf::video_dom {
       if (!carries_video_geometry(record.status)) {
         return {};
       }
+      // The pipe can deliver a new heartbeat before the watchdog publishes
+      // its stale record. The gap itself breaks geometry continuity.
       if (
-        previous && same_player(*previous, record) &&
+        previous && same_player(*previous, record) && usable(*previous, received_at) &&
         previous->geometry_valid_since.time_since_epoch().count() != 0 &&
-        previous->screen_rect == record.screen_rect
+        previous->screen_rect == record.screen_rect && previous->browser_client == record.browser_client &&
+        previous->clipped == record.clipped && previous->active_picture == record.active_picture
       ) {
         return previous->geometry_valid_since;
       }
@@ -948,21 +956,15 @@ namespace platf::video_dom {
       }
 
       protocol_record_t record;
-      const bool with_media = line.starts_with(media_protocol_prefix);
-      if (with_media) {
-        const auto separator = line.rfind('\t');
-        std::int32_t media = 0;
-        if (separator == std::string_view::npos || !parse_integer(line.substr(separator + 1), media) || media < 0) {
-          return std::nullopt;
-        }
-        record.media_id = media;
-        line = line.substr(0, separator);
-      }
-      std::array<std::string_view, protocol_field_count> fields {};
+      const bool with_picture = line.starts_with(picture_protocol_prefix);
+      const bool with_client = with_picture || line.starts_with(client_protocol_prefix);
+      const bool with_media = with_client || line.starts_with(media_protocol_prefix);
+      const auto count = protocol_field_count + (with_media ? 1u : 0u) + (with_client ? 5u : 0u) + (with_picture ? 4u : 0u);
+      std::array<std::string_view, protocol_field_count + 10> fields {};
       std::size_t begin = 0;
-      for (std::size_t index = 0; index < fields.size(); ++index) {
+      for (std::size_t index = 0; index < count; ++index) {
         const auto separator = line.find('\t', begin);
-        if (index + 1 == fields.size()) {
+        if (index + 1 == count) {
           if (separator != std::string_view::npos) {
             return std::nullopt;
           }
@@ -975,11 +977,21 @@ namespace platf::video_dom {
           begin = separator + 1;
         }
       }
-      if (fields[0] != (with_media ? media_protocol_prefix : protocol_prefix)) {
+      const auto prefix = with_picture ? picture_protocol_prefix : with_client ? client_protocol_prefix :
+                          with_media ? media_protocol_prefix : protocol_prefix;
+      if (fields[0] != prefix) {
         return std::nullopt;
       }
+      // Accessibility has signed object IDs and no independent clip ID. Both
+      // providers must bind their geometry to the verified client bounds.
+      const bool accessibility = with_client && fields[11] == "ia2";
+      if (with_media && !accessibility) {
+        std::int32_t media = 0;
+        if (!parse_integer(fields[11], media) || media < 0) return std::nullopt;
+        record.media_id = media;
+      }
 
-      // Normalize these V2-only states to the same geometry authority class.
+      // Normalize these media states to the same geometry authority class.
       // A stall never establishes a new clip or grants permission to draw text.
       if (fields[2] == "buffering" || fields[2] == "buffering-fullscreen") {
         if (record.media_id.value_or(0) <= 0) return std::nullopt;
@@ -1003,8 +1015,31 @@ namespace platf::video_dom {
       }
       record.status = *parsed_status;
 
-      if (with_media && (!carries_video_geometry(record.status) || record.document_id <= 0 || record.video_id <= 0)) {
+      if (with_media && (!carries_video_geometry(record.status) ||
+                         (!accessibility && (record.document_id <= 0 || record.video_id <= 0)))) {
         return std::nullopt;
+      }
+      if (with_client) {
+        auto &client = record.browser_client;
+        const auto &r = record.screen_rect;
+        if (!parse_integer(fields[12], client.left) || !parse_integer(fields[13], client.top) ||
+            !parse_integer(fields[14], client.right) || !parse_integer(fields[15], client.bottom) ||
+            !rect_valid(client) || (fields[16] != "0" && fields[16] != "1") ||
+            r.left < client.left - 1LL || r.top < client.top - 1LL ||
+            r.right > client.right + 1LL || r.bottom > client.bottom + 1LL) {
+          return std::nullopt;
+        }
+        record.clipped = fields[16] == "1";
+        if (record.status == status_e::ok_fullscreen && (record.clipped || r != client)) return std::nullopt;
+        if (with_picture) {
+          auto &p = record.active_picture;
+          if (record.media_id.value_or(0) <= 0 ||
+              !parse_integer(fields[17], p.left) || !parse_integer(fields[18], p.top) ||
+              !parse_integer(fields[19], p.right) || !parse_integer(fields[20], p.bottom) ||
+              !rect_valid(p) || p.left < r.left || p.top < r.top || p.right > r.right || p.bottom > r.bottom) {
+            return std::nullopt;
+          }
+        }
       }
       if (carries_video_geometry(record.status)) {
         if (

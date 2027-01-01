@@ -27,12 +27,13 @@ namespace platf::dxgi {
   WINDOWS_DISPLAY_SHADERS(DISPLAY_SHADER_BLOB)
 #undef DISPLAY_SHADER_BLOB
 
-  // Authenticated production Host SBS V2 shaders. The renderer closure covers the warp pixel
-  // shader plus the shared fullscreen vertex shader; the independent fallback closure covers the
+  // Authenticated production Host SBS V2 shaders. The renderer closure covers the warp and edge
+  // pixel shaders plus the shared fullscreen vertex shader; the independent fallback closure covers the
   // flat-identity pixel shader plus the same vertex shader. Dump-only entry points are
   // snapshotted and compiled lazily by the per-device dumper, outside startup and production
   // frame timing.
   models::host_sbs_shader_cache::bytecode_t sbs_reprojection_v2_live_ps_hlsl;
+  models::host_sbs_shader_cache::bytecode_t sbs_soft_edge_ps_hlsl;
   std::string sbs_reprojection_v2_live_source_closure_sha256;
   models::host_sbs_shader_cache::bytecode_t sbs_reprojection_v2_p010_y_ps_hlsl;
   std::string sbs_reprojection_v2_p010_y_source_closure_sha256;
@@ -117,6 +118,7 @@ namespace platf::dxgi {
     }
 
     sbs_reprojection_v2_live_ps_hlsl.reset();
+    sbs_soft_edge_ps_hlsl.reset();
     sbs_reprojection_v2_live_source_closure_sha256.clear();
     sbs_reprojection_v2_p010_y_ps_hlsl.reset();
     sbs_reprojection_v2_p010_y_source_closure_sha256.clear();
@@ -129,6 +131,7 @@ namespace platf::dxgi {
       auto renderer = host_sbs_pipeline::load_renderer(SUNSHINE_SHADERS_DIR);
       sbs_reprojection_v2_live_source_closure_sha256 = std::move(renderer.observed_closure);
       sbs_reprojection_v2_live_ps_hlsl = std::move(renderer.pixel);
+      sbs_soft_edge_ps_hlsl = std::move(renderer.soft_edges);
       sbs_reprojection_vs_hlsl = std::move(renderer.vertex);
       if (!sbs_reprojection_v2_live_ps_hlsl) {
         BOOST_LOG(warning)

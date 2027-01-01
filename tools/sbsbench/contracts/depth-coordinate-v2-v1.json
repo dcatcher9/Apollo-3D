@@ -323,16 +323,6 @@
         "source_target": "cs_5_0"
       },
       {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "wide_main",
-        "source_target": "cs_5_0"
-      },
-      {
-        "source_file": "depth_field_pull_cs.hlsl",
-        "source_entrypoint": "steady_main",
-        "source_target": "cs_5_0"
-      },
-      {
         "source_file": "depth_field_height_cs.hlsl",
         "source_entrypoint": "pool_main",
         "source_target": "cs_5_0"
@@ -403,7 +393,7 @@
         "source_target": "cs_5_0"
       }
     ],
-    "source_closure_sha256": "cbf0d922fcb19397cb4af92b2da06f0b8b8e80d866d8ff7eced0105595c4b5fc"
+    "source_closure_sha256": "56e7ee8b1e312af3e5e9bb0efc1a6cce2e6ceb18a893a847536b2717c283bb59"
   },
   "field_limits": {
     "shift_limit": 0.18,
@@ -723,10 +713,10 @@
     ]
   },
   "selected_map": {
-    "schema": 3,
+    "schema": 4,
     "authority": "authenticated-eye-fields-inverse-v3",
     "base_inverse": "exact-cell-by-cell-search-in-the-output-row-then-one-row-lookup",
-    "sample_policy": "one-native-bilinear-color-sample-at-the-scene-place-or-at-the-letter-place",
+    "sample_policy": "bilinear-with-clamped-catmull-rom-blend-in-magnified-interiors-or-footprint-filter-then-soft-edge-before-letters",
     "subtitle_policy": "letters-are-the-frames-own-pixels-moved-flat-over-the-finished-scene",
     "shared_map": "one-row-map-for-both-eyes-and-one-sideways-field-per-eye",
     "invalid_subtitle_policy": "the-scene-stays-as-it-is-and-letters-stay-in-it",

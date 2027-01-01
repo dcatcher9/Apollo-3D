@@ -636,6 +636,38 @@ TEST(DepthInputRegionTest, RequiresCanonicalFullSourceOrAuthenticatedRoiAuthorit
   EXPECT_FALSE(out_of_bounds.valid());
 }
 
+TEST(DepthInputRegionTest, PictureInsetTracksVisibleEdgesButIgnoresWindowTranslation) {
+  const auto uv = [](float left, float top, float right, float bottom) {
+    return platf::video_dom::normalized_rect_t {left / 3840.f, top / 2160.f, right / 3840.f, bottom / 2160.f};
+  };
+  const std::array<float, 4> zero {};
+  const models::depth_input_region_t full {
+    .source_width = 3840u, .source_height = 2160u, .right = 3840u, .bottom = 2160u,
+    .tensor_content = {0u, 0u, 770u, 434u},
+  };
+  EXPECT_EQ(full.picture_inset({}), zero);
+  EXPECT_EQ(full.picture_inset(uv(0, 0, 3840, 2160)), zero);
+  EXPECT_EQ(full.picture_inset(uv(0, 257, 3840, 1905)), (std::array {0.f, 257 / 2160.f, 0.f, 255 / 2160.f}));
+
+  models::depth_input_region_t window {
+    .source_width = 3840u, .source_height = 2160u,
+    .left = 277u, .top = 416u, .right = 2811u, .bottom = 1841u,
+    .tensor_content = {0u, 0u, 770u, 433u}, .analysis_generation = 7u,
+    .authority = models::depth_analysis_authority_e::chromium_video,
+  };
+  EXPECT_EQ(window.picture_inset(uv(277, 416, 2811, 1841)), zero);
+  EXPECT_EQ(window.picture_inset(uv(276, 585, 2811, 1672)), zero);  // Outside the analysis.
+  EXPECT_EQ(window.picture_inset(uv(500, 585, 500, 1672)), zero);
+  const auto inset = window.picture_inset(uv(278, 585, 2809, 1673));
+  EXPECT_EQ(inset, (std::array {1 / 2534.f, 169 / 1425.f, 2 / 2534.f, 168 / 1425.f}));
+  window.left += 411u;
+  window.right += 411u;
+  window.top -= 193u;
+  window.bottom -= 193u;
+  EXPECT_EQ(window.picture_inset(uv(689, 392, 3220, 1480)), inset);
+  EXPECT_NE(window.picture_inset(uv(689, 393, 3220, 1480)), inset);
+}
+
 TEST(DepthInputRegionTest, AnalysisDomainIgnoresOnlyPurePositionMoves) {
   const models::depth_input_region_t original {
     .source_width = 3840u,

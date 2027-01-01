@@ -17,7 +17,7 @@ training target, or replacement for headset inspection.
 | [SEA-RAFT](SEA_RAFT_TEMPORAL_ORACLE.md) | Flow-compensated temporal residual, uncertainty, ghosts, and jitter | Optional checkpoint; cuts/occlusions must abstain |
 | Apple iSQoE | Headset-preference-trained holistic diagnostic | Controlled tests found non-monotonic responses to repeated columns, blur, and missing content |
 
-FLIP regenerates the exact source sample selected by each eye's warp map and reports worst-eye
+FLIP reconstructs each eye from its map and [scene samples](README.md#scene-colour-evidence) and reports worst-eye
 tails. It never substitutes image registration for a missing exact map. RAFT-Stereo and SEA-RAFT
 load once and are reused across the run rather than once per frame or clip.
 

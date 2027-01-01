@@ -91,7 +91,8 @@ namespace sbs_bench {
 
     // The layout of contract.json. The adaptive replay and its force-infer control are private
     // runs with numbers of their own, so that neither is ever taken for an ordinary evaluation.
-    constexpr unsigned evaluation_contract_schema = 24u;
+    constexpr unsigned evaluation_contract_schema = 26u;
+    constexpr auto scene_sample_policy = "clamp centre then apply warp_taps_<frame-id>.bin (TAP2)";
     constexpr unsigned adaptive_replay_contract_schema = 33u;
     constexpr unsigned adaptive_control_contract_schema = 34u;
     constexpr std::string_view convex2x_diagnostics_filename =
@@ -504,6 +505,85 @@ namespace sbs_bench {
                             ComPtr<ID3D11Texture2D> &stage_cache) {
       return write_floats(path, readback::texels<float>(dev, ctx, texture, format, stage_cache));
     }
+
+    // The centre map remains the geometric correspondence. Keep the
+    // additional scene samples in ordered, sparse row-major lists. The evaluator
+    // fetches their colours from the authenticated source, never from SBS.
+    struct scene_taps_t {
+      // TAP2 wire order. Each count follows the frame ID in the same order.
+      static constexpr std::array entries {
+        "left_tap_ps", "right_tap_ps", "soft_tap_ps",
+        "upper_center_ps", "upper_left_ps", "upper_right_ps",
+        "lower_center_ps", "lower_left_ps", "lower_right_ps", "cubic_tap_ps"
+      };
+      std::array<ComPtr<ID3D11PixelShader>, entries.size()> programs;
+      ComPtr<ID3D11Texture2D> texture, staging;
+      ComPtr<ID3D11RenderTargetView> target;
+
+      bool resize(ID3D11Device *device, D3D11_TEXTURE2D_DESC desc) {
+        desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        return SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)) &&
+               SUCCEEDED(device->CreateRenderTargetView(texture.Get(), nullptr, &target));
+      }
+
+      bool capture(ID3D11Device *device, ID3D11DeviceContext *context,
+                   platf::dxgi::host_sbs_v2_draw_command_t draw,
+                   const fs::path &directory, const std::string &id) {
+        std::uint64_t frame {};
+        const auto [end, ec] = std::from_chars(id.data(), id.data() + id.size(), frame);
+        if (ec != std::errc {} || end != id.data() + id.size() || !draw.soft_edges || !texture || !target) return false;
+        D3D11_TEXTURE2D_DESC desc {};
+        texture->GetDesc(&desc);
+        if (!desc.Width || (desc.Width & 1u) || !desc.Height ||
+            std::uint64_t {desc.Width} * desc.Height > UINT32_MAX) return false;
+        std::array<std::uint32_t, 5 + entries.size()> header {
+          0x32504154u, desc.Width, desc.Height, static_cast<std::uint32_t>(frame),
+          static_cast<std::uint32_t>(frame >> 32u)
+        };
+        static_assert(std::endian::native == std::endian::little && sizeof(header) == 60);
+        struct sample_t {
+          std::uint32_t pixel;
+          float u, v, weight;
+        };
+        static_assert(sizeof(sample_t) == 16);
+        return publish_file_atomically(directory / ("warp_taps_" + id + ".bin"), [&](const fs::path &temporary) {
+          std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+          if (!out.write(reinterpret_cast<const char *>(header.data()), sizeof(header))) return false;
+          // The cubic pass may cover most of a large picture. Keep only a row
+          // of records in memory, then fill in the ten counts before publication.
+          std::vector<sample_t> samples;
+          samples.reserve(desc.Width);
+          draw.render_targets[0] = target.Get();
+          for (std::size_t kind = 0; kind < programs.size(); ++kind) {
+            draw.pixel_shader = programs[kind].Get();
+            if (!platf::dxgi::record_host_sbs_v2_draw(context, draw) ||
+                !readback::queue_copy(device, context, texture.Get(), desc, staging)) return false;
+            const readback::mapped_read_t mapped {context, staging.Get(), desc.Width * 4u * sizeof(float)};
+            if (!mapped) return false;
+            for (UINT y = 0; y < desc.Height; ++y) {
+              const auto *row = reinterpret_cast<const float *>(
+                static_cast<const std::byte *>(mapped.pData) + std::size_t(y) * mapped.RowPitch);
+              samples.clear();
+              for (UINT x = 0; x < desc.Width; ++x, row += 4) {
+                if (row[2] == 0.0f) continue;
+                if (!(row[0] >= 0.0f && row[0] <= 1.0f && row[1] >= 0.0f && row[1] <= 1.0f &&
+                      row[2] > 0.0f && row[2] <= 1.0f)) return false;
+                samples.push_back({y * desc.Width + x, row[0], row[1], row[2]});
+              }
+              if (samples.empty()) continue;
+              if (!out.write(reinterpret_cast<const char *>(samples.data()),
+                             static_cast<std::streamsize>(samples.size() * sizeof(sample_t)))) return false;
+              header[5 + kind] += static_cast<std::uint32_t>(samples.size());
+            }
+          }
+          out.seekp(0);
+          out.write(reinterpret_cast<const char *>(header.data()), sizeof(header));
+          out.close();
+          return out.good();
+        });
+      }
+    };
 
     template<class Value>
     std::string_view bytes_of(const std::vector<Value> &values) {
@@ -1454,8 +1534,10 @@ namespace sbs_bench {
     // The picture is drawn by the production V2 renderer itself. Diagnostic entry points remain in
     // their dump-only shader so they cannot grow the live shader root.
     constexpr auto diagnostic_shader = SUNSHINE_SHADERS_DIR "/sbs_reprojection_v2_diagnostics_ps.hlsl";
+    host_pass::pass_t production_pass;
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps, mask_ps, mapping_ps;
+    scene_taps_t scene_taps;
     if (o.artifacts != artifact_mode_e::adaptive) {
       const auto renderer = host_pass::load_renderer(fs::path {SUNSHINE_SHADERS_DIR});
       if (!renderer.authenticated) {
@@ -1465,7 +1547,7 @@ namespace sbs_bench {
       }
       const auto &vs_bytecode = renderer.vertex;
       const auto &ps_bytecode = renderer.pixel;
-      if (!vs_bytecode || !ps_bytecode ||
+      if (!vs_bytecode || !ps_bytecode || !production_pass.initialize_soft_edges(dev.Get(), renderer.soft_edges) ||
           FAILED(dev->CreateVertexShader(
             vs_bytecode->data(), vs_bytecode->size(), nullptr, &vs)) ||
           FAILED(dev->CreatePixelShader(
@@ -1477,6 +1559,15 @@ namespace sbs_bench {
     if (o.artifacts == artifact_mode_e::evaluation) {
       auto mask_ps_blob = compile(diagnostic_shader, "mask_ps", "ps_5_0");
       auto mapping_ps_blob = compile(diagnostic_shader, "mapping_ps", "ps_5_0");
+      constexpr auto &entries = scene_taps_t::entries;
+      for (std::size_t i = 0; i < entries.size(); ++i) {
+        const auto code = compile(diagnostic_shader, entries[i], "ps_5_0");
+        if (!code || FAILED(dev->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(),
+                                                   nullptr, &scene_taps.programs[i]))) {
+          BOOST_LOG(error) << "sbs-bench: diagnostic sample shader creation failed for " << entries[i];
+          return 6;
+        }
+      }
       if (!mask_ps_blob || !mapping_ps_blob ||
           FAILED(dev->CreatePixelShader(
             mask_ps_blob->GetBufferPointer(), mask_ps_blob->GetBufferSize(), nullptr, &mask_ps)) ||
@@ -1498,11 +1589,6 @@ namespace sbs_bench {
       const auto sd = host_pass::sampler_desc();
       dev->CreateSamplerState(&sd, &sampler);
     }
-
-    // The production V2 pass shared with live Host 3D: b2/b3, the text mask programs and the
-    // letters. b2 is uploaded after the first source frame reveals the source/output aspect
-    // relationship.
-    host_pass::pass_t production_pass;
 
     // ---- estimator ----
     const bool conversion_subtitle_model = transport && o.artifacts == artifact_mode_e::conversion;
@@ -1918,7 +2004,8 @@ namespace sbs_bench {
           D3D11_TEXTURE2D_DESC mapping_desc = td;
           mapping_desc.Format = DXGI_FORMAT_R32G32_FLOAT;
           mapping_desc.BindFlags = D3D11_BIND_RENDER_TARGET;
-          if (FAILED(dev->CreateTexture2D(&mapping_desc, nullptr, &warp_mapping_tex)) ||
+          if (!scene_taps.resize(dev.Get(), mapping_desc) ||
+              FAILED(dev->CreateTexture2D(&mapping_desc, nullptr, &warp_mapping_tex)) ||
               FAILED(dev->CreateRenderTargetView(warp_mapping_tex.Get(), nullptr,
                                                  &warp_mapping_rtv))) {
             BOOST_LOG(error) << "sbs-bench: warp-mapping texture creation failed";
@@ -1937,7 +2024,7 @@ namespace sbs_bench {
         if (o.artifacts == artifact_mode_e::evaluation) {
           // Two numbers per output pixel: the place of the source the scene is sampled at.
           const nlohmann::ordered_json mapping_shape {
-            {"schema", 2u},
+            {"schema", 3u},
             {"width", sbs_w},
             {"height", sbs_h},
             {"eye_width", geometry.eye_width},
@@ -1956,7 +2043,7 @@ namespace sbs_bench {
               {"content", "derive from content_scale_x/content_scale_y and packed output coordinate; 0, 0 outside"},
               {"beside_the_picture", "warp_mask_<frame-id>.png red == 1, where source_x left [0,1]"},
             }},
-            {"live_sample", "clamp(source, 0, 1)"},
+            {"live_sample", scene_sample_policy},
           };
           if (!publish_json_atomically(fs::path(o.out) / "warp_map_shape.json", mapping_shape)) {
             BOOST_LOG(error) << "sbs-bench: cannot write warp_map_shape.json";
@@ -2254,27 +2341,31 @@ namespace sbs_bench {
       const auto subtitle_render = host_pass::subtitle_constants(
         !est.subtitle_work_suppressed, input_color, est.input_region
       );
-      bool subtitle_render_ready = false;
-      if (subtitle_draw_ready) {
-        subtitle_render_ready = SUCCEEDED(production_pass.upload_subtitle_constants(dev.Get(), ctx.Get(), subtitle_render));
-        if (!subtitle_render_ready && o.text_mask_qualification) return 6;
-      }
       const host_pass::frame_t production_frame {in_srv.Get(), est.final_parallax(), est.v2_state.Get()};
       const auto production_subtitles = host_pass::subtitle_inputs(est);
       // A conversion lays the letters over the scene as live. An evaluation picture is the scene
       // alone, so its metrics measure the depth; the qualification below adds the letters to a
       // picture of its own.
-      const bool with_letters = o.follow && subtitle_render_ready;
+      const bool with_letters = o.follow && subtitle_draw_ready;
+      // The edge prepass also needs b3's transfer mode when no letters are drawn.
+      auto scene_constants = subtitle_render;
+      if (!with_letters) scene_constants.enabled = 0u;
+      if (FAILED(production_pass.upload_subtitle_constants(dev.Get(), ctx.Get(), scene_constants))) return 6;
       auto draw_command = production_pass.command(
         {sbs_rtv.Get(), vs.Get(), ps.Get(), vp, sampler.Get()},
         production_frame,
-        with_letters ? &production_subtitles : nullptr
+        &production_subtitles
       );
       if (with_letters &&
           !production_pass.prepare_letters(ctx.Get(), draw_command, subtitle_render, production_subtitles).groups &&
           !follow_subtitle_fallback_logged) {
         BOOST_LOG(warning) << "sbs-bench: letters unavailable, the scene is drawn without them";
         follow_subtitle_fallback_logged = true;
+      }
+      const auto edge_status = production_pass.prepare_soft_edges(dev.Get(), ctx.Get(), draw_command, est.input_region);
+      if (edge_status != S_OK || !draw_command.soft_edges) {
+        BOOST_LOG(error) << "sbs-bench: production soft-edge prepass unavailable";
+        return 6;
       }
       if (!platf::dxgi::record_host_sbs_v2_draw(ctx.Get(), draw_command)) {
         BOOST_LOG(error) << "sbs-bench: production V2 draw operands are incomplete";
@@ -2361,6 +2452,10 @@ namespace sbs_bench {
                                 fs::path(o.out) / ("warp_mask_" + output_id + ".png"), warp_mask_stage)) {
           return 6;
         }
+        if (with_letters || !scene_taps.capture(dev.Get(), ctx.Get(), diagnostic_draw, o.out, output_id)) {
+          BOOST_LOG(error) << "sbs-bench: failed to record scene samples for " << output_id;
+          return 6;
+        }
       }
 
       if (o.text_mask_qualification) {
@@ -2378,8 +2473,10 @@ namespace sbs_bench {
         }
         subtitle_qualification::evidence_t evidence;
         std::string qualification_error;
-        const auto qualified_draw = production_pass.command(
+        if (FAILED(production_pass.upload_subtitle_constants(dev.Get(), ctx.Get(), subtitle_render))) return 6;
+        auto qualified_draw = production_pass.command(
           {qualified_sbs_rtv.Get(), vs.Get(), ps.Get(), vp, sampler.Get()}, production_frame, &production_subtitles);
+        qualified_draw.soft_edges = draw_command.soft_edges;
         if (!subtitle_qualification::record(dev.Get(), ctx.Get(), production_pass, qualified_draw, est,
                                             subtitle_render, evidence, qualification_error)) {
           BOOST_LOG(error) << "sbs-bench: text mask draw qualification failed: " << qualification_error;
@@ -3156,7 +3253,7 @@ namespace sbs_bench {
         {"layout", "row-major"},
         {"channels", 2u},
         {"channel_names", nlohmann::ordered_json::array({"source_x", "source_y"})},
-        {"live_sample", "clamp(source, 0, 1)"},
+        {"live_sample", scene_sample_policy},
       };
       if (!publish_json_atomically(fs::path(o.out) / "contract.json", contract)) {
         BOOST_LOG(error) << "sbs-bench: cannot write contract.json";

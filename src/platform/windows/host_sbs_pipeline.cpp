@@ -4,6 +4,7 @@
  */
 #include "host_sbs_pipeline.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace platf::dxgi::host_sbs_pipeline {
@@ -17,6 +18,7 @@ namespace platf::dxgi::host_sbs_pipeline {
     if (result.authenticated) {
       result.pixel = cache::get(sources, cache::parallax_v2_live_renderer);
       result.vertex = cache::get(sources, cache::sbs_reprojection_vertex);
+      result.soft_edges = cache::get(sources, cache::sbs_soft_edge);
     }
     return result;
   }
@@ -51,7 +53,8 @@ namespace platf::dxgi::host_sbs_pipeline {
     const float content_scale_x,
     const float content_scale_y,
     const models::depth_input_region_t *input_region,
-    const models::depth_tensor_content_rect_t *field_content
+    const models::depth_tensor_content_rect_t *field_content,
+    const video_dom::normalized_rect_t video_picture
   ) noexcept {
     auto geometry = models::make_host_sbs_v2_full_frame_geometry(content_scale_x, content_scale_y);
     if (input_region && input_region->is_video_region() && input_region->valid()) {
@@ -70,6 +73,17 @@ namespace platf::dxgi::host_sbs_pipeline {
       geometry.tensor_content_top = renderer_content.top;
       geometry.tensor_content_right = renderer_content.right;
       geometry.tensor_content_bottom = renderer_content.bottom;
+    }
+    if (video_picture != video_dom::normalized_rect_t {}) {
+      if (!video_picture.valid() || video_picture.left < geometry.video_roi_left ||
+          video_picture.top < geometry.video_roi_top || video_picture.right > geometry.video_roi_right ||
+          video_picture.bottom > geometry.video_roi_bottom) {
+        return std::nullopt;
+      }
+      geometry.picture_left = video_picture.left;
+      geometry.picture_top = video_picture.top;
+      geometry.picture_right = video_picture.right;
+      geometry.picture_bottom = video_picture.bottom;
     }
     return geometry;
   }
@@ -105,6 +119,96 @@ namespace platf::dxgi::host_sbs_pipeline {
   void pass_t::adopt(subtitle_programs_t programs) {
     groups_ = std::move(programs.groups);
     subtitles_ready_ = programs.ready;
+  }
+
+  namespace {
+    constexpr auto edge_format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+
+    // The row probe spans 2 * 1.78 field cells. Keep its spacing at most three cells
+    // even in a small window. Six exact halvings prevent a thin break from being
+    // skipped by the hardware mip filter at an odd dimension.
+    constexpr UINT edge_extent(UINT pixels, UINT cells) noexcept {
+      constexpr UINT block = 1u << 6;
+      return block * (1u + std::max((pixels - 1u) / (4u * block), (cells - 1u) / (3u * block)));
+    }
+  }
+
+  bool pass_t::initialize_soft_edges(ID3D11Device *device, const models::host_sbs_shader_cache::bytecode_t &code) {
+    reset_soft_edges();
+    // GenerateMips silently does nothing on formats without automatic generation.
+    UINT support = 0u;
+    return device && code && SUCCEEDED(device->CheckFormatSupport(edge_format, &support)) &&
+           (support & D3D11_FORMAT_SUPPORT_MIP_AUTOGEN) != 0u &&
+           SUCCEEDED(device->CreatePixelShader(code->data(), code->size(), nullptr, &edges_.shader));
+  }
+
+  HRESULT pass_t::prepare_soft_edges(
+    ID3D11Device *device, ID3D11DeviceContext *context, host_sbs_v2_draw_command_t &draw,
+    const models::depth_input_region_t &region, ID3D11Buffer *display_transform,
+    ID3D11Buffer **observed_display, std::chrono::steady_clock::time_point now
+  ) {
+    draw.soft_edges = nullptr;
+    if (observed_display) *observed_display = nullptr;
+    if (!edges_.shader || now < edges_.retry_after || draw.focus_coefficients || !region.valid() ||
+        !draw.shader_resources[1] || !draw.shader_resources[2]) {
+      return S_FALSE;
+    }
+    if (!device || !context || !draw.subtitle_constants) {
+      return E_INVALIDARG;
+    }
+    const auto retry = [&](HRESULT reason) {
+      edges_.view.Reset();
+      edges_.target.Reset();
+      edges_.width = edges_.height = 0u;
+      edges_.retry_after = now + std::chrono::milliseconds(250);
+      return reason;
+    };
+    // The viewport covers the analysed picture only. Moving it needs no reallocation.
+    const UINT width = edge_extent(region.width(), region.tensor_content.width());
+    const UINT height = edge_extent(region.height(), region.tensor_content.height());
+    if (width != edges_.width || height != edges_.height) {
+      D3D11_TEXTURE2D_DESC desc {};
+      desc.Width = width;
+      desc.Height = height;
+      desc.MipLevels = 0u;
+      desc.ArraySize = 1u;
+      desc.Format = edge_format;
+      desc.SampleDesc.Count = 1u;
+      desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+      desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+      Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+      Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+      HRESULT result = device->CreateTexture2D(&desc, nullptr, &texture);
+      if (SUCCEEDED(result)) result = device->CreateRenderTargetView(texture.Get(), nullptr, &target);
+      if (SUCCEEDED(result)) result = device->CreateShaderResourceView(texture.Get(), nullptr, &view);
+      if (FAILED(result)) return retry(result);
+      edges_.target = std::move(target);
+      edges_.view = std::move(view);
+      edges_.width = width;
+      edges_.height = height;
+    }
+    // Use the same colour, transfer domain (b3), geometry and attached eye fields as the
+    // final draw. Do not write the P010 plane or notify a diagnostic observer here.
+    auto probe = draw;
+    probe.pixel_shader = edges_.shader.Get();
+    probe.render_targets = {edges_.target.Get(), nullptr};
+    probe.render_target_count = 1u;
+    probe.viewport = {0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
+    probe.observe_bound_draw = nullptr;
+    // Bind the white level explicitly, even for offline draws without a display.
+    // The colour converter binds its own b1 before use.
+    context->PSSetConstantBuffers(1u, 1u, &display_transform);
+    const bool recorded = record_host_sbs_v2_draw(context, probe);
+    if (recorded && observed_display) context->PSGetConstantBuffers(1u, 1u, observed_display);
+    ID3D11Buffer *empty = nullptr;
+    context->PSSetConstantBuffers(1u, 1u, &empty);
+    if (!recorded) {
+      return retry(E_FAIL);
+    }
+    context->GenerateMips(edges_.view.Get());
+    draw.soft_edges = edges_.view.Get();
+    return S_OK;
   }
 
   namespace {

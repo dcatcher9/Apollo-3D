@@ -254,6 +254,7 @@ namespace platf::dxgi {
   struct depth_pipeline_build_result_t {
     std::unique_ptr<models::video_depth_estimator> estimator;
     host_sbs_pipeline::subtitle_programs_t text_matte;
+    bool focus_model_ready = false;
   };
 
   using depth_estimator_build_task_t =
@@ -425,9 +426,15 @@ namespace platf::dxgi {
     }
 
     bool conversion_repeats_pending_picture_ = false;
-    /// The last conversion of the encode loop drew an older picture that finished late and did not
-    /// start the depth of its own source, so that the drawing came first on the card.
+    /// A late or revoked completion left the current source waiting for depth.
+    /// The next conversion consumes this request even if the desktop is paused.
     bool source_waits_for_depth_start_ = false;
+
+    void begin_conversion() noexcept {
+      conversion_missing_source = false;
+      conversion_repeats_pending_picture_ = false;
+      source_waits_for_depth_start_ = false;
+    }
 
     // The streaming loop converts a held live export, whose next frame it re-checks for.
     bool external_frame_held() const {
@@ -508,7 +515,7 @@ namespace platf::dxgi {
     /// See platf::nvenc_encode_device_t::advance_pending_conversion().
     bool advance_pending_conversion(const std::chrono::steady_clock::time_point deadline) {
       if (source_waits_for_depth_start_) {
-        return true;  // The older picture is on its way: convert the retained source at once.
+        return true;  // Convert the retained source at once.
       }
       // A Dump 3D request belongs to the conversion that completes the observation.
       if (!depth_estimator || !pending_matched_frame || sbs_mode == ::video::SBS_OFF ||
@@ -542,6 +549,19 @@ namespace platf::dxgi {
     }
 
     bool needs_conversion_poll() const {
+      // The local presenter has its own pacing. Only streaming can wait for a
+      // capture deadline when the sole reason to wake was a new depth setting.
+      return needs_conversion_service() || depth_edit_pending();
+    }
+
+    bool depth_edit_pending() const {
+      return depth_estimator && (sbs_mode == ::video::SBS_AI || text_game_text.uses_host_depth()) &&
+             models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer) &&
+             !depth_estimator->has_terminal_failure() &&
+             detail::requested_depth(sbs_config, text_game_text.uses_host_depth()) != sbs_config.depth;
+    }
+
+    bool needs_conversion_service() const {
       if (stream_gamma_conversion_pending) {
         return true;
       }
@@ -599,7 +619,7 @@ namespace platf::dxgi {
         if ((sbs_mode == ::video::SBS_AI || text_game_text.uses_host_depth()) &&
             models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer) &&
             !depth_estimator->has_terminal_failure() &&
-            (depth_estimator->depth_setting_due() || detail::requested_depth(sbs_config, text_game_text.uses_host_depth()) != sbs_config.depth)) {
+            depth_estimator->depth_setting_due()) {
           return true;
         }
       }
@@ -641,9 +661,7 @@ namespace platf::dxgi {
       rgb_output_t *rgb = nullptr
     ) {
       auto &img = (img_d3d_t &) img_base;
-      conversion_missing_source = false;
-      conversion_repeats_pending_picture_ = false;
-      source_waits_for_depth_start_ = false;
+      begin_conversion();
       std::optional<unsigned> converted_input_surface;
       // Select only when this call will write native planes. A packed repeat, skipped capture,
       // or blank image keeps the last converted surface, even when every other input is busy.
@@ -1234,7 +1252,7 @@ namespace platf::dxgi {
           // Once the per-stream estimator exists, observe foreground continuity on every SBS
           // conversion, not merely when TensorRT can accept a new matched frame. Before then
           // there is no ROI completion/cache to revoke, so synchronous USER32/DWM work has no
-          // consumer. A focus transition between accepted inferences still revokes authority.
+          // consumer. A covered or changed picture still revokes authority between inferences.
           live_window_authority_observation_t initial_source_authority;
           const auto &live_source_desc = img_ctx->encoder_texture.description();
           if (detail::host_sbs_window_authority_observation_needed(depth_estimator != nullptr, models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer))) {
@@ -1408,24 +1426,11 @@ namespace platf::dxgi {
               matched_presentation_cache.invalidate();
               return false;
             }
-            if (
-              render_attribution()->window_region &&
-              !window_region_authorized_for_render(*render_attribution())
-            ) {
-              if (render_attribution()->depth_input_region.is_video_region() ||
-                  render_attribution()->subtitle_context_eligible) {
-                // The completion is still consumed and releases its pending slot, but geometry
-                // observed before a focus/move/resize/monitor transition cannot warp newer pixels.
-                matched_presentation_cache.reset();
-                clear_matched_selection();
-                latest_v2_lineage.reset();
-                return false;
-              }
-              // Full-source depth is independent of optional exact-full window provenance.
-              render_attribution()->window_region.reset();
-              render_attribution()->window_region_observer_status = "not-observed";
-              render_attribution()->window_region_mapping_status = "not-mapped";
-              render_attribution()->live_window_authority_generation = 0u;
+            if (!validate_completion_position(*render_attribution())) {
+              matched_presentation_cache.reset();
+              clear_matched_selection();
+              latest_v2_lineage.reset();
+              return false;
             }
             subtitle_context_reprocess_pending = false;
             return true;
@@ -1591,7 +1596,7 @@ namespace platf::dxgi {
                 // starts late, the next picture queues behind it, and from there on every picture
                 // stays one frame late. The encode loop converts the current source again at once.
                 const auto *late = completion_finalized_before_admission ? render_attribution() : nullptr;
-                source_waits_for_depth_start_ =
+                source_waits_for_depth_start_ |=
                   late && !rgb && !snapshot_debug_inputs && next_encode_target &&
                   !same_source(late->source_timestamp, current_source_timestamp) &&
                   drawn_source_order.permits(late->frame_id) &&
@@ -1604,10 +1609,20 @@ namespace platf::dxgi {
           const auto current_authority = live_presentation_authority();
           const bool producer_terminal =
             depth_estimator && depth_estimator->has_terminal_failure();
-          // Sample once for both cache eligibility and the root that may be submitted below.
-          const auto requested_setting = detail::requested_depth(sbs_config, text_game_text.uses_host_depth());
           const auto focus = requested_focus();
           const bool retry = depth_estimator && depth_estimator->depth_setting_due();
+          // A late completion of this exact retained picture already has its own
+          // setting. Draw it first. Starting another root here would put a fresh
+          // capture arriving during the draw behind a second copy of these pixels.
+          // The unapplied setting remains due even if capture stops.
+          const bool completing_retained_picture =
+            !rgb && !retry && !snapshot_debug_inputs && focus == submitted_focus &&
+            !depth_authority_reprocess_pending && !subtitle_context_reprocess_pending &&
+            completion_finalized_before_admission && matched_render_capture &&
+            same_source(matched_render_capture->attribution.source_timestamp, current_source_timestamp);
+          const auto requested_setting = completing_retained_picture ?
+                                           sbs_config.depth :
+                                           detail::requested_depth(sbs_config, text_game_text.uses_host_depth());
           const detail::host_sbs_source_admission_t source_admission {
             .pipeline_active = depth_estimator &&
                                models::host_sbs_renderer_uses_depth_pipeline(host_sbs_renderer),
@@ -1944,7 +1959,8 @@ namespace platf::dxgi {
                   adaptive_request,
                   matched_candidate_slot->attribution.subtitle_context_generation,
                   given_text ? &*given_text : nullptr,
-                  focus != 0
+                  focus != 0,
+                  matched_candidate_slot->attribution.video_picture
                 );
                 if (text_game_text.uses_host_depth()) {
                   // The Host path serves the game's text when its draw is ready and the frame
@@ -2460,6 +2476,7 @@ namespace platf::dxgi {
           decltype(host_sbs_v2_draw_command_t::letters) dump_letters {};
           ID3D11Buffer *dump_subtitle_constants = nullptr;
           bool dump_subtitle_render_enabled = false;
+          bool sample_video_projection = false;
           std::optional<sbs_debug::actual_draw_evidence> dump_actual_draw;
           const game_text_layers::pair_t *dump_layers = nullptr;
           if (snapshot_debug_inputs) {
@@ -2537,7 +2554,8 @@ namespace platf::dxgi {
                   sbs_content_scale_x,
                   sbs_content_scale_y,
                   geometry.region,
-                  geometry.field_content
+                  geometry.field_content,
+                  geometry.region ? draw_source_attribution->video_picture : video_dom::normalized_rect_t {}
                 )) {
               return -1;
             }
@@ -2658,6 +2676,31 @@ namespace platf::dxgi {
                 letters_reported = true;
               }
             }
+            if (v2_live_warp_selected && geometry.region && !focus_draw && !layers) {
+              Microsoft::WRL::ComPtr<ID3D11Buffer> edge_display;
+              const auto status = host_sbs_pass.prepare_soft_edges(
+                device.get(), device_ctx.get(), draw_command, *geometry.region, sdr_color_transform.get(),
+                dump_actual_draw ? edge_display.GetAddressOf() : nullptr
+              );
+              // b1 is unbound before the final draw. Its CPU copy belongs to
+              // this immutable buffer only. The shader defaults to 203 nits.
+              if (dump_actual_draw && status == S_OK && edge_display.Get() == sdr_color_transform.get()) {
+                const float white = edge_display ? source_color_transform.source_sdr_white_scrgb : 0.0f;
+                dump_actual_draw->edge_white_nits = white > 0.0f ? white * 80.0f : 203.0f;
+              }
+              if (FAILED(status) && soft_edge_state != edge_state_e::degraded) {
+                soft_edge_state = edge_state_e::degraded;
+                BOOST_LOG(warning) << "Host SBS soft-edge pass failed [0x"sv << util::hex(status).to_string_view()
+                                   << "]. Continuing with ordinary warp until retry."sv;
+              } else if (status == S_OK && soft_edge_state != edge_state_e::active) {
+                BOOST_LOG(info) << "Host SBS soft-edge pass "sv
+                                << (soft_edge_state == edge_state_e::degraded ? "recovered"sv : "active"sv)
+                                << ", source="sv << geometry.region->source_width
+                                << "x"sv << geometry.region->source_height << " color_mode="sv
+                                << subtitle_constants.color_mode << " p010_y_mrt="sv << p010_y_mrt_selected;
+                soft_edge_state = edge_state_e::active;
+              }
+            }
             const char *text_context = !focus_draw ? "fallback" :
               layers ? "game-overlay" :
               !draw_source_attribution->subtitle_context_eligible ? "ineligible" :
@@ -2686,6 +2729,21 @@ namespace platf::dxgi {
                   Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> source, base;
                   observed_context->PSGetShaderResources(0u, 1u, &source);
                   observed_context->PSGetShaderResources(1u, 1u, &base);
+                  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> edge_view;
+                  observed_context->PSGetShaderResources(host_sbs_soft_edge_slot, 1u, &edge_view);
+                  e.edge_bound = edge_view != nullptr;
+                  if (edge_view) {
+                    Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+                    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+                    edge_view->GetResource(&resource);
+                    if (resource && SUCCEEDED(resource.As(&texture))) {
+                      D3D11_TEXTURE2D_DESC desc {};
+                      texture->GetDesc(&desc);
+                      e.edge_width = desc.Width;
+                      e.edge_height = desc.Height;
+                      e.edge_mip_levels = desc.MipLevels;
+                    }
+                  }
                   for (UINT index = 0u; index < e.letters.size(); ++index) {
                     observed_context->PSGetShaderResources(8u + index, 1u, &e.letters[index]);
                   }
@@ -2779,7 +2837,12 @@ namespace platf::dxgi {
               v2_live_warp_seen = true;
             }
             final_sbs_has_p010_y = draw_recorded && p010_y_mrt_selected;
-            if (snapshot_debug_inputs) {
+#ifdef SUNSHINE_TESTS
+            sample_video_projection = test_native_pacing.sample_video_projection && test_native_pacing.record_video_projection &&
+              v2_live_warp_selected && draw_source_attribution &&
+              test_native_pacing.sample_video_projection(test_observer.state, draw_source_attribution->video_picture.valid());
+#endif
+            if (snapshot_debug_inputs || sample_video_projection) {
               dump_layers = layers;
               dump_warp_inputs = draw_command.shader_resources;
               dump_letters = draw_command.letters;
@@ -2821,7 +2884,7 @@ namespace platf::dxgi {
                 geometry.field_width,
                 geometry.field_height,
                 draw_source_attribution->subtitle_context_generation,
-                subtitle_constants.enabled != 0u,
+                subtitle_constants.enabled != 0u || draw_source_attribution->video_picture.valid(),
                 draw_source_attribution->observed_authority,
                 current_source_timestamp,
                 gamma_now
@@ -2953,6 +3016,13 @@ namespace platf::dxgi {
             sbs_perf::tick();  // once per SBS frame: periodic min/mean/p50/p95/max summary
           }
 
+#ifdef SUNSHINE_TESTS
+          if (sample_video_projection) {
+            auto *constants = host_sbs_pass.geometry_buffer();
+            const bool available = render_sbs_debug_geometry(dump_warp_inputs, constants, dump_subtitle_constants, dump_letters);
+            test_native_pacing.record_video_projection(test_observer.state, constants, available ? sbs_debug_mask_srv.Get() : nullptr);
+          }
+#endif
           // Dump-only geometry repeats the exact completed-frame warp after all production timing
           // and output work. It is allocated and executed only when both immutable estimator
           // snapshots prove that this is the requested matched frame.
@@ -3091,6 +3161,8 @@ namespace platf::dxgi {
                 dump_frame.matched_observation_timestamp_us =
                   est.publication.observation_timestamp_us;
                 dump_frame.depth_input_region = est.input_region;
+                const auto &picture = dump_attribution.video_picture;
+                dump_frame.video_picture_uv = {picture.left, picture.top, picture.right, picture.bottom};
                 dump_frame.depth_video_plan = dump_attribution.depth_video_plan;
                 dump_frame.input_domain_reset = render_step.completion.input_domain_reset;
                 dump_frame.gpu_undecided_completion =
@@ -3377,7 +3449,8 @@ namespace platf::dxgi {
               depth_estimator->set_telemetry_performance(sbs_telemetry_performance);
               if (focus_ps && sbs_config.live_focus && sbs_focus_input_cs_hlsl) {
                 Microsoft::WRL::ComPtr<ID3D11ComputeShader> input;
-                if (FAILED(device->CreateComputeShader(sbs_focus_input_cs_hlsl->GetBufferPointer(),
+                if (!pipeline.focus_model_ready ||
+                    FAILED(device->CreateComputeShader(sbs_focus_input_cs_hlsl->GetBufferPointer(),
                       sbs_focus_input_cs_hlsl->GetBufferSize(), nullptr, &input)) ||
                     !depth_estimator->set_focus_shader(input.Get())) {
                   BOOST_LOG(warning) << "Focus unavailable. Check assets/focus_rvm_v2.engine";
@@ -3455,6 +3528,7 @@ namespace platf::dxgi {
       Microsoft::WRL::ComPtr<ID3D11Device> dev(device.get());
       Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx(device_ctx.get());
       const bool prepare_live_subtitles = !test_context;
+      const bool prepare_focus = focus_ps && sbs_cfg.live_focus && sbs_focus_input_cs_hlsl;
       std::function<void()> text_ready;
       auto pipeline_published = std::make_shared<std::atomic_bool>(false);
       auto notify = [event = std::weak_ptr(sbs_depth_pipeline_ready_event), wake = sbs_encode_wake] {
@@ -3475,6 +3549,7 @@ namespace platf::dxgi {
                                                active,
                                                sbs_cfg,
                                                text_ready = std::move(text_ready),
+                                               prepare_focus,
                                                prepare_live_subtitles]() mutable {
         depth_pipeline_build_result_t result;
         result.estimator = std::make_unique<models::video_depth_estimator>(
@@ -3490,6 +3565,19 @@ namespace platf::dxgi {
           result.text_matte = host_sbs_pipeline::prepare_subtitle_programs(
             *result.estimator, dev.Get(), {std::filesystem::path(SUNSHINE_SHADERS_DIR).string()}
           );
+        }
+        if (prepare_focus && result.estimator->is_valid() && !result.estimator->has_terminal_failure()) {
+          const auto started = std::chrono::steady_clock::now();
+          try {
+            result.focus_model_ready = result.estimator->prepare_focus_model();
+          } catch (const std::exception &e) {
+            BOOST_LOG(warning) << "Focus model preparation failed: "sv << e.what();
+          }
+          if (result.focus_model_ready) {
+            BOOST_LOG(info) << "Focus model prepared in "sv
+                            << std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - started).count() << " ms."sv;
+          }
         }
         return result;
       });
@@ -3515,14 +3603,16 @@ namespace platf::dxgi {
       const float content_scale_x,
       const float content_scale_y,
       const models::depth_input_region_t *input_region = nullptr,
-      const models::depth_tensor_content_rect_t *field_content = nullptr
+      const models::depth_tensor_content_rect_t *field_content = nullptr,
+      const video_dom::normalized_rect_t video_picture = {}
     ) {
       // The shared pass owns the values, including the exact video ROI and its tensor content.
       const auto geometry = host_sbs_pipeline::geometry_constants(
         content_scale_x,
         content_scale_y,
         input_region,
-        field_content
+        field_content,
+        video_picture
       );
       if (!geometry) {
         return false;
@@ -3639,7 +3729,7 @@ namespace platf::dxgi {
         color_space_ = models::input_color_space::srgb;
         field_width_ = 0;
         field_height_ = 0;
-        positioned_subtitles_ = false;
+        positioned_pixels_ = false;
         presentation_authority_ = {};
       }
 
@@ -3659,7 +3749,7 @@ namespace platf::dxgi {
         const int presented_field_width,
         const int presented_field_height,
         const std::uint64_t subtitle_context_generation,
-        const bool positioned_subtitles,
+        const bool positioned_pixels,
         const models::host_subtitle_context::presentation_authority_t presentation_authority,
         const std::optional<std::chrono::steady_clock::time_point> &current_source_timestamp,
         const std::chrono::steady_clock::time_point current_source_observed_at
@@ -3677,7 +3767,7 @@ namespace platf::dxgi {
         field_width_ = presented_field_width;
         field_height_ = presented_field_height;
         subtitle_context_generation_ = subtitle_context_generation;
-        positioned_subtitles_ = positioned_subtitles;
+        positioned_pixels_ = positioned_pixels;
         presentation_authority_ = presentation_authority;
       }
 
@@ -3739,7 +3829,7 @@ namespace platf::dxgi {
                color_space_ == color_space && !reprocess_pending && !producer_terminal &&
                subtitle_context_generation_ == subtitle_context_generation &&
                presentation_authority_.permits_packed_repeat(
-                 presentation_authority, input_region_.is_video_region() || positioned_subtitles_);
+                 presentation_authority, input_region_.is_video_region() || positioned_pixels_);
       }
 
       [[nodiscard]] const std::optional<std::chrono::steady_clock::time_point> &
@@ -3758,8 +3848,8 @@ namespace platf::dxgi {
         return valid_ && input_region_.is_video_region();
       }
 
-      [[nodiscard]] bool has_positioned_subtitles() const noexcept {
-        return valid_ && positioned_subtitles_;
+      [[nodiscard]] bool has_positioned_pixels() const noexcept {
+        return valid_ && positioned_pixels_;
       }
 
       [[nodiscard]] bool has_authority(
@@ -3789,7 +3879,7 @@ namespace platf::dxgi {
       int field_height_ = 0;
       detail::host_sbs_packed_presentation_clock_t presentation_clock_;
       std::uint64_t subtitle_context_generation_ = 0u;
-      bool positioned_subtitles_ = false;
+      bool positioned_pixels_ = false;
       models::host_subtitle_context::presentation_authority_t presentation_authority_;
     };
 
@@ -4144,7 +4234,7 @@ namespace platf::dxgi {
       ) {
         return false;
       }
-      return (!attribution.depth_input_region.is_video_region() && !attribution.subtitle_context_eligible) ||
+      return (!attribution.depth_input_region.is_video_region() && !attribution.uses_positioned_pixels()) ||
              window_region_authorized_for_render(attribution);
     }
 
@@ -4161,7 +4251,7 @@ namespace platf::dxgi {
                current_authority
              ) &&
              ((!latest_v2_lineage.attribution.depth_input_region.is_video_region() &&
-               !latest_v2_lineage.attribution.subtitle_context_eligible) ||
+               !latest_v2_lineage.attribution.uses_positioned_pixels()) ||
               window_region_authorized_for_render(latest_v2_lineage.attribution));
     }
 
@@ -4182,7 +4272,7 @@ namespace platf::dxgi {
         estimate.input_region.source_height == completed_source_desc.Height &&
         source_signatures_match(completed_source_desc, current_source_desc) &&
         attribution.observed_authority == live_presentation_authority() &&
-        (!attribution.subtitle_context_eligible || window_region_authorized_for_render(attribution)) &&
+        (!attribution.uses_positioned_pixels() || window_region_authorized_for_render(attribution)) &&
         (!attribution.depth_input_region.is_video_region() ||
          (attribution.inference_ddup_damage && window_region_authorized_for_render(attribution)));
       if (!detail::host_sbs_latest_v2_completion_retention_allowed(
@@ -4381,15 +4471,16 @@ namespace platf::dxgi {
         .registry = video_player_registry.get(),
         .pending_roi_completion =
           pending_matched_frame && pending_matched_frame->attribution.depth_input_region.is_video_region(),
+        .converted_game = text_game_text.uses_host_depth() ? text_game_text.picture_target() : foreground_window::picture_target_t {},
         .text_game_window = text_game_text.uses_host_depth() ? text_game_text.window() : 0u,
         .text_game_process_id = text_game_text.uses_host_depth() ? text_game_text.process_id() : 0u,
       };
     }
 
     void clear_cached_roi_output() noexcept {
-      // Full-capture depth may still have rendered positioned subtitle treatment. Its packed
-      // pixels must leave with the old window authority even while semantic memory survives.
-      if (!matched_presentation_cache.is_video_region() && !matched_presentation_cache.has_positioned_subtitles()) {
+      // Full-source analysis can still render an inset video or positioned subtitles.
+      // Both must retire with the window geometry that positioned them.
+      if (!matched_presentation_cache.is_video_region() && !matched_presentation_cache.has_positioned_pixels()) {
         return;
       }
       matched_presentation_cache.reset();
@@ -4409,7 +4500,7 @@ namespace platf::dxgi {
         (matched_presentation_cache.has_authority(
            models::depth_analysis_authority_e::chromium_video
          ) ||
-         matched_presentation_cache.has_positioned_subtitles())
+         matched_presentation_cache.has_positioned_pixels())
       ) {
         clear_cached_roi_output();
       }
@@ -4445,6 +4536,27 @@ namespace platf::dxgi {
       const matched_frame_attribution_t &slot
     ) const noexcept {
       return authority.window_region_authorized_for_render(slot);
+    }
+
+    bool validate_completion_position(matched_frame_attribution_t &slot) noexcept {
+      if (!slot.window_region || window_region_authorized_for_render(slot)) {
+        return true;
+      }
+      if (slot.depth_input_region.is_video_region() || slot.uses_positioned_pixels()) {
+        // Retiring a revoked completion can use the last poll of a paused
+        // desktop. A fit-only change has no settle timer. Request one normal
+        // conversion so the retained pixels must pass attribution again.
+        if (!pending_matched_frame) {
+          source_waits_for_depth_start_ = true;
+        }
+        return false;
+      }
+      // Full-source depth is independent of optional exact-full window provenance.
+      slot.window_region.reset();
+      slot.window_region_observer_status = "not-observed";
+      slot.window_region_mapping_status = "not-mapped";
+      slot.live_window_authority_generation = 0u;
+      return true;
     }
 
     void select_depth_input_region(
@@ -4608,7 +4720,7 @@ namespace platf::dxgi {
                                 matched_authority,
                                 frame_id,
                                 content_timestamp,
-                                captured_at,
+                                attributed_at,
                                 browser_status,
                                 browser_mapping_status
                               );
@@ -4649,6 +4761,30 @@ namespace platf::dxgi {
         attribution.window_region_observer_status = foreground_observer_status;
         attribution.window_region_mapping_status = foreground_mapping_status;
       }
+#ifdef SUNSHINE_TESTS
+      // The offscreen pacing display has no actual HWND. Replay just the
+      // measured rectangle, leaving profile selection and rendering intact.
+      const auto &rect = test_native_pacing.video_rect;
+      const auto &synthetic = test_native_pacing.text_context;
+      const bool replay_region = synthetic.instance && rect.valid() &&
+        synthetic.width == source_desc.Width && synthetic.height == source_desc.Height &&
+        rect.right <= source_desc.Width && rect.bottom <= source_desc.Height;
+      if (replay_region) {
+        attribution.window_region = sbs_debug::window_region_snapshot {
+          .matched_frame_id = frame_id,
+          .source_width = source_desc.Width,
+          .source_height = source_desc.Height,
+          .left = static_cast<std::int32_t>(rect.left),
+          .top = static_cast<std::int32_t>(rect.top),
+          .right = static_cast<std::int32_t>(rect.right),
+          .bottom = static_cast<std::int32_t>(rect.bottom),
+          .hwnd = synthetic.instance,
+          .process_id = GetCurrentProcessId(),
+          .document_id = 1, .video_id = 1, .generation = 1,
+          .maximum_observation_age_ms = 1,
+        };
+      }
+#endif
       const bool retry_foreground_after_browser =
         attribution.window_region &&
         attribution.window_region->authority_kind ==
@@ -4681,6 +4817,16 @@ namespace platf::dxgi {
         select_depth_input_region(attribution, source_desc);
       }
       authority.attribute_window_generations(attribution, matched_authority);
+#ifdef SUNSHINE_TESTS
+      if (replay_region && attribution.window_region) {
+        attribution.live_window_authority_generation = synthetic.instance;
+        // The synthetic HWND only acquires a generation here. Resolve the
+        // visible picture from the accepted region just as for a live player.
+        attribution.video_picture = matched_authority.video_picture_for(
+          *attribution.window_region, authority.subtitle_context().kind()
+        );
+      }
+#endif
       // Capture the complete live route epoch even for a full-source frame. A later unchanged-
       // content reuse may retain that geometry only while the same focus/ROI/move authority is
       // still live; otherwise a new matched copy must select the current route.
@@ -4964,6 +5110,8 @@ namespace platf::dxgi {
       submitted_focus = drawn_focus = 0;
       setting_poll = {};
       sbs_reprojection_v2_live_ps.reset();
+      host_sbs_pass.reset_soft_edges();
+      soft_edge_state = edge_state_e::initial;
       host_sbs_pass.reset_text_groups();
       text_game_text.reset();
       sbs_reprojection_v2_p010_y_ps.reset();
@@ -5203,6 +5351,10 @@ namespace platf::dxgi {
             << "Host SBS flat-identity safety renderer is unavailable."sv;
           return -1;
         }
+        if (sbs_reprojection_v2_live_ps &&
+            !host_sbs_pass.initialize_soft_edges(device.get(), sbs_soft_edge_ps_hlsl)) {
+          BOOST_LOG(warning) << "Host SBS soft-edge shader unavailable. Keeping the ordinary scene warp."sv;
+        }
         if (format == DXGI_FORMAT_P010 && sbs_reprojection_v2_p010_y_ps_hlsl) {
           const auto p010_y_status = device->CreatePixelShader(
             sbs_reprojection_v2_p010_y_ps_hlsl->data(),
@@ -5369,8 +5521,8 @@ namespace platf::dxgi {
         return -1;
       }
       // The warp has already fitted/resized each eye into this exact packed raster, and external
-      // Game 3D eyes of another size are resampled into it before conversion. The chroma
-      // shader must load its real texels and clamp each eye separately, regardless of whether
+      // Game 3D eyes of another size are resampled into it before conversion. Both planes
+      // load exact packed texels and chroma clamps each eye separately, regardless of whether
       // capture-to-encode sizing was classified as downscaling earlier in initialization.
       // Ordinary unrotated 1:1 video (including Client SBS input) needs the same transfer-before-
       // filtering rule, with whole-texture clamping. Actual scaling/rotation retains its generic
@@ -5826,6 +5978,8 @@ namespace platf::dxgi {
     bool geometry_wait_logged = false;
     // The production V2 pass: b2/b3, the text programs and the letters they make for one draw.
     host_sbs_pipeline::pass_t host_sbs_pass;
+    enum class edge_state_e { initial, active, degraded };
+    edge_state_e soft_edge_state = edge_state_e::initial;
     bool flat_fallback_notified = false;
     detail::host_sbs_drawn_source_order_t drawn_source_order;
     float sbs_content_scale_x = 1.0f;
@@ -6096,7 +6250,11 @@ namespace platf::dxgi {
     }
 
     bool needs_conversion_poll() const override {
-      return base.needs_conversion_poll();
+      return base.needs_conversion_service();
+    }
+
+    bool depth_edit_pending() const override {
+      return base.depth_edit_pending();
     }
 
     bool advance_pending_conversion(const std::chrono::steady_clock::time_point deadline) override {

@@ -74,7 +74,7 @@ TEST(DirectxShaderSourceTest, HostSbsLatestV2LineageIsNotCurrentRenderAuthorizat
   };
 
   const boundary_t selection_boundaries[] {
-    {"lost window/video authority", "!window_region_authorized_for_render(*render_attribution())", "return false;"},
+    {"lost window/video authority", "if (!validate_completion_position(*render_attribution()))", "return false;"},
     {"route/dump/reprocess/terminal revocation", "if (detail::host_sbs_latest_v2_lineage_reset_required(", "const bool cached_geometry_render_allowed"},
     {"authority changes during matched copy", "completion_finalized_before_admission && matched_render_capture &&\n                !matched_route_matches_current(", "clear_matched_selection();"},
     {"admission revokes an early publication", "!depth_estimator->publication_is_current(step_observation.publication)", "completion_finalized_before_admission = false;"},
@@ -444,6 +444,28 @@ TEST(DirectxShaderSourceTest, V2ProducerFailureUsesTheCanonicalTerminalLatch) {
   );
 }
 
+TEST(SbsBenchHarnessSourceTest, Tap2ListsFollowTheEvaluatorWireOrder) {
+  const auto harness = read_source_file(SUNSHINE_SOURCE_DIR "/src/sbs_bench_harness.cpp");
+  const auto diagnostic = read_source_file(SUNSHINE_SOURCE_DIR "/src_assets/windows/assets/shaders/directx/sbs_reprojection_v2_diagnostics_ps.hlsl");
+  ASSERT_NE(harness.find("evaluation_contract_schema = 26u"), std::string::npos);
+  ASSERT_NE(harness.find("clamp centre then apply warp_taps_<frame-id>.bin (TAP2)"), std::string::npos);
+  ASSERT_NE(harness.find("0x32504154u"), std::string::npos);
+  // A swapped pair still produces a well-formed file but reconstructs the wrong colours.
+  auto position = harness.find("struct scene_taps_t");
+  const auto end = harness.find("};", position);
+  ASSERT_NE(end, std::string::npos);
+  for (const auto *entry : {
+         "left_tap_ps", "right_tap_ps", "soft_tap_ps",
+         "upper_center_ps", "upper_left_ps", "upper_right_ps",
+         "lower_center_ps", "lower_left_ps", "lower_right_ps", "cubic_tap_ps"
+       }) {
+    SCOPED_TRACE(entry);
+    position = harness.find(std::string {"\""} + entry + "\"", position);
+    ASSERT_LT(position, end);
+    EXPECT_NE(diagnostic.find(std::string {entry} + "("), std::string::npos);
+  }
+}
+
 TEST(SbsBenchHarnessSourceTest, OfflineWarpTimingReadbackIsBoundedAndExact) {
   const auto harness = read_source_file(
     SUNSHINE_SOURCE_DIR "/src/sbs_bench_harness.cpp"
@@ -626,7 +648,7 @@ TEST(DirectxShaderSourceTest, PackedPresentationCannotSeedSemanticLineage) {
          "source_age(",
          "bool route_matches(",
          "presentation_authority_.permits_packed_repeat(",
-         "bool has_positioned_subtitles() const noexcept",
+         "bool has_positioned_pixels() const noexcept",
          "private:",
        }) {
     EXPECT_NE(cache_body.find(operation), std::string::npos) << operation;

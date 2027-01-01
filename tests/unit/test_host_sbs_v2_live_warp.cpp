@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +30,7 @@
 #include <src/host_sbs/v2_geometry.h>
 #include <src/platform/windows/focus_blur.h>
 #include <src/platform/windows/focus_text_diagnostics.h>
+#include <src/platform/windows/host_sbs_pipeline.h>
 #include <src/platform/windows/host_sbs_v2_renderer.h>
 #include <string>
 #include <string_view>
@@ -115,6 +117,7 @@ namespace {
     UINT focus_mode = 0u;
     bool hdr = false;
     platf::dxgi::focus_text_diagnostics_t::sample_t *text_sample = nullptr;
+    const std::vector<float> *scene_shift = nullptr;  ///< Vary the base independently of the projected fields.
   };
 
   UINT pixel_bytes(const DXGI_FORMAT format) {
@@ -190,13 +193,17 @@ namespace {
       return true;
     }
 
-    bool render(const draw_t &draw, std::vector<std::byte> &packed_output, std::string &error) {
+    using prepare_draw_t = std::function<void(ID3D11Device *, ID3D11DeviceContext *, platf::dxgi::host_sbs_v2_draw_command_t &)>;
+
+    bool render(const draw_t &draw, std::vector<std::byte> &packed_output, std::string &error,
+                const prepare_draw_t &prepare = {}) {
       const auto &fields = *draw.fields;
       const std::size_t source_pixels = std::size_t {draw.width} * draw.height;
       const auto color = texture(draw.format, draw.width, draw.height, draw.pixels);
-      // The draw reads both eyes' fields, never the scene's own one. It holds a wrong value here.
+      // The base carries the attached fields even when its values do not affect the draw.
       const std::vector<float> scene(std::size_t {fields.width} * fields.height, 0.1f);
-      const auto base = texture(DXGI_FORMAT_R32_FLOAT, fields.width, fields.height, scene.data());
+      const auto base = texture(DXGI_FORMAT_R32_FLOAT, fields.width, fields.height,
+                                draw.scene_shift ? draw.scene_shift->data() : scene.data());
       const auto eyes = texture(DXGI_FORMAT_R32_FLOAT, fields.width, 2u * fields.height, fields.eyes.data());
       const auto rows = texture(DXGI_FORMAT_R32_FLOAT, fields.row_width, fields.row_height, fields.rows.data());
       const auto state = structured(draw.state.data(), sizeof(draw.state), sizeof(draw.state));
@@ -292,6 +299,9 @@ namespace {
         if (!text_diagnostics->attach(device.Get(), command)) {
           return false;
         }
+      }
+      if (prepare) {
+        prepare(device.Get(), context.Get(), command);
       }
       if (!platf::dxgi::record_host_sbs_v2_draw(context.Get(), command)) {
         error = "the draw recorder rejected complete operands";
@@ -931,6 +941,334 @@ TEST(HostSbsV2LiveWarpGpuTest, ConstantFieldMovesTheEyesOppositeWaysAndKeepsTheS
   }
 }
 
+TEST(HostSbsV2LiveWarpGpuTest, InsetPictureFillsItsInteriorAndOnlyCoversTheProjectedDesktop) {
+  constexpr UINT w = 160, h = 64;
+  std::vector<rgba32f_t> source(w * h);
+  for (UINT y = 0; y < h; ++y) {
+    for (UINT x = 0; x < w; ++x) {
+      source[y * w + x] = x >= 20 && x < 140 && y >= 8 && y < 56 ?
+          rgba32f_t {0, float(x) / w, 1, 1} : rgba32f_t {1, float(x + 2 * y) / w, 0, 1};
+    }
+  }
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  const host_sbs_v2_geometry_t box {
+    .picture_left = 0.125f, .picture_top = 0.125f, .picture_right = 0.875f, .picture_bottom = 0.875f,
+  };
+  const std::vector<float> flat(w * h, 0.0f);
+  for (const int dx : {-8, 8}) {
+    auto fields = host_sbs_test::constant_draw_fields(w, h, float(dx) / w);
+    std::fill(fields.rows.begin(), fields.rows.end(), 4.0f / h);
+    std::vector<std::byte> bytes;
+    ASSERT_TRUE(live.render({.width = w, .height = h, .pixels = source.data(), .fields = &fields,
+                             .geometry = box, .scene_shift = &flat}, bytes, error)) << error;
+    const auto output = unpack<rgba32f_t>(bytes);
+    for (UINT eye : {0u, w}) {
+      for (UINT y = 0; y < h; ++y) {
+        for (UINT x = 0; x < w; ++x) {
+          const auto &p = output[2 * w * y + eye + x];
+          const auto &s = source[y * w + x];
+          const int projected_x = int(x) + (eye ? dx : -dx);
+          const bool projected = projected_x >= 20 && projected_x < 140 && y >= 4 && y < 52;
+          const bool picture = s.b == 1.0f || projected;
+          ASSERT_NEAR(p.r, picture ? 0.0f : 1.0f, 0.001f) << eye << "," << x << "," << y;
+          ASSERT_NEAR(p.b, picture ? 1.0f : 0.0f, 0.001f);
+          if (s.r > 0.0f) {
+            // The outermost colour taps clamp to the first and last texel centres.
+            ASSERT_NEAR(p.g, projected ? float(projected_x) / w : s.g, 0.002f);
+          }
+        }
+      }
+      EXPECT_NEAR(output[2 * w * 32 + eye + 80].g, float(80 + (eye ? dx : -dx)) / w, 0.001f);
+    }
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, InsetPictureUsesTheShownColumnForBothEyesAndTapersTheFullRowStep) {
+  constexpr UINT w = 160, h = 80;
+  // Read back pixel centres directly from the two colour ramps.
+  std::vector<rgba32f_t> source(w * h);
+  for (UINT y = 0; y < h; ++y) {
+    for (UINT x = 0; x < w; ++x) {
+      source[y * w + x] = {x + 0.5f, y + 0.5f, 0, 1};
+    }
+  }
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  for (bool cropped : {false, true}) {
+    SCOPED_TRACE(cropped);
+    const host_sbs_v2_geometry_t box {
+      .video_roi_active = cropped ? 1.0f : 0.0f,
+      .video_roi_left = 0.125f, .video_roi_top = 0.25f, .video_roi_right = 0.875f, .video_roi_bottom = 0.75f,
+      .tensor_content_right = w, .tensor_content_bottom = h,
+      .picture_left = 0.125f, .picture_top = 0.25f, .picture_right = 0.875f, .picture_bottom = 0.75f,
+    };
+    const float width = cropped ? 120.f : float(w), height = cropped ? 40.f : float(h);
+    for (bool sloped : {false, true}) {
+      SCOPED_TRACE(sloped);
+      const auto lift = [sloped](float x) { return sloped ? 2.f + 0.02f * x : 6.f; };
+      const auto fields = host_sbs_test::make_draw_fields(
+        w, h, {0u, 0u, w, h},
+        [=](unsigned, unsigned, int) { return 8.f / width; },
+        [=](float u, float) { return lift((cropped ? 20.f : 0.f) + u * width) / height; }
+      );
+      std::vector<std::byte> bytes;
+      ASSERT_TRUE(live.render({.width = w, .height = h, .pixels = source.data(), .fields = &fields,
+                               .geometry = box}, bytes, error)) << error;
+      const auto output = unpack<rgba32f_t>(bytes);
+      for (UINT eye : {0u, w}) {
+        // The raw horizontal lookup exits the crop in just one eye. Even
+        // there the displayed column determines the same row law.
+        for (UINT x : {27u, 28u, 30u, 129u, 131u, 132u}) {
+          const auto &p = output[2 * w * 35 + eye + x];
+          EXPECT_NEAR(p.g, 35.5f + lift(p.r), 0.01f) << eye << "," << x;
+        }
+        if (!sloped) {
+          // At 3.5 pixels from the bottom the taper still sees a six-pixel step.
+          constexpr float room = 3.5f;
+          constexpr float expected = 60.f - (room / 3.f + room * room / (9.f * 6.f));
+          EXPECT_NEAR(output[2 * w * 56 + eye + 80].g, expected, 0.01f);
+        }
+      }
+    }
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, CroppedPictureCoversTopAndBottomByProjectedAreaAlone) {
+  constexpr UINT w = 160, h = 80;
+  const host_sbs_v2_geometry_t box {
+    .video_roi_active = 1.0f, .video_roi_top = 0.25f, .video_roi_bottom = 0.75f,
+    .tensor_content_right = w, .tensor_content_bottom = h,
+    .picture_top = 0.25f, .picture_right = 1.0f, .picture_bottom = 0.75f,
+  };
+  std::vector<rgba32f_t> source(w * h, {1, 0, 0, 1});
+  std::fill(source.begin() + 20 * w, source.begin() + 60 * w, rgba32f_t {0, 1, 0, 1});
+  // Keep the projected geometry identical over zero, weak, interrupted and solid base shifts.
+  std::vector<float> base(w * h, 0.0f);
+  for (UINT y = 0; y < h; ++y) {
+    std::fill_n(base.begin() + y * w + 40, 40, 0.014f);
+    std::fill_n(base.begin() + y * w + 80, 40, (y / 4) % 2 ? 0.04f : 0.0f);
+    std::fill_n(base.begin() + y * w + 120, 40, 0.04f);
+  }
+  auto fields = host_sbs_test::constant_draw_fields(w, h, 0.0f);
+  std::string error;
+  live_v2_warp_fixture_t live, mask;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  ASSERT_TRUE(mask.initialize(error, warp_shader_e::mask)) << error;
+  for (const float lift : {-6.0f, -5.625f, -5.125f, 0.0f, 5.125f, 5.625f, 6.0f}) {
+    SCOPED_TRACE(lift);
+    std::fill(fields.rows.begin(), fields.rows.end(), lift / 40.0f);
+    const draw_t draw {
+      .width = w, .height = h, .pixels = source.data(), .fields = &fields,
+      .state = host_sbs_test::depth_state({.front = 8.0f}), .geometry = box, .scene_shift = &base,
+    };
+    std::vector<std::byte> bytes, mask_bytes;
+    ASSERT_TRUE(live.render(draw, bytes, error)) << error;
+    ASSERT_TRUE(mask.render(draw, mask_bytes, error)) << error;
+    const auto output = unpack<rgba32f_t>(bytes), coverage = unpack<rgba32f_t>(mask_bytes);
+    for (UINT eye : {0u, w}) {
+      for (UINT distance = 0; distance < 8; ++distance) {
+        for (bool top : {true, false}) {
+          const UINT y = top ? 19 - distance : 60 + distance;
+          const float area = std::clamp((top ? lift : -lift) - float(distance), 0.0f, 1.0f);
+          for (UINT x : {20u, 60u, 100u, 140u}) {
+            const UINT i = 2 * w * y + eye + x;
+            SCOPED_TRACE(::testing::Message() << eye << "," << x << "," << y);
+            EXPECT_NEAR(output[i].g, area, 0.002f);
+            EXPECT_NEAR(output[i].r, 1.0f - area, 0.002f);
+            EXPECT_NEAR(output[i].a, 1.0f, 0.002f);
+            EXPECT_NEAR(coverage[i].b, area, 0.002f);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, CroppedCornersUseSignedRowDistanceForEveryExteriorTap) {
+  constexpr UINT w = 192, h = 128, columns = 160, rows = 96;
+  std::string error;
+  live_v2_warp_fixture_t live, mask;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  ASSERT_TRUE(mask.initialize(error, warp_shader_e::mask)) << error;
+  for (UINT offset : {0u, 1u}) {
+    // Move both crop edges through the two possible pixel-quad alignments.
+    const UINT left = 16 + offset, top = 16 + offset, right = left + columns, bottom = top + rows;
+    const host_sbs_v2_geometry_t box {
+      .video_roi_active = 1.f,
+      .video_roi_left = float(left) / w, .video_roi_top = float(top) / h,
+      .video_roi_right = float(right) / w, .video_roi_bottom = float(bottom) / h,
+      .tensor_content_right = columns, .tensor_content_bottom = rows,
+      .picture_left = float(left) / w, .picture_top = float(top) / h,
+      .picture_right = float(right) / w, .picture_bottom = float(bottom) / h,
+    };
+    std::vector<rgba32f_t> source(w * h, {1, 0, 0, 1});
+    for (UINT y = top; y < bottom; ++y) {
+      std::fill_n(source.begin() + y * w + left, columns, rgba32f_t {0, 1, 0, 1});
+    }
+    for (const float shift : {6.f, 0.25f}) {
+      auto fields = host_sbs_test::constant_draw_fields(columns, rows, shift / columns);
+      for (int lift : {-1, 0, 1}) {
+        SCOPED_TRACE(::testing::Message() << "offset=" << offset << " shift=" << shift << " lift=" << lift);
+        std::fill(fields.rows.begin(), fields.rows.end(), float(lift) / rows);
+        const draw_t draw {.width = w, .height = h, .pixels = source.data(), .fields = &fields, .geometry = box};
+        std::vector<std::byte> bytes, mask_bytes;
+        ASSERT_TRUE(live.render(draw, bytes, error)) << error;
+        ASSERT_TRUE(mask.render(draw, mask_bytes, error)) << error;
+        const auto pixels = unpack<rgba32f_t>(bytes), coverage = unpack<rgba32f_t>(mask_bytes);
+        for (UINT eye : {0u, w}) {
+          for (UINT y : {top - 1, top, top + 1, h / 2, bottom - 2, bottom - 1, bottom}) {
+            const int origin = int(y) + lift;
+            const bool on_row = origin >= int(top) && origin < int(bottom);
+            for (UINT d = 0; d <= 6; ++d) {
+              const UINT x = eye ? left - 1 - d : right + d;
+              const UINT i = 2 * w * y + eye + x;
+              // One field cell per pixel. At the crop's last segment the
+              // outermost contributing tap is exactly half covered.
+              const float side = shift == 0.25f ? (d == 0 ? 0.125f : 0.f) :
+                                                 (d < 5 ? 1.f : d == 5 ? 0.875f : 0.f);
+              const float area = on_row ? side : 0.f;
+              SCOPED_TRACE(::testing::Message() << "eye offset=" << eye << " x=" << x << " y=" << y);
+              EXPECT_NEAR(coverage[i].b, area, 0.002f);
+              EXPECT_NEAR(pixels[i].g, area, 0.002f);
+              EXPECT_NEAR(pixels[i].r, 1.f - area, 0.002f);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, RotatedTapsProjectIndependentlyAcrossBothAxesAtACorner) {
+  constexpr UINT w = 160, h = 80;
+  const host_sbs_v2_geometry_t box {
+    .picture_left = 0.125f, .picture_top = 0.25f, .picture_right = 0.875f, .picture_bottom = 0.75f,
+  };
+  std::vector<rgba32f_t> source(w * h, {1, 0, 0, 1});
+  for (UINT y = 20; y < 60; ++y) {
+    std::fill_n(source.begin() + y * w + 20, 120, rgba32f_t {0, 1, 0, 1});
+  }
+  auto fields = host_sbs_test::constant_draw_fields(w, h, 6.5f / w);
+  std::fill(fields.rows.begin(), fields.rows.end(), 5.25f / h);
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(live.render({.width = w, .height = h, .pixels = source.data(), .fields = &fields,
+                           .state = host_sbs_test::depth_state({.front = 0.0f}), .geometry = box}, bytes, error)) << error;
+  const auto output = unpack<rgba32f_t>(bytes);
+  // Only the lowest tap reaches the picture on row 14. It lies in the
+  // left half of the pixel, so it crosses the right corner only.
+  for (UINT eye : {0u, w}) {
+    const UINT edge = eye ? 13u : 146u;
+    const auto &corner = output[2 * w * 14 + eye + edge];
+    EXPECT_NEAR(corner.g, eye ? 0.0f : 0.25f, 0.002f);
+    EXPECT_NEAR(corner.r, eye ? 1.0f : 0.75f, 0.002f);
+    EXPECT_NEAR(output[2 * w * 15 + eye + edge].g, 0.5f, 0.002f);
+    EXPECT_NEAR(output[2 * w * 14 + eye + 80].g, 0.25f, 0.002f);
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, CroppedPictureCrossesEachSideOnlyInTheProjectingEye) {
+  constexpr UINT w = 160, h = 80;
+  const host_sbs_v2_geometry_t box {
+    .video_roi_active = 1.0f, .video_roi_left = 0.125f, .video_roi_right = 0.875f,
+    .tensor_content_right = w, .tensor_content_bottom = h,
+    .picture_left = 0.125f, .picture_right = 0.875f, .picture_bottom = 1.0f,
+  };
+  std::vector<rgba32f_t> source(w * h, {1, 0, 0, 1});
+  for (UINT y = 0; y < h; ++y) {
+    std::fill_n(source.begin() + y * w + 20, 120, rgba32f_t {0, 1, 0, 1});
+  }
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  for (const float dx : {-6.0f, 0.0f, 6.0f}) {
+    SCOPED_TRACE(dx);
+    const auto fields = host_sbs_test::constant_draw_fields(w, h, dx / 120.0f);
+    std::vector<std::byte> bytes;
+    ASSERT_TRUE(live.render({.width = w, .height = h, .pixels = source.data(), .fields = &fields,
+                             .geometry = box}, bytes, error)) << error;
+    const auto output = unpack<rgba32f_t>(bytes);
+    for (UINT eye : {0u, w}) {
+      const float shift = eye ? -dx : dx;
+      for (UINT y : {10u, 40u, 70u}) {
+        const UINT row = 2 * w * y + eye;
+        for (UINT distance : {0u, 4u, 7u}) {
+          EXPECT_NEAR(output[row + 19 - distance].g, -shift > float(distance) ? 1.0f : 0.0f, 0.002f);
+          EXPECT_NEAR(output[row + 140 + distance].g, shift > float(distance) ? 1.0f : 0.0f, 0.002f);
+        }
+      }
+    }
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, CommonRowChoiceKeepsFrontDisparityInFront) {
+  constexpr UINT w = 192u, h = 32u;
+  const auto source = make_noise(w, h);
+  std::string error;
+  live_v2_warp_fixture_t mapping;
+  ASSERT_TRUE(mapping.initialize(error, warp_shader_e::mapping)) << error;
+  // The sum of the two shifts is +0.5 cells above the step and +4.5 below.
+  // One eye changes by eight cells, the other by minus four. Choosing rows
+  // per eye would give -0.5 cells a quarter of the way down.
+  for (const int side : {-1, 1}) {
+    SCOPED_TRACE(side);
+    const auto fields = host_sbs_test::make_draw_fields(
+      w, h / 2u, {0u, 0u, w, h / 2u},
+      [=](unsigned, unsigned y, int eye) {
+        return (y < 8u ? 0.25 : eye == side ? 8.25 : -3.75) / w;
+      },
+      [](float, float) { return 0.0f; }
+    );
+    const draw_t draw {.format = DXGI_FORMAT_B8G8R8A8_UNORM, .width = w, .height = h, .pixels = source.data(), .fields = &fields};
+    std::vector<std::byte> bytes;
+    ASSERT_TRUE(mapping.render(draw, bytes, error)) << error;
+    const auto places = unpack<place_t>(bytes);
+    for (const UINT y : {15u, 16u}) {
+      const UINT centre = y * 2u * w + w / 2u;
+      const auto &left = places[centre], &right = places[centre + w];
+      EXPECT_NEAR((right.u - left.u) * w, y == 15u ? 1.5f : 3.5f, 0.001f);
+      EXPECT_NEAR(right.v, left.v, 1.0e-6f);
+    }
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, SteepRowTransitionMixesVisibleColoursWithoutSamplingTheHiddenStrip) {
+  constexpr UINT w = 192u, h = 32u;
+  std::vector<rgba32f_t> source(w * h);
+  for (UINT y = 0; y < h; ++y) {
+    for (UINT x = 0; x < w; ++x) {
+      const auto distance = std::abs(int(x) - int(w / 2u));
+      source[y * w + x] = distance <= 1 ? rgba32f_t {1, 0, 0, 1} :
+                          distance >= 11 ? rgba32f_t {0, 0, 1, 1} : rgba32f_t {0, 1, 0, 1};
+    }
+  }
+  const auto fields = host_sbs_test::make_draw_fields(
+    w, h / 2u, {0u, 0u, w, h / 2u},
+    [](unsigned, unsigned y, int) { return y < 8u ? 0.0 : 12.0 / w; },
+    [](float, float) { return 0.0f; }
+  );
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(live.render({.width = w, .height = h, .pixels = source.data(), .fields = &fields}, bytes, error)) << error;
+  const auto pixels = unpack<rgba32f_t>(bytes);
+  for (const UINT eye : {0u, w}) {
+    for (const UINT y : {15u, 16u}) {
+      const auto &pixel = pixels[y * 2u * w + eye + w / 2u];
+      const float lower = y == 15u ? 0.25f : 0.75f;
+      EXPECT_NEAR(pixel.r, 1.0f - lower, 0.001f);
+      EXPECT_NEAR(pixel.g, 0.0f, 0.001f);
+      EXPECT_NEAR(pixel.b, lower, 0.001f);
+    }
+  }
+}
+
 TEST(HostSbsV2LiveWarpGpuTest, PlacesAreTheOnesTheFieldsName) {
   constexpr UINT w = 960, h = 540;
   constexpr std::array<unsigned, 4> whole {0u, 0u, 384u, 216u}, inside {12u, 8u, 372u, 210u};
@@ -974,17 +1312,21 @@ TEST(HostSbsV2LiveWarpGpuTest, PlacesAreTheOnesTheFieldsName) {
     const auto places = unpack<place_t>(bytes);
     const auto colors = unpack<rgba16_bits_t>(color_bytes);
     double worst_across = 0.0, worst_down = 0.0, worst_color = 0.0;
+    UINT worst_x = 0, worst_y = 0;
     int moved = 0, turned = 0, steps = 0;
     for (UINT y = 0; y < h; ++y) {
-      // Every fifth row, and those at the square's upper and lower side: there two rows of the fields
-      // lie so far apart that the closer one alone counts. Half way between them rounding decides.
+      // Include every transition across the square, including its midpoint.
       const auto rows = host_sbs_test::find_draw_rows(fields, geometry, (y + 0.5) / h);
       const double off_middle = std::abs(rows.share - 0.5);
-      const bool step = off_middle > 0.01 && off_middle < 0.45 && host_sbs_test::widest_row_step(fields, rows.upper) > 2.0 * models::depth_coordinate_v2::row_step_cells;
+      const bool step = off_middle < 0.45 && host_sbs_test::widest_row_step(fields, rows.upper) > 2.0 * models::depth_coordinate_v2::row_step_cells;
       if (y % 5u != 0u && !step) {
         continue;
       }
       steps += step;
+      // Most columns share the same two subrows. Project each distinct row once per eye.
+      std::array<std::map<double, std::vector<double>>, 2> cuts;
+      const double pixel = 1.0 / (w * geometry.content_scale_x);
+      const double height = 1.0 / (h * geometry.content_scale_y);
       std::array<float, 2> before {-9.0f, -9.0f};
       for (UINT x = 0; x < 2 * w; ++x) {
         const UINT eye = x / w;
@@ -995,9 +1337,9 @@ TEST(HostSbsV2LiveWarpGpuTest, PlacesAreTheOnesTheFieldsName) {
           ASSERT_EQ(color, rgba16_bits_t {}) << x << "," << y;
           continue;
         }
-        turned += !step && drawn.u < before[eye];
+        turned += drawn.u < before[eye];
         before[eye] = drawn.u;
-        const auto wanted = host_sbs_test::find_draw_place(fields, geometry, u, v, eye ? 1 : -1, step ? std::optional<double> {drawn.u} : std::nullopt);
+        const auto wanted = host_sbs_test::find_draw_place(fields, geometry, u, v, eye ? 1 : -1);
         worst_across = std::max(worst_across, std::abs(drawn.u - wanted.u) * w);
         moved += std::abs(wanted.u - u) * w > 0.5;
         // At the video's own edge the page keeps its rows, so rounding decides the row there.
@@ -1005,17 +1347,81 @@ TEST(HostSbsV2LiveWarpGpuTest, PlacesAreTheOnesTheFieldsName) {
           continue;
         }
         worst_down = std::max(worst_down, std::abs(drawn.v - wanted.v) * h);
-        const auto expected = light(std::clamp(wanted.u, 0.5 / w, 1.0 - 0.5 / w), std::clamp(wanted.v, 0.5 / h, 1.0 - 0.5 / h));
+        const int sign = eye ? 1 : -1;
+        const auto row_colour = [&](double lookup_v, double colour_v, host_sbs_test::draw_place_t origin) {
+          const auto sample = [&](const host_sbs_test::draw_place_t &place) {
+            // Use each surface's own lift at the lookup row, applied at the colour centroid.
+            const double lifted = colour_v + (place.v - lookup_v);
+            return light(std::clamp(place.u, 0.5 / w, 1.0 - 0.5 / w), std::clamp(lifted, 0.5 / h, 1.0 - 0.5 / h));
+          };
+          auto [it, inserted] = cuts[eye].try_emplace(lookup_v);
+          if (inserted) {
+            it->second = host_sbs_test::projected_cuts(fields, geometry, lookup_v, sign);
+          }
+          // Intersect the surface containing the centre with this row of the pixel.
+          const auto center = sample(origin);
+          auto result = center;
+          double covered = 0.0;
+          std::array limits {u - 0.5 * pixel, u + 0.5 * pixel};
+          for (const double cut : it->second) {
+            if (cut < u) {
+              limits[0] = std::max(limits[0], cut);
+            } else {
+              limits[1] = std::min(limits[1], cut);
+            }
+          }
+          for (const auto side : {0u, 1u}) {
+            const double end = u + (side ? 0.5 : -0.5) * pixel;
+            const double coverage = std::abs(end - limits[side]) / pixel;
+            if (coverage > 0.0) {
+              covered += coverage;
+              const auto other = sample(host_sbs_test::find_draw_place(fields, geometry, 0.5 * (limits[side] + end), lookup_v, sign));
+              for (std::size_t channel = 0; channel < result.size(); ++channel) {
+                result[channel] += (other[channel] - center[channel]) * coverage;
+              }
+            }
+          }
+          return std::pair {result, covered};
+        };
+        auto [expected, covered] = row_colour(v, v, wanted);
+        // Fine derivatives compare displacements within a 2x2 quad. In these cases
+        // both the eye boundary and the bars fall between quads.
+        const auto gradient = [&](UINT nx, UINT ny) {
+          const auto &peer = places[ny * 2 * w + nx];
+          const double dx = (peer.u - drawn.u) / pixel - (double(nx) - x);
+          const double dy = (peer.v - drawn.v) / height - (double(ny) - y);
+          return dx * dx + dy * dy;
+        };
+        const double change = gradient(x ^ 1u, y) + gradient(x, y ^ 1u);
+        const double filter = std::max(host_sbs_test::draw_smoothstep(0.0, 0.125, covered), host_sbs_test::draw_smoothstep(0.5, 2.0, change));
+        if (filter > 0.0) {
+          std::array<double, 3> footprint {};
+          for (const auto &half_row : host_sbs_test::draw_half_rows(fields, geometry, rows, wanted.u, v, height, sign)) {
+            const auto origin = host_sbs_test::find_draw_place(fields, geometry, u, half_row.lookup_v, sign);
+            const auto colour = row_colour(half_row.lookup_v, half_row.colour_v, origin).first;
+            for (std::size_t channel = 0; channel < footprint.size(); ++channel) {
+              footprint[channel] += colour[channel] * half_row.weight;
+            }
+          }
+          for (std::size_t channel = 0; channel < expected.size(); ++channel) {
+            expected[channel] = std::lerp(expected[channel], footprint[channel], filter);
+          }
+        }
         const std::array actual {color.r, color.g, color.b};
         for (std::size_t channel = 0; channel < actual.size(); ++channel) {
-          worst_color = std::max(worst_color, std::abs(double(std::bit_cast<_Float16>(actual[channel])) - expected[channel]));
+          const double error_value = std::abs(double(std::bit_cast<_Float16>(actual[channel])) - expected[channel]);
+          if (error_value > worst_color) {
+            worst_color = error_value;
+            worst_x = x;
+            worst_y = y;
+          }
         }
       }
     }
     EXPECT_LT(worst_across, 0.1);
     EXPECT_LT(worst_down, 0.1);
     // A tenth of a pixel is at most .03 of this light, the filter's own steps are below .01.
-    EXPECT_LT(worst_color, 0.04);
+    EXPECT_LT(worst_color, 0.04) << "at (" << worst_x << ", " << worst_y << ")";
     EXPECT_GT(moved, 50000);
     EXPECT_EQ(turned, 0);
     EXPECT_GE(steps, 3);
@@ -1064,13 +1470,109 @@ TEST(HostSbsV2LiveWarpGpuTest, EveryPlaceIsFoundAmongSmallThingsOnTheWidestField
   int missed = 0;
   for (UINT y = 0; y < h; ++y) {
     for (UINT x = 0; x < 2 * w; ++x) {
-      const auto wanted = host_sbs_test::find_draw_place(fields, {}, (x % w + 0.5) / w, (y + 0.5) / h, x < w ? -1 : 1, std::nullopt);
+      const auto wanted = host_sbs_test::find_draw_place(fields, {}, (x % w + 0.5) / w, (y + 0.5) / h, x < w ? -1 : 1);
       const double off = std::abs(places[y * 2 * w + x].u - wanted.u) * w;
       worst = std::max(worst, off);
       missed += off > 0.02;
     }
   }
   EXPECT_EQ(missed, 0) << "worst " << worst << " pixels";
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, SubpixelCoverageMixesTheTwoVisibleSurfacesOnly) {
+  // Either eye covers a 16-pixel interval at one side of the foreground.
+  // Give the hidden strip a third colour so blending coordinates fails.
+  constexpr UINT w = 256u, h = 16u;
+  std::vector<bgra8_t> source(w * h);
+  for (UINT i = 0u; i < source.size(); ++i) {
+    const auto x = i % w;
+    const bool front = x >= 94u && x <= 161u;
+    const bool back = x <= 82u || x >= 173u;
+    source[i] = front ? bgra8_t {0, 0, 255, 255} : (back ? bgra8_t {255, 0, 0, 255} : bgra8_t {0, 255, 0, 255});
+  }
+
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  // A common translation changes which side the inverse walk starts on.
+  // The same part of the pixel is covered in either placement.
+  for (const UINT offset : {0u, 12u}) {
+    SCOPED_TRACE(offset);
+    // Also put the cut just inside the inverse lookup's endpoint tolerance.
+    // Roundoff can place the centre on either side. Both sides must contribute.
+    for (const float phase : {-0.375f, -0.125f, -0.00075f, -0.00025f, 0.0f, 0.00025f, 0.00075f, 0.125f, 0.375f}) {
+      SCOPED_TRACE(phase);
+      const auto fields = host_sbs_test::make_draw_fields(
+        w,
+        h,
+        {0u, 0u, w, h},
+        [phase, offset](const unsigned x, unsigned, int eye) {
+          return ((x >= 96u && x < 160u ? 8.0f : -8.0f) + phase - eye * float(offset)) / w;
+        },
+        [](float, float) {
+          return 0.0f;
+        }
+      );
+      const draw_t draw {.format = DXGI_FORMAT_B8G8R8A8_UNORM, .width = w, .height = h, .pixels = source.data(), .fields = &fields};
+      std::vector<std::byte> bytes;
+      ASSERT_TRUE(live.render(draw, bytes, error)) << error;
+      const auto colors = unpack<bgra8_t>(bytes);
+      const auto middle = h / 2u * 2u * w;
+      for (const UINT x : {167u + offset, w + 88u + offset}) {
+        SCOPED_TRACE(x);
+        const auto &edge = colors[middle + x];
+        EXPECT_NEAR(edge.r, 255.0f * (0.5f + phase), 1.0f);
+        EXPECT_NEAR(edge.b, 255.0f * (0.5f - phase), 1.0f);
+        EXPECT_EQ(edge.g, 0);
+        const auto inner = x < w ? x - 1u : x + 1u;
+        const auto outer = x < w ? x + 1u : x - 1u;
+        EXPECT_EQ(colors[middle + inner].r, 255);
+        EXPECT_EQ(colors[middle + outer].b, 255);
+      }
+    }
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, SubpixelStripKeepsBothNeighboursWhenItMoves) {
+  // A green strip projects to one quarter of a pixel, with a red surface
+  // on its left and a blue one on its right. Move it past equal coverage.
+  constexpr UINT w = 256u, h = 16u, middle = w / 2u;
+  std::vector<bgra8_t> source(w * h);
+  for (UINT i = 0; i < source.size(); ++i) {
+    const auto x = i % w;
+    source[i] = x < middle - 10u ? bgra8_t {0, 0, 255, 255} : (x > middle + 10u ? bgra8_t {255, 0, 0, 255} : bgra8_t {0, 255, 0, 255});
+  }
+  live_v2_warp_fixture_t live;
+  std::string error;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  for (const float phase : {-0.0625f, -0.001f, 0.0f, 0.001f, 0.0625f}) {
+    SCOPED_TRACE(phase);
+    const auto fields = host_sbs_test::make_draw_fields(
+      w,
+      h,
+      {0u, 0u, w, h},
+      [phase](unsigned x, unsigned, int eye) {
+        const float u = float(x) - middle;
+        // Eight source cells between two collapsed intervals of twelve cells.
+        const float shown = std::clamp(u, -4.0f, 4.0f) / 32.0f + u - std::clamp(u, -16.0f, 16.0f);
+        return eye * (u - shown - phase) / w;
+      },
+      [](float, float) {
+        return 0.0f;
+      }
+    );
+    const draw_t draw {.format = DXGI_FORMAT_B8G8R8A8_UNORM, .width = w, .height = h, .pixels = source.data(), .fields = &fields};
+    std::vector<std::byte> bytes;
+    ASSERT_TRUE(live.render(draw, bytes, error)) << error;
+    const auto colors = unpack<bgra8_t>(bytes);
+    for (const UINT x : {middle, w + middle}) {
+      SCOPED_TRACE(x);
+      const auto &color = colors[h / 2u * 2u * w + x];
+      EXPECT_NEAR(color.r, 255.0f * (0.375f + phase), 1.0f);
+      EXPECT_NEAR(color.g, 255.0f * 0.25f, 1.0f);
+      EXPECT_NEAR(color.b, 255.0f * (0.375f - phase), 1.0f);
+    }
+  }
 }
 
 TEST(HostSbsV2LiveWarpGpuTest, NearSideWinsAtAnOutline) {
@@ -1105,12 +1607,43 @@ TEST(HostSbsV2LiveWarpGpuTest, NearSideWinsAtAnOutline) {
   for (const int eye_sign : {-1, 1}) {
     SCOPED_TRACE(eye_sign);
     const UINT eye = eye_sign > 0 ? w : 0u;
-    // The whole near thing stands at its own place, untouched by what lies behind it.
+    // The whole near thing stands at its own place. Its outermost field
+    // centre falls a quarter pixel past the last tested colour centre.
+    const auto boundaries = host_sbs_test::projected_cuts(fields, {}, 0.5, eye_sign);
+    ASSERT_EQ(boundaries.size(), 1u);
+    int straddling = 0;
     for (UINT x = first + 1u; x + 1u < last; ++x) {
       const UINT shown = row + eye + x - eye_sign * near_shift;
       ASSERT_NEAR(places[shown].u * w, x + 0.5f, 0.05f);
-      ASSERT_EQ(colors[shown], source[h / 2u * w + x]) << x;
+      const auto front = source[h / 2u * w + x];
+      const auto center = x + 0.5 - eye_sign * near_shift;
+      const double offset = boundaries.front() * w - center;
+      if (std::abs(offset) >= 0.5) {
+        ASSERT_EQ(colors[shown], front) << x;
+        continue;
+      }
+      ++straddling;
+      ASSERT_NEAR(std::abs(offset), 0.25, 1.0e-4);
+      // The first background cell can be partially covered. Locate the
+      // centre of the visible quarter in the original picture.
+      const auto far_point = host_sbs_test::find_draw_place(fields, {}, (center + std::copysign(0.375, offset)) / w, 0.5, eye_sign);
+      const double other = far_point.u * w - 0.5;
+      const auto col = static_cast<UINT>(std::floor(other));
+      // Both half-pixel centroids see the same cut. Sampling a quarter
+      // texel above and below gives the adjacent rows one eighth each.
+      const auto expected = [&](auto channel) {
+        const auto vertical = [&](UINT column) {
+          const auto center = h / 2u * w + column;
+          return (source[center - w].*channel + 6.0 * (source[center].*channel) + source[center + w].*channel) / 8.0;
+        };
+        return std::lerp(vertical(x), std::lerp(vertical(col), vertical(col + 1u), other - col), 0.25);
+      };
+      ASSERT_EQ(colors[shown].r, 191);  // 75% foreground, 25% background
+      EXPECT_NEAR(colors[shown].g, expected(&bgra8_t::g), 1.0);
+      EXPECT_NEAR(colors[shown].b, expected(&bgra8_t::b), 1.0);
+      EXPECT_EQ(colors[shown].a, 255);
     }
+    EXPECT_EQ(straddling, 1);
     // One side covers the background in one clean cut, on the other side it is drawn wider.
     float covered = 0.0f, widened = 1.0f;
     int cuts = 0;
@@ -1201,6 +1734,48 @@ TEST(HostSbsV2LiveWarpGpuTest, WithoutAFinishedFieldThePictureStaysUntouched) {
   EXPECT_EQ(render(live, unused), full_picture);
 }
 
+TEST(HostSbsV2LiveWarpGpuTest, MagnifiedInteriorReconstructsHdrAndRespectsRemovedText) {
+  constexpr UINT w = 64u, h = 64u, x = 32u, y = 32u;
+  std::vector<rgba32f_t> source(w * h);
+  std::fill_n(source.begin() + y * w, w, rgba32f_t {0, 4, -2, 0});
+  std::fill_n(source.begin() + (y + 1u) * w, w, rgba32f_t {4, 4, -2, 1});
+  letters_t text {
+    .constants = {1u, 0u, 7u, 0u, 0u, 0u, w, h},
+    .map = std::vector<std::uint32_t>(w / 2u * h),
+    .ink = std::vector<float>(w * h),
+    .behind = std::vector<rgba32f_t>(w * h),
+    .shifts = {{}},
+  };
+  // The outer fourth row affects the cubic kernel but has zero bilinear weight.
+  text.behind[(y + 2u) * w + x].a = 1.0f;
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  for (const float slope : {-0.25f, 0.0f, 0.25f}) {
+    SCOPED_TRACE(slope);
+    // The same half-texel phase at the witness in all three draws.
+    const auto fields = host_sbs_test::make_draw_fields(
+      w, h, {0u, 0u, w, h},
+      [](unsigned, unsigned, int) { return 0.0f; },
+      [=](float, float v) { return (0.5f + slope * (v * h - (y + 0.5f))) / h; }
+    );
+    for (const bool remove : {false, true}) {
+      std::vector<std::byte> bytes;
+      ASSERT_TRUE(live.render({.width = w, .height = h, .pixels = source.data(), .fields = &fields,
+                               .letters = remove ? &text : nullptr}, bytes, error)) << error;
+      const auto output = unpack<rgba32f_t>(bytes);
+      for (const UINT eye : {0u, w}) {
+        const auto &p = output[2u * w * y + eye + x];
+        // At phase 1/2 the cubic weights are (-1, 9, 9, -1) / 16.
+        EXPECT_NEAR(p.r, slope < 0 && !remove ? 2.25f : 2.0f, 0.001f);
+        EXPECT_NEAR(p.g, 4.0f, 0.001f);
+        EXPECT_NEAR(p.b, -2.0f, 0.001f);
+        EXPECT_NEAR(p.a, 0.5f, 0.001f);
+      }
+    }
+  }
+}
+
 TEST(HostSbsV2LiveWarpGpuTest, HdrLightPassesBitForBit) {
   constexpr UINT w = 16, h = 8;
   // -0.5, 0.5, 4.0: tone mapping belongs to the model's input, never to the draw.
@@ -1213,6 +1788,232 @@ TEST(HostSbsV2LiveWarpGpuTest, HdrLightPassesBitForBit) {
   std::vector<std::byte> bytes;
   ASSERT_TRUE(live.render({.format = DXGI_FORMAT_R16G16B16A16_FLOAT, .width = w, .height = h, .pixels = source.data(), .fields = &fields}, bytes, error)) << error;
   EXPECT_EQ(unpack<rgba16_bits_t>(bytes), std::vector<rgba16_bits_t>(2u * w * h, pixel));
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, SoftEdgesFollowTheCurrentSourceAndLeaveHdrLightAlone) {
+  namespace pipeline = platf::dxgi::host_sbs_pipeline;
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  pipeline::pass_t pass;
+  const auto renderer = pipeline::load_renderer(SUNSHINE_SHADERS_DIR);
+  ASSERT_TRUE(renderer.soft_edges);
+  bool initialized = false;
+  auto now = std::chrono::steady_clock::now();
+  constexpr rgba16_bits_t pixel {0xb800u, 0x3800u, 0x4400u, 0x3c00u};
+  const auto fields = host_sbs_test::constant_draw_fields(64u, 32u, 0.02f);
+  for (const UINT width : {65u, 65u, 257u}) {
+    const UINT height = width / 2u + 1u;
+    const std::vector<rgba16_bits_t> source(width * height, pixel);
+    const draw_t draw {.format = DXGI_FORMAT_R16G16B16A16_FLOAT, .width = width, .height = height,
+                       .pixels = source.data(), .fields = &fields};
+    const auto prepare = [&](ID3D11Device *device, ID3D11DeviceContext *context, auto &command) {
+      if (!initialized) {
+        ASSERT_TRUE(pass.initialize_soft_edges(device, renderer.soft_edges));
+        initialized = true;
+      }
+      models::depth_input_region_t region {width, height, 0u, 0u, width, height, {0u, 0u, 64u, 32u}};
+      ASSERT_TRUE(SUCCEEDED(pass.upload_subtitle_constants(
+        device, context, pipeline::subtitle_constants(false, models::input_color_space::scrgb_hdr, region)
+      )));
+      command.subtitle_constants = pass.subtitle_buffer();
+      // A valid region can ask D3D11 for a texture wider than its device
+      // limit. Fail allocation with no memory pressure or device reset.
+      auto oversized = region;
+      oversized.source_width = oversized.right = 4u * D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION + 1u;
+      ASSERT_TRUE(oversized.valid());
+      command.soft_edges = command.shader_resources[0];
+      EXPECT_TRUE(FAILED(pass.prepare_soft_edges(device, context, command, oversized, nullptr, nullptr, now)));
+      EXPECT_EQ(command.soft_edges, nullptr);
+      now += std::chrono::milliseconds(249);
+      EXPECT_EQ(pass.prepare_soft_edges(device, context, command, region, nullptr, nullptr, now), S_FALSE);
+      EXPECT_EQ(command.soft_edges, nullptr);
+      now += std::chrono::milliseconds(1);
+      ASSERT_EQ(pass.prepare_soft_edges(device, context, command, region, nullptr, nullptr, now), S_OK);
+      // A failed draw must follow the same retry policy and clear a reused view.
+      auto broken = command;
+      broken.vertex_shader = nullptr;
+      EXPECT_TRUE(FAILED(pass.prepare_soft_edges(device, context, broken, region, nullptr, nullptr, now)));
+      EXPECT_EQ(broken.soft_edges, nullptr);
+      now += std::chrono::milliseconds(250);
+      ASSERT_EQ(pass.prepare_soft_edges(device, context, command, region, nullptr, nullptr, now), S_OK);
+      ASSERT_NE(command.soft_edges, nullptr);
+      ComPtr<ID3D11Resource> resource;
+      command.soft_edges->GetResource(&resource);
+      ComPtr<ID3D11Texture2D> image;
+      ASSERT_TRUE(SUCCEEDED(resource.As(&image)));
+      D3D11_TEXTURE2D_DESC desc {};
+      image->GetDesc(&desc);
+      EXPECT_EQ(desc.Width, width == 257u ? 128u : 64u);
+      EXPECT_EQ(desc.Height, 64u);
+      EXPECT_EQ(desc.Format, DXGI_FORMAT_R16G16B16A16_FLOAT);
+      EXPECT_GT(desc.MipLevels, 1u);
+      // A rejected crop or a Focus draw must clear even a reused command's view.
+      auto crop = command;
+      region.left = 1u;
+      region.authority = models::depth_analysis_authority_e::chromium_video;
+      ASSERT_FALSE(region.valid());  // No analysis generation.
+      EXPECT_EQ(pass.prepare_soft_edges(device, context, crop, region), S_FALSE);
+      EXPECT_EQ(crop.soft_edges, nullptr);
+      auto focus = command;
+      focus.focus_coefficients = command.shader_resources[0];
+      region.analysis_generation = 1u;
+      ASSERT_TRUE(region.valid());
+      EXPECT_EQ(pass.prepare_soft_edges(device, context, focus, region), S_FALSE);
+      EXPECT_EQ(focus.soft_edges, nullptr);
+    };
+    std::vector<std::byte> bytes;
+    ASSERT_TRUE(live.render(draw, bytes, error, prepare)) << error;
+    EXPECT_EQ(unpack<rgba16_bits_t>(bytes), std::vector<rgba16_bits_t>(2u * width * height, pixel));
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, SoftEdgesRepairAHorizontalBreakWithoutTouchingSharpOrInvalidPictures) {
+  namespace pipeline = platf::dxgi::host_sbs_pipeline;
+  constexpr UINT width = 1024u, height = 512u;
+  constexpr UINT field_width = width / 2u, field_height = height / 2u;
+  const auto fields = host_sbs_test::make_draw_fields(
+    field_width, field_height, {0u, 0u, field_width, field_height},
+    [](unsigned, unsigned y, int) { return y < field_height / 2u ? 0.0f : 0.035f; },
+    [](float, float) { return 0.0f; }
+  );
+  // A horizontal foreground edge, already blurred in the source. A shallow stripe of light
+  // crosses it. Selecting opposite ends of the stripe on successive rows makes a visible break.
+  std::vector<bgra8_t> soft(width * height), sharp(width * height);
+  for (UINT y = 0u; y < height; ++y) {
+    const float t = std::clamp((float(y) - 215.0f) / 60.0f, 0.0f, 1.0f);
+    const float coverage = t * t * (3.0f - 2.0f * t);
+    for (UINT x = 0u; x < width; ++x) {
+      const float light = 36.0f + 23.0f * std::sin(float(x) * 0.039f);
+      soft[y * width + x] = {120u, 120u, std::uint8_t(120.0f + light * coverage), 255u};
+      sharp[y * width + x] = {120u, 120u, std::uint8_t(y < height / 2u ? 120.0f : 180.0f + light), 255u};
+    }
+  }
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  pipeline::pass_t pass;
+  const auto renderer = pipeline::load_renderer(SUNSHINE_SHADERS_DIR);
+  bool initialized = false;
+  models::depth_input_region_t region {width, height, 0u, 0u, width, height, {0u, 0u, field_width, field_height}};
+  const auto prepare = [&](ID3D11Device *device, ID3D11DeviceContext *context, auto &command) {
+    if (!initialized) {
+      ASSERT_TRUE(pass.initialize_soft_edges(device, renderer.soft_edges));
+      initialized = true;
+    }
+    ASSERT_TRUE(SUCCEEDED(pass.upload_subtitle_constants(
+      device, context, pipeline::subtitle_constants(false, models::input_color_space::srgb, region)
+    )));
+    command.subtitle_constants = pass.subtitle_buffer();
+    ASSERT_EQ(pass.prepare_soft_edges(device, context, command, region), S_OK);
+  };
+  draw_t draw {.format = DXGI_FORMAT_B8G8R8A8_UNORM, .width = width, .height = height,
+               .pixels = soft.data(), .fields = &fields, .state = host_sbs_test::depth_state({9.0f, 0.0f})};
+  std::vector<std::byte> control, corrected;
+  ASSERT_TRUE(live.render(draw, control, error)) << error;
+  ASSERT_TRUE(live.render(draw, corrected, error, prepare)) << error;
+  const auto line = [&](const std::vector<std::byte> &packed, const UINT eye) {
+    const auto pixels = unpack<bgra8_t>(packed);
+    const UINT stride = 2u * region.source_width;
+    const UINT row = region.top + region.height() / 2u;
+    int sum = 0;
+    for (UINT x = region.left + 128u; x < region.right - 128u; ++x) {
+      const UINT i = row * stride + eye * region.source_width + x;
+      sum += std::abs(int(pixels[i].r) - int(pixels[i - stride].r));
+    }
+    return sum;
+  };
+  for (const UINT eye : {0u, 1u}) {
+    ASSERT_GT(line(control, eye), 5 * int(width - 256u));
+    EXPECT_LT(line(corrected, eye), line(control, eye));
+  }
+  // A smooth centre row alone can hide a second break where the extra
+  // sample fades out. Check the strongest coherent jump over the whole
+  // blurred band in each eye, including the background above it.
+  const auto strongest_break = [&](const std::vector<std::byte> &packed, UINT eye) {
+    const auto pixels = unpack<bgra8_t>(packed);
+    constexpr UINT stride = 2u * width;
+    constexpr UINT span = 33u;
+    int peak = 0;
+    for (UINT y = height / 2u - 80u; y <= height / 2u + 80u; ++y) {
+      int sum = 0;
+      for (UINT x = 128u; x < width - 128u; ++x) {
+        const UINT i = y * stride + eye * width + x;
+        sum += int(pixels[i].r) - int(pixels[i - stride].r);
+        if (x >= 128u + span) {
+          sum -= int(pixels[i - span].r) - int(pixels[i - stride - span].r);
+        }
+        if (x + 1u >= 128u + span) {
+          peak = std::max(peak, std::abs(sum));
+        }
+      }
+    }
+    return peak;
+  };
+  for (const UINT eye : {0u, 1u}) {
+    EXPECT_LT(strongest_break(corrected, eye), strongest_break(control, eye));
+  }
+  // The same target is reused for the following pictures. Neither can borrow the prior evidence.
+  draw.pixels = sharp.data();
+  ASSERT_TRUE(live.render(draw, control, error)) << error;
+  ASSERT_TRUE(live.render(draw, corrected, error, prepare)) << error;
+  EXPECT_EQ(control, corrected);
+  draw.pixels = soft.data();
+  const auto valid_state = draw.state;
+  draw.state = {};
+  ASSERT_TRUE(live.render(draw, control, error)) << error;
+  ASSERT_TRUE(live.render(draw, corrected, error, prepare)) << error;
+  EXPECT_EQ(control, corrected);
+
+  // Keep the same optical edge inside an odd-sized video, with padding on both
+  // axes of the depth tensor. The 1/4-size width is odd before mip alignment.
+  constexpr UINT desktop_w = 1216u, desktop_h = 640u, video_w = 1019u, video_h = 510u;
+  constexpr UINT pad_x = 31u, pad_y = 37u;
+  constexpr std::array<UINT, 4> content {pad_x, pad_y, pad_x + field_width, pad_y + field_height};
+  const auto padded = host_sbs_test::make_draw_fields(
+    field_width + 2u * pad_x, field_height + 2u * pad_y, content,
+    [](unsigned, unsigned y, int) { return y < field_height / 2u ? 0.0f : 0.035f; },
+    [](float, float) { return 0.0f; }
+  );
+  draw.width = desktop_w;
+  draw.height = desktop_h;
+  draw.state = valid_state;
+  draw.fields = &padded;
+  for (const bool browser : {true, false}) {
+    SCOPED_TRACE(browser ? "browser" : "player");
+    const UINT left = browser ? 35u : 143u, top = browser ? 19u : 101u;
+    region = {
+      desktop_w, desktop_h, left, top, left + video_w, top + video_h,
+      {content[0], content[1], content[2], content[3]}, 1u,
+      browser ? models::depth_analysis_authority_e::chromium_video : models::depth_analysis_authority_e::foreground_client
+    };
+    const auto geometry = pipeline::geometry_constants(1.0f, 1.0f, &region);
+    ASSERT_TRUE(geometry);
+    draw.geometry = *geometry;
+    std::vector<bgra8_t> desktop(desktop_w * desktop_h, {22u, 255u, 4u, 255u});
+    for (UINT y = 0u; y < video_h; ++y) {
+      std::copy_n(soft.data() + (y + 1u) * width, video_w, desktop.data() + (y + top) * desktop_w + left);
+    }
+    draw.pixels = desktop.data();
+    ASSERT_TRUE(live.render(draw, control, error)) << error;
+    ASSERT_TRUE(live.render(draw, corrected, error, prepare)) << error;
+    const auto before = unpack<bgra8_t>(control), after = unpack<bgra8_t>(corrected);
+    for (const UINT eye : {0u, 1u}) {
+      ASSERT_GT(line(control, eye), 5 * int(video_w - 256u));
+      EXPECT_LT(line(corrected, eye), line(control, eye));
+      for (UINT y = 0u; y < desktop_h; ++y) {
+        const UINT start = (2u * y + eye) * desktop_w;
+        const bool inside = y >= top && y < region.bottom;
+        const auto same = [&](UINT x0, UINT x1) {
+          return std::equal(before.begin() + start + x0, before.begin() + start + x1, after.begin() + start + x0);
+        };
+        ASSERT_TRUE(same(0u, inside ? left : desktop_w)) << y;
+        if (inside) {
+          ASSERT_TRUE(same(region.right, desktop_w)) << y;
+        }
+      }
+    }
+  }
 }
 
 TEST(HostSbsV2LiveWarpGpuTest, LettersLieOverTheSceneAtTheirOwnPlace) {
@@ -1277,9 +2078,10 @@ TEST(HostSbsV2LiveWarpGpuTest, LettersLieOverTheSceneAtTheirOwnPlace) {
   }
 }
 
-TEST(HostSbsV2LiveWarpGpuTest, OrdinaryDrawBindsOnlyThePictureItsFieldsAndItsLetters) {
+TEST(HostSbsV2LiveWarpGpuTest, OrdinaryDrawBindsOnlyThePictureFieldsLettersAndSoftEdges) {
   for (const auto &[file, entry] : {
          std::pair {"sbs_reprojection_v2_live_ps.hlsl", "main_ps"},
+         std::pair {"sbs_soft_edge_ps.hlsl", "main_ps"},
          std::pair {"sbs_reprojection_v2_diagnostics_ps.hlsl", "mapping_ps"},
          std::pair {"sbs_reprojection_v2_diagnostics_ps.hlsl", "mask_ps"},
          std::pair {"sbs_reprojection_v2_p010_y_ps.hlsl", "main_p010_y_ps"},
@@ -1306,6 +2108,7 @@ TEST(HostSbsV2LiveWarpGpuTest, OrdinaryDrawBindsOnlyThePictureItsFieldsAndItsLet
       namespace eye = models::host_sbs_eye_field;
       const std::string_view name {resource.Name};
       EXPECT_TRUE(resource.BindPoint < 3u || (resource.BindPoint >= 8u && resource.BindPoint < 12u) ||
+                  (resource.BindPoint == platf::dxgi::host_sbs_soft_edge_slot && name == "Evidence") ||
                   (resource.BindPoint == eye::rows_pixel_slot && name == "ShownRows") ||
                   (resource.BindPoint == eye::eyes_pixel_slot && name == "EyeShifts"))
         << resource.Name;

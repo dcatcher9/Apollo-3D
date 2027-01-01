@@ -761,7 +761,7 @@ namespace platf::dxgi {
   namespace {
     using Microsoft::WRL::ComPtr;
 
-    std::optional<detail::virtual_capture_t> exclusive_capture(IDXGIOutput *output) {
+    std::optional<detail::virtual_capture_t> exclusive_capture(IDXGIOutput *output, const LUID &capture_adapter_id) {
       detail::virtual_capture_t result;
       ComPtr<IDXGIOutput6> version;
       if (!output || FAILED(output->QueryInterface(IID_PPV_ARGS(&version))) ||
@@ -776,6 +776,7 @@ namespace platf::dxgi {
       if (!target) return std::nullopt;
       auto owner = primary_display::active_exclusive_generation(target->device_path);
       if (!owner) return std::nullopt;
+      result.capture_adapter_id = capture_adapter_id;
       result.generation = *owner;
       result.target = std::move(*target);
       return result;
@@ -796,14 +797,13 @@ namespace platf::dxgi {
       for (UINT i = 0; SUCCEEDED(fresh->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf())); ++i) {
         DXGI_ADAPTER_DESC1 adapter_desc {};
         if (FAILED(adapter->GetDesc1(&adapter_desc)) ||
-            adapter_desc.AdapterLuid.HighPart != baseline.target.adapter_id.HighPart ||
-            adapter_desc.AdapterLuid.LowPart != baseline.target.adapter_id.LowPart) continue;
+            !baseline.same_capture_adapter(adapter_desc.AdapterLuid)) continue;
         ComPtr<IDXGIOutput> output;
         for (UINT j = 0; SUCCEEDED(adapter->EnumOutputs(j, output.ReleaseAndGetAddressOf())); ++j) {
           DXGI_OUTPUT_DESC desc {};
           if (FAILED(output->GetDesc(&desc)) || !desc.AttachedToDesktop ||
               !display_config::same_device_path(desc.DeviceName, baseline.target.display_name)) continue;
-          auto current = exclusive_capture(output.Get());
+          auto current = exclusive_capture(output.Get(), adapter_desc.AdapterLuid);
           if (!current || !fresh->IsCurrent()) return renewal_e::pending;
           if (!baseline.same_output(*current)) return renewal_e::rebuild;
           ComPtr<IDXGIOutput5> output5;
@@ -893,9 +893,15 @@ namespace platf::dxgi {
     // Physical capture needs an awake display. A virtual-only stream must
     // keep the machine awake without requesting power for detached panels.
     auto *remote = !has_pending_work ? dynamic_cast<display_ddup_vram_t *>(this) : nullptr;
-    auto exclusive = remote && remote->dup.dup && factory->IsCurrent() ? exclusive_capture(output.get()) : std::nullopt;
+    DXGI_ADAPTER_DESC1 capture_adapter {};
+    auto exclusive = remote && remote->dup.dup && factory->IsCurrent() &&
+                       adapter && SUCCEEDED(adapter->GetDesc1(&capture_adapter)) ?
+                       exclusive_capture(output.get(), capture_adapter.AdapterLuid) : std::nullopt;
     if (exclusive) {
       remote->dup.dup->GetDesc(&exclusive->duplication);
+      if (!exclusive->same_capture_adapter(exclusive->target.adapter_id)) {
+        BOOST_LOG(info) << "Exclusive virtual capture uses separate DXGI render and Windows display adapters."sv;
+      }
       BOOST_LOG(info) << "Exclusive virtual capture: keeping the system awake without waking physical monitors."sv;
     }
     const bool wake_display = !remote || (!exclusive && primary_display::allow_physical_display_wake());
@@ -955,6 +961,14 @@ namespace platf::dxgi {
         const auto owner = primary_display::active_exclusive_generation(exclusive->target.device_path);
         if (owner && *owner != exclusive->generation) break;
         if (!owner && std::chrono::steady_clock::now() - started > 100ms) break;
+        // No point retrying the old duplication for a full second after a confirmed resize.
+        // A racing query is inconclusive. The next renewal already retries after 20 ms.
+        display_config::topology_t desktop;
+        if (owner && display_config::query_topology(QDC_ONLY_ACTIVE_PATHS, desktop, {.max_attempts = 1}) &&
+            exclusive->source_size_changed(desktop)) {
+          BOOST_LOG(info) << "Exclusive virtual display changed size during renewal; rebuilding capture."sv;
+          return false;
+        }
         std::this_thread::sleep_for(20ms);
       } while (std::chrono::steady_clock::now() - started < 1s);
       BOOST_LOG(info) << "Exclusive capture could not verify the original output; using full display recovery."sv;

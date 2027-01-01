@@ -30,6 +30,7 @@
 #include "src/host_sbs/eye_field.h"
 #include "src/host_sbs/gpu_trace.h"
 #include "src/host_sbs/shader_cache.h"
+#include "src/host_sbs/v2_geometry.h"
 #include "src/logging.h"
 #include "src/video_depth_estimator.h"
 #include "debug_dump_common.h"
@@ -1117,7 +1118,7 @@ namespace platf::sbs_debug {
           );
         });
         stage_bound_buffer(1u, e.geometry_constants != nullptr, [&](auto &staging) {
-          return stage_exact_constants(device, ctx, e.geometry_constants.Get(), 48u, staging);
+          return stage_exact_constants(device, ctx, e.geometry_constants.Get(), sizeof(models::host_sbs_v2_geometry_t), staging);
         });
         stage_bound_buffer(2u, e.subtitle_constants != nullptr, [&](auto &staging) {
           return stage_exact_constants(device, ctx, e.subtitle_constants.Get(), 32u, staging);

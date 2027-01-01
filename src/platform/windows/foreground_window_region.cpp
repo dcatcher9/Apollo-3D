@@ -4,6 +4,7 @@
  */
 
 #include "foreground_window_region.h"
+#include "picture_visibility.h"
 
 #include <algorithm>
 #include <array>
@@ -190,6 +191,10 @@ namespace platf::foreground_window {
         return "foreground-changed";
       case status_e::interactive_move_size:
         return "interactive-move-size";
+      case status_e::covered:
+        return "covered";
+      case status_e::outside_output:
+        return "outside-output";
     }
     return "unknown";
   }
@@ -541,7 +546,7 @@ namespace platf::foreground_window {
     }
   }  // namespace
 
-  static observation_t sample_impl(const snapshot_t *expected, const bool picture_root) noexcept {
+  static observation_t sample_impl(const snapshot_t *expected, const bool picture_root, const HWND retained = nullptr) noexcept {
     const auto observed_at = std::chrono::steady_clock::now();
     if (expected && !detail::post_copy_revalidation_allowed(*expected)) {
       return {.status = status_e::foreground_changed, .observed_at = observed_at};
@@ -553,11 +558,11 @@ namespace platf::foreground_window {
 
     detail::raw_observation_t raw;
     raw.dpi_aware = true;
-    const HWND foreground = GetForegroundWindow();
+    const HWND foreground = retained ? retained : GetForegroundWindow();
     if (!foreground) {
       return detail::classify(raw, observed_at);
     }
-    const auto root = resolve_foreground_root(foreground, picture_root);
+    const auto root = resolve_foreground_root(foreground, picture_root && !retained);
     const HWND window = root.window;
     if (!window) {
       raw.window = reinterpret_cast<std::uintptr_t>(foreground);
@@ -590,7 +595,8 @@ namespace platf::foreground_window {
     }
     const auto recheck_foreground = [&]() {
       // The same root rule as above: a dialog still in front of its owner is no change.
-      const HWND window_after = resolve_foreground_root(GetForegroundWindow(), picture_root).window;
+      const HWND window_after = retained ? GetAncestor(retained, GA_ROOT) :
+                                          resolve_foreground_root(GetForegroundWindow(), picture_root).window;
       raw.window_after = reinterpret_cast<std::uintptr_t>(window_after);
       raw.is_window_after = window_after && IsWindow(window_after) != FALSE;
       DWORD process_id_after = 0;
@@ -702,8 +708,23 @@ namespace platf::foreground_window {
       rect_t client_screen_rect {};
       std::chrono::steady_clock::time_point retry_at {};
     };
-    static thread_local negative_content_census_cache_t negative_content_census_cache;
-    static thread_local detail::content_census_confirmation_t content_census_confirmation;
+    // A covered browser, retained player and active fallback can all be
+    // sampled in one pass. Each needs its own consecutive child confirmations.
+    struct census_state_t {
+      std::uintptr_t root {};
+      negative_content_census_cache_t negative;
+      detail::content_census_confirmation_t confirmation;
+    };
+    static thread_local std::array<census_state_t, 3> states;
+    auto state = std::find_if(states.begin(), states.end(), [&](const auto &entry) { return entry.root == raw.window; });
+    if (state == states.end()) {
+      state = states.end() - 1;
+      *state = {};
+      state->root = raw.window;
+    }
+    std::rotate(states.begin(), state, state + 1);
+    auto &negative_content_census_cache = states.front().negative;
+    auto &content_census_confirmation = states.front().confirmation;
     if (expected) {
       // A post-copy guard must validate the authority that admitted this exact frame, not discover
       // a different content child after the pixels have already been retained. Only whole-client
@@ -859,13 +880,99 @@ namespace platf::foreground_window {
     return sample_impl(nullptr, false);
   }
 
-  observation_t sample_picture_root() noexcept {
-    return sample_impl(nullptr, true);
+  picture_sample_t detail::check_picture(
+    observation_t candidate, const picture_target_t target, const rect_t output, const std::uintptr_t included_dialog
+  ) noexcept {
+    if (candidate.status != status_e::ok) {
+      return {candidate};
+    }
+    if (candidate.window != target.window || candidate.process_id != target.process_id) {
+      candidate.status = status_e::foreground_changed;
+      return {candidate};
+    }
+    const auto window = reinterpret_cast<HWND>(candidate.window);
+    // Use the video bounds for both checks. A hover control must not
+    // invalidate the surrounding client's continuity either.
+    const auto &video = target.video;
+    const auto uncovered = [window, included_dialog, video](const rect_t rect) {
+      return rect.valid() && picture_visibility::uncovered(
+        window, {rect.left, rect.top, rect.right, rect.bottom}, reinterpret_cast<HWND>(included_dialog),
+        {video.left, video.top, video.right, video.bottom});
+    };
+    const auto client = visible_on_output(candidate.client_screen_rect, output);
+    const auto source = visible_on_output(candidate.source_screen_rect(), output);
+    const bool source_clear = client.valid() && uncovered(source);
+    if (target.video.valid()) {
+      // A spanning browser can still have an on-output video. Allow the
+      // helper's one physical pixel of endpoint rounding at the client edge.
+      const auto &bounds = candidate.client_screen_rect;
+      const bool inside = video.left >= bounds.left - 1LL && video.top >= bounds.top - 1LL &&
+                          video.right <= bounds.right + 1LL && video.bottom <= bounds.bottom + 1LL;
+      if (!inside || !contains(output, video) ||
+          (!(source_clear && contains(source, video)) && !uncovered(video))) {
+        candidate.status = status_e::covered;
+      }
+      return {candidate, !source_clear};
+    }
+    if (!client.valid() || !source.valid()) {
+      candidate.status = status_e::outside_output;
+      return {candidate};
+    }
+    if (!source_clear) {
+      candidate.status = status_e::covered;
+      return {candidate, false, target};
+    }
+    return {candidate};
   }
 
-  observation_t sample_picture_root_after_copy(const snapshot_t &expected) noexcept {
-    return detail::post_copy_revalidation_allowed(expected) ?
-             sample_impl(&expected, true) : sample_impl(nullptr, true);
+  picture_sample_t sample_picture_root(
+    const picture_target_t preferred,
+    const rect_t output,
+    const snapshot_t *after_copy,
+    const picture_target_t native_fallback
+  ) noexcept {
+    // A child must win a fresh census even after the private copy.
+    const auto *expected = after_copy && detail::post_copy_revalidation_allowed(*after_copy) ? after_copy : nullptr;
+    dpi_scope_t dpi_scope;
+    if (!dpi_scope.active()) {
+      return {{.status = status_e::dpi_unavailable, .observed_at = std::chrono::steady_clock::now()}};
+    }
+    const auto foreground = GetForegroundWindow();
+    const auto active = resolve_foreground_root(foreground, true);
+    // Exempt only the proven dialog itself. Other windows can still cover it.
+    const auto dialog = [&](const HWND root) -> std::uintptr_t {
+      return active.window == root && active.owner == root ? reinterpret_cast<std::uintptr_t>(foreground) : 0;
+    };
+    picture_target_t obscured;
+    for (const auto &target : {preferred, native_fallback}) {
+      const auto window = reinterpret_cast<HWND>(target.window);
+      if (!window || !target.process_id || !output.valid()) {
+        continue;
+      }
+      const auto included = target.video.valid() ? 0u : dialog(window);
+      auto picture = detail::check_picture(sample_impl(expected, true, included ? nullptr : window), target, output, included);
+      picture.root.observed_at = std::chrono::steady_clock::now();
+      // Never replace the owner of an in-flight copy with the covering window.
+      if (picture.root.status == status_e::ok || after_copy ||
+          (active.window == window && (!native_fallback.window || native_fallback.window == target.window ||
+                                       picture.root.status == status_e::interactive_move_size))) {
+        return picture;
+      }
+      obscured = picture.obscured;
+    }
+
+    auto current = sample_impl(expected, true);
+    // Initial discovery and ordinary fallback can only select the active
+    // application. A topmost popup can obscure even a focused application.
+    // Discovery and the post-copy check must agree when the active window
+    // is on another monitor. Admitting it here and rejecting it after every
+    // copy would invalidate the depth of an unchanged desktop on every poll.
+    if (current.status == status_e::ok) {
+      current = detail::check_picture(current, {current.window, current.process_id}, output,
+                                      dialog(reinterpret_cast<HWND>(current.window))).root;
+      current.observed_at = std::chrono::steady_clock::now();
+    }
+    return {current, false, obscured};
   }
 
   std::optional<std::wstring> process_image_path(const std::uint32_t process_id) noexcept {

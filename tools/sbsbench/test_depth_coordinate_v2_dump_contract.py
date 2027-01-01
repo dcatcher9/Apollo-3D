@@ -160,7 +160,7 @@ def region_document(source, window=None, *, kind="chromium-video"):
             "inside_inference_rect": "no taper",
             "outside": regions._page_around_window(content) if window else None,
             "source_sampling": "full matched source; never clamp to inference rectangle",
-            "inverse_iterations": 13},
+            "inverse_iterations": 14},
         "authorization": window and {
             "authority_kind": kind, "observer_generation": identity["generation"], "hwnd": identity["hwnd"],
             "process_id": identity["process_id"], "document_id": identity["document_id"],
@@ -593,6 +593,13 @@ class WriterAgreementTests(unittest.TestCase):
         document = (REPO / "src/depth_coordinate_v2.h").read_text(encoding="utf-8")
         self.assertIn(f"v2_state_dump_schema = {schema.V2_STATE_DUMP_SCHEMA}u;", document)
 
+    def test_inverse_read_bound_follows_the_shader(self):
+        shader = REPO / "src_assets/windows/assets/shaders/directx/include/sbs_reprojection_v2_common.hlsl"
+        lookup = shader.read_text(encoding="utf-8").split("float OriginAcross(", 1)[1]
+        reads = int(re.search(r"for \(int read = 0; read < (\d+);", lookup).group(1))
+        self.assertIn(f'{{"inverse_iterations", {reads}}}', WRITER)
+        self.assertEqual(reads, region_document((1920, 1080))["renderer"]["inverse_iterations"])
+
     def test_names_and_texts(self):
         given, mask = texts._subtitle_given_mask_contract(), texts._subtitle_mask_contract()
         sections = traces._gpu_trace_contract_expected_sections()["record_sections"]
@@ -1012,10 +1019,71 @@ class GridTests(unittest.TestCase):
 
 class RegionTests(unittest.TestCase):
     WINDOW, SOURCE = (277, 415, 2813, 1842), (3840, 2160)
+    VIDEO_SAMPLING = "video texel centres with four-tap projected video coverage over the stationary desktop"
 
     def assertRefused(self, document, text):
         with self.assertRaisesRegex(ValueError, text):
             regions.validate_depth_input_region_document(document)
+
+    def test_video_picture_is_a_whole_pixel_subset_of_the_inference_rectangle(self):
+        for window, picture in ((self.WINDOW, (277, 585, 2811, 1672)), (None, (0, 257, 3840, 1905))):
+            doc = region_document(self.SOURCE, window)
+            renderer = doc["renderer"]
+            uv = [float32(p / s) for p, s in zip(picture, self.SOURCE * 2)]
+            renderer["video_picture_uv"] = uv
+            self.assertRefused(doc, "unknown renderer semantics")
+            renderer.update(inside_inference_rect="bounded video samples", source_sampling=self.VIDEO_SAMPLING)
+            found = regions.validate_depth_input_region_document(doc)
+            self.assertEqual(found["video_picture_rect"], picture)
+            self.assertNotIn("legacy_video_projection", found)
+            self.assertEqual(found["inference_rect"], window or (0, 0, *self.SOURCE))
+            for bad in (None, [], uv[:3], [0, 0, 1, 1], [True, *uv[1:]], [uv[2], *uv[1:]],
+                        [float32(.125 / 3840), *uv[1:]], [*uv[:3], 2], [*uv[:3], float("nan")]):
+                renderer["video_picture_uv"] = bad
+                self.assertRefused(doc, "video_picture_uv")
+            if window:
+                renderer["video_picture_uv"] = [0, *uv[1:]]
+                self.assertRefused(doc, "video_picture_uv")
+            del renderer["video_picture_uv"]
+            self.assertRefused(doc, "unknown renderer semantics")
+
+    def test_video_metadata_keeps_the_previous_schema_and_its_labels_together(self):
+        doc = region_document(self.SOURCE)
+        renderer = doc["renderer"]
+        renderer.update(inside_inference_rect="bounded video samples", video_picture_uv=[.25, .125, .75, .875],
+                        source_sampling=self.VIDEO_SAMPLING)
+        self.assertIn(json.dumps(self.VIDEO_SAMPLING), WRITER)
+        for count in (13, 14.0, 15):
+            renderer["inverse_iterations"] = count
+            self.assertRefused(doc, "unknown renderer semantics")
+        renderer["inverse_iterations"] = 14
+        renderer["source_sampling"] = "video texel centres; zero-disparity exterior with projected foreground"
+        self.assertRefused(doc, "unknown renderer semantics")
+        doc["schema"] = 5
+        self.assertRefused(doc, "unknown renderer semantics")
+        renderer["inverse_iterations"] = 13
+        self.assertTrue(regions.validate_depth_input_region_document(doc)["legacy_video_projection"])
+        renderer["source_sampling"] = self.VIDEO_SAMPLING
+        self.assertRefused(doc, "unknown renderer semantics")
+
+    def test_the_bound_picture_must_match_all_four_edges(self):
+        doc = region_document(self.SOURCE, self.WINDOW)
+        uv = [.125, .25, .625, .75]
+        doc["renderer"].update(inside_inference_rect="bounded video samples", source_sampling=self.VIDEO_SAMPLING,
+                               video_picture_uv=uv)
+        region = regions.validate_depth_input_region_document(doc)
+        fit = dict(scale_x=1., scale_y=.75)
+        roi = [p / s for p, s in zip(self.WINDOW, self.SOURCE * 2)]
+        first = struct.pack("<8f4I", 1., .75, 1., 0., *roi, *region["tensor_content_rect"])
+        constants = first + struct.pack("<4f", *uv)
+        regions.verify_geometry_constants(constants, region, fit)
+        for word in range(16):
+            changed = bytearray(constants)
+            changed[4 * word] ^= 1
+            with self.subTest(word=word), self.assertRaisesRegex(ValueError, "actual_geometry_constants"):
+                regions.verify_geometry_constants(changed, region, fit)
+        with self.assertRaisesRegex(ValueError, "actual_geometry_constants"):
+            regions.verify_geometry_constants(first, region, fit)
 
     def test_the_size_that_a_window_fills_best_is_taken(self):
         def plan(window, source):
@@ -1758,6 +1826,33 @@ class PackageTests(ReaderTestCase):
         self.assertEqual(package.copy().put_json("actual_draw_evidence.json", other).read()["draw"]["program"],
                          "other-observed-draw")
 
+    def test_optional_b2_observation_follows_the_region_schema(self):
+        fit = self.whole.manifest["dimensions"]["content_fit"]
+        constants = struct.pack("<8f4I", fit["scale_x"], fit["scale_y"], 0., 0., 0., 0., 1., 1., 0, 0, 0, 0)
+        current = self.whole.copy()
+        current.add_draw(actual_geometry_constants__u32=constants + bytes(16)).read()
+        self.assertPackageFails(current.add_draw(actual_geometry_constants__u32=constants), "actual_geometry_constants")
+        legacy = self.whole.copy()
+        region = legacy.document("depth_input_region.json")
+        region["schema"] = 5
+        region["renderer"]["inverse_iterations"] = 13
+        legacy.put_json("depth_input_region.json", region)
+        legacy.copy().add_draw(actual_geometry_constants__u32=constants).read()
+        legacy.add_draw(actual_geometry_constants__u32=draw_entry()).read()
+
+    def test_soft_edges_report_observed_binding_and_verified_white(self):
+        package = self.whole.copy().add_draw(actual_draw_M__u32=draw_entry())
+        name = "actual_draw_evidence.json"
+        evidence = {**package.document(name), "schema": 5}
+        edges = dict(t12_bound=True, width=640, height=384, mip_levels=10, white_nits=248.0)
+        def read(value):
+            return package.copy().put_json(name, {**evidence, "soft_edges": value})
+        self.assertEqual(read(edges).read()["draw"]["soft_edges"], edges)
+        empty = dict(t12_bound=False, width=0, height=0, mip_levels=0, white_nits=None)
+        self.assertEqual(read(empty).read()["draw"]["soft_edges"], empty)
+        for changes in ({"t12_bound": False}, {"width": 0}, {"white_nits": -1}, {"mip_levels": True}):
+            self.assertPackageFails(read({**edges, **changes}), "soft_edges")
+
 
 class FieldTests(ReaderTestCase):
     def changed(self, package, name, change):
@@ -1829,6 +1924,243 @@ class MapTests(ReaderTestCase):
         paint(mask)
         return package.copy().put("warp_map.f32", places.tobytes()).put("warp_mask.png", picture_png(mask))
 
+    def test_video_exterior_is_stationary_except_where_a_projected_point_reaches_it(self):
+        # A uniform four-pixel displacement makes the bounded lookup analytic.
+        size = (64, 32)
+        eyes = np.full((2, 32, 64), 4 / 64, "<f4")
+        rows = np.zeros((8, 16), "<f4")
+        shape = warp_map_shape(size, size)
+        region = {"tensor_content_rect": (0, 0, *size), "inference_rect": (0, 0, *size),
+                  "outside": None, "video_picture_rect": (8, 2, 56, 30)}
+        places = np.empty((32, 2, 64, 2), "<f4")
+        places[..., 1] = ((np.arange(32) + .5) / 32)[:, None, None]
+        x = np.arange(64) + .5
+        places[..., 0] = x / 64
+        mask = np.zeros((32, 128, 3), dtype=np.uint8)
+        for e in range(2):
+            room = x - 8 if e == 0 else 56 - x
+            # For room below 12 the full four-pixel motion is reduced.
+            delta = np.where(room < 12, room * (24 - room) / 36, 4.)
+            bounded = np.clip(x + (2 * e - 1) * delta, 8.5, 55.5)
+            places[2:30, e, 8:56, 0] = bounded[8:56] / 64
+            strip = slice(56, 60) if e == 0 else slice(4, 8)
+            places[2:30, e, strip, 0] = (x[strip] + (2 * e - 1) * 4) / 64
+            mask.reshape(32, 2, 64, 3)[2:30, e, strip, 2] = 255
+
+        def check():
+            return fields.verify_warp_map(places.tobytes(), picture_png(mask), shape, region, eyes, rows)
+
+        self.assertLess(check()["worst_across_px"], .001)
+        for j, value in ((8, 7.5), (13, 9.5), (27, 23.55), (57, 57.5), (58, 54.55), (62, 62.51)):
+            saved = places[12, 0, j, 0]
+            places[12, 0, j, 0] = value / 64
+            with self.subTest(j=j), self.assertRaisesRegex(ValueError, "warp_map"):
+                check()
+            places[12, 0, j, 0] = saved
+        for index in ((12, 10, 2), (12, 60, 2), (12, 60, 1)):
+            mask[index] = 42
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, "warp_mask|warp_map"):
+                check()
+            mask[index] = 0
+        # Even a self-consistent stationary map cannot erase a covered pixel.
+        places[12, 0, 57, 0] = 57.5 / 64
+        mask[12, 57, 2] = 0
+        with self.assertRaisesRegex(ValueError, "warp_mask.png video coverage"):
+            check()
+        # A schema-5 draw could have attenuated or suppressed the same area.
+        region["legacy_video_projection"] = True
+        check()
+
+    def test_video_area_and_dominant_map_use_different_samples(self):
+        # At a cropped edge a quarter-pixel shift dies away between the
+        # two cell centres. Just one rotated tap lands on the edge, giving
+        # 1/2 of 1/4 of a pixel (blue 32). The centre is outside the video.
+        content, box = (0, 0, 64, 32), (16, 8, 80, 40)
+        region = {"tensor_content_rect": content, "inference_rect": box,
+                  "outside": regions._page_around_window(content), "video_picture_rect": box}
+        shape = warp_map_shape((96, 48), (96, 48))
+        eyes = np.full((2, 32, 64), .25 / 64, "<f4")
+        rows = np.zeros((8, 16), "<f4")
+        mask = np.zeros((48, 2, 96, 3), dtype=np.uint8)
+        places = np.empty((48, 2, 96, 2), "<f4")
+        x = np.arange(96) + .5
+        places[..., 0] = x / 96
+        places[..., 1] = ((np.arange(48) + .5) / 48)[:, None, None]
+        for eye, column in enumerate((80, 15)):
+            mask[8:40, eye, column, 2] = 32
+            places[8:40, eye, 16:80, 0] = np.clip(x[16:80] + (2 * eye - 1) * .25, 16.5, 79.5) / 96
+
+        def check():
+            return fields.verify_warp_map(
+                places.tobytes(), picture_png(mask.reshape(48, 192, 3)), shape, region, eyes, rows)
+
+        check()
+        for blue in (0, 31, 64, 255):
+            mask[16, 0, 80, 2] = blue
+            with self.subTest(blue=blue), self.assertRaisesRegex(ValueError, "video coverage"):
+                check()
+        mask[16, 0, 80, 2] = 32
+        places[16, 0, 80, 0] = 79.5 / 96
+        with self.assertRaisesRegex(ValueError, "moves the zero-disparity"):
+            check()
+
+        # With a full analysis and a half-pixel shift, exactly two taps
+        # project. Either adjacent UNORM code and centre branch can occur.
+        region.update(inference_rect=(0, 0, 96, 48), outside=None)
+        eyes.fill(.5 / 96)
+        for eye, column in enumerate((80, 15)):
+            mask[8:40, eye, column, 2] = 127 + eye
+            places[8:40, eye, 16:80, 0] = np.clip(x[16:80] + (2 * eye - 1) * .5, 16.5, 79.5) / 96
+        for blue, origin in itertools.product((127, 128), (79.5, 80.5)):
+            mask[16, 0, 80, 2] = blue
+            places[16, 0, 80, 0] = origin / 96
+            with self.subTest(blue=blue, origin=origin):
+                check()
+        places[16, 0, 80, 0] = 78.5 / 96
+        with self.assertRaisesRegex(ValueError, "warp_map"):
+            check()
+        # The same code 128 cannot justify the stationary map when the
+        # measured area lies entirely above half, even after rounding.
+        eyes[0].fill(.501 / 96)
+        places[8:40, 0, 80, 0] = 79.5 / 96
+        mask[8:40, 0, 80, 2] = 128
+        check()
+        places[16, 0, 80, 0] = 80.5 / 96
+        with self.assertRaisesRegex(ValueError, "warp_map"):
+            check()
+
+        # The old derivative-based diagnostics could lose the tap footprint
+        # in a quad crossing an odd boundary. The current format must reject it.
+        region["video_picture_rect"] = (16, 8, 81, 40)
+        places[8:40, 0, 80, 0] = 80 / 96
+        places[8:40, 0, 81, 0] = 80.5 / 96
+        places[8:40, 1, 79:81, 0] = np.array([80, 80.5]) / 96
+        mask[8:40, 0, 80, 2] = 0
+        mask[8:40, 0, 81, 2] = 255
+        with self.assertRaisesRegex(ValueError, "video coverage"):
+            check()
+        region["legacy_video_projection"] = True
+        check()
+
+    def test_cropped_video_lift_follows_the_visible_column_even_at_an_edge(self):
+        # The player fills its analysis area. Horizontal shifts continue into
+        # the page with the ordinary loss, while lift grows across the player.
+        shape = warp_map_shape((96, 48), (96, 48))
+        content, box = (0, 0, 64, 32), (16, 8, 80, 40)
+        page = regions._page_around_window(content)
+        region = {"tensor_content_rect": content, "inference_rect": box,
+                  "outside": page, "video_picture_rect": box}
+        eyes = np.full((2, 32, 64), 8 / 64, "<f4")
+        rows = np.tile((3 + np.arange(16) / 8) / 32, (8, 1)).astype("<f4")
+        mask = np.zeros((48, 2, 96, 3), dtype=np.uint8)
+        places = np.empty((48, 2, 96, 2), "<f4")
+        places[..., 0] = (np.arange(96) + .5) / 96
+        places[..., 1] = ((np.arange(48) + .5) / 48)[:, None, None]
+        src = np.arange(4, 92) + .5
+        lost = np.maximum(0, np.maximum(16 - src, src - 80)) * page["loss_per_rectangle_width"]
+        x = np.arange(16, 80) + .5
+        y = (np.arange(8, 40) + .5)[:, None]
+        for eye, sign in enumerate((-1, 1)):
+            raw = np.interp(x, src - sign * (8 - lost), src)
+            room = x - 16 if eye == 0 else 80 - x
+            step = np.minimum(room / 3, np.abs(raw - x))
+            bounded = np.clip(x + sign * step * (2 - step / np.abs(raw - x)), 16.5, 79.5)
+            lift = np.interp(bounded, 18 + 4 * np.arange(16), rows[0] * 32)
+            step = np.minimum((40 - y) / 3, lift)
+            places[8:40, eye, 16:80, 0] = bounded / 96
+            places[8:40, eye, 16:80, 1] = np.minimum(y + step * (2 - step / lift), 39.5) / 48
+
+            # The field is constant down each column, so a single forward
+            # polyline gives the entire exterior, including its corners.
+            across = np.arange(96) + .5
+            down = (np.arange(48) + .5)[:, None]
+            outside = (across < 16) | (across >= 80) | (down < 8) | (down >= 40)
+            alpha = np.zeros_like(outside, dtype=float)
+            for ox, oy in ((-.375, -.125), (.125, -.375), (.375, .125), (-.125, .375)):
+                u = np.interp(across + ox, src - sign * (8 - lost), src)
+                v = down + oy + np.interp(u, 18 + 4 * np.arange(16), rows[0] * 32)
+                alpha += (np.clip(.5 + 4 * np.minimum(u - 16, 80 - u), 0, 1) *
+                          np.clip(.5 + 4 * np.minimum(v - 8, 40 - v), 0, 1)) / 4
+            mask[:, eye, :, 2] = np.rint(np.where(outside, 255 * alpha, 0))
+            projected = outside & (alpha >= .5)
+            u = np.interp(across, src - sign * (8 - lost), src)
+            v = down + np.interp(u, 18 + 4 * np.arange(16), rows[0] * 32)
+            places[:, eye, :, 0] = np.where(projected, np.clip(u, 16.5, 79.5) / 96, places[:, eye, :, 0])
+            places[:, eye, :, 1] = np.where(projected, np.clip(v, 8.5, 39.5) / 48, places[:, eye, :, 1])
+
+        def check():
+            return fields.verify_warp_map(
+                places.tobytes(), picture_png(mask.reshape(48, 192, 3)), shape, region, eyes, rows)
+
+        self.assertLess(check()["worst_down_px"], .001)
+        # Dropped lift in just one eye and a prematurely clipped vertical step.
+        for y0, eye, x0, old_y in ((18, 0, 17, 18.5), (18, 1, 78, 18.5),
+                                   (37, 0, 45, 37.5 + 2.5 * 5 / 9)):
+            saved = places[y0, eye, x0, 1]
+            places[y0, eye, x0, 1] = old_y / 48
+            with self.subTest(y=y0, eye=eye, x=x0), self.assertRaisesRegex(ValueError, "warp_map"):
+                check()
+            places[y0, eye, x0, 1] = saved
+        self.assertEqual(mask[18, 0, 87, 2], 223)
+        # Saturating Y at the analysis edge used to leave half a tap or more here.
+        for eye, column, blue in ((0, 81, 127), (1, 14, 127), (0, 87, 32), (1, 8, 32)):
+            self.assertEqual(mask[39, eye, column, 2], 0)
+            mask[39, eye, column, 2] = blue
+            with self.subTest(eye=eye, x=column), self.assertRaisesRegex(ValueError, "video coverage"):
+                check()
+            mask[39, eye, column, 2] = 0
+
+    def test_video_taper_on_a_nearly_hidden_segment_is_checked_in_output_space(self):
+        size = 64, 8
+        shape = warp_map_shape(size, size)
+        region = {"tensor_content_rect": (0, 0, *size), "inference_rect": (0, 0, *size),
+                  "outside": None, "video_picture_rect": (8, 0, 56, 8)}
+        eyes = np.zeros((2, 8, 64), "<f4")
+        rows = np.zeros((2, 16), "<f4")
+        x = np.arange(64) + .5
+        # Source 13.5..14.5 projects to just 17.5..17.5012 in the left eye.
+        shift = np.maximum(0, np.minimum(.5 * (x - 5.5), 4 - .9988 * (x - 13.5)))
+        eyes[0] = shift / 64
+        places = np.empty((8, 2, 64, 2), "<f4")
+        places[..., 0] = x / 64
+        places[..., 1] = ((np.arange(8) + .5) / 8)[:, None, None]
+        s = x - np.interp(x, x + shift, x)
+        limited = np.minimum(s, (x - 8) / 3)
+        step = limited * (2 - limited / np.where(s > 0, s, 1))
+        places[:, 0, 8:56, 0] = np.clip(x - step, 8.5, 55.5)[8:56] / 64
+        mask = png(128, 8)
+        # A 0.00006 px output difference here can move the tapered lookup
+        # by over 0.03 px. Crossing into the previous visible segment cannot.
+        for origin, valid in ((13.55, True), (13.4, False)):
+            places[3, 0, 17, 0] = (17.5 - 2 * 9.5 / 3 + 9.5**2 / (9 * (17.5 - origin))) / 64
+            if valid:
+                fields.verify_warp_map(places.tobytes(), mask, shape, region, eyes, rows)
+            else:
+                with self.assertRaisesRegex(ValueError, "warp_map"):
+                    fields.verify_warp_map(places.tobytes(), mask, shape, region, eyes, rows)
+
+    def test_video_lift_accepts_the_hardware_row_weight_on_a_steep_gradient(self):
+        size = 64, 100
+        shape = warp_map_shape(size, size)
+        region = {"tensor_content_rect": (0, 0, 64, 8), "inference_rect": (0, 0, *size),
+                  "outside": None, "video_picture_rect": (8, 0, 56, 100)}
+        eyes = np.zeros((2, 8, 64), "<f4")
+        rows = np.zeros((2, 16), "<f4")
+        rows[1] = .18
+        places = np.empty((100, 2, 64, 2), "<f4")
+        places[..., 0] = (np.arange(64) + .5) / 64
+        y = (np.arange(100) + .5)[:, None, None]
+        places[..., 1] = y / 100
+        weight = np.clip(y / 50 - .5, 0, 1)
+        lift = 18 * np.rint(weight * 256) / 256
+        self.assertGreater(np.abs(lift - 18 * weight).max(), fields.MAP_TOLERANCE_PX)
+        places[:, :, 8:56, 1] = np.minimum(y + lift, 99.5) / 100
+        mask = png(128, 100)
+        fields.verify_warp_map(places.tobytes(), mask, shape, region, eyes, rows)
+        places[32, 0, 24, 1] += .1 / 100
+        with self.assertRaisesRegex(ValueError, "warp_map"):
+            fields.verify_warp_map(places.tobytes(), mask, shape, region, eyes, rows)
+
     def test_the_map_follows_from_the_fields(self):
         def move(pixels, axis, where=(200, 0, 256)):
             return lambda places: places.__setitem__((*where, axis), places[(*where, axis)] + pixels / 448)
@@ -1845,30 +2177,60 @@ class MapTests(ReaderTestCase):
         self.assertPackageFails(self.whole.copy().put("shown_rows.f32", rows.tobytes()),
                                 "does not follow from the fields")
 
-    def test_of_two_rows_far_apart_the_closer_one_counts(self):
-        # Something near in the lower half: from one row to the next the shift grows by 12 cells.
+    def test_even_a_large_step_between_rows_is_interpolated(self):
+        # A jump of 12 cells puts the middle scanline exactly six cells in front in each eye.
         cells, source, eye = (160, 6), (1280, 720), (320, 45)
         eyes, rows = np.zeros((2, 6, 160), "<f4"), np.zeros((2, 40), "<f4")
         eyes[:, 3:] = 12 / 160
-        for window in (False, True):
-            area = (320, 80, 960, 640) if window else (0, 0, *source)
+        for mode in ("whole", "window", "video"):
+            area = (320, 80, 960, 640) if mode == "window" else (0, 0, *source)
             page = {"loss_per_rectangle_width": .5, "loss_per_rectangle_height": 3 * 6 / 160,
-                    "in_place_from_loss": .1125} if window else None
+                    "in_place_from_loss": .1125} if mode == "window" else None
             region = {"tensor_content_rect": (0, 0, *cells), "inference_rect": area, "outside": page}
+            places, mask = drawn_map(eyes, rows, (0, 0, *cells), source, eye, (1., 1.), area=area, page=page)
+            if mode == "video":
+                region["video_picture_rect"] = area
+                places[..., 0] = np.clip(places[..., 0], .5 / source[0], 1 - .5 / source[0])
+                mask[..., 0] = 0
 
-            def check(**rule):
-                places, mask = drawn_map(
-                    eyes, rows, (0, 0, *cells), source, eye, (1., 1.), area=area, page=page, **rule)
+            def check():
                 return fields.verify_warp_map(
                     places.tobytes(), picture_png(mask), warp_map_shape(source, eye), region, eyes, rows)
 
-            # The picture's middle row lies half way between the two, so either of them is right.
-            for half_way in (0., 1.):
-                with self.subTest(window=window, half_way=half_way):
-                    self.assertLess(check(half_way=half_way)["worst_across_px"], .01)
-            with self.subTest(window=window, blended=True), self.assertRaisesRegex(
-                    ValueError, "does not follow from the fields"):
-                check(even_cells=1e6)
+            center = 160.5 / eye[0]
+            cell = (area[2] - area[0]) / (cells[0] * source[0])
+            with self.subTest(mode=mode):
+                np.testing.assert_allclose(places[22, :, 160, 0], center + np.array([-6, 6]) * cell)
+                self.assertLess(check()["worst_across_px"], .01)
+            # Snapping to either endpoint used to be accepted at the midpoint.
+            for snapped in (0, 12):
+                places[22, :, 160, 0] = center + np.array([-1, 1]) * snapped * cell
+                with self.subTest(mode=mode, snapped=snapped), self.assertRaisesRegex(
+                        ValueError, "does not follow from the fields"):
+                    check()
+
+    def test_unequal_steps_share_linear_weights_and_keep_disparity_in_front(self):
+        cells, source = (192, 16), (192, 32)
+        eyes = np.full((2, 16, 192), .25 / 192, "<f4")
+        eyes[0, 8:] = 8.25 / 192
+        eyes[1, 8:] = -3.75 / 192
+        rows = np.zeros((4, 48), "<f4")
+        region = {"tensor_content_rect": (0, 0, *cells), "inference_rect": (0, 0, *source), "outside": None}
+        places, mask = drawn_map(eyes, rows, (0, 0, *cells), source, source, (1., 1.))
+
+        def check():
+            return fields.verify_warp_map(
+                places.tobytes(), picture_png(mask), warp_map_shape(source, source), region, eyes, rows)
+
+        self.assertLess(check()["worst_across_px"], .01)
+        # At 1/4 and 3/4 of the step both eyes have the same weight despite opposite changes in shift.
+        origins = places[15:17, :, 96, 0] * 192
+        np.testing.assert_allclose(origins, [[94.25, 95.75], [90.25, 93.75]], atol=1e-5)
+        np.testing.assert_allclose(origins[:, 1] - origins[:, 0], [1.5, 3.5], atol=1e-5)
+        # Snapping only the left eye to the upper row would turn the first disparity negative.
+        places[15, 0, 96, 0] = (96.5 - .25) / 192
+        with self.assertRaisesRegex(ValueError, "does not follow from the fields"):
+            check()
 
     def test_the_page_beyond_the_windows_reach_stays_in_place(self):
         still = (5, 0, 5)

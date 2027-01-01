@@ -10,6 +10,7 @@
 #include "host_sbs/gpu_completion_receipt.h"
 #include "host_sbs/resolution.h"
 #include "host_sbs/telemetry_perf.h"
+#include "platform/windows/video_dom_client.h"
 #ifdef SUNSHINE_TESTS
   #include "host_sbs/joined_completion_test_gate.h"
 #endif
@@ -496,6 +497,25 @@ namespace models {
              bottom == source_height && tensor_content.left == 0u &&
              tensor_content.top == 0u &&
              analysis_generation == 0u;
+    }
+
+    /** Visible video margins in the analysis domain, left/top/right/bottom. Recover the
+     * integer source edges before subtracting so a pure window translation changes no bits.
+     * Absent pictures and edges aligned with the analysis have zero inset.
+     */
+    [[nodiscard]] std::array<float, 4> picture_inset(const platf::video_dom::normalized_rect_t picture) const noexcept {
+      if (!picture.valid() || !valid()) {
+        return {};
+      }
+      const auto x0 = std::llround(picture.left * source_width);
+      const auto y0 = std::llround(picture.top * source_height);
+      const auto x1 = std::llround(picture.right * source_width);
+      const auto y1 = std::llround(picture.bottom * source_height);
+      if (x0 < left || y0 < top || x1 > right || y1 > bottom || x0 >= x1 || y0 >= y1) {
+        return {};
+      }
+      return {float(x0 - left) / width(), float(y0 - top) / height(),
+              float(right - x1) / width(), float(bottom - y1) / height()};
     }
 
     constexpr bool same_analysis_domain(const depth_input_region_t &other) const noexcept {
@@ -1243,7 +1263,9 @@ namespace models {
 
     ~video_depth_estimator();
 
-    /// Install the optional person matte before the first admission.
+    /// Build the private person-matte model before publishing the estimator. No D3D access.
+    [[nodiscard]] bool prepare_focus_model();
+    /// Render owner only. Attach the prepared model before the first admission.
     bool set_focus_shader(ID3D11ComputeShader *shader);
     bool focus_available() const;
     // Render owner only. A completed task remains available through a busy frame or a merged wake.
@@ -1311,6 +1333,8 @@ namespace models {
      *        clears only subtitle history and forces inference; zero preserves offline behavior.
      *        If this call completes a prior frame, it returns that publication without enqueueing;
      *        submit the changed context again after consuming the returned frame.
+     * @param video_picture Visible picture bounds in full-source UV for this matched input.
+     *        Only the relative margins affect placement. They do not change the analysis domain.
      * @return Submission outcome and call status, plus views and events for any completed observation.
      *         The estimator owns the backed resources, and later calls may overwrite their contents.
      */
@@ -1324,7 +1348,8 @@ namespace models {
       gpu_adaptive_reuse_request adaptive_reuse = {},
       std::uint64_t subtitle_context_generation = 0u,
       const given_text_mask_t *given_text = nullptr,
-      bool focus = false
+      bool focus = false,
+      platf::video_dom::normalized_rect_t video_picture = {}
     );
 
     /**

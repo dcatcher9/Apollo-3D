@@ -154,16 +154,6 @@ DEPTH_FIELD_PULL_SYSTEM = ShaderSpec(
     source_entrypoint="system_main",
     source_target="cs_5_0",
 )
-DEPTH_FIELD_PULL_WIDE = ShaderSpec(
-    source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="wide_main",
-    source_target="cs_5_0",
-)
-DEPTH_FIELD_PULL_STEADY = ShaderSpec(
-    source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="steady_main",
-    source_target="cs_5_0",
-)
 DEPTH_FIELD_HEIGHT_POOL = ShaderSpec(
     source_file="depth_field_height_cs.hlsl",
     source_entrypoint="pool_main",
@@ -264,6 +254,11 @@ PARALLAX_V2_LIVE_RENDERER = ShaderSpec(
     source_entrypoint="main_ps",
     source_target="ps_5_0",
 )
+SBS_SOFT_EDGE = ShaderSpec(
+    source_file="sbs_soft_edge_ps.hlsl",
+    source_entrypoint="main_ps",
+    source_target="ps_5_0",
+)
 PARALLAX_V2_P010_Y_RENDERER = ShaderSpec(
     source_file="sbs_reprojection_v2_p010_y_ps.hlsl",
     source_entrypoint="main_p010_y_ps",
@@ -277,6 +272,56 @@ PARALLAX_V2_LIVE_MAPPING = ShaderSpec(
 PARALLAX_V2_LIVE_MASK = ShaderSpec(
     source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
     source_entrypoint="mask_ps",
+    source_target="ps_5_0",
+)
+PARALLAX_V2_LEFT_TAP = ShaderSpec(
+    source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
+    source_entrypoint="left_tap_ps",
+    source_target="ps_5_0",
+)
+PARALLAX_V2_RIGHT_TAP = ShaderSpec(
+    source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
+    source_entrypoint="right_tap_ps",
+    source_target="ps_5_0",
+)
+PARALLAX_V2_SOFT_TAP = ShaderSpec(
+    source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
+    source_entrypoint="soft_tap_ps",
+    source_target="ps_5_0",
+)
+PARALLAX_V2_UPPER_CENTER = ShaderSpec(
+    source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
+    source_entrypoint="upper_center_ps",
+    source_target="ps_5_0",
+)
+PARALLAX_V2_UPPER_LEFT = ShaderSpec(
+    source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
+    source_entrypoint="upper_left_ps",
+    source_target="ps_5_0",
+)
+PARALLAX_V2_UPPER_RIGHT = ShaderSpec(
+    source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
+    source_entrypoint="upper_right_ps",
+    source_target="ps_5_0",
+)
+PARALLAX_V2_LOWER_CENTER = ShaderSpec(
+    source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
+    source_entrypoint="lower_center_ps",
+    source_target="ps_5_0",
+)
+PARALLAX_V2_LOWER_LEFT = ShaderSpec(
+    source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
+    source_entrypoint="lower_left_ps",
+    source_target="ps_5_0",
+)
+PARALLAX_V2_LOWER_RIGHT = ShaderSpec(
+    source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
+    source_entrypoint="lower_right_ps",
+    source_target="ps_5_0",
+)
+PARALLAX_V2_CUBIC_TAP = ShaderSpec(
+    source_file="sbs_reprojection_v2_diagnostics_ps.hlsl",
+    source_entrypoint="cubic_tap_ps",
     source_target="ps_5_0",
 )
 SBS_REPROJECTION_VERTEX = ShaderSpec(
@@ -427,8 +472,6 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "depth_field_pull_equation": DEPTH_FIELD_PULL_EQUATION,
     "depth_field_pull_coarser": DEPTH_FIELD_PULL_COARSER,
     "depth_field_pull_system": DEPTH_FIELD_PULL_SYSTEM,
-    "depth_field_pull_wide": DEPTH_FIELD_PULL_WIDE,
-    "depth_field_pull_steady": DEPTH_FIELD_PULL_STEADY,
     "depth_field_height_pool": DEPTH_FIELD_HEIGHT_POOL,
     "depth_field_height_links": DEPTH_FIELD_HEIGHT_LINKS,
     "depth_field_height_rows": DEPTH_FIELD_HEIGHT_ROWS,
@@ -449,9 +492,20 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "host_sbs_near_identical_finalize": HOST_SBS_NEAR_IDENTICAL_FINALIZE,
     "host_sbs_gpu_trace": HOST_SBS_GPU_TRACE,
     "parallax_v2_live_renderer": PARALLAX_V2_LIVE_RENDERER,
+    "sbs_soft_edge": SBS_SOFT_EDGE,
     "parallax_v2_p010_y_renderer": PARALLAX_V2_P010_Y_RENDERER,
     "parallax_v2_live_mapping": PARALLAX_V2_LIVE_MAPPING,
     "parallax_v2_live_mask": PARALLAX_V2_LIVE_MASK,
+    "parallax_v2_left_tap": PARALLAX_V2_LEFT_TAP,
+    "parallax_v2_right_tap": PARALLAX_V2_RIGHT_TAP,
+    "parallax_v2_soft_tap": PARALLAX_V2_SOFT_TAP,
+    "parallax_v2_upper_center": PARALLAX_V2_UPPER_CENTER,
+    "parallax_v2_upper_left": PARALLAX_V2_UPPER_LEFT,
+    "parallax_v2_upper_right": PARALLAX_V2_UPPER_RIGHT,
+    "parallax_v2_lower_center": PARALLAX_V2_LOWER_CENTER,
+    "parallax_v2_lower_left": PARALLAX_V2_LOWER_LEFT,
+    "parallax_v2_lower_right": PARALLAX_V2_LOWER_RIGHT,
+    "parallax_v2_cubic_tap": PARALLAX_V2_CUBIC_TAP,
     "sbs_reprojection_vertex": SBS_REPROJECTION_VERTEX,
     "sbs_flat_identity": SBS_FLAT_IDENTITY,
     "host_sbs_letters_begin": HOST_SBS_LETTERS_BEGIN,
@@ -521,8 +575,6 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         DEPTH_FIELD_PULL_EQUATION,
         DEPTH_FIELD_PULL_COARSER,
         DEPTH_FIELD_PULL_SYSTEM,
-        DEPTH_FIELD_PULL_WIDE,
-        DEPTH_FIELD_PULL_STEADY,
         DEPTH_FIELD_HEIGHT_POOL,
         DEPTH_FIELD_HEIGHT_LINKS,
         DEPTH_FIELD_HEIGHT_ROWS,
@@ -539,7 +591,7 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_TEXT_MASK_RESOLVE,
     ),
     root="",
-    pinned_source_closure_sha256="cbf0d922fcb19397cb4af92b2da06f0b8b8e80d866d8ff7eced0105595c4b5fc",
+    pinned_source_closure_sha256="56e7ee8b1e312af3e5e9bb0efc1a6cce2e6ceb18a893a847536b2717c283bb59",
 )
 
 NEAR_IDENTICAL_DETECTOR_GROUP = ClosureGroup(
@@ -570,14 +622,15 @@ GPU_TRACE_GROUP = ClosureGroup(
 PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
     name="parallax_v2_live_renderer",
     description=(
-        "Authenticated live signed-parallax renderer and shared fullscreen vertex shader."
+        "Authenticated live signed-parallax renderer, soft-edge prepass and shared fullscreen vertex shader."
     ),
     specs=(
         PARALLAX_V2_LIVE_RENDERER,
         SBS_REPROJECTION_VERTEX,
+        SBS_SOFT_EDGE,
     ),
     root="",
-    pinned_source_closure_sha256="7ddb27811584c33b2be4c5dc43b0e03abfc9a818b1c7082c2cde0c10d07e7e21",
+    pinned_source_closure_sha256="754e0ca9a13beed82a0d26cfeba9912e390df242a328386f93d54a79a8caac28",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(
@@ -608,11 +661,21 @@ SBS_FLAT_FALLBACK_GROUP = ClosureGroup(
 PARALLAX_V2_LIVE_DIAGNOSTIC_GROUP = ClosureGroup(
     name="parallax_v2_live_diagnostic",
     description=(
-        "Dump-only live inverse-map and mask renderers."
+        "Diagnostic centre map, mask and offline scene sample locations and weights."
     ),
     specs=(
         PARALLAX_V2_LIVE_MAPPING,
         PARALLAX_V2_LIVE_MASK,
+        PARALLAX_V2_LEFT_TAP,
+        PARALLAX_V2_RIGHT_TAP,
+        PARALLAX_V2_SOFT_TAP,
+        PARALLAX_V2_UPPER_CENTER,
+        PARALLAX_V2_UPPER_LEFT,
+        PARALLAX_V2_UPPER_RIGHT,
+        PARALLAX_V2_LOWER_CENTER,
+        PARALLAX_V2_LOWER_LEFT,
+        PARALLAX_V2_LOWER_RIGHT,
+        PARALLAX_V2_CUBIC_TAP,
     ),
     root="",
     pinned_source_closure_sha256=None,

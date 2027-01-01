@@ -85,6 +85,42 @@ cadence, or the evaluator explicitly authors 30 Hz when it is absent. Neither pa
 or inference speed. These authored stimuli do not recover original video timing or qualify
 long-form temporal behavior.
 
+## Scene colour evidence
+
+Formal runs use evaluator schema 42, harness schema 26 and map shape schema 3.
+`warp_map_<id>.f32` gives the centre coordinates for geometry. For a scene draw,
+`warp_taps_<id>.bin` records the additional samples and reconstruction weights.
+Keep it beside the map, even when every list is empty. The GPU evaluates the same
+sampling functions as the scene draw, outside the measured passes. The evaluator
+checks frame identity, dimensions, counts, order, ranges and file size. A missing
+companion invalidates current evidence. Rerun both sides when changing schemas.
+
+The little-endian header `<4sIIQ10I` holds the magic `TAP2`, packed width, height,
+frame ID and ten record counts. Each `<I3f` record contains the zero-based row-major
+pixel index across the packed eyes, normalized source U and V, and a positive
+weight. Within a list the indices strictly increase.
+
+| Lists | Source samples, in wire order |
+|---|---|
+| 0, 1 | Left and right portions of the centre row |
+| 2 | Soft-edge sample blended last |
+| 3–5 | Upper row centre, left and right portions |
+| 6–8 | Lower row centre, left and right portions |
+| 9 | [Magnified interior reconstruction](../../docs/host-sbs.md#colour-in-magnified-interiors) at the original centre |
+
+Begin with a bilinear sample at the geometric centre. Each contribution in lists
+0, 1 and 3–8 already includes its row and filter weights. Add its weighted
+difference from the original centre. Their combined weight can be at most one.
+At pixels with list 9, blend the centre towards its 4×4 cardinal cubic reconstruction,
+clamped per RGB channel to the central 2×2 range. These pixels cannot also carry
+linear contributions. Apply list 2 to the resulting colour. All samples come from
+the original source. Check the rendered SBS frame for visible texture, highlights
+and edges even when reconstruction passes. Earlier TAP1 evidence omitted the
+two-row filter and cubic reconstruction and cannot qualify these draws.
+
+Use `--results-root <directory>` to put the labelled run on a volume with space
+for these artifacts. The build location and verification stay the same.
+
 ## Near and middle distance comparisons
 
 Start with the shape inside a person or object. Compare depth order and surface relief in the
@@ -127,6 +163,14 @@ Keep the controls intact. Each treatment below produces its own report and `deci
   --label "bonn-$pair-treatment" --report-control "$controlRoot/bonn-$pair-control" `
   --report-allow-executable-diff --clips $bonnClips
 ```
+
+The near/middle report reconstructs each eye separately at the same fractional source
+coordinates. Its disparity panels share a scale across versions and frames. The relief
+panels use a fixed directional light and 4× slope gain. Blue excludes missing matches
+and, for relief, any derivative lacking shared neighbours. The panels describe the
+final UV lookup before colour reconstruction. They cannot show a line introduced by
+colour filtering. Inspect the rendered eyes alongside them. Numeric gates retain their
+original sample assignment so archived results remain comparable.
 
 Read `near_mid_order_pct` (higher) and `near_mid_relief_error_pct` (lower) together. A strong
 silhouette can hide a flat face. Check whether the absolute relief (`near_mid_relief_pct`)
@@ -253,7 +297,7 @@ Request formation, bounded nonblocking completion receipts, known actual-owner l
 depth formula, renderer and GPU trace are the same production code, so the offline path does not
 maintain a second infer/reuse state machine.
 The runner uses private replay harness schemas 34 (force control) and 33 (conditional treatment),
-plus metadata schema 5, leaving formal `run_eval.py` schema 24 and its baseline evidence untouched.
+plus metadata schema 5. Formal runs use the separate harness schema 26.
 Formal old-code/new-code reports use `--report-allow-executable-diff` (or the report launcher's
 `--allow-executable-diff`) for the binary and HLSL difference. Each run still authenticates its source,
 model/preprocess identity, scored artifacts and numeric remeasurement under the same metric, label

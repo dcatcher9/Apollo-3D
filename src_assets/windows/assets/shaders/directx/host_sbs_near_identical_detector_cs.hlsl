@@ -59,7 +59,7 @@ uint NearIdenticalTileAxisGroups(uint dimension) {
 
 groupshared uint4 NearIdenticalResolvePrimary[NEAR_IDENTICAL_RESOLVE_THREADS];
 groupshared uint NearIdenticalResolveFlags[NEAR_IDENTICAL_RESOLVE_THREADS];
-groupshared uint NearIdenticalResolveContrast[NEAR_IDENTICAL_RESOLVE_THREADS];
+groupshared uint2 NearIdenticalResolveChanges[NEAR_IDENTICAL_RESOLVE_THREADS];
 
 bool NearIdenticalOwnerIsNewer() {
     return near_identical_current_frame_high > near_identical_baseline_frame_high ||
@@ -242,7 +242,7 @@ bool NearIdenticalDepthConstantsValid() {
 void resolve_main(uint3 group_thread : SV_GroupThreadID) {
     uint linear_thread = group_thread.x;
     uint4 primary = 0u;
-    uint contrast = 0u;
+    uint2 changes = 0u;
     uint tile_buffer_count = 0u;
     uint tile_buffer_stride = 0u;
     NearIdenticalTileInput.GetDimensions(tile_buffer_count, tile_buffer_stride);
@@ -273,7 +273,7 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
         bool tile_well_formed =
             tile.admitted <= NEAR_IDENTICAL_TILE_THREADS &&
             tile.medium_changed <= tile.admitted &&
-            tile.strong_changed <= tile.admitted &&
+            tile.strong_changed <= tile.medium_changed &&
             tile.nonfinite <= tile.admitted;
         if (!tile_well_formed) {
             resolve_flags |= NEAR_IDENTICAL_RESOLVE_FLAG_MALFORMED;
@@ -284,12 +284,16 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
             }
             // Count strong changes across the picture, discounting isolated speckles per
             // tile. A thin moving edge can cross many tiles without filling any one tile.
-            contrast += tile.strong_changed - min(tile.strong_changed, 4u);
+            changes.x += tile.strong_changed - min(tile.strong_changed, 4u);
+            // A moving surface can stay below the strong threshold everywhere.
+            // Accumulate medium changes above 1/4 occupancy in quarter-texel units.
+            uint medium4 = 4u * tile.medium_changed;
+            changes.y += medium4 - min(medium4, tile.admitted);
         }
     }
     NearIdenticalResolvePrimary[linear_thread] = primary;
     NearIdenticalResolveFlags[linear_thread] = resolve_flags;
-    NearIdenticalResolveContrast[linear_thread] = contrast;
+    NearIdenticalResolveChanges[linear_thread] = changes;
     GroupMemoryBarrierWithGroupSync();
     [unroll]
     for (uint stride = NEAR_IDENTICAL_RESOLVE_THREADS / 2u;
@@ -300,8 +304,8 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
                 NearIdenticalResolvePrimary[linear_thread + stride];
             NearIdenticalResolveFlags[linear_thread] |=
                 NearIdenticalResolveFlags[linear_thread + stride];
-            NearIdenticalResolveContrast[linear_thread] +=
-                NearIdenticalResolveContrast[linear_thread + stride];
+            NearIdenticalResolveChanges[linear_thread] +=
+                NearIdenticalResolveChanges[linear_thread + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -376,9 +380,13 @@ void resolve_main(uint3 group_thread : SV_GroupThreadID) {
              NEAR_IDENTICAL_RESOLVE_FLAG_LOCAL_VETO) == 0u;
         // Measure contrast against changed pixels, not the entire frame. Allow a small
         // absolute remainder and the same 1:4 strong/medium ratio as the global limits.
-        bool contrast_quiet = NearIdenticalResolveContrast[0] * 4u <=
+        bool contrast_quiet = NearIdenticalResolveChanges[0].x * 4u <=
             NearIdenticalResolvePrimary[0].y + 64u;
-        uint proposal = all_finite && global_quiet && supported_tiles_quiet && contrast_quiet ?
+        // Allow 1/1024 of active content, with a 64-texel floor on small grids.
+        bool local_medium_quiet = NearIdenticalResolveChanges[0].y <=
+            max(4u * 64u, expected_admitted / 256u);
+        uint proposal = all_finite && global_quiet && supported_tiles_quiet &&
+            contrast_quiet && local_medium_quiet ?
             NEAR_IDENTICAL_DECISION_REUSE : NEAR_IDENTICAL_DECISION_INFER;
         // Publish the 32-byte proposal as two naturally aligned vectors, with the tag lane zero.
         // This is also the exact pair of 128-bit records consumed by the CUDA bridge.

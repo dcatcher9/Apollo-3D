@@ -792,7 +792,7 @@ namespace platf::sbs_debug {
         artifacts[actual_draw_artifacts[i]] = entry;
       }
       nlohmann::json metadata {
-        {"schema", 4u}, {"diagnostic_only", true}, {"captured", e.captured},
+        {"schema", 5u}, {"diagnostic_only", true}, {"captured", e.captured},
         {"unavailable_reason", e.unavailable_reason},
         {"observation_point", "PSGet bindings inside the recorder immediately before Draw and cleanup"},
         {"snapshot_order", "same immediate-context conversion; copies precede terminal dump event and next live reuse"},
@@ -810,6 +810,11 @@ namespace platf::sbs_debug {
         {"analysis_source_rect_layout", "left,top,width,height in full-source native pixels"},
         {"artifacts", entries},
       };
+      metadata["soft_edges"] = e.captured ? nlohmann::json {
+        {"t12_bound", e.edge_bound}, {"width", e.edge_width}, {"height", e.edge_height},
+        {"mip_levels", e.edge_mip_levels},
+        {"white_nits", e.edge_bound && e.edge_white_nits > 0.0f ? nlohmann::json(e.edge_white_nits) : nlohmann::json(nullptr)}
+      } : nlohmann::json(nullptr);
       if (e.game_layers) {
         metadata["binding_roles"] = {
           {"split_t1", "actual_draw_M.u32"}, {"split_t0", "game_original.bin"},
@@ -828,6 +833,8 @@ namespace platf::sbs_debug {
               "Premultiplied text on black. The native binary preserves alpha.");
         }
       }
+      metadata["binding_roles"]["pixel_b2"] = "actual_geometry_constants.u32";
+      metadata["binding_roles"]["pixel_b3"] = "actual_subtitle_constants.u32";
       if (e.focus_requested || e.program == "focus-v2") {
         metadata["focus"] = focus_evidence(job, dir, artifacts);
         if (e.program == "focus-v2") {
@@ -1423,8 +1430,8 @@ namespace platf::sbs_debug {
         static_cast<float>(region.right) / static_cast<float>(region.source_width) -
           static_cast<float>(region.left) / static_cast<float>(region.source_width) :
         1.0f;
-      return {
-        {"schema", 5},
+      nlohmann::json document = {
+        {"schema", 6},
         {"capture", "same matched source/color/model/depth/render frame as the parent Dump 3D package"},
         {"role", "authoritative analysis-domain placement and live-render embedding contract"},
         {"matched_frame_id", completed.matched_frame_id},
@@ -1475,9 +1482,16 @@ namespace platf::sbs_debug {
           {"inside_inference_rect", "no taper"},
           {"outside", outside},
           {"source_sampling", "full matched source; never clamp to inference rectangle"},
-          {"inverse_iterations", 13},
+          {"inverse_iterations", 14},
         }},
       };
+      if (completed.video_picture_uv[2] > completed.video_picture_uv[0]) {
+        auto &renderer = document["renderer"];
+        renderer["video_picture_uv"] = completed.video_picture_uv;
+        renderer["inside_inference_rect"] = "bounded video samples";
+        renderer["source_sampling"] = "video texel centres with four-tap projected video coverage over the stationary desktop";
+      }
+      return document;
     }
 
     std::string timestamp_string() {

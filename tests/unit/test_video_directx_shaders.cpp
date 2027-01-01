@@ -183,11 +183,12 @@ TEST(DirectxShaderTest, ProductionV2ShadersArePermanentPrewarmSet) {
     cache::parallax_v2_p010_y_renderer
   );
   ASSERT_TRUE(p010_y_shader);
-  EXPECT_EQ(cache::parallax_v2_live_renderer_specs.size(), 2u);
+  EXPECT_EQ(cache::parallax_v2_live_renderer_specs.size(), 3u);
   EXPECT_EQ(cache::parallax_v2_p010_y_specs.size(), 1u);
   EXPECT_EQ(cache::near_identical_detector_specs.size(), 2u);
   EXPECT_EQ(cache::sbs_flat_fallback_specs.size(), 2u);
-  EXPECT_EQ(cache::parallax_v2_live_diagnostic_specs.size(), 2u);
+  // Mapping, mask and ten TAP2 entry points stay out of the live prewarm set.
+  EXPECT_EQ(cache::parallax_v2_live_diagnostic_specs.size(), 12u);
 }
 
 TEST(DirectxShaderTest, LoadsPackagedProductionShadersWithoutRuntimeCompilation) {
@@ -377,7 +378,13 @@ TEST(DirectxShaderTest, PersistentHostSbsCacheSurvivesProcessEquivalentRoots) {
   const auto temporary_root =
     std::filesystem::temp_directory_path() /
     ("apollo-host-sbs-shader-cache-test-" + unique);
-  const auto cache_directory = temporary_root / "cache";
+  // Reproduce a long profile directory regardless of the test runner's TEMP.
+  // A 64-digit key and .dxbc still fit, but appending a writer suffix does not.
+  auto cache_directory = temporary_root / "cache";
+  constexpr std::size_t directory_length = 254u - 1u - 64u - 5u;
+  if (cache_directory.native().size() < directory_length) {
+    cache_directory += std::string(directory_length - cache_directory.native().size(), 'x');
+  }
 
   struct cleanup_t {
     std::filesystem::path root;

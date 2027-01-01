@@ -9,15 +9,7 @@ cbuffer color_matrix_cbuffer : register(b0) {
     float2 range_uv;
 };
 
-// The VS consumes the first two words as its subsample offset. Source extent enables exact,
-// unrotated 1:1 texel filtering. A nonzero eye width additionally isolates a packed Host-SBS pair.
-cbuffer chroma_sampling_cbuffer : register(b2) {
-    float2 chroma_subsample_offset;
-    uint chroma_source_width;
-    uint chroma_source_height;
-    uint packed_eye_width;
-    uint3 chroma_sampling_padding;
-};
+#include "include/convert_yuv420_sampling.hlsl"
 
 float3 LoadChromaTexel(int2 position, int left, int right)
 {

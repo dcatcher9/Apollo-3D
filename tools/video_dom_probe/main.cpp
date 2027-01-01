@@ -8,6 +8,7 @@
 #include "tools/video_dom_probe/ia2_minimal.h"
 #include "tools/video_dom_probe/probe_logic.h"
 #include "tools/video_dom_probe/extension_receiver.h"
+#include "src/platform/windows/picture_visibility.h"
 
 #include <algorithm>
 #include <array>
@@ -45,8 +46,6 @@ namespace {
   constexpr auto maximum_scan_work_time = 15s;
   constexpr auto scan_service_interval = 100ms;
   constexpr auto machine_heartbeat_interval = 1s;
-  constexpr auto periodic_full_scan_interval = 15s;
-  constexpr auto event_full_scan_min_interval = 3s;
   // How long a selection dropped for a foreground or geometry change is kept to be staged again.
   constexpr auto remembered_selection_lifetime = 10min;
   constexpr std::size_t maximum_remembered_selections = 4;
@@ -314,6 +313,31 @@ namespace {
     return SUCCEEDED(cloak_status) && cloaked == 0;
   }
 
+  // Only the helper's message thread reads or updates this hint. It chooses
+  // which browser to query, never supplies geometry to a new observation.
+  struct browser_owner_t {
+    HWND window {};
+    DWORD pid {};
+    RECT video {};
+    std::chrono::steady_clock::time_point expires {};
+  };
+  browser_owner_t browser_owner;
+
+  [[nodiscard]] HWND browser_root() {
+    if (browser_owner.window) {
+      DWORD pid = 0;
+      const auto window = browser_owner.window;
+      if (std::chrono::steady_clock::now() < browser_owner.expires &&
+          GetWindowThreadProcessId(window, &pid) && pid == browser_owner.pid &&
+          GetAncestor(window, GA_ROOT) == window && window_available(window)) {
+        return window;
+      }
+      browser_owner = {};
+    }
+    const auto active = GetForegroundWindow();
+    return active ? GetAncestor(active, GA_ROOT) : nullptr;
+  }
+
   [[nodiscard]] bool client_fills_monitor(HWND window, const probe::rect_t &client) {
     const auto monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONULL);
     MONITORINFO info {};
@@ -322,13 +346,12 @@ namespace {
   }
 
   /**
-   * Whether `window` is still the available root foreground window of `process_id`, with the
+   * Whether `window` is still the tracked browser root of `process_id`, with the
    * client rectangle it was observed with. A census and a cached-selection refresh both keep
    * their authority only while this holds.
    */
-  [[nodiscard]] bool foreground_unchanged(HWND window, DWORD process_id, const probe::rect_t &client_rect) {
-    const HWND foreground = GetForegroundWindow();
-    if (!foreground || GetAncestor(foreground, GA_ROOT) != window || !window_available(window)) {
+  [[nodiscard]] bool browser_unchanged(HWND window, DWORD process_id, const probe::rect_t &client_rect) {
+    if (!window || GetAncestor(window, GA_ROOT) != window || !window_available(window)) {
       return false;
     }
     DWORD current_process_id = 0;
@@ -540,14 +563,13 @@ namespace {
     const auto started = std::chrono::steady_clock::now();
     scan_result_t result;
 
-    HWND foreground = GetForegroundWindow();
+    HWND foreground = browser_root();
     if (!foreground) {
       result.elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - started
       );
       return result;
     }
-    foreground = GetAncestor(foreground, GA_ROOT);
     result.window = foreground;
     result.process_name = process_name_for_window(foreground, result.process_id);
     if (!supported_browser(result.process_name)) {
@@ -601,7 +623,7 @@ namespace {
     auto last_message_check = started;
     const auto foreground_current = [&]() {
       pump_messages();
-      if (foreground_change_generation.load(std::memory_order_relaxed) != initial_foreground_generation || !foreground_unchanged(foreground, result.process_id, result.client_rect) || client_fills_monitor(foreground, result.client_rect) != result.client_fills_monitor) {
+      if (foreground_change_generation.load(std::memory_order_relaxed) != initial_foreground_generation || browser_root() != foreground || !browser_unchanged(foreground, result.process_id, result.client_rect) || client_fills_monitor(foreground, result.client_rect) != result.client_fills_monitor) {
         foreground_changed = true;
         aborted = true;
         return false;
@@ -635,7 +657,7 @@ namespace {
       }
       // This runs on the scanning thread: a blocked cross-process COM call also blocks
       // heartbeats, so the host's existing watchdog can still terminate a hung helper.
-      if (!foreground_current() || !service(foreground_current)) {
+      if (!foreground_current() || !service(foreground_current, result.candidates)) {
         result.stopped = "foreground-or-service";
         complete = false;
         aborted = true;
@@ -1044,7 +1066,7 @@ namespace {
     }
     DWORD process_id_after = 0;
     const auto process_name_after = process_name_for_window(foreground, process_id_after);
-    if (foreground_changed || !foreground_unchanged(foreground, result.process_id, result.client_rect) || process_name_after != result.process_name || client_fills_monitor(foreground, result.client_rect) != result.client_fills_monitor) {
+    if (foreground_changed || browser_root() != foreground || !browser_unchanged(foreground, result.process_id, result.client_rect) || process_name_after != result.process_name || client_fills_monitor(foreground, result.client_rect) != result.client_fills_monitor) {
       result.status = scan_status_e::foreground_changed;
       result.candidates.clear();
     } else if (!complete) {
@@ -1179,8 +1201,10 @@ namespace {
     if (!candidate.accessible || !candidate.document_accessible || !authority_rect) {
       return std::nullopt;
     }
+    auto path = candidate.path;
+    path.sole_windowed_player = selection.reason == probe::selection_reason_e::single;
     return cached_selection_t {
-      .path = candidate.path,
+      .path = std::move(path),
       .phase = phase,
       .window = result.window,
       .process_id = result.process_id,
@@ -1210,7 +1234,7 @@ namespace {
       if (events.invalidate_semantic_state) {
         return false;
       }
-      return foreground_unchanged(cached.window, cached.process_id, cached.client_rect) &&
+      return browser_root() == cached.window && browser_unchanged(cached.window, cached.process_id, cached.client_rect) &&
              (!cached.fullscreen || !cached.client_fills_monitor || client_fills_monitor(cached.window, cached.client_rect));
     };
     if (!foreground_current()) {
@@ -1286,7 +1310,7 @@ namespace {
     std::ostringstream output;
     output << reinterpret_cast<std::uintptr_t>(result.window) << ':'
            << result.process_id << ':' << rect_string(result.client_rect) << ':'
-           << static_cast<int>(selection.reason) << ':';
+           << static_cast<int>(probe::semantic_selection_reason(selection.reason)) << ':';
     if (selection.index) {
       const auto &candidate = result.candidates[*selection.index];
       output << candidate.document_unique_id << '@'
@@ -1386,6 +1410,9 @@ namespace {
 
   void invalidate_page(page_event_t event) {
     page_change = event;
+    // Keep only the root to search again when a covered renderer returns.
+    // No old object, rectangle or pending extension report can authorize it.
+    browser_owner.video = {};
     // A page switch also vetoes an in-flight refresh or census, even on A -> B -> A.
     foreground_change_generation.fetch_add(1, std::memory_order_relaxed);
   }
@@ -1400,6 +1427,20 @@ namespace {
     DWORD time
   ) {
     if (event == EVENT_SYSTEM_FOREGROUND) {
+      // A different application taking focus does not change the active
+      // document. Keep querying it even through temporary coverage; the host
+      // independently gates every crop on current Z order. A covering browser
+      // can itself become the subject of a new accessibility census.
+      const auto owner = browser_root();
+      if (browser_owner.window) {
+        DWORD pid = 0;
+        if (!window || owner == window ||
+            platf::picture_visibility::uncovered(owner, browser_owner.video, nullptr, browser_owner.video) ||
+            !supported_browser(process_name_for_window(window, pid))) {
+          return;
+        }
+        browser_owner = {};
+      }
       foreground_change_generation.fetch_add(1, std::memory_order_relaxed);
       object_change_generation.fetch_add(1, std::memory_order_relaxed);
       return;
@@ -1424,7 +1465,7 @@ namespace {
         wchar_t name[64] {};
         GetClassNameW(window, name, 64);
         const auto kind = probe::page_event_e::renderer_hidden;
-        const bool active = GetForegroundWindow() == monitored && !IsIconic(monitored);
+        const bool active = browser_root() == monitored && !IsIconic(monitored);
         if (probe::changes_page(kind, active, window == monitored, name)) {
           invalidate_page({monitored, child, time, kind});
         }
@@ -1442,7 +1483,7 @@ namespace {
       DispatchMessageW(&message);
     }
     const auto selection = std::exchange(pending_selection, std::nullopt);
-    if (!selection || page_change || selection->root != GetForegroundWindow()) {
+    if (!selection || page_change || selection->root != browser_root()) {
       return;
     }
     IAccessible *raw = nullptr;
@@ -1452,7 +1493,7 @@ namespace {
     VARIANT role {};
     if (status == S_OK && target && target->get_accRole(child, &role) == S_OK &&
         role.vt == VT_I4 && role.lVal == ROLE_SYSTEM_PAGETAB &&
-        probe::changes_page(selection->kind, selection->root == GetForegroundWindow(), true, {})) {
+        probe::changes_page(selection->kind, selection->root == browser_root(), true, {})) {
       invalidate_page(*selection);
     }
     VariantClear(&role);
@@ -1499,7 +1540,7 @@ namespace {
           << "Machine mode stages a unique selection from one complete census and authorizes it "
              "only after an exact cached-object refresh on the next tick.\n"
           << "Human diagnostics retain the two-scan semantic display filter.\n"
-          << "--machine emits SUNSHINE_VIDEO_DOM_V1/V2 TSV records and diagnostic notes on stdout.\n"
+          << "--machine emits SUNSHINE_VIDEO_DOM_V1/V3/V4 TSV records and diagnostic notes on stdout.\n"
           << "--trace adds one line per census on stderr: how it ended, and the source line of each failed step.\n";
         return std::nullopt;
       } else {
@@ -1535,6 +1576,9 @@ namespace {
     probe::rect_t rect {};
     long media_id = -1;
     std::string_view media_cause {};
+    probe::rect_t browser_client {};
+    bool clipped {};
+    probe::rect_t picture {};
 
     [[nodiscard]] bool operator==(const machine_record_t &) const = default;
   };
@@ -1574,6 +1618,30 @@ namespace {
 
   // Native reports contain no trusted screen origin. Resolve the visible
   // renderer under the current physical browser client on every poll.
+  [[nodiscard]] std::optional<probe::extension::selected_t> select_extension_player(
+      const probe::extension::packet_t &packet, const probe::rect_t &client,
+      probe::extension::selection_detail_t &detail) {
+    const auto window = reinterpret_cast<HWND>(packet.window);
+    const bool full_monitor = client_fills_monitor(window, client);
+    const auto viewport = probe::extension::fullscreen_viewport(packet, client, full_monitor) ?
+                            std::optional {client} : probe::extension::renderer_viewport(window, client, packet);
+    if (!viewport || !probe::rect_contains_with_tolerance(client, *viewport, 1)) {
+      detail.reason = "viewport-mismatch";
+      detail.viewport = {0, 0, packet.width, packet.height};
+      detail.client = client;
+      return {};
+    }
+    return probe::extension::select(packet, client, *viewport, full_monitor, &detail);
+  }
+
+  [[nodiscard]] bool can_take_over(const probe::extension::packet_t &packet) {
+    const auto window = reinterpret_cast<HWND>(packet.window);
+    const auto client = foreground_client_rect(window);
+    probe::extension::selection_detail_t detail;
+    return client && IsWindowVisible(window) && !IsIconic(window) &&
+           select_extension_player(packet, *client, detail).has_value();
+  }
+
   [[nodiscard]] std::optional<machine_record_t> extension_record(probe::extension::selection_detail_t &detail) {
     if (!extension.fresh()) return {};
     const auto packet = extension.packet;
@@ -1585,17 +1653,8 @@ namespace {
       detail.reason = "browser-window-unavailable";
       return {};
     }
-    const bool full_monitor = client_fills_monitor(window, *client);
-    const auto viewport = probe::extension::fullscreen_viewport(packet, *client, full_monitor) ?
-                            std::optional {*client} : probe::extension::renderer_viewport(window, *client, packet);
-    if (!viewport || !probe::rect_contains_with_tolerance(*client, *viewport, 1)) {
-      detail.reason = "viewport-mismatch";
-      detail.viewport = {0, 0, packet.width, packet.height};
-      detail.client = *client;
-      return {};
-    }
-    const auto selected = probe::extension::select(packet, *client, *viewport, full_monitor, &detail);
-    if (!foreground_unchanged(window, pid, *client) || !extension.fresh()) {
+    const auto selected = select_extension_player(packet, *client, detail);
+    if (!browser_unchanged(window, pid, *client) || !extension.fresh()) {
       detail.reason = "foreground-transition";
       return {};
     }
@@ -1611,7 +1670,10 @@ namespace {
       .video_unique_id = selected->id,
       .rect = selected->rect,
       .media_id = selected->media_id,
-      .media_cause = selected->cause
+      .media_cause = selected->cause,
+      .browser_client = *client,
+      .clipped = selected->clipped,
+      .picture = selected->picture
     };
   }
 
@@ -1658,6 +1720,9 @@ namespace {
       .document_unique_id = candidate.document_unique_id,
       .video_unique_id = candidate.geometry.unique_id,
       .rect = *authority_rect,
+      .browser_client = result.client_rect,
+      .clipped = result.selection.reason != probe::selection_reason_e::fullscreen &&
+                 !probe::rect_contains_with_tolerance(*authority_rect, candidate.geometry.element_rect, 1),
     };
   }
 
@@ -1671,6 +1736,8 @@ namespace {
       .document_unique_id = cached.document_unique_id,
       .video_unique_id = cached.video_unique_id,
       .rect = cached.visible_rect,
+      .browser_client = cached.client_rect,
+      .clipped = !cached.fullscreen && !probe::rect_contains_with_tolerance(cached.visible_rect, cached.element_rect, 1),
     };
   }
 
@@ -1729,7 +1796,9 @@ namespace {
   }
 
   void print_machine_record(std::uint64_t sequence, const machine_record_t &record) {
-    std::cout << (record.media_id >= 0 ? "SUNSHINE_VIDEO_DOM_V2\t" : "SUNSHINE_VIDEO_DOM_V1\t") << sequence
+    const bool with_picture = probe::rect_valid(record.picture);
+    std::cout << (with_picture ? "SUNSHINE_VIDEO_DOM_V4\t" :
+                  record.window ? "SUNSHINE_VIDEO_DOM_V3\t" : "SUNSHINE_VIDEO_DOM_V1\t") << sequence
               << '\t' << record.status
               << '\t' << record.window
               << '\t' << record.process_id
@@ -1739,7 +1808,17 @@ namespace {
               << '\t' << record.rect.top
               << '\t' << record.rect.right
               << '\t' << record.rect.bottom;
-    if (record.media_id >= 0) std::cout << '\t' << record.media_id;
+    if (record.window) {
+      const auto &client = record.browser_client;
+      if (record.media_id >= 0) std::cout << '\t' << record.media_id;
+      else std::cout << "\tia2";
+      std::cout << '\t' << client.left << '\t' << client.top
+                << '\t' << client.right << '\t' << client.bottom << '\t' << (record.clipped ? 1 : 0);
+      if (with_picture) {
+        std::cout << '\t' << record.picture.left << '\t' << record.picture.top
+                  << '\t' << record.picture.right << '\t' << record.picture.bottom;
+      }
+    }
     std::cout << '\n' << std::flush;
   }
 
@@ -1754,7 +1833,7 @@ namespace {
     auto last_report = std::chrono::steady_clock::time_point {};
     do {
       pump_messages();
-      auto result = scan_foreground([](const auto &) { return true; });
+      auto result = scan_foreground([](const auto &, const auto &) { return true; });
       const auto tentative_selection = select_video(result);
       if (result.status == scan_status_e::warming_up && result.extended_properties_ready) {
         const auto current_semantics = semantic_fingerprint(result, tentative_selection);
@@ -1827,6 +1906,45 @@ namespace {
     return candidate;
   }
 
+  [[nodiscard]] std::optional<observed_candidate_t> read_live_player(
+    IAccessible *document_object, LONG document_id, IAccessible *video_object, LONG video_id,
+    const probe::rect_t &client
+  ) {
+    const auto document = snapshot_accessible(document_object, document_id, true, false);
+    const auto video = snapshot_accessible(video_object, video_id, false, true);
+    if (!document || !video) return std::nullopt;
+    const document_context_t context {
+      .unique_id = document->unique_id,
+      .rect = document->rect,
+      .state_available = true,  // snapshot_accessible() accepts no other.
+      .accessible = document_object,
+    };
+    return observe_candidate(video_object, video->unique_id, video->state, video->rect, context, client);
+  }
+
+  // A checkpoint can verify a player after the walk already passed it. Read
+  // that candidate again from the census handles before ranking every player.
+  void resample_censused_player(scan_result_t &result, const cached_selection_t &verified) {
+    if (verified.phase != probe::cached_selection_phase_e::established || verified.fullscreen ||
+        verified.window != result.window || verified.process_id != result.process_id ||
+        verified.client_rect != result.client_rect) return;
+    for (auto &candidate : result.candidates) {
+      if (!probe::needs_player_resample(candidate.geometry, candidate.document_unique_id,
+                                       verified.document_unique_id, verified.video_unique_id,
+                                       verified.element_rect, verified.visible_rect)) continue;
+      auto live = read_live_player(candidate.document_accessible.get(), candidate.document_unique_id,
+                                   candidate.accessible.get(), candidate.geometry.unique_id, result.client_rect);
+      if (!live) return;
+      if (browser_root() != result.window || !browser_unchanged(result.window, result.process_id, result.client_rect)) {
+        result.status = scan_status_e::foreground_changed;
+        return;
+      }
+      live->path = std::move(candidate.path);
+      candidate = std::move(*live);
+      return;
+    }
+  }
+
   // The window the helper had a video in is in front again, or was moved or resized, and its page
   // is most likely the one it was. The retained document and video objects are asked again: if
   // they are the same available objects, the selection is staged from them as a census stages
@@ -1834,8 +1952,7 @@ namespace {
   // the next tick's exact refresh, and the caller has a census follow at once as its audit, which
   // revokes it if the page has since gained a second video.
   [[nodiscard]] std::optional<cached_selection_t> restage_remembered_selection(const cached_selection_t &old) {
-    const HWND foreground = GetForegroundWindow();
-    if (!foreground || GetAncestor(foreground, GA_ROOT) != old.window || !window_available(old.window)) {
+    if (browser_root() != old.window || !window_available(old.window)) {
       return std::nullopt;
     }
     DWORD process_id = 0;
@@ -1844,9 +1961,9 @@ namespace {
     if (process_id != old.process_id || !client) {
       return std::nullopt;
     }
-    const auto document = snapshot_accessible(old.document_accessible.get(), old.document_unique_id, true, false);
-    const auto video = snapshot_accessible(old.accessible.get(), old.video_unique_id, false, true);
-    if (!document || !video) {
+    auto player = read_live_player(old.document_accessible.get(), old.document_unique_id,
+                                   old.accessible.get(), old.video_unique_id, *client);
+    if (!player) {
       return std::nullopt;
     }
     scan_result_t result;
@@ -1856,15 +1973,7 @@ namespace {
     result.process_id = process_id;
     result.client_rect = *client;
     result.client_fills_monitor = client_fills_monitor(old.window, *client);
-    const document_context_t context {
-      .unique_id = document->unique_id,
-      .rect = document->rect,
-      .state_available = true,  // snapshot_accessible() accepts no other.
-      .accessible = old.document_accessible.get(),
-    };
-    result.candidates.push_back(observe_candidate(
-      old.accessible.get(), video->unique_id, video->state, video->rect, context, result.client_rect
-    ));
+    result.candidates.push_back(std::move(*player));
     const auto selection = select_video(result);
     auto staged = cache_complete_ready_selection(
       result,
@@ -1905,12 +2014,12 @@ namespace {
 
   [[nodiscard]] std::optional<cached_selection_t> stage_known_video(
     const probe::tab_history_t &history, HWND window, LONG outgoing, std::uint64_t generation,
-    const cached_selection_t *required = nullptr
+    const cached_selection_t *required = nullptr, const probe::scroll_lookup_t *scroll = nullptr
   ) {
     DWORD pid = 0;
     GetWindowThreadProcessId(window, &pid);
     const auto client = foreground_client_rect(window);
-    if (!client || !pid || GetForegroundWindow() != window || !window_available(window)) {
+    if (!client || !pid || browser_root() != window || !window_available(window)) {
       return std::nullopt;
     }
     const auto start = std::chrono::steady_clock::now();
@@ -1920,8 +2029,7 @@ namespace {
              std::chrono::steady_clock::now() - start < 50ms;
     };
     std::optional<cached_selection_t> staged;
-    history.find(reinterpret_cast<std::uintptr_t>(window), pid, outgoing, *client,
-                 start - remembered_selection_lifetime, [&](const probe::tab_hint_t &hint) {
+    const auto try_path = [&](const probe::tab_hint_t &hint) {
       // A broken COM handle during a same-page load may be reopened only
       // for the precise player that was established before the interruption.
       if (required && (required->process_id != pid ||
@@ -1965,9 +2073,14 @@ namespace {
       live.accessible = std::move(node);
       live.path = hint.path;
       auto candidate = restage_remembered_selection(live);
-      if (!candidate || !hint.matches(candidate->document_unique_id, candidate->video_unique_id,
-                                      candidate->client_rect, candidate->visible_rect, candidate->fullscreen) ||
-          !current()) {
+      // A scroll lookup has no old viewport. Both IDs and the fresh client
+      // still have to match, and the next tick must read these bounds again.
+      if (!candidate || !current()) return false;
+      const auto matches = [&](const auto &lookup) {
+        return lookup.matches(candidate->document_unique_id, candidate->video_unique_id, candidate->client_rect,
+                              candidate->visible_rect, candidate->fullscreen);
+      };
+      if (scroll ? !matches(*scroll) : !matches(hint)) {
         return false;
       }
       // Only a same-page recovery has continuity with the previous player.
@@ -1977,12 +2090,18 @@ namespace {
       }
       staged = std::move(candidate);
       return true;
-    });
+    };
+    const auto handle = reinterpret_cast<std::uintptr_t>(window);
+    if (scroll) {
+      if (scroll->same_root(handle, pid, *client)) try_path(scroll->hint);
+    } else {
+      history.find(handle, pid, outgoing, *client, start - remembered_selection_lifetime, try_path);
+    }
     return staged;
   }
 
   int run_machine(const options_t &options) {
-    if (!extension.start(foreground_change_generation)) {
+    if (!extension.start(foreground_change_generation, can_take_over)) {
       print_machine_note("extension receiver unavailable, using accessibility");
     }
     bool extension_active = false;
@@ -1991,6 +2110,7 @@ namespace {
     bool reported_extension_miss = false;
     std::optional<cached_selection_t> cached;
     probe::tab_history_t tab_history;
+    probe::scroll_lookup_t scroll_lookup;
     LONG last_published_document = 0;
     std::optional<DWORD> tab_switch_time;
     std::optional<probe::player_retry_t> staged_retry;
@@ -2039,6 +2159,7 @@ namespace {
     auto last_note = std::chrono::steady_clock::time_point {};
     auto next_full_scan = std::chrono::steady_clock::now();
     auto last_full_scan = std::chrono::steady_clock::time_point {};
+    probe::census_schedule_t scan_schedule;
     auto observed_foreground_generation = foreground_change_generation.load(
       std::memory_order_relaxed
     );
@@ -2053,6 +2174,28 @@ namespace {
       }
       const auto now = std::chrono::steady_clock::now();
       current = record;
+      if (record.window && record.process_id && record.video_unique_id) {
+        const auto &r = record.rect;
+        browser_owner = {reinterpret_cast<HWND>(record.window), record.process_id,
+                         {r.left, r.top, r.right, r.bottom}, now + 2500ms};
+      } else if (record.status == "no-video" &&
+                 scroll_lookup.active(foreground_change_generation.load(std::memory_order_relaxed), now)) {
+        // Keep querying this unfocused browser without retaining any rectangle.
+        // Repeated empty reports cannot extend the original lookup deadline.
+        browser_owner = {reinterpret_cast<HWND>(scroll_lookup.hint.window), scroll_lookup.hint.process, {}, scroll_lookup.expires};
+      } else if (record.status == "no-video" || record.status == "ambiguous" ||
+                 record.status == "unavailable" || record.status == "unsupported") {
+        browser_owner = {};
+      }
+      // A full audit can discover competing players without changing the
+      // emitted winner. Update its path and ranking even on a quiet heartbeat.
+      if (current.document_unique_id && cached && cached->phase == probe::cached_selection_phase_e::established &&
+          !cached->path.children.empty()) {
+        tab_history.remember({
+          current.window, current.process_id, current.document_unique_id, current.video_unique_id,
+          cached->client_rect, current.rect, cached->fullscreen, std::move(cached->path), now
+        });
+      }
       if (force || current != last_emitted ||
           now - last_emit >= machine_heartbeat_interval) {
         print_machine_record(++sequence, current);
@@ -2069,12 +2212,6 @@ namespace {
             print_machine_note("returning tab verified event_age_ms=" + std::to_string(GetTickCount() - *tab_switch_time));
             tab_switch_time.reset();
           }
-          if (!cached->path.children.empty()) {
-            tab_history.remember({
-              current.window, current.process_id, current.document_unique_id, current.video_unique_id,
-              cached->client_rect, current.rect, cached->fullscreen, std::move(cached->path), now
-            });
-          }
         }
         last_emitted = current;
         last_emit = now;
@@ -2087,12 +2224,11 @@ namespace {
       }
     };
     // Stages the selection remembered for the window in front again, without a census.
-    const auto stage_remembered = [&](bool during_census = false) {
+    const auto stage_remembered = [&](const std::vector<observed_candidate_t> *during_census = nullptr) {
       std::erase_if(remembered, [](const remembered_t &entry) {
         return std::chrono::steady_clock::now() - entry.at > remembered_selection_lifetime;
       });
-      const HWND foreground = GetForegroundWindow();
-      const HWND root = foreground ? GetAncestor(foreground, GA_ROOT) : nullptr;
+      const HWND root = browser_root();
       const auto entry = std::find_if(remembered.begin(), remembered.end(), [&](const remembered_t &candidate) {
         return candidate.selection.window == root;
       });
@@ -2101,8 +2237,13 @@ namespace {
       }
       const auto generation = foreground_change_generation.load(std::memory_order_relaxed);
       const bool same_page = entry->retry.generation && entry->retry.generation == generation;
-      if (during_census && !same_page) {
-        return false;
+      if (during_census) {
+        if (!same_page) return false;
+        for (const auto &candidate : *during_census) {
+          if (!probe::remembered_selection_survives_census(
+                entry->selection.document_unique_id, entry->selection.video_unique_id,
+                candidate.document_unique_id, candidate.geometry.unique_id)) return false;
+        }
       }
       if (same_page && !entry->retry.begin(generation, std::chrono::steady_clock::now())) {
         remembered.erase(entry);
@@ -2136,6 +2277,25 @@ namespace {
       if (options.trace) {
         std::cerr << "staged again without a census" << std::endl;
       }
+      return true;
+    };
+    const auto stage_scroll_return = [&]() {
+      const auto generation = foreground_change_generation.load(std::memory_order_relaxed);
+      if (cached || !scroll_lookup.hint.window ||
+          !scroll_lookup.due(generation, object_change_generation.load(std::memory_order_relaxed),
+                             std::chrono::steady_clock::now())) {
+        return false;
+      }
+      const auto root = reinterpret_cast<HWND>(scroll_lookup.hint.window);
+      auto staged = stage_known_video(tab_history, root, 0, generation, nullptr, &scroll_lookup);
+      if (!staged || page_change || extension.dirty ||
+          !scroll_lookup.active(foreground_change_generation.load(std::memory_order_relaxed), std::chrono::steady_clock::now())) {
+        return false;
+      }
+      scroll_lookup = {};
+      cached = std::move(staged);
+      next_full_scan = std::chrono::steady_clock::now();
+      print_machine_note("scroll return located, verifying current bounds");
       return true;
     };
     // Process tab changes during the ordinary tick delay. Other WinEvents
@@ -2179,7 +2339,8 @@ namespace {
         }
         viewport_retry_until.reset();
         if (report && !page_change) {
-          if (!extension_active) {
+          scroll_lookup = {};
+          if (!extension_active || monitored_window_value.load(std::memory_order_relaxed) != extension.packet.window) {
             cached.reset();
             staged_retry.reset();
             tab_switch_time.reset();
@@ -2193,7 +2354,7 @@ namespace {
                                    report->video_unique_id == current.video_unique_id;
           if (detail.known_clipped_player) {
             // Keep listening for scroll updates but grant no rectangle or
-            // subtitle permission while the winner is only a thin strip.
+            // subtitle permission for a thin strip, matte or poster.
             if (!extension_active || current.status != "no-video") {
               print_machine_note("extension player outside usable area reason=" + extension_miss_note(detail));
             }
@@ -2207,6 +2368,9 @@ namespace {
                     " document=" + std::to_string(report->document_unique_id) +
                     " player=" + std::to_string(report->video_unique_id) +
                     " cause=" + std::string(report->media_cause) + " status=" + std::string(report->status);
+            if (probe::rect_valid(report->picture)) {
+              note += " picture=" + rect_string(report->picture);
+            }
             if (same_player && loading_since && sent >= *loading_since && report->media_id > 0) {
               note += " loading_ms=" + std::to_string(sent - *loading_since);
             }
@@ -2235,6 +2399,7 @@ namespace {
         if (report && page_change) extension.dirty = true;
       }
       if (const auto change = std::exchange(page_change, std::nullopt)) {
+        scroll_lookup = {};
         // The old document can still answer with valid geometry. Never stage it
         // again from remembered objects, even when the HWND and rectangle match.
         observed_foreground_generation = foreground_generation;
@@ -2262,6 +2427,7 @@ namespace {
         continue;
       }
       if (foreground_generation != observed_foreground_generation) {
+        scroll_lookup = {};
         tab_switch_time.reset();
         observed_foreground_generation = foreground_generation;
         observed_object_generation = object_change_generation.load(
@@ -2276,6 +2442,9 @@ namespace {
         continue;
       }
 
+      if (stage_scroll_return()) {
+        continue;
+      }
       if (!cached && !remembered.empty() && stage_remembered()) {
         publish(invalid_machine_record("warming"));
         if (!staged_retry) {
@@ -2307,7 +2476,7 @@ namespace {
       if (tick_event_policy.request_follow_up_audit) {
         const auto earliest_event_audit =
           last_full_scan.time_since_epoch().count() == 0 ?
-            now : std::max(now, last_full_scan + event_full_scan_min_interval);
+            now : std::max(now, last_full_scan + scan_schedule.on_activity);
         next_full_scan = std::min(next_full_scan, earliest_event_audit);
       }
       if (cached) {
@@ -2352,6 +2521,9 @@ namespace {
         continue;
       }
 
+      // Starting any census consumes the previous activity retry, including
+      // when the new traversal is interrupted or the provider fails.
+      scan_schedule = {};
       const auto foreground_generation_before_scan = foreground_change_generation.load(
         std::memory_order_relaxed
       );
@@ -2362,7 +2534,8 @@ namespace {
       // progress while independently refreshing only existing authority; partial candidates stay
       // private until the complete census and the following tick's exact refresh succeed.
       publish(current, true);
-      auto result = scan_foreground([&](const auto &foreground_current) {
+      bool scroll_return = false;
+      auto result = scan_foreground([&](const auto &foreground_current, const auto &candidates) {
         if (extension.dirty) {
           probe::extension::selection_detail_t detail;
           if (extension_record(detail)) return false;
@@ -2372,9 +2545,21 @@ namespace {
             reported_extension_miss = true;
           }
         }
+        if (scroll_lookup.hint.window) {
+          for (const auto &candidate : candidates) {
+            scroll_lookup.observe_candidate(candidate.document_unique_id, candidate.geometry.unique_id);
+            if (!scroll_lookup.hint.window) break;
+          }
+        }
+        if (stage_scroll_return()) {
+          // The walk started before the player returned. Restart its audit
+          // after the independent exact refresh of the newly opened path.
+          scroll_return = true;
+          return false;
+        }
         return probe::service_census_checkpoint([&]() {
           if (!cached && !remembered.empty()) {
-            stage_remembered(true);
+            stage_remembered(&candidates);
           }
           if (cached) {
             const auto refresh_policy = probe::cached_refresh_policy(
@@ -2392,6 +2577,10 @@ namespace {
           return invalid_machine_record("warming");
         }, foreground_current, [&](const auto &record) { publish(record); });
       }, true);
+      if (scroll_return) continue;
+      if (cached && result.status == scan_status_e::warming_up && result.extended_properties_ready) {
+        resample_censused_player(result, *cached);
+      }
       if (extension.dirty) {
         probe::extension::selection_detail_t detail;
         if (extension_record(detail)) continue;
@@ -2477,6 +2666,10 @@ namespace {
       std::string semantics;
       bool staged_provisional = false;
       if (ready_observation) {
+        if (!result.candidates.empty() || (scroll_lookup.hint.window &&
+            std::find(result.document_ids.begin(), result.document_ids.end(), scroll_lookup.hint.document) == result.document_ids.end())) {
+          scroll_lookup = {};
+        }
         semantics = semantic_fingerprint(result, tentative_selection);
         result.selection = tentative_selection;
         const bool same_established_selection =
@@ -2530,6 +2723,17 @@ namespace {
           forget_window(result.window);
           // A negative page has no outgoing video. A -> no video -> A must
           // still be able to revalidate A from the live browser root.
+          scan_schedule = probe::census_schedule_t::after_negative(
+            tentative_selection.reason, last_published_document, result.document_ids
+          );
+          if (result.candidates.empty() && last_published_document &&
+              std::find(result.document_ids.begin(), result.document_ids.end(), last_published_document) != result.document_ids.end()) {
+            tab_history.find(reinterpret_cast<std::uintptr_t>(result.window), result.process_id, 0,
+                             result.client_rect, last_full_scan - remembered_selection_lifetime, [&](const auto &hint) {
+              return hint.document == last_published_document &&
+                     scroll_lookup.arm(hint, foreground_generation_after_scan, object_generation_before_scan, last_full_scan);
+            });
+          }
           tab_history.forget_documents(reinterpret_cast<std::uintptr_t>(result.window), result.document_ids);
           last_published_document = 0;
         } else {
@@ -2647,11 +2851,11 @@ namespace {
       observed_object_generation = object_generation_after_publish;
       if (staged_provisional || result.status == scan_status_e::ok) {
         provider_retry_used = false;
-        next_full_scan = last_full_scan +
-                         (object_change_observed ? event_full_scan_min_interval :
-                                                   periodic_full_scan_interval);
+        // An event that arrived during the audit has already been consumed
+        // above. Give it the same deadline as an event on a later tick.
+        next_full_scan = last_full_scan + scan_schedule.delay(object_change_observed);
       } else if (retained_cache_after_inconclusive_scan) {
-        next_full_scan = last_full_scan + event_full_scan_min_interval;
+        next_full_scan = last_full_scan + scan_schedule.on_activity;
       } else {
         const auto outcome =
           result.status == scan_status_e::warming_up ?
@@ -2670,12 +2874,7 @@ namespace {
           provider_retry_used = true;
         }
         if (object_change_observed) {
-          retry_delay = std::min(
-            retry_delay,
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-              event_full_scan_min_interval
-            )
-          );
+          retry_delay = std::min(retry_delay, scan_schedule.on_activity);
         }
         next_full_scan = last_full_scan + retry_delay;
       }

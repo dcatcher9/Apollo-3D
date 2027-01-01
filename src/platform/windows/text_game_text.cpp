@@ -33,9 +33,13 @@ namespace platf::dxgi {
     const time_point_t now,
     const foreground_window::rect_t &screen
   ) {
-    // The same foreground rule as the Host path's window region: the game stays the window in
-    // front, with its own picture, while a dialog of its own lies on that picture.
-    return observe(now, screen, foreground_window::sample_picture_root, process_creation_time);
+    // Capture the identity before observe() clears its previous source. Keep
+    // checking process creation time and conversion permission on every poll.
+    return observe(now, screen, [this, target = picture_target(), screen] {
+      const auto picture = foreground_window::sample_picture_root(target.window ? target : obscured_game_, screen);
+      obscured_game_ = picture.obscured;
+      return picture.root;
+    }, process_creation_time);
   }
 
   std::optional<text_game_text_t::identity_t> text_game_text_t::observe(
@@ -111,6 +115,7 @@ namespace platf::dxgi {
 
   void text_game_text_t::restart_session() {
     source_.reset();
+    obscured_game_ = {};
     checked_at_ = {};
     route_ = route_e::none;
   }

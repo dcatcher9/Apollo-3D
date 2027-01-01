@@ -474,6 +474,12 @@ namespace platf {
       return false;
     }
 
+    /** A new Host AI depth setting can ride the next capture. Already submitted work,
+     * including a retry of that setting, still uses the ordinary conversion poll. */
+    virtual bool depth_edit_pending() const {
+      return false;
+    }
+
     /** Lets work that the last conversion left pending go on until `deadline`, on the encode
      * thread, between that conversion and the next.
      *

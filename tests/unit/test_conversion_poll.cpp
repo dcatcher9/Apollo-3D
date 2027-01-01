@@ -23,6 +23,50 @@
 
 namespace {
   using namespace std::chrono_literals;
+
+  TEST(DepthEditWait, CaptureDeadlineDoesNotSlideWithControlWakes) {
+    using video::detail::depth_edit_wait;
+    const auto picture = std::chrono::steady_clock::time_point {1s};
+    EXPECT_EQ(depth_edit_wait(picture + 9ms, picture, 11ms), 4ms);
+    EXPECT_EQ(depth_edit_wait(picture + 12ms, picture, 11ms), 1ms);
+    EXPECT_EQ(depth_edit_wait(picture + 13ms, picture, 11ms), 0ns);
+    EXPECT_EQ(depth_edit_wait(picture + 2s, picture, 11ms), 0ns);
+    EXPECT_EQ(depth_edit_wait(picture, picture, 33ms), 16ms);
+    EXPECT_EQ(depth_edit_wait(picture, std::nullopt, 11ms), 0ns);
+    EXPECT_EQ(depth_edit_wait(picture - 1ms, picture, 11ms), 0ns);
+    EXPECT_EQ(depth_edit_wait(picture, picture, 0ns), 0ns);
+  }
+  TEST(DepthEditWait, AlternatingVideoCombinesLateEditsWithTheNextPictureOnly) {
+    video::detail::depth_edit_cadence_t cadence;
+    const auto start = std::chrono::steady_clock::time_point {1s};
+    constexpr auto tick = std::chrono::nanoseconds {1s} / 90;
+    cadence.captured(start, tick);
+    cadence.captured(start + 2 * tick, tick);
+    const auto picture = start + 3 * tick;
+    cadence.captured(picture, tick);
+    EXPECT_EQ(cadence.wait(picture + 18ms, picture, tick), 6ms);
+    EXPECT_EQ(cadence.wait(picture + 23ms, picture, tick), 1ms);
+    EXPECT_EQ(cadence.wait(picture + 24ms, picture, tick), 0ns);
+    EXPECT_EQ(cadence.wait(picture + 500ms, picture, tick), 0ns);
+    cadence.captured(picture + tick, tick);
+    EXPECT_EQ(cadence.wait(picture + tick + 14ms, picture + tick, tick), 0ns);
+    cadence.captured(picture + 3 * tick, tick);
+    cadence.captured(picture + 1s, tick);
+    EXPECT_EQ(cadence.wait(picture + 1s + 14ms, picture + 1s, tick), 0ns);
+  }
+
+  TEST(DepthEditWait, OtherRefreshRatesKeepTheirNormalEditBound) {
+    for (const auto tick : {8333us, 13889us, 16667us, 33333us}) {
+      video::detail::depth_edit_cadence_t cadence;
+      const auto start = std::chrono::steady_clock::time_point {1s};
+      cadence.captured(start, tick);
+      cadence.captured(start + 2 * tick, tick);
+      const auto picture = start + 3 * tick;
+      cadence.captured(picture, tick);
+      EXPECT_EQ(cadence.wait(picture + 16ms, picture, tick), 0ns);
+    }
+  }
+
   using status_t = models::engine_build_status;
   using build_t = platf::dxgi::testing::conversion_poll_build_e;
   using inputs_t = platf::dxgi::testing::conversion_poll_inputs_t;
@@ -199,6 +243,30 @@ namespace {
       EXPECT_TRUE(result.needs_conversion);
       EXPECT_EQ(result.model_status_reads, 0u);
     }
+  }
+
+  TEST_F(ConversionPollActualMethodTest, RevokedPositionedCompletionRetriesOnceWithoutForcingFullSource) {
+    using revoked = platf::dxgi::testing::revoked_completion_e;
+    probe_t probe {std::nullopt};
+    for (const auto cause : {revoked::inset_picture, revoked::cropped_video}) {
+      const auto stale = sample(probe, {.revoked_completion = cause}, status_t::building);
+      EXPECT_TRUE(stale.completion_rejected);
+      EXPECT_TRUE(stale.needs_conversion);
+      EXPECT_TRUE(stale.immediate_retry);
+      EXPECT_FALSE(stale.force_full_source);
+      const auto retry = sample(probe, {}, status_t::building);
+      EXPECT_FALSE(retry.needs_conversion);
+      EXPECT_FALSE(retry.immediate_retry);
+
+      const auto pending = sample(probe, {.depth_completion_pending = true, .revoked_completion = cause}, status_t::building);
+      EXPECT_TRUE(pending.completion_rejected);
+      EXPECT_TRUE(pending.needs_conversion);
+      EXPECT_FALSE(pending.immediate_retry);
+    }
+    const auto base = sample(probe, {.revoked_completion = revoked::full_source}, status_t::building);
+    EXPECT_FALSE(base.completion_rejected);
+    EXPECT_FALSE(base.needs_conversion);
+    EXPECT_FALSE(base.immediate_retry);
   }
 
   struct test_mask_t {

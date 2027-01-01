@@ -23,6 +23,7 @@
 #include <mutex>
 #include <NvInfer.h>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -65,6 +66,9 @@ namespace models::tensorrt_engine_pool {
     // be destroyed across the MinGW/MSVC ABI boundary, so account for them separately: they must
     // never re-enter the pool, while the combined count still enforces the physical VRAM cap.
     models::detail::execution_context_accounting_t context_accounting;
+    // Direct estimators prepare just the default shape. A live checkout must
+    // upgrade that exact context, including each independent mask checkout.
+    std::set<nvinfer1::IExecutionContext *> live_profiles_warmed;
     bool io_validated = false;
     bool io_compatible = false;
     models::prod_zipdepth_convex2x::engine_io_e io_kind =
@@ -123,15 +127,15 @@ namespace models::tensorrt_engine_pool {
   bool validate_engine_io_locked(nvinfer1::ICudaEngine *engine, engine_slot &slot);
   bool validate_text_mask_engine_io_locked(nvinfer1::ICudaEngine *engine, engine_slot &slot);
   bool detach_incompatible_engine_locked(const std::string &engine_key);
-  bool warmup_execution_context(
+  // Caller owns this checkout and the engine initialization lock, not g_trt_mutex.
+  // Failure quarantines the context and clears the caller's pointer.
+  bool prepare_checked_out_context(
     cuda_driver_api &cuda,
     CUcontext cuda_ctx,
-    nvinfer1::IExecutionContext *exec_context
-  );
-  bool warmup_text_mask_execution_context(
-    cuda_driver_api &cuda,
-    CUcontext cuda_ctx,
-    nvinfer1::IExecutionContext *exec_context
+    const std::string &engine_key,
+    nvinfer1::IExecutionContext *&context,
+    bool pooled,
+    bool live
   );
 
   struct engine_artifact {
@@ -167,8 +171,8 @@ namespace models::tensorrt_engine_pool {
     std::mutex builder_mutex_;
   };
 
-  // Pass nullptr for the text mask. Its two builders carry the per-key lock through
-  // checkout/creation and warmup so a speculative preparation cannot race a live one.
+  // Pass nullptr for the text mask. Preparation can retain the per-key lock
+  // through checkout/creation and warmup, without holding the runtime mutex.
   nvinfer1::ICudaEngine *acquire_validated_engine(
     const std::filesystem::path &assets_dir,
     const config::depth_model_info *depth_model,

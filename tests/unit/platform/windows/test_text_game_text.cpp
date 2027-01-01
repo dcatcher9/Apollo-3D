@@ -786,6 +786,8 @@ namespace {
     const auto identity = observe(controller, now, in_front(process));
     ASSERT_TRUE(identity);
     EXPECT_EQ(*identity, (controller_t::identity_t {process, created, 0u}));
+    EXPECT_EQ(controller.picture_target().window, game_window);
+    EXPECT_EQ(controller.picture_target().process_id, process);
     EXPECT_EQ(controller.window(), 0u);
     EXPECT_EQ(controller.process_id(), 0u);
     controller.note_submission(1u, true, false, false);

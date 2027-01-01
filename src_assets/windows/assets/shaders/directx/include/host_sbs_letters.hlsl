@@ -59,9 +59,13 @@ float LetterCover(float2 shown, float eye_sign, out float3 colour) {
         [branch] if (number != 0u) {
             float4 shift = LetterShift[number - 1u];
             float2 from = local - (eye_sign > 0.0f ? shift.zw : shift.xy);
-            colour = SourceColor.SampleLevel(LinearSampler, (from + corner) / size, 0.0f).rgb;
             // A letter that the picture's side cuts off ends there.
-            if (all(from >= 0.0f) && all(from <= extent)) cover = LetterInk.SampleLevel(LinearSampler, from / extent, 0.0f);
+            bool visible = !HasVideoPicture() || (all(from + corner >= video_picture_uv.xy * size + 0.5f) &&
+                                                   all(from + corner <= video_picture_uv.zw * size - 0.5f));
+            if (visible && all(from >= 0.0f) && all(from <= extent)) {
+                colour = SourceColor.SampleLevel(LinearSampler, (from + corner) / size, 0.0f).rgb;
+                cover = LetterInk.SampleLevel(LinearSampler, from / extent, 0.0f);
+            }
         }
     }
     return cover;

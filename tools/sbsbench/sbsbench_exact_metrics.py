@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 import sbs_interocular_metrics
-from sbsbench_io import rgb_luma
+from sbsbench_io import SCENE_SAMPLE_POLICY, rgb_luma
 from sbsbench_image_ops import (
-    _largest_component_pct, _local_mean, _sample_rgb_uv, _sample_scalar_uv, weighted_pct, weighted_pcts,
+    _compose_scene_samples, _largest_component_pct, _local_mean, _sample_rgb_uv, _sample_scalar_uv, weighted_pct, weighted_pcts,
 )
 
 if TYPE_CHECKING:
@@ -23,11 +23,12 @@ def _exact_expected_source_luma(
         src_gray: ArrayLike,
         source_places: ArrayLike,
         shape: dict[str, Any],
-        src_rgb: ArrayLike | None = None) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
+        src_rgb: ArrayLike | None = None,
+        taps=None) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
     """Reconstruct the luma sampled by one production eye and its content mask.
 
-    The eye's part of the warp map names the place of the source that the shader looked up for each
-    pixel, across and down.  Keeping this reconstruction in one helper prevents vertical-alignment
+    The map names the centre. Sparse samples supply additional colour contributions
+    without changing geometry. Keeping this reconstruction here prevents vertical-alignment
     and source-fidelity metrics from drifting apart.
     """
     source_places = np.asarray(source_places, dtype=np.float32)
@@ -52,10 +53,16 @@ def _exact_expected_source_luma(
     live_u, live_v = np.moveaxis(np.clip(source_places, 0.0, 1.0), -1, 0)
 
     expected_rgb = None
+    if taps is None and shape.get("live_sample") == SCENE_SAMPLE_POLICY:
+        raise ValueError("missing scene sample evidence")
     if src_rgb is None:
         expected = _sample_scalar_uv(src_gray, live_u, live_v)
+        if taps is not None:
+            _compose_scene_samples(expected, src_gray, valid, taps)
     else:
         expected_rgb = _sample_rgb_uv(src_rgb, live_u, live_v)
+        if taps is not None:
+            _compose_scene_samples(expected_rgb, src_rgb, valid, taps)
         expected = rgb_luma(expected_rgb)
     return expected, expected_rgb, valid
 

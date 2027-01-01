@@ -3,6 +3,7 @@
 #include "src/config.h"
 #include "src/sbs_perf.h"
 #include "src/globals.h"
+#include "src/host_sbs/v2_geometry.h"
 #include "src/live_model_preparation.h"
 #include "src/platform/common.h"
 #include "src/platform/windows/capture_timing.h"
@@ -11,6 +12,7 @@
 #include "src/platform/windows/host_sbs_converter_test_observer.h"
 #include "src/platform/windows/misc.h"
 #include "src/platform/windows/model_preparation_converter_test.h"
+#include "src/platform/windows/sbs_debug_dump_staging.h"
 #include "src/utility.h"
 #include "src/video_capture_test.h"
 #include "tests/tests_log_checker.h"
@@ -21,6 +23,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -486,8 +489,54 @@ namespace {
     run_retained_setting_changes(true);
   }
 
+  enum class edit_wake_e { on_capture, before_capture, before_video_capture };
+
+  // The diagnostic draw uses the completed frame's fields and b2. Read one
+  // sample after all timed phases so neither staging nor Map affects pacing.
+  struct video_projection_t {
+    models::depth_source_rect_t rect {};
+    UINT width = 0, height = 0;
+    models::host_sbs_v2_geometry_t geometry {};
+    std::array<std::uint64_t, 2> exterior {};
+    std::uint64_t interior = 0;
+    std::atomic<bool> requested {false}, sampled {false};
+    bool read_ok = false;
+
+    bool read(ID3D11Buffer *constants, ID3D11ShaderResourceView *mask) noexcept {
+      if (!constants || !mask) return false;
+      namespace staging = platf::sbs_debug::detail;
+      Microsoft::WRL::ComPtr<ID3D11Device> device;
+      Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+      constants->GetDevice(&device);
+      device->GetImmediateContext(&context);
+      staging::staged_buffer buffer;
+      staging::staged_texture pixels;
+      if (!staging::stage_exact_constants(device.Get(), context.Get(), constants, sizeof(geometry), buffer) ||
+          !staging::stage_texture(device.Get(), context.Get(), mask, pixels) ||
+          pixels.desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM ||
+          pixels.desc.Width != 2 * width || pixels.desc.Height != height) return false;
+      D3D11_MAPPED_SUBRESOURCE mapped {};
+      if (FAILED(context->Map(buffer.resource.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+      std::memcpy(&geometry, mapped.pData, sizeof(geometry));
+      context->Unmap(buffer.resource.Get(), 0);
+      if (FAILED(context->Map(pixels.resource.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+      for (UINT y = 0; y < height; ++y) {
+        const auto *row = static_cast<const std::uint8_t *>(mapped.pData) + y * mapped.RowPitch;
+        for (UINT eye = 0; eye < 2; ++eye) {
+          for (UINT x = 0; x < width; ++x) {
+            const bool inside = x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+            (inside ? interior : exterior[eye]) += row[4 * (eye * width + x)];  // Blue is projected area.
+          }
+        }
+      }
+      context->Unmap(pixels.resource.Get(), 0);
+      return true;
+    }
+  };
+
   // Drive the real capture-to-HEVC path without a connected headset or desktop capture.
-  void run_focus_replay(const char *dump_root = nullptr, const stereo_depth::setting_t setting = {}, bool drag = false) {
+  void run_focus_replay(const char *dump_root = nullptr, const stereo_depth::setting_t setting = {}, bool drag = false,
+                        edit_wake_e edits = edit_wake_e::on_capture, models::depth_source_rect_t video_rect = {}) {
     const auto *stage_log = std::getenv("APOLLO_FOCUS_PERF_JSON");
     const bool prior_perf = sbs_perf::enabled();
     const auto restore_perf = util::fail_guard([&]() {
@@ -509,6 +558,9 @@ namespace {
     const unsigned height = uhd_path ? 2160u : 1080u;
     fixture::native_pacing_fixture_t probe {};
     probe.scrgb = scrgb != nullptr;
+    probe.video_rect = video_rect;
+    const bool crop = video_rect.valid();
+    if (crop && !uhd_path) GTEST_SKIP() << "Set APOLLO_FOCUS_4K_SCRGB or APOLLO_FOCUS_4K_BGRA for the 4K video crop";
     // Count actual changes at conversion, independently of encoder timestamps.
     // No staging readback on this timing path.
     constexpr unsigned warm = 36, count = 180;
@@ -526,8 +578,29 @@ namespace {
       std::atomic<unsigned> changes {0}, flat {0}, timeouts {0};
       std::atomic<bool> measuring {false}, settled {false};
       stereo_depth::setting_t drawn {};  // Only written on the converter thread.
+      unsigned pictures = 0, missing_picture = 0;
+      video_projection_t projection;
     } observer;
-    if (drag) {
+    if (crop) {
+      observer.projection.rect = video_rect;
+      observer.projection.width = width;
+      observer.projection.height = height;
+      probe.sample_video_projection = [](void *state, bool visible) noexcept {
+        auto &s = *static_cast<drag_observer_t *>(state);
+        std::lock_guard lock(s.mutex);
+        if (s.measuring) {
+          ++s.pictures;
+          if (!visible) ++s.missing_picture;
+        }
+        return s.projection.requested.exchange(false);
+      };
+      probe.record_video_projection = [](void *state, ID3D11Buffer *constants, ID3D11ShaderResourceView *mask) noexcept {
+        auto &sample = static_cast<drag_observer_t *>(state)->projection;
+        sample.read_ok = sample.read(constants, mask);
+        sample.sampled = true;
+      };
+    }
+    if (drag || crop) {
       probe.converter_observer = {&observer, [](void *state, const setting_pixels_t::event_t &e) noexcept {
         auto &s = *static_cast<drag_observer_t *>(state);
         if (!s.measuring || (e.kind != setting_pixels_t::event_e::convert_end &&
@@ -564,7 +637,7 @@ namespace {
       };
     }
     // APOLLO_FOCUS_TEXT=1 also protects the text of the clip.
-    if (dump_root || std::getenv("APOLLO_FOCUS_TEXT")) probe.text_context = {width, height, 0x464f435553ull, true};
+    if (crop || dump_root || std::getenv("APOLLO_FOCUS_TEXT")) probe.text_context = {width, height, 0x464f435553ull, true};
     auto display = fixture::make_native_pacing_display(*adapter, width, height, probe);
     ASSERT_TRUE(display);
     display->set_client_frame_rate(90, 9000);
@@ -646,11 +719,26 @@ namespace {
       // A still picture is converted only once, so pictures keep coming until the depth is ready. The
       // first frame is the last of them, because the timed pictures start with the second one.
       unsigned shown = 0;
+      std::optional<clock_t::time_point> last_packet;
+      clock_t::duration longest_gap {};
       while (packets->running() && clock_t::now() < deadline) {
         const auto packet = read_packet(20ms);
+        if (packet) {
+          const auto received = clock_t::now();
+          if (last_packet) longest_gap = std::max(longest_gap, received - *last_packet);
+          last_packet = received;
+        }
         const auto sample = telemetry->view(0ms);
         if (!shown && packet && sample && sample->status == video::sbs_telemetry_sample_status_e::ready &&
             sample->sampled_frame_id > 0 && sample->depth_width > 0) {
+          if (crop) {
+            const auto plan = models::plan_host_sbs_v2_adaptive_video_region(video_rect, width, height);
+            ASSERT_TRUE(plan);
+            const auto field = models::host_sbs_convex2x_field_shape(plan->tensor_shape);
+            ASSERT_TRUE(field);
+            EXPECT_EQ(sample->depth_width, field->width);
+            EXPECT_EQ(sample->depth_height, field->height);
+          }
           ready = true;
           break;
         }
@@ -662,6 +750,12 @@ namespace {
         }
       }
       ASSERT_TRUE(ready);
+      // Include the handoff from flat to stereo. Waiting only for a ready
+      // estimator before measuring misses a blocking Focus engine load.
+      std::cout << "FocusStartup packets=" << index << " longest_gap_ms="
+                << std::chrono::duration<double, std::milli>(longest_gap).count() << std::endl;
+      ::testing::Test::RecordProperty("startup_gap_us",
+        std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(longest_gap).count()));
       // An explicit dump deliberately incurs staging work. Keep it out of timed samples.
       if (dump_root) {
         focus->requested.store(true);
@@ -693,6 +787,9 @@ namespace {
         EXPECT_EQ(evidence.at("program"), "focus-v2");
         EXPECT_TRUE(evidence.at("focus").at("applied").get<bool>());
         EXPECT_TRUE(evidence.at("focus").at("counts").is_object());
+        constexpr auto constants = "actual_geometry_constants.u32";
+        EXPECT_EQ(evidence.at("artifacts").at(constants).at("byte_count"), sizeof(models::host_sbs_v2_geometry_t));
+        EXPECT_EQ(std::filesystem::file_size(captured / constants), sizeof(models::host_sbs_v2_geometry_t));
         EXPECT_TRUE(std::filesystem::is_regular_file(captured / "sbs.png"));
         EXPECT_TRUE(std::filesystem::is_regular_file(captured / "focus_text.png"));
         std::cout << "Focus dump " << captured << " " << evidence.at("focus").dump() << std::endl;
@@ -721,16 +818,25 @@ namespace {
         std::this_thread::sleep_for(50ms);
         const auto epoch = clock_t::now();
         for (unsigned i = 0; i < warm + count; ++i) {
-          const auto due = epoch + std::chrono::nanoseconds(1000000000LL * i / 90);
+          // A 60 fps player on a 90 Hz display produces alternating one- and
+          // two-refresh gaps. Drive the same 180 distinct source timestamps.
+          const auto refresh = edits == edit_wake_e::before_video_capture ? i + i / 2 : i;
+          const auto due = epoch + std::chrono::nanoseconds(1000000000LL * refresh / 90);
           while (consume(0ms)) {}
           // This test producer substitutes for a hardware capture clock. Windows sleep
           // granularity can deliver two images back-to-back at a nominal 90 Hz.
-          while (clock_t::now() < due) YieldProcessor();
+          // A live slider packet wakes the encoder independently of the image event.
+          // Sweep the last four milliseconds before the next image, when the previous
+          // conversion has usually finished and a retained conversion would compete.
+          const bool wake = edits != edit_wake_e::on_capture && i >= warm && i % 2 == 0;
+          const auto advance = wake ? std::chrono::microseconds {500 + 500 * ((i / 2) % 8)} : 0us;
+          while (clock_t::now() < due - advance) YieldProcessor();
           auto &image = frames[(i + 1) % frames.size()];
           ASSERT_EQ(image.use_count(), 1);
-          if (drag && i == warm) {
+          if ((drag || crop) && i == warm) {
             std::lock_guard lock(observer.mutex);
             observer.repeats = observer.longest_repeat = observer.applied = 0;
+            observer.pictures = observer.missing_picture = 0;
             observer.issued = observer.next = 0;
             observer.changes = 0;
             observer.flat = 0;
@@ -749,6 +855,10 @@ namespace {
             depth->store(update);
             observer.requests[observer.issued++] = {depth->load(), at};
           }
+          if (wake) {
+            config.encode_wake->wake();
+            while (clock_t::now() < due) YieldProcessor();
+          }
           const auto now = clock_t::now();
           image->frame_timestamp = image->content_timestamp = now;
           if (i >= warm) {
@@ -759,6 +869,18 @@ namespace {
         }
         const auto limit = clock_t::now() + 100ms;
         while (clock_t::now() < limit && latencies.size() < count) consume(5ms);
+        if (crop) {
+          std::lock_guard lock(observer.mutex);
+          observer.measuring = false;
+          std::cout << "WideVideo focus=" << enabled << " flat=" << observer.flat.load()
+                    << " picture_draws=" << observer.pictures << " missing_picture=" << observer.missing_picture
+                    << " timeouts=" << observer.timeouts.load()
+                    << " longest_repeat=" << observer.longest_repeat << std::endl;
+          EXPECT_GT(observer.pictures, 0u);
+          EXPECT_EQ(observer.missing_picture, 0u);
+          EXPECT_EQ(observer.flat.load(), 0u);
+          EXPECT_EQ(observer.timeouts.load(), 0u);
+        }
         if (drag) {
           std::lock_guard lock(observer.mutex);
           observer.measuring = false;
@@ -798,6 +920,41 @@ namespace {
                   << " p50=" << q(50) << " p95=" << q(95) << " p99=" << q(99)
                   << " max=" << latencies.back() << " ms" << std::endl;
       }
+      if (crop) {
+        auto &sample = observer.projection;
+        sample.requested = true;
+        const auto end = clock_t::now() + 30s;
+        for (unsigned i = 1; !sample.sampled && clock_t::now() < end && packets->running(); ++i) {
+          auto &image = frames[i % frames.size()];
+          if (image.use_count() == 1) {
+            image->frame_timestamp = image->content_timestamp = clock_t::now();
+            images->raise(image);
+          }
+          read_packet(20ms);
+        }
+        ASSERT_TRUE(sample.sampled);
+        ASSERT_TRUE(sample.read_ok);
+        const auto &g = sample.geometry;
+        ASSERT_EQ(g.video_roi_active, 1.0f);
+        ASSERT_LT(g.picture_left, g.picture_right);
+        ASSERT_LT(g.picture_top, g.picture_bottom);
+        EXPECT_FLOAT_EQ(g.picture_left, float(video_rect.left) / width);
+        EXPECT_FLOAT_EQ(g.picture_top, float(video_rect.top) / height);
+        EXPECT_FLOAT_EQ(g.picture_right, float(video_rect.right) / width);
+        EXPECT_FLOAT_EQ(g.picture_bottom, float(video_rect.bottom) / height);
+        const auto plan = models::plan_host_sbs_v2_adaptive_video_region(video_rect, width, height);
+        ASSERT_TRUE(plan);
+        const auto content = models::host_sbs_convex2x_content_rect(plan->tensor_content, plan->tensor_shape);
+        ASSERT_TRUE(content);
+        EXPECT_EQ(g.tensor_content_left, content->left);
+        EXPECT_EQ(g.tensor_content_top, content->top);
+        EXPECT_EQ(g.tensor_content_right, content->right);
+        EXPECT_EQ(g.tensor_content_bottom, content->bottom);
+        EXPECT_EQ(sample.interior, 0u);
+        EXPECT_GT(sample.exterior[0] + sample.exterior[1], 0u);
+        std::cout << "WideVideo projected exterior area in pixels left=" << sample.exterior[0] / 255.0
+                  << " right=" << sample.exterior[1] / 255.0 << std::endl;
+      }
       encoder.request_stop();
     }
     if (loop_error) std::rethrow_exception(loop_error);
@@ -814,6 +971,19 @@ namespace {
 
   TEST(LiveHostSbsPacingGpuTest, MovingDepthSettingWithFocusAt90Hz) {
     run_focus_replay(nullptr, {}, true);
+  }
+
+  TEST(LiveHostSbsPacingGpuTest, LiveDepthWakesBetweenCapturesAt90Hz) {
+    run_focus_replay(nullptr, {}, true, edit_wake_e::before_capture);
+  }
+
+  TEST(LiveHostSbsPacingGpuTest, LiveDepthWakesBeforeVideoPicturesAt60On90Hz) {
+    run_focus_replay(nullptr, {}, true, edit_wake_e::before_video_capture);
+  }
+
+  TEST(LiveHostSbsPacingGpuTest, WideVideoRegionAt90Hz) {
+    // Visible part of a scrolled browser video on a 3840x2160 capture.
+    run_focus_replay(nullptr, {}, false, edit_wake_e::on_capture, {277, 132, 2811, 1181});
   }
 
   TEST(LiveHostSbsPacingGpuTest, FocusDumpRecordsActualStereoDraw) {

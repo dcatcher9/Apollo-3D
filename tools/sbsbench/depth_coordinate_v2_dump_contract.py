@@ -394,15 +394,37 @@ def _verify_draw_evidence(files: Dict[str, bytes], manifest: Dict[str, Any]) -> 
     if _DRAW_EVIDENCE not in files:
         return None
     evidence = _json_file(files, _DRAW_EVIDENCE)
-    if (set(evidence) - {"game_text_layers", "focus"} != _DRAW_EVIDENCE_KEYS or
-            evidence["schema"] != schema.ACTUAL_DRAW_EVIDENCE_SCHEMA or evidence["diagnostic_only"] is not True or
+    current = evidence.get("schema") == schema.ACTUAL_DRAW_EVIDENCE_SCHEMA
+    expected = _DRAW_EVIDENCE_KEYS | {"soft_edges"} if current else _DRAW_EVIDENCE_KEYS
+    if (set(evidence) - {"game_text_layers", "focus"} != expected or
+            (not current and evidence["schema"] != 4) or evidence["diagnostic_only"] is not True or
             type(evidence["captured"]) is not bool or
             (evidence["unavailable_reason"] == "") is not evidence["captured"]):
         raise ValueError(f"{_DRAW_EVIDENCE} has an unknown layout")
     if evidence["artifacts"] != {
             name: entry for name, entry in manifest["artifacts"].items() if name in _DRAW_FILES}:
         raise ValueError(f"{_DRAW_EVIDENCE} lists other files than the manifest")
-    return {"captured": evidence["captured"], "program": evidence["program"]}
+    result = {"captured": evidence["captured"], "program": evidence["program"]}
+    if current:
+        edges = evidence["soft_edges"]
+        if not evidence["captured"]:
+            if edges is not None:
+                raise ValueError("soft_edges cannot describe an unobserved draw")
+        else:
+            if (not isinstance(edges, dict) or
+                    set(edges) != {"t12_bound", "width", "height", "mip_levels", "white_nits"} or
+                    type(edges["t12_bound"]) is not bool):
+                raise ValueError("invalid soft_edges layout")
+            bound = edges["t12_bound"]
+            for key in ("width", "height", "mip_levels"):
+                size = edges[key]
+                if type(size) is not int or (size <= 0 if bound else size != 0):
+                    raise ValueError(f"invalid soft_edges {key}")
+            if edges["white_nits"] is not None and (
+                    not bound or schema._finite_number(edges["white_nits"], "soft_edges white") <= 0):
+                raise ValueError("invalid soft_edges white level")
+        result["soft_edges"] = edges
+    return result
 
 
 def _verify_pictures(files: Dict[str, bytes], manifest: Dict[str, Any]) -> None:
@@ -447,6 +469,8 @@ def verify_v2_dump_geometry(dump_dir: Any) -> Dict[str, Any]:
             region["inference_width"], region["inference_height"]) != (
             dimensions["analysis_source"]["width"], dimensions["analysis_source"]["height"]):
         raise ValueError("depth_input_region.json disagrees with the manifest")
+    if "actual_geometry_constants.u32" in files:
+        region_rules.verify_geometry_constants(files["actual_geometry_constants.u32"], region, dimensions["content_fit"])
     window = _verify_window_region(files, manifest, region)
     network_rules.validate_model_input_shape_document(_json_file(files, "model_input_shape.json"), width, height)
     if _json_file(files, "subtitle_conditioning.json") != manifest["subtitle_conditioning"]:

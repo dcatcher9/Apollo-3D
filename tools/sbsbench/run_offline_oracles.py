@@ -296,6 +296,7 @@ def _run_flip(run_dir: Path, clips_root: Path, clips: list[str], ppd: float,
                     measured = flip_appearance_oracle.measure_flip_appearance(
                         source, sbs[:, :eye_width], sbs[:, eye_width:],
                         packed[:, :eye_width], packed[:, eye_width:], shape,
+                        scene_taps=flip_appearance_oracle.taps_for_mapping(map_path, shape),
                         ppd=ppd,
                         area_threshold=area_threshold,
                         return_maps=save_evidence,

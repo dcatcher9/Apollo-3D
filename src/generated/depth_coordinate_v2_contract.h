@@ -13,9 +13,9 @@
 
 namespace models::depth_coordinate_v2 {
   inline constexpr std::uint32_t contract_schema = 154u;
-  inline constexpr std::uint32_t contract_tag = 0xAA7D35B9u;
-  inline constexpr std::string_view contract_canonical_sha256 = "e3d9c2ca5ff9d639a451afbc4c3ca54cf6bc65ceb6011554fcd68c5e18d3fd6b";
-  inline constexpr std::string_view contract_tag_semantic_sha256 = "aa7d35b9c212e94436c9397221c79bf37422bcc28a4e471c9f3efdee10e657da";
+  inline constexpr std::uint32_t contract_tag = 0x36052E9Cu;
+  inline constexpr std::string_view contract_canonical_sha256 = "5eb883f6342c7d67f35fa89cfb928d4719d04cd30da1f1e3120f17556e7fabfb";
+  inline constexpr std::string_view contract_tag_semantic_sha256 = "36052e9c7e4c537bac1326f84a7d00a8e18543aedd10622907f319db040f8f6a";
   inline constexpr std::string_view v2_state_source = "depth_field_range_cs.DepthFieldState";
   inline constexpr std::string_view v2_state_capture = "after-every-complete-depth-field";
   inline constexpr std::uint32_t capture_provenance_schema = 3u;
@@ -27,7 +27,7 @@ namespace models::depth_coordinate_v2 {
   inline constexpr std::string_view final_parallax_reuse_policy = "reuse-keeps-depth-and-clock-remakes-the-fields-only-for-a-changed-setting-and-observes-the-text-of-every-submitted-frame";
   inline constexpr std::string_view final_parallax_invalid_policy = "fail-closed-flat";
   inline constexpr std::string_view final_parallax_current_rgb_policy = "bounded-matched-color-reuse-current-draw-can-only-revoke-matte";
-  inline constexpr std::string_view selected_map_contract_json = "{\"schema\":3,\"authority\":\"authenticated-eye-fields-inverse-v3\",\"base_inverse\":\"exact-cell-by-cell-search-in-the-output-row-then-one-row-lookup\",\"sample_policy\":\"one-native-bilinear-color-sample-at-the-scene-place-or-at-the-letter-place\",\"subtitle_policy\":\"letters-are-the-frames-own-pixels-moved-flat-over-the-finished-scene\",\"shared_map\":\"one-row-map-for-both-eyes-and-one-sideways-field-per-eye\",\"invalid_subtitle_policy\":\"the-scene-stays-as-it-is-and-letters-stay-in-it\",\"invalid_depth_policy\":\"independent-flat-identity-renderer\",\"empty_policy\":\"without-letters-the-scene-is-drawn-alone-without-delay\"}";
+  inline constexpr std::string_view selected_map_contract_json = "{\"schema\":4,\"authority\":\"authenticated-eye-fields-inverse-v3\",\"base_inverse\":\"exact-cell-by-cell-search-in-the-output-row-then-one-row-lookup\",\"sample_policy\":\"bilinear-with-clamped-catmull-rom-blend-in-magnified-interiors-or-footprint-filter-then-soft-edge-before-letters\",\"subtitle_policy\":\"letters-are-the-frames-own-pixels-moved-flat-over-the-finished-scene\",\"shared_map\":\"one-row-map-for-both-eyes-and-one-sideways-field-per-eye\",\"invalid_subtitle_policy\":\"the-scene-stays-as-it-is-and-letters-stay-in-it\",\"invalid_depth_policy\":\"independent-flat-identity-renderer\",\"empty_policy\":\"without-letters-the-scene-is-drawn-alone-without-delay\"}";
   inline constexpr std::string_view subtitle_geometry_authority = "one-flat-piece-per-text-at-the-p95-of-the-scenes-shift-under-its-letters";
   inline constexpr std::uint32_t text_mask_contract_schema = 48u;
   inline constexpr std::uint32_t text_identity_schema = 6u;
