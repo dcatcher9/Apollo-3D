@@ -118,6 +118,7 @@ namespace {
     bool hdr = false;
     platf::dxgi::focus_text_diagnostics_t::sample_t *text_sample = nullptr;
     const std::vector<float> *scene_shift = nullptr;  ///< Vary the base independently of the projected fields.
+    bool produce_eyes = false;  ///< Run the production eye pass from the supplied base and rows, with zero pull-in.
   };
 
   UINT pixel_bytes(const DXGI_FORMAT format) {
@@ -134,7 +135,8 @@ namespace {
 
   class live_v2_warp_fixture_t {
   public:
-    bool initialize(std::string &error, const warp_shader_e shader = warp_shader_e::live) {
+    bool initialize(std::string &error, const warp_shader_e shader = warp_shader_e::live,
+                    const models::host_sbs_shader_cache::shader_spec *tap = nullptr) {
       namespace cache = models::host_sbs_shader_cache;
       if (const auto *cache_root = std::getenv("SUNSHINE_TEST_HOST_SBS_SHADER_CACHE")) {
         cache::configure_persistent_cache(cache_root);
@@ -158,7 +160,14 @@ namespace {
       const auto create_pixel_shader = [&](const void *data, const std::size_t size) {
         return SUCCEEDED(device->CreatePixelShader(data, size, nullptr, &pixel_shader));
       };
-      if (shader == warp_shader_e::focus) {
+      if (tap) {
+        output_format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+        const auto code = load(cache::parallax_v2_live_diagnostic_specs, cache::parallax_v2_live_diagnostic_source_closure_sha256, *tap);
+        if (!code || !create_pixel_shader(code->data(), code->size())) {
+          error = "could not create the sampling diagnostic: " + error;
+          return false;
+        }
+      } else if (shader == warp_shader_e::focus) {
         const auto pixel = compile("sbs_focus_ps.hlsl", "main_ps", "ps_5_0", error);
         const auto blur = compile("sbs_focus_blur_cs.hlsl", "main_cs", "cs_5_0", error);
         if (!pixel || !blur || !create_pixel_shader(pixel->GetBufferPointer(), pixel->GetBufferSize()) || !focus_blur.initialize(device.Get(), blur.Get())) {
@@ -204,8 +213,9 @@ namespace {
       const std::vector<float> scene(std::size_t {fields.width} * fields.height, 0.1f);
       const auto base = texture(DXGI_FORMAT_R32_FLOAT, fields.width, fields.height,
                                 draw.scene_shift ? draw.scene_shift->data() : scene.data());
-      const auto eyes = texture(DXGI_FORMAT_R32_FLOAT, fields.width, 2u * fields.height, fields.eyes.data());
       const auto rows = texture(DXGI_FORMAT_R32_FLOAT, fields.row_width, fields.row_height, fields.rows.data());
+      const auto eyes = draw.produce_eyes ? produce_eyes(fields, base.Get(), rows.Get()) :
+                                            texture(DXGI_FORMAT_R32_FLOAT, fields.width, 2u * fields.height, fields.eyes.data());
       const auto state = structured(draw.state.data(), sizeof(draw.state), sizeof(draw.state));
       const auto geometry = constants(draw.geometry);
       if (!color || !base || !eyes || !rows || !state || !geometry ||
@@ -343,6 +353,38 @@ namespace {
     }
 
   private:
+    ComPtr<ID3D11ShaderResourceView> produce_eyes(const draw_fields_t &fields, ID3D11ShaderResourceView *base, ID3D11ShaderResourceView *rows) {
+      namespace cache = models::host_sbs_shader_cache;
+      const auto sources = cache::snapshot_sources(SUNSHINE_SHADERS_DIR, cache::parallax_v2_producer_specs);
+      if (!base || !rows || !sources || cache::source_closure_sha256(sources) != cache::parallax_v2_producer_source_closure_sha256) {
+        return {};
+      }
+      const auto code = cache::get(sources, cache::depth_field_eyes);
+      const UINT w = fields.width, h = fields.height;
+      // Full picture, no padding. The first two uint2s are cells and field_cells.
+      const auto picture = constants(std::array<UINT, 16> {w, h, w, h});
+      const auto pull = texture(DXGI_FORMAT_R32_FLOAT, w, h, std::vector<float>(w * h).data());
+      const CD3D11_TEXTURE2D_DESC desc {DXGI_FORMAT_R32_FLOAT, w, 2u * h, 1u, 1u, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS};
+      ComPtr<ID3D11ComputeShader> shader;
+      ComPtr<ID3D11Texture2D> output;
+      ComPtr<ID3D11UnorderedAccessView> target;
+      ComPtr<ID3D11ShaderResourceView> eyes;
+      if (!code || !pull || !picture || FAILED(device->CreateComputeShader(code->data(), code->size(), nullptr, &shader)) ||
+          FAILED(device->CreateTexture2D(&desc, nullptr, &output)) || FAILED(device->CreateUnorderedAccessView(output.Get(), nullptr, &target)) ||
+          FAILED(device->CreateShaderResourceView(output.Get(), nullptr, &eyes))) {
+        return {};
+      }
+      ID3D11ShaderResourceView *inputs[] {base, pull.Get(), rows};
+      context->CSSetShader(shader.Get(), nullptr, 0u);
+      context->CSSetConstantBuffers(0u, 1u, picture.GetAddressOf());
+      context->CSSetSamplers(0u, 1u, sampler.GetAddressOf());
+      context->CSSetShaderResources(0u, 3u, inputs);
+      context->CSSetUnorderedAccessViews(0u, 1u, target.GetAddressOf(), nullptr);
+      context->Dispatch(h, 1u, 1u);
+      context->ClearState();
+      return eyes;
+    }
+
     /** Focus is compiled here, once for all tests. */
     ComPtr<ID3DBlob> compile(const char *file, const char *entry, const char *target, std::string &error) {
       static std::map<std::string, ComPtr<ID3DBlob>> compiled;
@@ -1269,6 +1311,92 @@ TEST(HostSbsV2LiveWarpGpuTest, SteepRowTransitionMixesVisibleColoursWithoutSampl
   }
 }
 
+TEST(HostSbsV2LiveWarpGpuTest, ASlopingEdgeOutsideThePixelDoesNotColourItsInterior) {
+  constexpr UINT w = 256u, h = 32u;
+  std::vector<rgba32f_t> source(w * h);
+  for (UINT i = 0; i < source.size(); ++i) {
+    source[i] = std::abs(int(i % w) - int(w / 2u)) <= 2 ? rgba32f_t {1, 0, 0, 1} : rgba32f_t {0, 1, 0, 1};
+  }
+  live_v2_warp_fixture_t live;
+  std::string error;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  for (const int side : {-1, 1}) {
+    SCOPED_TRACE(side);
+    // The immediate rows shear by three cells per row. Across the entire
+    // pixel the origin stays within 1.5 cells of the red centre. Two rows
+    // away, one sloping edge rules out a pair of translated surfaces.
+    const auto fields = host_sbs_test::make_draw_fields(
+      w, h, {0u, 0u, w, h},
+      [=](unsigned x, unsigned y, int eye) {
+        const int dy = int(y) - int(h / 2u);
+        const double slope = side * dy >= 2 ? -0.5 * eye * (int(x) - int(w / 2u)) : 0.0;
+        return ((std::abs(dy) < 2 ? 3 : 12) * std::clamp(dy, -1, 1) + slope) / w;
+      },
+      [](float, float) { return 0.0f; }
+    );
+    std::vector<std::byte> bytes;
+    ASSERT_TRUE(live.render({.width = w, .height = h, .pixels = source.data(), .fields = &fields}, bytes, error)) << error;
+    const auto pixels = unpack<rgba32f_t>(bytes);
+    for (const UINT eye : {0u, w}) {
+      const auto &pixel = pixels[h * w + eye + w / 2u];
+      EXPECT_NEAR(pixel.r, 1.0f, 0.001f);
+      EXPECT_NEAR(pixel.g, 0.0f, 0.001f);
+    }
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, SteepStepCarriesTheVisibleStripContinuouslyAcrossHalfARow) {
+  // Two screen pixels per field cell. The green line has just two visible
+  // origins, even when the eye pass puts the intermediate row halfway across.
+  constexpr UINT w = 256u, h = 32u, width = 2u * w, height = 2u * h;
+  std::vector<rgba32f_t> source(width * height);
+  for (UINT y = 0; y < height; ++y) {
+    for (UINT x = 0; x < width; ++x) {
+      source[y * width + x] = {float(y), std::abs(int(x) - int(w)) <= 1 ? 1.0f : 0.0f, 0, 1};
+    }
+  }
+  live_v2_warp_fixture_t live;
+  std::string error;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  for (const int step : {8, 12, 20}) {
+    SCOPED_TRACE(step);
+    std::vector<float> base(w * h);
+    std::fill(base.begin() + w * h / 2u, base.end(), float(step) / w);
+    for (const float phase : {0.4999f, 0.5f, 0.5001f}) {
+      SCOPED_TRACE(phase);
+      auto fields = host_sbs_test::constant_draw_fields(w, h, 0.0f);
+      std::fill(fields.rows.begin(), fields.rows.end(), phase / h);
+      std::vector<std::byte> bytes;
+      ASSERT_TRUE(live.render({.width = width, .height = height, .pixels = source.data(), .fields = &fields,
+                               .scene_shift = &base, .produce_eyes = true}, bytes, error)) << error;
+      const auto pixels = unpack<rgba32f_t>(bytes);
+      for (const int sign : {-1, 1}) {
+        SCOPED_TRACE(sign);
+        for (const UINT y : {h - 2u, h - 1u}) {
+          SCOPED_TRACE(y);
+          const auto row = pixels.begin() + (2u * y + (sign < 0)) * width;
+          double area = 0.0, moment = 0.0, hidden = 0.0;
+          for (int x = 0; x < int(width); ++x) {
+            const int distance = sign * (x - int(w));
+            area += row[x].g;
+            moment += distance * row[x].g;
+            if (distance >= 2 && distance <= 2 * step - 2) {
+              hidden += row[x].g;
+            }
+          }
+          // The two output rows interpolate respectively between (0, phase)
+          // and (phase, 1). Red tracks the actual vertical colour centroid.
+          const double share = y == h - 2u ? 0.75 * phase : 0.75 * phase + 0.25;
+          ASSERT_NEAR(area, 3.0, 0.001);
+          EXPECT_NEAR(moment / area, 2 * step * share, 0.01);
+          EXPECT_NEAR(hidden, 0.0, 0.001);
+          EXPECT_NEAR(row[w].r, y + 2.0 * phase, 0.005);
+        }
+      }
+    }
+  }
+}
+
 TEST(HostSbsV2LiveWarpGpuTest, PlacesAreTheOnesTheFieldsName) {
   constexpr UINT w = 960, h = 540;
   constexpr std::array<unsigned, 4> whole {0u, 0u, 384u, 216u}, inside {12u, 8u, 372u, 210u};
@@ -1297,6 +1425,17 @@ TEST(HostSbsV2LiveWarpGpuTest, PlacesAreTheOnesTheFieldsName) {
   live_v2_warp_fixture_t mapping, live;
   ASSERT_TRUE(mapping.initialize(error, warp_shader_e::mapping)) << error;
   ASSERT_TRUE(live.initialize(error)) << error;
+  // Read the actual footprint from the sampling diagnostics. Its lookup
+  // radius can vary per pixel, including between the two eyes.
+  namespace cache = models::host_sbs_shader_cache;
+  constexpr std::array taps {
+    cache::parallax_v2_upper_center, cache::parallax_v2_upper_left, cache::parallax_v2_upper_right,
+    cache::parallax_v2_lower_center, cache::parallax_v2_lower_left, cache::parallax_v2_lower_right,
+  };
+  std::array<live_v2_warp_fixture_t, taps.size()> diagnostics;
+  for (std::size_t i = 0; i < taps.size(); ++i) {
+    ASSERT_TRUE(diagnostics[i].initialize(error, warp_shader_e::live, &taps[i])) << error;
+  }
   const struct {
     const char *name;
     host_sbs_v2_geometry_t geometry;
@@ -1311,6 +1450,11 @@ TEST(HostSbsV2LiveWarpGpuTest, PlacesAreTheOnesTheFieldsName) {
     ASSERT_TRUE(live.render(draw, color_bytes, error)) << error;
     const auto places = unpack<place_t>(bytes);
     const auto colors = unpack<rgba16_bits_t>(color_bytes);
+    std::array<std::vector<rgba32f_t>, taps.size()> samples;
+    for (std::size_t i = 0; i < taps.size(); ++i) {
+      ASSERT_TRUE(diagnostics[i].render(draw, bytes, error)) << error;
+      samples[i] = unpack<rgba32f_t>(bytes);
+    }
     double worst_across = 0.0, worst_down = 0.0, worst_color = 0.0;
     UINT worst_x = 0, worst_y = 0;
     int moved = 0, turned = 0, steps = 0;
@@ -1323,14 +1467,14 @@ TEST(HostSbsV2LiveWarpGpuTest, PlacesAreTheOnesTheFieldsName) {
         continue;
       }
       steps += step;
-      // Most columns share the same two subrows. Project each distinct row once per eye.
-      std::array<std::map<double, std::vector<double>>, 2> cuts;
+      // Independently project the centre row to recover its visible intervals.
+      const double v = (y + 0.5) / h;
+      const std::array cuts {host_sbs_test::projected_cuts(fields, geometry, v, -1), host_sbs_test::projected_cuts(fields, geometry, v, 1)};
       const double pixel = 1.0 / (w * geometry.content_scale_x);
-      const double height = 1.0 / (h * geometry.content_scale_y);
       std::array<float, 2> before {-9.0f, -9.0f};
       for (UINT x = 0; x < 2 * w; ++x) {
         const UINT eye = x / w;
-        const double u = ((x % w + 0.5) / w - 0.5) / geometry.content_scale_x + 0.5, v = (y + 0.5) / h;
+        const double u = ((x % w + 0.5) / w - 0.5) / geometry.content_scale_x + 0.5;
         const auto &drawn = places[y * 2 * w + x];
         const auto &color = colors[y * 2 * w + x];
         if (u < 0.0 || u > 1.0) {
@@ -1348,65 +1492,47 @@ TEST(HostSbsV2LiveWarpGpuTest, PlacesAreTheOnesTheFieldsName) {
         }
         worst_down = std::max(worst_down, std::abs(drawn.v - wanted.v) * h);
         const int sign = eye ? 1 : -1;
-        const auto row_colour = [&](double lookup_v, double colour_v, host_sbs_test::draw_place_t origin) {
-          const auto sample = [&](const host_sbs_test::draw_place_t &place) {
-            // Use each surface's own lift at the lookup row, applied at the colour centroid.
-            const double lifted = colour_v + (place.v - lookup_v);
-            return light(std::clamp(place.u, 0.5 / w, 1.0 - 0.5 / w), std::clamp(lifted, 0.5 / h, 1.0 - 0.5 / h));
-          };
-          auto [it, inserted] = cuts[eye].try_emplace(lookup_v);
-          if (inserted) {
-            it->second = host_sbs_test::projected_cuts(fields, geometry, lookup_v, sign);
-          }
-          // Intersect the surface containing the centre with this row of the pixel.
-          const auto center = sample(origin);
-          auto result = center;
-          double covered = 0.0;
-          std::array limits {u - 0.5 * pixel, u + 0.5 * pixel};
-          for (const double cut : it->second) {
-            if (cut < u) {
-              limits[0] = std::max(limits[0], cut);
-            } else {
-              limits[1] = std::min(limits[1], cut);
-            }
-          }
-          for (const auto side : {0u, 1u}) {
-            const double end = u + (side ? 0.5 : -0.5) * pixel;
-            const double coverage = std::abs(end - limits[side]) / pixel;
-            if (coverage > 0.0) {
-              covered += coverage;
-              const auto other = sample(host_sbs_test::find_draw_place(fields, geometry, 0.5 * (limits[side] + end), lookup_v, sign));
-              for (std::size_t channel = 0; channel < result.size(); ++channel) {
-                result[channel] += (other[channel] - center[channel]) * coverage;
-              }
-            }
-          }
-          return std::pair {result, covered};
+        const auto sample = [&](double a, double b) {
+          return light(std::clamp(a, 0.5 / w, 1.0 - 0.5 / w), std::clamp(b, 0.5 / h, 1.0 - 0.5 / h));
         };
-        auto [expected, covered] = row_colour(v, v, wanted);
-        // Fine derivatives compare displacements within a 2x2 quad. In these cases
-        // both the eye boundary and the bars fall between quads.
-        const auto gradient = [&](UINT nx, UINT ny) {
-          const auto &peer = places[ny * 2 * w + nx];
-          const double dx = (peer.u - drawn.u) / pixel - (double(nx) - x);
-          const double dy = (peer.v - drawn.v) / height - (double(ny) - y);
-          return dx * dx + dy * dy;
-        };
-        const double change = gradient(x ^ 1u, y) + gradient(x, y ^ 1u);
-        const double filter = std::max(host_sbs_test::draw_smoothstep(0.0, 0.125, covered), host_sbs_test::draw_smoothstep(0.5, 2.0, change));
-        if (filter > 0.0) {
-          std::array<double, 3> footprint {};
-          for (const auto &half_row : host_sbs_test::draw_half_rows(fields, geometry, rows, wanted.u, v, height, sign)) {
-            const auto origin = host_sbs_test::find_draw_place(fields, geometry, u, half_row.lookup_v, sign);
-            const auto colour = row_colour(half_row.lookup_v, half_row.colour_v, origin).first;
-            for (std::size_t channel = 0; channel < footprint.size(); ++channel) {
-              footprint[channel] += colour[channel] * half_row.weight;
-            }
-          }
-          for (std::size_t channel = 0; channel < expected.size(); ++channel) {
-            expected[channel] = std::lerp(expected[channel], footprint[channel], filter);
+        const auto center = sample(wanted.u, wanted.v);
+        auto expected = center;
+        std::array limits {u - 0.5 * pixel, u + 0.5 * pixel};
+        for (const double cut : cuts[eye]) {
+          if (cut < u) {
+            limits[0] = std::max(limits[0], cut);
+          } else {
+            limits[1] = std::min(limits[1], cut);
           }
         }
+        for (const auto side : {0u, 1u}) {
+          const double end = u + (side ? 0.5 : -0.5) * pixel;
+          const double coverage = std::abs(end - limits[side]) / pixel;
+          if (coverage > 0.0) {
+            const auto place = host_sbs_test::find_draw_place(fields, geometry, 0.5 * (limits[side] + end), v, sign);
+            const auto other = sample(place.u, place.v);
+            for (std::size_t channel = 0; channel < expected.size(); ++channel) {
+              expected[channel] += (other[channel] - center[channel]) * coverage;
+            }
+          }
+        }
+        // The six weights already include the filter fraction. The centre
+        // row, with its own occlusion coverage, supplies the remainder.
+        const auto centre_row = expected;
+        double weight = 0.0;
+        for (const auto &tap : samples) {
+          const auto &point = tap[y * 2 * w + x];
+          if (point.b == 0.0f) {
+            continue;
+          }
+          ASSERT_GE(point.b, 0.0f);
+          weight += point.b;
+          const auto other = sample(point.r, point.g);
+          for (std::size_t channel = 0; channel < expected.size(); ++channel) {
+            expected[channel] += (other[channel] - centre_row[channel]) * point.b;
+          }
+        }
+        ASSERT_LE(weight, 1.0001);
         const std::array actual {color.r, color.g, color.b};
         for (std::size_t channel = 0; channel < actual.size(); ++channel) {
           const double error_value = std::abs(double(std::bit_cast<_Float16>(actual[channel])) - expected[channel]);

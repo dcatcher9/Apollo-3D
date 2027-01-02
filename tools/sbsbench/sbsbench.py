@@ -59,6 +59,7 @@ if TYPE_CHECKING:
 import depth_coordinate_v2_contract as coordinate_contract  # noqa: E402
 import sbs_near_mid_metrics  # noqa: E402
 import sbs_near_mid_motion  # noqa: E402
+import sbs_relief  # noqa: E402
 import sbs_interocular_metrics  # noqa: E402,F401
 import sbs_interocular_phase_chroma  # noqa: E402
 import sbs_interocular_photometric_rivalry  # noqa: E402
@@ -1048,10 +1049,12 @@ def measure_seq_frame(
                 depth, gt_depth, gt_depth_kind, gt_depth_valid)
             if gt_metrics:
                 out.update(gt_metrics)
-    if binocular_geometry is not None and gt_depth is not None:
+    if warp_mapping is not None and gt_depth is not None:
         truth = sbs_near_mid_metrics.reference_nearness(gt_depth, gt_depth_kind, gt_depth_valid)
-        shown = sbs_near_mid_metrics.source_disparity(
-            binocular_geometry, truth.shape[1], truth.shape[0])
+        # Both eyes must refer to the same source row as well as the same column.
+        # The output-row comparison above deliberately retains vertical misalignment.
+        shown = sbs_relief.subpixel_disparity(
+            warp_mapping, warp_mapping_shape, truth.shape[1], truth.shape[0], coverage_map)
         out.update(sbs_near_mid_metrics.near_mid_shape(shown, truth))
     if src_gray is not None:
         if warp_mapping is not None:
@@ -1578,9 +1581,8 @@ def measure_sequence(
                     with Image.open(mask_by_id[frame_id]) as mask:
                         coverage = np.asarray(mask.convert("RGB").getchannel("R")) < 128
                 truth = sbs_near_mid_metrics.reference_nearness(gt_depth, gt_kind, gt_valid)
-                field = sbs_near_mid_metrics.source_disparity(
-                    _exact_binocular_geometry(mapping, mapping_shape, coverage),
-                    truth.shape[1], truth.shape[0])
+                field = sbs_relief.subpixel_disparity(
+                    mapping, mapping_shape, truth.shape[1], truth.shape[0], coverage)
             if prev_left is not None:
                 if src is not None and prev_src is not None:
                     transition_counts["source_temporal_transition_count"] += 1

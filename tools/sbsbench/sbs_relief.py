@@ -1,4 +1,4 @@
-"""Source-aligned relief from the final per-eye UV maps, for visual evidence."""
+"""Source-aligned relief from final per-eye UV maps for scoring and visual evidence."""
 
 from __future__ import annotations
 
@@ -47,12 +47,13 @@ def subpixel_disparity(mapping, shape, width, height, coverage_map=None, *, crop
             usable = columns & (src_v >= 0) & (src_v <= 1)
             if coverage_map is not None:
                 usable &= coverage_map[i, eye]
-            ox[i], _ = _invert_row(x, src_u, usable, u, values_are_output_positions=True)
+            ox[i], _ = _invert_row(x, src_u, usable, u, values_are_output_positions=True,
+                                   require_unique_run=True)
             sv[i] = np.interp(ox[i], x, src_v)
         result = np.empty((v.size, u.size), dtype=np.float32)
         for j, column in enumerate(sv.T):
             oy, _ = _invert_row(y, column, np.isfinite(column), v,
-                                values_are_output_positions=True)
+                                values_are_output_positions=True, require_unique_run=True)
             result[:, j] = np.interp(oy, y, ox[:, j])
         return result
 

@@ -170,8 +170,10 @@ coordinates. Its disparity panels share a scale across versions and frames. The 
 panels use a fixed directional light and 4× slope gain. Blue excludes missing matches
 and, for relief, any derivative lacking shared neighbours. The panels describe the
 final UV lookup before colour reconstruction. They cannot show a line introduced by
-colour filtering. Inspect the rendered eyes alongside them. Numeric gates retain their
-original sample assignment so archived results remain comparable.
+colour filtering. Inspect the rendered eyes alongside them. Near/middle scores now use
+the same per-eye subpixel inversion as these images. The motion metric samples at the
+fractional flow destination and counts subpixel movement as motion. Use a matching metric
+fingerprint for both runs. Remeasure both sides before comparing archived captures.
 
 Read `near_mid_order_pct` (higher) and `near_mid_relief_error_pct` (lower) together. A strong
 silhouette can hide a flat face. Check whether the absolute relief (`near_mid_relief_pct`)

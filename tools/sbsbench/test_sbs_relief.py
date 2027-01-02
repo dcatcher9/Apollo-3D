@@ -48,6 +48,16 @@ class ReliefTests(unittest.TestCase):
         self.assertTrue(np.isfinite(z[11, 25]))
         self.assertTrue((shade_relief(z)[11, 25] == (22, 38, 52)).all())
 
+    def test_adjacent_duplicate_positions_have_no_unique_inverse(self):
+        eye = self.eye(self.x, self.y)
+        broken = eye.copy()
+        broken[:, 21, 0] = broken[:, 20, 0]
+        broken[31, :, 1] = broken[30, :, 1]
+        z = self.field([eye, broken])
+        self.assertTrue(np.isnan(z[:, 20]).all())
+        self.assertTrue(np.isnan(z[30]).all())
+        self.assertTrue(np.isfinite(z[29, 19]))
+
     def test_letterbox_and_eye_width_units(self):
         self.shape.update(content_scale_y=.5, content_scale_x=.8)
         def eye(shift):

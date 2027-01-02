@@ -380,7 +380,7 @@ class EvalContractTests(unittest.TestCase):
         self.assertEqual(names, {
             "sbsbench.py", "sbsbench_io.py", "sbsbench_image_ops.py", "sbsbench_exact_metrics.py",
             "sbsbench_depth_ground_truth.py", "sbsbench_decision.py", "sbs_interocular_metrics.py",
-            "sbs_near_mid_metrics.py", "sbs_near_mid_motion.py",
+            "sbs_near_mid_metrics.py", "sbs_near_mid_motion.py", "sbs_relief.py",
             "sbs_interocular_phase_chroma.py",
             "sbs_interocular_photometric_rivalry.py", "sbs_stereo_window_metrics.py",
             "sbs_subtitle_metrics.py", "sbs_warp_shear_metrics.py",

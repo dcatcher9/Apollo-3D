@@ -46,8 +46,9 @@ one high-resolution model input/output and one high-resolution downstream grid. 
 follows the range of each scene, lays it out between two numbers, [In front and Behind](host-sbs.md#depth-setting),
 adjusts shared placement where projecting the two eyes exposes gaps at outlines, and lays the
 picture's own letters over the finished scene, each text at one depth. The
-[depth formula](host-sbs.md#depth-formula) and its [limits](host-sbs.md#limits-at-outlines) give every
-output place of an eye exactly one origin. Invalid or unauthenticated scene geometry renders flat.
+[depth formula](host-sbs.md#depth-formula) and its [limits](host-sbs.md#limits-at-outlines) let
+the inverse lookup select one centre origin per eye and pixel. At an occlusion, several visible
+intervals can contribute to the colour. Invalid or unauthenticated scene geometry renders flat.
 
 On Desktop Duplication, a fresh exact matched-frame rectangle may replace full-frame analysis with
 one source rectangle. A verified visible `<video>` in the active Chrome or Edge document
@@ -328,6 +329,42 @@ A single source image contains no observation of background hidden behind a shif
 V2 preserves foreground continuity while limiting the slope required by its inverse warp. On a
 large raw cliff this converts one discontinuity into a wider safe ramp. Hair crowns, transparent
 glass rims, and small near-object tops can therefore bend or stretch differently in the two eyes.
+
+The current [tilt fit](host-sbs.md#depth-formula) and
+[two-row colour filter](host-sbs.md#subpixel-coverage-at-an-occlusion) correspond to the
+W105 + Perf106 evaluation build. They reduce sudden horizontal jumps as a depth step crosses
+half a row. A thin moving feature can hold its width yet still move in depth. A broad object
+can keep nearly the same overall width in both eyes while a narrow band along its outline
+stretches in one eye and shrinks in the other.
+
+#### Evidence and open questions
+
+- In the 4K-per-eye synthetic test, moving an eight-cell step from row phase 0.4999 to
+  0.5001 reduced the marker's horizontal jump from 17.954 px in the previous Z build to
+  0.0036 px. A smaller six-cell step still left up to 25.7% of the marker in a region
+  expected to be hidden.
+- On a seven-pixel line moving by a quarter pixel per frame, the RMS change in visible
+  width fell from 0.409 to 0.075 px with point-sampled depth. The RMS change in the
+  disparity of the colour centroids rose from 0.517 to 0.576 px. With area-sampled
+  depth the latter fell from 0.638 to 0.507 px. Test both inputs during motion and
+  after a stop. The model's subpixel edge position is uncertain.
+- The sampling optimisation preserved W105's eye fields, centre maps and final RGB.
+  Median warp time fell in two runs, but the slower frames did not consistently improve.
+  At front strength 12 and behind strength 0, the production build reproduced the
+  W105 + Perf106 output byte for byte on 40 hand frames, 24 synthetic frames and 48
+  camera frames with people. The separate `near_mid_stop_return` screen against Z was
+  neutral. Headset comfort and sustained streaming performance still require a live check.
+- Further changes to cross-row shear reduced counts of extreme stretch without reliably
+  reducing single-row highlights. With the geometry then held fixed, three independent
+  blind reviews found no clear winner among the colour variants. A fingertip can still
+  show a short horizontal streak. These later variants remain experimental.
+
+Defer further edge changes until the failure can be measured separately in projected
+coverage and final colour. With a planar four-pixel wire and a 2.5 px depth offset,
+the projected widths were already 5.75 and 1.72 px before colour filtering. Reversing
+the offset reversed the asymmetry. Check local bands as well as full silhouettes and
+preserve legitimate perspective differences on slanted surfaces. These controlled
+measurements do not establish how often the problem occurs in camera footage.
 
 ### Unsupported identities fail flat
 

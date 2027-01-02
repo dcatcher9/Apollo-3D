@@ -27,7 +27,8 @@ float2 mapping_ps(PS_INPUT input) : SV_TARGET {
 float4 scene_tap(PS_INPUT input, int kind) {
     float2 shown, size, base, coverage;
     float eye, filterWeight, detail;
-    if (!SceneFootprint(input, shown, eye, size, base, coverage, filterWeight, detail)) return 0.0f;
+    float4 rows;
+    if (!SceneFootprint(input, shown, eye, size, base, coverage, filterWeight, detail, rows)) return 0.0f;
     if (HasVideoPicture() && !InVideo(shown)) return 0.0f;
     if (kind == 2) return float4(SoftEdgeTap(shown, eye, base), 0.0f);
     AnalysedPicture grid;
@@ -47,12 +48,15 @@ float4 scene_tap(PS_INPUT input, int kind) {
     int side = kind;
     if (kind >= 3) {
         [branch] if (filterWeight <= 0.0f) return 0.0f;
-        float3 rows = FootprintRows(shown, eye, base, grid);
-        float2 tap;
-        share = filterWeight * FootprintTap(shown, eye, size, rows, (kind - 3) / 3,
-                                             tap, base, coverage, adjustY);
+        RowSample pair[2];
+        int j = (kind - 3) / 3;
+        float w = RowPair(shown, eye, size, rows, base, pair);
+        share = filterWeight * (j == 0 ? 1.0f - w : w);
         side = (kind - 3) % 3 - 1;
-        shown = tap;
+        shown = pair[j].tap;
+        base = pair[j].at;
+        coverage = pair[j].coverage;
+        adjustY = pair[j].adjustY;
         if (side < 0) {
             base.y += adjustY;
             if (HasVideoPicture()) base = VideoTexel(base);

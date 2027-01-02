@@ -4,9 +4,7 @@
 // the left field is shift + pull-in, the right one shift - pull-in. Beside a near thing the field
 // falls from the thing's value to the background's by a slope below one, so that every output
 // place has one origin: steep where the thing covers the background, gently where the eye looks
-// behind it. Where one of the two source rows belongs to a thing and the other does not, there is
-// nothing half way between them, and the closer row alone counts.
-//
+// behind it. Geometry always interpolates. Colour coverage is resolved at draw time.
 // Written in field positions, left eye in the upper half, right eye in the lower half.
 #include "include/depth_field.hlsl"
 
@@ -51,7 +49,6 @@ void main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
         float part = shown - (float)upper;
         int2 place = (int2)field_origin + int2(a, 0);
         float above = Base[place + int2(0, upper)], below = Base[place + int2(0, lower)];
-        part = lerp(part, round(part), saturate(abs(above - below) * width / V2_ROW_STEP_CELLS - 1.0f));
         float shift = lerp(above, below, part);
         float pull = lerp(PullIn[int2(a, upper)], PullIn[int2(a, lower)], part) / width;
         line_cells[0][a] = clamp(shift + pull, -V2_SHIFT_LIMIT, V2_SHIFT_LIMIT);

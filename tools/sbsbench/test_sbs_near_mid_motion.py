@@ -34,13 +34,63 @@ class MotionTests(unittest.TestCase):
         self.assertGreater(late["near_mid_motion"], 0.09)
         self.assertNotIn("near_mid_stop", correct)
 
-    def test_half_pixel_pan_preserves_one_to_one_tracks(self):
+    def test_half_pixel_pan_distinguishes_lag_from_faithful_motion(self):
         self.flow[..., 0] = 1.5
         result, _ = measure_transition(
             self.field, np.roll(self.field, 2, axis=1), self.gt,
             np.roll(self.gt, 2, axis=1), self.flow, None, None)
-        self.assertEqual(result["near_mid_motion_count"], 1920)
+        # The ramp moved a full two pixels. One column straddles two surfaces.
+        self.assertEqual(result["near_mid_motion_count"], 47 * 40)
+        self.assertAlmostEqual(result["near_mid_motion"], .5 / 60, places=6)
+
+    def test_subpixel_lateral_and_diagonal_translation_then_true_stop(self):
+        y, x = np.indices((48, 300), dtype=np.float32)
+        truth = (x + y) / 348
+        for dx, dy in ((.25, 0), (.5, 0), (1.5, 0), (2., 0), (-.5, -.25), (.25, .75)):
+            with self.subTest(dx=dx, dy=dy):
+                flow = np.broadcast_to(np.array([dx, dy], np.float32), x.shape + (2,))
+                after = ((x - dx) + (y - dy)) / 348
+                out, remaining = measure_transition(
+                    4 * truth, 4 * after, truth, after, flow, None, np.ones_like(x, np.uint8))
+                self.assertGreater(out["near_mid_motion_count"], 8000)
+                self.assertLess(out["near_mid_motion"], 1e-6)
+                self.assertEqual(out["near_mid_stop_count"], 0)
+                settled, _ = measure_transition(
+                    4 * after, 4 * after, after, after, np.zeros_like(flow), None, remaining)
+                self.assertGreater(settled["near_mid_stop_count"], 8000)
+                self.assertEqual(settled["near_mid_stop"], 0)
+
+    def test_fractional_taps_reject_holes_collisions_and_depth_mixtures(self):
+        self.flow[..., 0] = .5
+        missing = self.gt.copy()
+        missing[:, ::2] = np.nan
+        split = self.gt.copy()
+        split[:, ::2] += .1
+        split[:, 1::2] -= .1  # Both sides interpolate to the correct depth.
+        collision = self.flow.copy()
+        collision[:, ::2, 0] += 1
+        for field, gt, flow in ((missing, self.gt, self.flow), (self.gt, missing, self.flow),
+                                (self.gt, split, self.flow), (self.gt, self.gt, collision)):
+            result, _ = measure_transition(self.gt, field, self.gt, gt, flow, None, None)
+            self.assertEqual(result["near_mid_motion_count"], 0)
+            self.assertNotIn("near_mid_motion", result)
+
+    def test_mixed_integer_and_fractional_flow_ignores_zero_weight_holes(self):
+        self.flow[28:48, 24:72, 0] += .25
+        self.moved[:, 31:78:2] = np.nan
+        result, _ = self.move(self.moved)
+        # Fractional tracks touch holes. The integer tracks on even columns
+        # keep full evidence despite a missing pixel immediately to the right.
+        self.assertEqual(result["near_mid_motion_count"], 20 * 24)
         self.assertEqual(result["near_mid_motion"], 0)
+
+    def test_fractional_conflict_on_secondary_tap_abstains(self):
+        self.flow[..., 0] = .25
+        self.flow[:, 27, 0] = -.75
+        result, _ = measure_transition(self.gt, self.gt, self.gt, self.gt, self.flow, None, None)
+        # The two owners of column 26 also invalidate column 25's second tap.
+        # Column 71 spans the visible depth step.
+        self.assertEqual(result["near_mid_motion_count"], 44 * 40)
 
     def test_stopping_tracks_only_recent_movers(self):
         _, remaining = self.move(self.moved)

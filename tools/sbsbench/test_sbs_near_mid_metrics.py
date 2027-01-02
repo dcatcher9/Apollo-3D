@@ -3,40 +3,59 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from sbs_near_mid_metrics import (  # noqa: E402
-    MIN_PAIRS, near_mid_shape, reference_nearness, source_disparity,
-)
-from sbsbench_exact_metrics import _exact_binocular_geometry  # noqa: E402
+import sbsbench  # noqa: E402
+from sbs_near_mid_metrics import MIN_PAIRS, near_mid_shape, reference_nearness  # noqa: E402
 
 
 class RegisteredSourceTest(unittest.TestCase):
-    def test_both_eyes_determine_nearness_despite_common_shift(self):
-        w, h = 128, 16
-        shape = {"eye_width": w, "height": h, "content_scale_x": 1, "content_scale_y": 1}
-        y, x = np.mgrid[:h, :w].astype(np.float32) + 0.5
-        # The two draws move the point right by 5 and 3 pixels, respectively.
+    def score_input(self, uv, shape, truth, mask=None):
+        with patch.object(sbsbench, "load_rgb", return_value=np.zeros((*uv.shape[:2], 3), np.float32)), \
+                patch.object(sbsbench.sbs_near_mid_metrics, "near_mid_shape", return_value={}) as score:
+            sbsbench.measure_seq_frame("plane.png", gt_depth=truth, warp_mapping=uv,
+                                       warp_mapping_shape=shape, warp_mask=mask)
+        return score.call_args.args[0]
+
+    def test_scored_plane_has_no_false_curvature_or_common_shift(self):
+        w, h = 90, 60
+        shape = dict(width=2 * w, height=h, eye_width=w, eye_height=h, source_width=w,
+                     source_height=h, content_scale_x=1., content_scale_y=1.)
+        y, x = np.mgrid[:h, :w].astype(np.float32) + .5
+
+        def eye(dy, slope):
+            v = y * .84 + dy
+            return np.stack(((x - 1.3 - slope * v) / w, v / h), axis=-1)
+
+        for right_shift in (3.6, 5.1):
+            uv = np.hstack((eye(3.6, .16), eye(right_shift, -.05)))
+            field = self.score_input(uv, shape, y)
+            self.assertEqual(field.dtype, np.float32)
+            roi = np.s_[8:50, 15:80]
+            shown = field[roi] * w / 100.
+            np.testing.assert_allclose(shown, .21 * y[roi], rtol=0, atol=2e-5)
+            self.assertLess(np.abs(np.diff(shown, n=2, axis=0)).max(), 4e-5)
+            self.assertTrue(np.isnan(field[:3]).all())
+
+    def test_scoring_on_reference_grid_abstains_across_one_eye_coverage_gaps(self):
+        w, h = 128, 32
+        shape = dict(width=2 * w, height=h, eye_width=w, eye_height=h, source_width=w,
+                     source_height=h, content_scale_x=1., content_scale_y=1.)
+        y, x = np.mgrid[:h, :w].astype(np.float32) + .5
         left = np.stack(((x - 5) / w, y / h), axis=-1)
         right = np.stack(((x - 3) / w, y / h), axis=-1)
-        match = _exact_binocular_geometry(np.concatenate((left, right), axis=1), shape)
-        d = source_disparity(match, w, h)
-        self.assertEqual(d.dtype, np.float32)
-        np.testing.assert_allclose(d[:, 8:-8], 2 * 100 / w, atol=1e-5)
-        self.assertTrue(np.isnan(d[:, -4:]).all())
-
-    def test_actual_source_row_padding_and_collisions(self):
-        match = {
-            "target_u": np.array([0.25, 0.75]), "eye_width": 4,
-            "source_v": np.array([[0.5, 0.5], [0.5, 0.1], [0.9, 0.9]]),
-            "valid": np.array([[1, 1], [1, 0], [1, 1]], bool),
-            "disparity": np.array([[1, -2], [-3, 1], [0, 2]]),
-        }
-        # Two disconnected samples at row 1, column 0 must not average together.
-        np.testing.assert_allclose(source_disparity(match, 2, 3),
-                                   [[np.nan, np.nan], [np.nan, 50], [0, -50]])
+        mask = np.zeros((h, 2 * w, 3), np.float32)
+        mask[10, w:, 0] = 1
+        mask[:, 25, 0] = 1
+        d = self.score_input(np.hstack((left, right)), shape, y[::2, ::2], mask)
+        self.assertEqual(d.shape, (h // 2, w // 2))
+        np.testing.assert_allclose(d[7:, 12:-8], 2 * 100 / w, atol=1e-5)
+        self.assertTrue(np.isnan(d[5]).all())
+        self.assertTrue(np.isnan(d[:, 10]).all())
+        self.assertTrue(np.isnan(d[:, -2:]).all())
 
     def test_reference_nearness_preserves_missing_and_valid_zero(self):
         gt = np.array([[4, 2, 0, np.nan, 1]], np.float32)
@@ -51,17 +70,6 @@ class RegisteredSourceTest(unittest.TestCase):
             reference_nearness(gt, "metric", valid.T)
         with self.assertRaises(ValueError):
             near_mid_shape(gt, gt.T)
-
-    def test_enlargement_keeps_nearest_row_but_folds_and_disjoint_runs_abstain(self):
-        match = {
-            "target_u": (np.arange(4) + 0.5) / 4, "eye_width": 100,
-            "source_v": [[0.51, 0.72, 0.86, 0.54], [0.78, 0.95, 0.58, 0.23],
-                         [0.30, 0.35, 0.15, 0.85]],
-            "valid": [[1, 1, 1, 1], [1, 1, 1, 0], [0, 0, 0, 1]],
-            "disparity": [[-1, -2, -3, -4], [-5, -6, -7, -8], [-9, -10, -11, -12]],
-        }
-        np.testing.assert_allclose(source_disparity(match, 4, 2)[1],
-                                   [5, 2, np.nan, np.nan])
 
 
 class NearMidShapeTest(unittest.TestCase):

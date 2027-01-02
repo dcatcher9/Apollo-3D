@@ -46,7 +46,7 @@ flowchart LR
     EYES["One slope-limited field per eye"]
     LOOKUP["Exact lookup, at most 14 reads"]
     LETTERS["Letters: one flat piece per text"]
-    COLOR["One native linear-color sample"]
+    COLOR["Native scene samples weighted by visible coverage"]
     ENCODE["Packed SBS and NVENC"]
 
     CAPTURE --> MATCH --> DOMAIN --> PREPROCESS --> DAV2
@@ -100,8 +100,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 40 | `2311d4ca6f174ece433ae721a6596edb2799cbae681fe28fa990674860fc9702` |
-| `parallax_v2_live_renderer` | 3 | `7ad7f841b8732edff94fa10c248268a5167f78ec3991606bd22014dfe3fb7664` |
+| `parallax_v2_producer` | 40 | `df94d24c133c252623d22b2a7f04b767079841bd4172ab94a6846c619257444a` |
+| `parallax_v2_live_renderer` | 3 | `f3bb5ec7f97e3fefd71bee47a0fff3b997a8fb6adcb3b552db07fd9a26ddad40` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -276,8 +276,11 @@ come from `include/scene_depth.hlsl`.
    that difference. An estimate biased towards one side of a curved surface can
    exaggerate it. Use one fit for all widths.
 
-   On the shape grid, fit scaled depth `u = depth / N` and layout `z` against
-   horizontal position `x`. Every point has its own fit. Weight each sample by
+   Fit scaled depth `u = depth / N` and layout `z` against horizontal position
+   `x` in **depth cells**. The fit uses every column and one row per pair of
+   depth rows. Sample the calmed depth and the coarser relief solution at the
+   same location, centred on the column and halfway between the two rows.
+   This keeps adjacent columns of a thin feature distinct. Weight each sample by
    the product of the intervening link weights in its direction. For a change
    `h = |Δu|`, the link passes `(1 - smoothstep(0.03, 0.07, h)) exp(-h / 0.3)`.
    An outline can stop the fit even when the depth beyond a gap matches.
@@ -287,14 +290,14 @@ come from `include/scene_depth.hlsl`.
    [0, 1]. Floor `Sxx` at `10⁻¹²` and the product in the denominator at `10⁻²⁰`
    so that constant depth gives zero. Let `W` be the picture width in depth cells
    and `b = 1 + 2 floor(3 W / 200)`. The triangular filter in step 8 has variance
-   `(b² - 1) / 24` in shape-grid units. Compare the horizontal variance of the
+   `(b² - 1) / 6` in depth-cell units. Compare the horizontal variance of the
    samples to this support. The residual is
-   `ρ = 1 - R² saturate(24 Sxx / ((b² - 1) M))`. The shader floors the denominator
+   `ρ = 1 - R² saturate(6 Sxx / ((b² - 1) M))`. The shader floors the denominator
    at `10⁻¹²`. A well-supported plane keeps its full tilt. A short straight span
    gives less evidence for its tilt.
 
-   The fitted layout slope is `p = Sxz / Sxx`. One grid step spans two cells,
-   so the corresponding change in one eye's shift per cell is `q = p B a W / 400`.
+   The fitted layout slope is `p = Sxz / Sxx`. The corresponding change in
+   one eye's shift per cell is `q = p B a W / 200`.
    Retain `p' = p / sqrt(1 + 2 ρ (q / 0.04)²)`. At fixed support and fit quality,
    the response to increasing slope stays monotone.
 
@@ -303,7 +306,10 @@ come from `include/scene_depth.hlsl`.
    those accumulated offsets to the other points, using the fit weights. Smooth
    just the signed offset up and down each column with link weight
    `(1 - smoothstep(0.03, 0.07, h)) exp(-1/b - h/0.03)`. Count the centre once.
-   Interpolate back to the full grid, dividing each bilinear weight by
+   Store the correction and depth of the even column in `xy` and its odd
+   neighbour in `zw`. The vertical scan stops transmission between the two
+   packed columns. For each output cell, select its own column and interpolate
+   only between the two bracketing rows, dividing each linear weight by
    `0.01 + |u_sample - u_cell|` and renormalising. Add the offset to `z` with
    weight `smoothstep(0, 0.3 r, z)`. A constant tilt correction has zero curvature,
    but varying support, smoothing and the fade can still change local relief.
@@ -963,23 +969,27 @@ size of a surface at every step.
 The reach is there because the network's outline often lies a little inside the thing. More of it
 carries a strip of background along that is seen as a second edge. A narrow gap between near things
 goes along with them, because a few rows of background between two edges are only seen as a tear.
-Both only ever raise a shift: a near thing keeps its own everywhere, so tips, ears and hair stand
-alike in both eyes. Above and below a thing the background otherwise begins at once. Letting it
+Both operations can only raise a shift. They do not guarantee equal apparent width in
+the two eyes. Above and below a thing the background otherwise begins at once. Letting it
 lean over to the thing by some cells per row smears it right above tips and ears.
 
 Each eye has its own field in output rows. Beside a near thing it falls from the thing's value to
 the background's by the slopes above. Where the thing covers the background, a slope of one makes a
 clean cut: the cells between the two all fall on one place, so no output pixel looks into them. A
 gentler slope would show them squeezed into a line of stray pixels. On the other side, where the
-eye looks behind the thing, the background is stretched at most 1.5 times, less where it was
-pulled in. No slope is above one, so every output place has one origin.
+eye looks behind the thing, the background stretches horizontally by at most 1.5 times
+along a row, less where it was pulled in. Shear between rows can produce greater
+two-dimensional stretch. The inverse lookup selects one centre origin even where a
+span collapses to a point. Several source positions can contribute to the pixel's colour.
 
-A field can have fewer rows than the picture. The inverse draw interpolates both projected
-rows with the same fractional height at every source column and in both eyes. This preserves
-the ordering of each row and keeps disparity between the two rows' disparities. Choosing
-the nearest row at large steps could move a contour by the entire displacement in one
-output row. The field producer still uses its own step limit when resampling the base
-field before the slope constraints. The draw handles sharp changes in colour separately.
+The field producer follows the shared vertical displacement and linearly interpolates
+both the base shift and the horizontal placement at that fractional source row, even
+at large depth steps. It then applies the slope limits separately to each eye.
+The inverse draw interpolates the two projected rows with the same fractional output
+height at every column and in both eyes. This preserves row order and keeps disparity
+between the two rows' disparities. Rounding either lookup at a half-row boundary
+could move a contour by the entire displacement. Sharp changes affect colour coverage
+through the filter below.
 
 ### Subpixel coverage at an occlusion
 
@@ -1001,20 +1011,48 @@ at the centre solution, inspect projected endpoints by increasing distance, with
 most 14 more steps in total. Stop a side at the pixel edge, a cut or a reversal of
 projected order. A missed cut or further cuts on the same side can still alias.
 
-For a footprint spanning a cut or a large change in displacement, integrate those horizontal
-intervals again at the centres of the upper and lower half-pixels. The blend towards this
-two-dimensional estimate is the larger of two smooth steps. The first rises from zero to
-one over the first eighth of a pixel of covered width. The second rises over 0.5 to 2 in
-the sum of squared horizontal and vertical differences of displacement in output pixels.
-Exclude differences across packed eye and padding boundaries.
+For a footprint spanning a cut or a steep change in displacement, repeat the horizontal
+integration at two independently inverted rows. The filter estimates how well two
+translated surfaces explain the samples. This matters at narrow tips, where a distant
+row can point to an unrelated highlight.
 
-Where the adjacent field rows differ by 4 to 8 horizontal cells, smoothly move the two
-displacement lookups from the half-pixel centres to their own field rows and transition
-from equal colour weights to the fractional row weights. Apply each row's lift at the
-original subpixel height. This avoids sampling a strip of hidden material at a tip.
-Both RGB and P010 resolve the colours before soft-edge restoration and lettering.
-The diagnostic map, Focus lookup and letter positions retain the centre sample. Side-tap
-diagnostics describe the horizontal centre interval only. Inspect final RGB for the full filter.
+At the centre's source column `x` and the output row, take three horizontal shift
+profiles `A, B, C` from two field rows above, the current row and two rows below.
+All shifts and horizontal positions here are in field cells. Clamp field lookups to
+the analysed picture. Write `a = A(x)`, `b = B(x)`, `c = C(x)` and `s = -1` for the
+left eye or `+1` for the right. The two implied origins are `u = x + s(a - b)` and
+`v = x + s(c - b)`. Check both the centre shift and each proposed surface there.
+
+```text
+E = (B(u) - b)² + (B(v) - b)² + (A(u) - a)² + (C(v) - c)²
+ρ = 1 / (1 + E)
+r = b - clamp(b, min(a,c), max(a,c))
+q = smoothstep(4, 8, |c - a|) / (1 + E + r²)
+```
+
+The blend towards the two-row estimate is the maximum of `q`, a smooth step over
+the first eighth of a pixel of covered width, and a smooth step from 0.5 to 2 in the
+sum of squared displacement differences along both axes in output pixels. Exclude
+differences across eyes or padding. When the latter two weights and the numerator
+of `q` are all zero, the centre path suffices. The shader skips five field reads.
+
+Use `q` to interpolate the vertical search radius from a quarter of an output pixel
+to two field rows. Invert at both offsets. Let `x₀, x₁` denote the resulting source
+columns, `d = x₁ - x₀` and `p` the prior lower-row share. The bounded fit balances
+that prior against the error in the horizontal centre of the two origins.
+
+```text
+p = 0.5 + ρ (saturate(0.5 + (b - (a+c)/2) (c-a) / max((c-a)², 16)) - 0.5)
+w = saturate((p + ρ (x - x₀) d) / (1 + ρ d²))
+```
+
+Retain each row's own vertical lift. Sample its colour at the centroid of its
+visible fraction, `-w/2` and `(1-w)/2` output pixels from the centre, and combine
+the two colours with weights `1-w` and `w`. Each row keeps its own horizontal
+cut fractions. RGB and P010 use this same filter before soft-edge restoration
+and lettering. The [scene sample lists](../tools/sbsbench/README.md#scene-colour-evidence)
+use the same row positions and weights. The diagnostic centre map, Focus lookup
+and letter positions retain the centre sample.
 
 ### Visible video and its surround
 
@@ -1301,7 +1339,7 @@ Replace `w = c * smoothstep(0, 0.2, 1 - (dot(dx, dx) + dot(dy, dy)) / 2)` of the
 whole pixel with a separable 4 × 4 Catmull–Rom reconstruction at the same centre.
 Clamp each reconstructed channel to the central 2 × 2 range, then add
 `w * (cubic - bilinear centre)` to the filtered RGB. This preserves the side and
-half-row weights as a cut or shear enters the pixel. Negative values and highlights
+two-row weights as a cut or shear enters the pixel. Negative values and highlights
 remain in linear HDR. Alpha stays bilinear.
 
 The full kernel must fit inside the source, active analysis rectangle and visible video.

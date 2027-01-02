@@ -1105,6 +1105,40 @@ TEST_F(DepthFieldGpuTest, AOneSidedDepthBiasOnARoundedPostIsReducedButAPlaneKeep
   }
 }
 
+TEST_F(DepthFieldGpuTest, TiltFitResolvesBothColumnsOfATwoCellSurface) {
+  constexpr UINT width = 2080u, height = 33u;
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(width, height)));
+
+  // Equal and opposite tilts, one straddling a pair and the other inside
+  // the last pair. Averaging the latter before fitting hides its tilt.
+  constexpr UINT across = 1049u, inside = width - 2u;
+  values_t depth(width * height, 2.0f);
+  for (UINT y = 0; y < height; ++y) {
+    const auto row = y * width;
+    std::fill_n(depth.begin() + row, 160, 11.0f);
+    depth[row + across] = depth[row + inside + 1u] = 5.0f;
+    depth[row + across + 1u] = depth[row + inside] = 5.1f;
+  }
+  ASSERT_TRUE(record(chain, depth, colours(width, height, 1u), 0.0, 12.0f, 0.0f));
+  const auto shift = read(chain.find("shift"));
+  ASSERT_EQ(shift.size(), depth.size());
+
+  // Before slope limiting, the uncorrected step exceeds one cell. The
+  // short span should retain its direction but only a small part of that
+  // step. Check both ends where packed columns could bleed into each other.
+  for (const UINT y : {0u, height / 2u, height - 1u}) {
+    SCOPED_TRACE(y);
+    const auto row = y * width;
+    const float rising = width * (shift[row + across + 1u] - shift[row + across]);
+    const float falling = width * (shift[row + inside] - shift[row + inside + 1u]);
+    EXPECT_GT(rising, 0.02f);
+    EXPECT_LT(rising, 0.10f);
+    EXPECT_NEAR(falling, rising, 0.01f);
+  }
+}
+
 TEST_F(DepthFieldGpuTest, ReliefHasNoPreferredAxisOnSymmetricSurfaces) {
   field::chain_t chain;
   ASSERT_TRUE(create(chain));

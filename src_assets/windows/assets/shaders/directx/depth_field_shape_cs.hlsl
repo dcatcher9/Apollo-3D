@@ -10,7 +10,7 @@
 // outlines hold c at zero on both sides, so rims and background stay where the curve puts them.
 // Measure which directions actually bend. A constant slope can describe a flat sheet
 // at any angle. It need not grow, or weaken a curve that runs across it.
-// Shapes are wide and soft, so all of this looks at means over two by two cells.
+// Relief uses 2x2 means. The tilt fit below keeps every horizontal depth sample.
 //
 //   slopes_main   steps to the next place, right and down, and how far each stays on one surface
 //   blur_main     those steps, mean over a neighbourhood inside the surface (mode 0 rows, 1 columns)
@@ -234,12 +234,15 @@ static const float SHIFT_SLOPE = 0.04f;
 static const float OUTLINE_FROM = 0.03f;
 static const float OUTLINE_TO = 0.07f;
 
-#define LINE_LIMIT 1040
+// Each scan covers ten entries. 208 summaries and two 2080-float lines
+// occupy 31,616 bytes of group memory. All 256 lanes reach every barrier.
+#define LINE_LIMIT 2080
+#define SCANS 208
 #define LINE_THREADS 256
 #define EACH(i, count) [loop] for (uint i = thread; i < count; i += LINE_THREADS)
 groupshared float line_depth[LINE_LIMIT];
-groupshared float line_layout[LINE_LIMIT];
-groupshared uint2 line_carried[2][4 * LINE_THREADS];
+
+groupshared uint2 line_carried[2][4 * SCANS];
 
 float Outline(float change) {
     return DepthFieldStep(OUTLINE_FROM, OUTLINE_TO, change);
@@ -299,7 +302,8 @@ Fit Join(bool integrate, Fit a, Fit b) {
     return a;
 }
 
-groupshared float throughTo[2][LINE_THREADS];
+groupshared float throughTo[2][SCANS];
+// Layout becomes the slope and then the correction in place.
 groupshared float trend[LINE_LIMIT];
 
 // Use the same associative scan for the fit, its integral and a column mean.
@@ -318,11 +322,11 @@ Fit PointFit(uint operation, int x, int step, int count) {
         float across = 1.0f - Outline(change);
         if (operation == AVERAGE_COLUMN) {
             float decay = 1.0f / ((float)(1u + 2u * ((3u * cells.x) / 200u)));
-            float carry = across * exp(-decay - change / OUTLINE_FROM);
+            float carry = (x < count / 2) == (next < count / 2) ? across * exp(-decay - change / OUTLINE_FROM) : 0.0f;
             a.centre = float4(1.0f, trend[x], 0.0f, carry);
             return a;
         }
-        a.centre = float4((float)x, line_depth[x], line_layout[x], 1.0f);
+        a.centre = float4((float)x, line_depth[x], trend[x], 1.0f);
         a.through = across * exp(-change / NEAR_SURFACE);
         // Integrate the fitted tilt as a signed affine correction. It can move
         // the crown of a biased curve without damping its second derivative.
@@ -360,12 +364,11 @@ float TiltChange(Fit fit, float unit) {
     float xx = max(fit.sum.x, 1.0e-12f);
     float explained = saturate(fit.sum.z * fit.sum.z / max(xx * fit.sum.y, 1.0e-20f));
     float b = (float)(1u + 2u * ((3u * cells.x) / 200u));
-    // A triangular kernel has variance (b^2-1)/6, or a quarter as
-    // much in the units of this half-resolution regression.
-    float support = saturate(24.0f * xx / max((b*b - 1.0f) * fit.centre.w, 1.0e-12f));
+    // A triangular kernel has variance (b^2-1)/6, in full cells.
+    float support = saturate(6.0f * xx / max((b*b - 1.0f) * fit.centre.w, 1.0e-12f));
     float residual = 1.0f - explained * support;
     float slope = fit.sum.w / xx;
-    float ratio = slope * unit / (2.0f * SHIFT_SLOPE);
+    float ratio = slope * unit / SHIFT_SLOPE;
     // Match the weak-tilt correction to third order. For a fixed fit quality,
     // d(s / sqrt(1 + 2 r s^2)) / ds = (1 + 2 r s^2)^(-3/2) stays positive.
     float keep = rsqrt(1.0f + 2.0f * residual * ratio * ratio);
@@ -377,7 +380,7 @@ void ScanLine(uint thread, int count, float unit, uint operation) {
     bool integrate = operation != FIT_ROW;
     // Summarise each block in both directions. Scan the block summaries,
     // then combine them with the two partial fits inside each block.
-    const int per = (LINE_LIMIT + LINE_THREADS - 1) / LINE_THREADS;
+    const int per = LINE_LIMIT / SCANS;
     int start = (int)thread * per;
     Fit left = EmptyFit(integrate), right = EmptyFit(integrate);
     [loop] for (int i = 0; i < per; ++i) {
@@ -385,17 +388,19 @@ void ScanLine(uint thread, int count, float unit, uint operation) {
         right = Join(integrate, PointFit(operation, start + per - 1 - i, 1, count), right);
     }
     [loop] for (uint hop = 1u; hop <= LINE_THREADS; hop *= 2u) {
-        PutFit(integrate, 0u, thread, left);
-        PutFit(integrate, 1u, thread, right);
+        if (thread < SCANS) {
+            PutFit(integrate, 0u, thread, left);
+            PutFit(integrate, 1u, thread, right);
+        }
         GroupMemoryBarrierWithGroupSync();
         if (hop < LINE_THREADS) {
-            if (thread >= hop) left = Join(integrate, left, GetFit(integrate, 0u, thread - hop));
-            if (thread + hop < LINE_THREADS) right = Join(integrate, right, GetFit(integrate, 1u, thread + hop));
+            if (thread >= hop && thread < SCANS) left = Join(integrate, left, GetFit(integrate, 0u, thread - hop));
+            if (thread + hop < SCANS) right = Join(integrate, right, GetFit(integrate, 1u, thread + hop));
         } else {
             left = EmptyFit(integrate);
             right = EmptyFit(integrate);
-            if (thread > 0u) left = GetFit(integrate, 0u, thread - 1u);
-            if (thread + 1u < LINE_THREADS) right = GetFit(integrate, 1u, thread + 1u);
+            if (thread > 0u && thread < SCANS) left = GetFit(integrate, 0u, thread - 1u);
+            if (thread + 1u < SCANS) right = GetFit(integrate, 1u, thread + 1u);
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -435,37 +440,46 @@ void ScanLine(uint thread, int count, float unit, uint operation) {
 }
 
 void FitRow(uint thread, uint row) {
-    uint count = min(size.x, (uint)LINE_LIMIT);
+    uint count = min(cells.x, (uint)LINE_LIMIT);
     EACH(a, count) {
-        float depth = Depth(int2(a, row));
+        float2 place = float2(a + 0.5f, 2u * row + 1.0f);
+        float depth = Kept.SampleLevel(Linear, place / (float2)cells, 0) / State[0].scale;
         line_depth[a] = depth;
-        line_layout[a] = Layout(depth - State[0].far_end / State[0].scale, Shapes[uint2(a, row)]);
+        trend[a] = Layout(depth - State[0].far_end / State[0].scale, Shapes.SampleLevel(Linear, place / (2.0f * (float2)size), 0));
     }
     GroupMemoryBarrierWithGroupSync();
     ScanLine(thread, (int)count, (in_front + behind) * State[0].page / 200.0f * (float)cells.x, FIT_ROW);
     ScanLine(thread, (int)count, 0.0f, INTEGRATE_ROW);
-    EACH(c, count) SlopesOut[uint2(c, row)] = float4(trend[c], line_depth[c], 0.0f, 0.0f);
+    EACH(c, size.x) {
+        uint x = 2u * c, y = min(x + 1u, count - 1u);
+        SlopesOut[uint2(c, row)] = float4(trend[x], line_depth[x], trend[y], line_depth[y]);
+    }
 }
 
+// Pack both columns back to back. They share one scan and no transmission.
 void AverageColumn(uint thread, uint column) {
-    uint count = min(size.y, (uint)LINE_LIMIT);
+    uint count = min(size.y, (uint)(LINE_LIMIT / 2));
     EACH(a, count) {
-        float2 here = TrendIn[uint2(column, a)].xy;
-        line_depth[a] = here.y;
-        trend[a] = here.x;
+        float4 pairValue = TrendIn[uint2(column, a)];
+        line_depth[a] = pairValue.y;
+        trend[a] = pairValue.x;
+        line_depth[a + count] = pairValue.w;
+        trend[a + count] = pairValue.z;
     }
     GroupMemoryBarrierWithGroupSync();
-    ScanLine(thread, (int)count, 0.0f, AVERAGE_COLUMN);
-    EACH(c, count) SlopesOut[uint2(column, c)] = float4(trend[c], line_depth[c], 0.0f, 0.0f);
+    ScanLine(thread, (int)(2u * count), 0.0f, AVERAGE_COLUMN);
+    EACH(c, count) SlopesOut[uint2(column, c)] = float4(trend[c], line_depth[c], trend[c + count], line_depth[c + count]);
 }
 
 float Correction(uint2 cell, float depth) {
-    float2 place = ((float2)cell + 0.5f) / (2.0f * (float2)size);
-    float2 part = frac(0.5f * (float2)cell - 0.25f);
-    float4 depths = TrendIn.GatherGreen(Linear, place);
-    float4 share = float4(1.0f - part.x, part.x, part.x, 1.0f - part.x) * float4(part.y, part.y, 1.0f - part.y, 1.0f - part.y);
-    share /= 0.01f + abs(depths - depth);
-    return dot(TrendIn.GatherRed(Linear, place), share) / dot(share, 1.0f);
+    float y = 0.5f * cell.y - 0.25f;
+    int2 p = int2(cell.x / 2u, (int)floor(y));
+    float4 v = TrendIn[int2(p.x, max(0, p.y))];
+    float4 w = TrendIn[int2(p.x, min((int)size.y - 1, p.y + 1))];
+    float2 a = (cell.x & 1u) != 0u ? v.zw : v.xy;
+    float2 b = (cell.x & 1u) != 0u ? w.zw : w.xy;
+    float2 weight = float2(1.0f - frac(y), frac(y)) / (0.01f + abs(float2(a.y, b.y) - depth));
+    return dot(float2(a.x, b.x), weight) / dot(weight,1.0f);
 }
 
 float Shift(uint2 cell) {

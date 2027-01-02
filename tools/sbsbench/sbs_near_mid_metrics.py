@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -13,46 +13,6 @@ if TYPE_CHECKING:
 
 
 MIN_PAIRS = 256
-
-
-def source_disparity(binocular: dict[str, Any], width: int, height: int) -> np.ndarray:
-    """Place valid matched eye samples on source pixels, positive near, in % of eye width.
-
-    The horizontal inversion already identifies the source column. Vertical enlargement means
-    the actual source row can differ from the output row. Assign each sample to its nearest
-    source pixel. Do not fill holes or average across folds, occlusions or disconnected rows.
-    """
-    d = np.asarray(binocular["disparity"], np.float32)
-    u = np.asarray(binocular["target_u"], np.float32)
-    v = np.asarray(binocular["source_v"], np.float32)
-    valid = np.asarray(binocular["valid"], bool)
-    if d.ndim != 2 or u.shape != (d.shape[1],) or v.shape != d.shape or valid.shape != d.shape:
-        raise ValueError("binocular samples must share a raster and source columns")
-    eye_width = int(binocular.get("eye_width", d.shape[1]))
-    if min(width, height, eye_width) <= 0:
-        raise ValueError("source and eye sizes must be positive")
-    keep = valid & np.isfinite(d) & (v >= 0) & (v < 1) & (u >= 0) & (u < 1)
-    # Each source pixel can vote at most once. Leave genuine gaps empty.
-    x = (np.where((u >= 0) & (u < 1), u, 0) * width).astype(np.intp)
-    y = (np.where(keep, v, 0) * height).astype(np.intp)
-    index = (y * width + x)[keep]
-    count = np.bincount(index, minlength=width * height)
-    out = np.full(width * height, np.nan, np.float32)
-    out[index] = d[keep] * (-100.0 / eye_width)
-    out[count > 1] = np.nan
-    # Foreground magnification regularly places two adjacent samples on one source
-    # row. Throwing both away would cut horizontal stripes through the subject and
-    # eliminate most vertical chords. Keep the closer sample only for a strictly
-    # increasing pair in the same column. Folds, repeats and disjoint runs abstain.
-    row, col = np.nonzero(keep[:-1] & keep[1:] & (y[:-1] == y[1:]) & (v[:-1] < v[1:]))
-    if row.size:
-        dst = y[row, col] * width + x[col]
-        pair = count[dst] == 2
-        row, col, dst = row[pair], col[pair], dst[pair]
-        center = (y[row, col] + 0.5) / height
-        lower = center - v[row, col] > v[row + 1, col] - center
-        out[dst] = d[row + lower, col] * (-100.0 / eye_width)
-    return out.reshape(height, width)
 
 
 def reference_nearness(

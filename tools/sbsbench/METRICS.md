@@ -70,12 +70,14 @@ tradeoff visible. The existing transport, geometry and image-integrity checks st
 
 ### What is measured
 
-Use valid binocular correspondences from the final host warp, before video encoding, client
-processing and headset display. Map the shared source coordinate back to the reference raster.
-For these measures, nearer is positive and disparity is `100 * (x_left - x_right) / eye_width`.
-Two adjacent samples on a strictly increasing source column can land in one source pixel under
-enlargement. Select the sample closest to its center once. Leave unmatched pixels, repeated
-coordinates and disconnected overlaps empty.
+Recover each reference pixel center independently in both final host UV maps, before color
+filtering, video encoding, client processing and headset display. For each eye, invert source
+U along each output row. Follow V down that path and interpolate output X at the fractional
+row that reaches the reference V. This gives both eyes the same source point even when their
+output rows differ. Nearer is positive and disparity is `100 * (x_left - x_right) / eye_width`.
+Require a single monotone run in each inversion. Reject uncovered samples, missing rows,
+ambiguous overlaps and gaps. The separate vertical misalignment check still measures the
+difference between eyes on common output rows.
 
 Use reference disparity or reciprocal metric depth, respecting the validity mask. Measure the
 nearer two thirds of the reference P1–P99 range. The selection depends on scene geometry.
@@ -100,14 +102,18 @@ percent. This caps the contribution of overshoot. Clip results average eligible 
 
 ### Moving surfaces and recovery
 
-Motion requires reference depth and authenticated previous-to-current flow. Track the same
-surface point using its source vector and a consistent nearest-pixel tie rule. Exclude invalid
-samples, collisions, out-of-bounds destinations and reference depth changes above 1% of the
-previous range. This isolates lateral motion at almost constant depth. Real movement toward
-the camera needs separate visual review. The Bonn captures have no ground-truth flow.
+Motion requires reference depth and authenticated previous-to-current flow. Sample current
+disparity and reference nearness bilinearly at the fractional destination of each previous
+pixel. Require an in-bounds point with valid values at every contributing tap. Use the nearest
+pixel, with ties toward the higher index, only to check ownership and carry the recovery
+window. Reject taps with missing or multiple owners. Reject a reference nearness spread of
+4% or more across the footprint and an interpolated change above 1%, both relative to the
+previous reference range. These checks isolate lateral motion at almost constant depth.
+Real movement toward the camera needs separate visual review. The Bonn captures have no
+ground-truth flow.
 
-Points moving at least 0.75 source pixels per frame enter the motion set. Follow each mover
-independently for up to three consecutive transitions at or below 0.25 pixels per frame.
+Every nonzero reference vector contributes to motion, including subpixel translations.
+Follow each mover independently for up to three consecutive transitions at exactly zero flow.
 Initial stillness and unrelated stationary backgrounds do not count as settling. Take P95
 of absolute disparity change across points for each transition, then P95 of those values
 across the clip. Keep `near_mid_motion` and `near_mid_stop` in the frame records. Count
@@ -119,6 +125,9 @@ Recapture both sides if the old run recorded hashes without those state files.
 Require 256 chords per frame or 256 tracks per transition. The reported support count is
 the peak across the clip. A/B and baseline checks also compare the exact eligible frame IDs.
 Both sides unsupported gives no score. Losing frames on one side blocks a comparison.
+Inspect changes in support within eligible frames as well. The frame check does not ensure
+identical sets of individual points across renders. The relief images use the intersection
+of the two valid disparity masks.
 
 ### Flat speed probe
 

@@ -32,7 +32,7 @@ class FieldLimits:
     seen_slope: float  # where an eye looks behind a near thing
     covered_slope: float  # where the near thing covers the background
     vertical_shift_cells: float  # change from one row to the next on the page around a video
-    row_step_cells: float  # two rows further apart than this are blended less, from twice as far not at all
+    row_step_cells: float  # onset of row separation for colour coverage, in horizontal field cells
     setting_total_maximum: float  # percent of the width, both eyes together
     setting_behind_maximum: float
 

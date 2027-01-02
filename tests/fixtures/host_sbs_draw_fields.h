@@ -115,42 +115,6 @@ namespace host_sbs_test {
     double u, v;
   };
 
-  inline double draw_smoothstep(double low, double high, double value) {
-    const double t = std::clamp((value - low) / (high - low), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-  }
-
-  struct draw_half_row_t {
-    double lookup_v, colour_v, weight;
-  };
-
-  /** Each half keeps its colour centroid. A large local shift change pulls only the
-   * displacement lookup towards the corresponding field row, with that row's weight. */
-  inline std::array<draw_half_row_t, 2> draw_half_rows(const draw_fields_t &fields, const models::host_sbs_v2_geometry_t &geometry,
-                                                       draw_rows_t rows, double source_u, double v, double pixel_height, int eye_sign) {
-    const double w = fields.content[2] - fields.content[0], h = fields.content[3] - fields.content[1];
-    const bool page = geometry.video_roi_active != 0.0f;
-    const double left = page ? geometry.video_roi_left : 0.0;
-    const double across = (page ? geometry.video_roi_right : 1.0) - left;
-    const double pitch = (page ? geometry.video_roi_bottom - geometry.video_roi_top : 1.0) / h;
-    const double column = std::clamp((source_u - left) * w / across - 0.5, 0.0, w - 1.0);
-    const double first = std::min(std::floor(column), w - 2.0);
-    const auto index = (rows.upper + (eye_sign > 0 ? fields.height : 0u)) * fields.width + fields.content[0] + std::size_t(first);
-    const auto change = [&](std::size_t i) {
-      return (double(fields.eyes[i + fields.width]) - fields.eyes[i]) * w;
-    };
-    const double step = std::abs(std::lerp(change(index), change(index + 1u), column - first));
-    constexpr double threshold = models::depth_coordinate_v2::row_step_cells;
-    const double separate = draw_smoothstep(threshold, 2.0 * threshold, step);
-    std::array<draw_half_row_t, 2> halves;
-    for (unsigned i = 0; i < halves.size(); ++i) {
-      const double centroid = (i - 0.5) * 0.5 * pixel_height;
-      const double lookup = std::lerp(centroid, (i - rows.share) * pitch, separate);
-      halves[i] = {v + lookup, v + centroid, std::lerp(0.5, i ? rows.share : 1.0 - rows.share, separate)};
-    }
-    return halves;
-  }
-
   /** Horizontal shift at a cell after interpolating the two source rows. */
   inline auto draw_cell_shift(const draw_fields_t &fields, const models::host_sbs_v2_geometry_t &geometry, double v, int eye_sign) {
     namespace v2 = models::depth_coordinate_v2;

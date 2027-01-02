@@ -108,7 +108,7 @@ def _monotonic_runs(source_u, content):
 
 
 def _invert_row(eye_row, source_u_row, content_x, target_u, *,
-                values_are_output_positions=False):
+                values_are_output_positions=False, require_unique_run=False):
     """Invert one exact source-U row while rejecting folded/multiple correspondences.
 
     ``values_are_output_positions`` is the exact-geometry fast path: the caller has supplied
@@ -118,8 +118,9 @@ def _invert_row(eye_row, source_u_row, content_x, target_u, *,
     width = target_u.size
     value_sum = np.zeros(width, dtype=np.float64)
     count = np.zeros(width, dtype=np.int32)
-    min_position = np.full(width, np.inf, dtype=np.float64)
-    max_position = np.full(width, -np.inf, dtype=np.float64)
+    if not require_unique_run:
+        min_position = np.full(width, np.inf, dtype=np.float64)
+        max_position = np.full(width, -np.inf, dtype=np.float64)
     # The live shader clamps raw U before sampling.  Samples outside [0, 1] therefore no longer
     # preserve an invertible source coordinate and must not be called mutually visible evidence.
     invertible = content_x & (source_u_row >= 0.0) & (source_u_row <= 1.0)
@@ -137,12 +138,16 @@ def _invert_row(eye_row, source_u_row, content_x, target_u, *,
                   np.interp(targets, run_u, eye_row[run]))
         value_sum[selected] += values
         count[selected] += 1
-        min_position[selected] = np.minimum(min_position[selected], positions)
-        max_position[selected] = np.maximum(max_position[selected], positions)
+        if not require_unique_run:
+            min_position[selected] = np.minimum(min_position[selected], positions)
+            max_position[selected] = np.maximum(max_position[selected], positions)
 
     # Multiple adjacent runs may share their endpoint.  They represent the same sample when their
     # recovered positions differ by at most one output pixel; distant duplicates are a fold.
-    unique = (count > 0) & ((max_position - min_position) <= 1.05)
+    # A second inverse pass needs an actual point on one run. Even adjacent
+    # duplicates on a plateau can name different values on the other axis.
+    unique = ((count == 1) if require_unique_run else
+              (count > 0) & ((max_position - min_position) <= 1.05))
     registered = np.full(width, np.nan, dtype=np.float32)
     registered[unique] = (value_sum[unique] / count[unique]).astype(np.float32)
     return registered, unique

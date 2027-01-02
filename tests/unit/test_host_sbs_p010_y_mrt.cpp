@@ -1052,6 +1052,45 @@ TEST(HostSbsP010YMrtGpuTest, MatchesEstablishedFp16ThenPqLumaPathBitForBit) {
   }
 }
 
+TEST(HostSbsP010YMrtGpuTest, SeparatedRowsKeepHdrCoverageAndLumaWhenQuadDerivativesAreZero) {
+  constexpr UINT width = 128u, height = 32u, cells = width / 2u;
+  // Rows 14 and 15 form a single derivative quad with constant displacement.
+  // Only the two-row separation test sees the step from zero to eight cells.
+  const auto fields = host_sbs_test::make_draw_fields(
+    cells, height, {0u, 0u, cells, height},
+    [](unsigned, unsigned y, int) { return (y < 14u ? 0.0f : y < 16u ? 2.0f : 8.0f) / cells; },
+    [](float, float) { return 0.0f; }
+  );
+  // The upper origin is red at 4.0, the lower origin blue at 4.0. Sampling
+  // the intermediate displacement would pick the hidden green strip.
+  constexpr rgba16_bits_t red {0x4400, 0, 0, 0x3c00}, blue {0, 0, 0x4400, 0x3c00}, green {0, 0x4400, 0, 0x3c00};
+  std::vector<rgba16_bits_t> source(width * height, green);
+  for (UINT y = 0; y < height; ++y) {
+    const auto centre = y * width + width / 2u;
+    source[centre] = red;
+    source[centre - 16u] = source[centre + 16u] = blue;
+  }
+
+  p010_y_mrt_fixture_t fixture;
+  std::string error;
+  ASSERT_TRUE(fixture.initialize(error)) << error;
+  std::vector<rgba16_bits_t> rgb, mrt_rgb;
+  std::vector<std::uint16_t> luma, mrt_luma;
+  ASSERT_TRUE(fixture.compare_paths(width, height, source, fields, {},
+    {video::colorspace_e::bt2020, false, 10u}, rgb, mrt_rgb, luma, mrt_luma, error)) << error;
+  ASSERT_EQ(rgb.size(), 2u * width * height);
+  ASSERT_EQ(luma.size(), rgb.size());
+  EXPECT_EQ(rgb, mrt_rgb);
+  EXPECT_EQ(luma, mrt_luma);
+  // The intermediate shift is one quarter of the span, giving RGB (3, 0, 1).
+  constexpr rgba16_bits_t mixed {0x4200, 0, 0x3c00, 0x3c00};
+  for (const UINT y : {14u, 15u}) {
+    for (const UINT eye : {0u, 1u}) {
+      EXPECT_EQ(rgb[(2u * y + eye) * width + width / 2u], mixed) << "row=" << y << " eye=" << eye;
+    }
+  }
+}
+
 TEST(HostSbsP010YMrtGpuTest, InsetPictureProjectsBeyondBothSidesWithMatchingRgbAndLuma) {
   // Power-of-two extents keep the half- and eighth-pixel probes exact.
   constexpr UINT width = 1024, height = 512;
