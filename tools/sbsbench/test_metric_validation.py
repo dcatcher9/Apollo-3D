@@ -176,13 +176,29 @@ class SceneSampleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "centre map"):
             sbsbench.load_scene_taps(self.path, self.shape, 9, centre_map=identity_mapping(self.shape))
 
+    def test_cubic_and_footprint_replace_only_their_shares_of_the_original_centre(self):
+        self.shape = harness_run.warp_map_shape((4, 4), (4, 4))
+        mapping = identity_mapping(self.shape)
+        mapping[1, 5] = (.5, .5)
+        # Packed 13 has centre .25, cubic (9/16)^2 and footprint samples
+        # 1 and 0. The soft tap replaces a quarter of the final colour.
+        dark = [(13, .125, .125, .25)]
+        self.write([], [], dark, [(13, .625, .625, .25)], [], [], dark, [], [], [(13, .5, .5, .5)])
+        _, right = sbsbench.load_scene_taps(self.path, self.shape, 9, centre_map=mapping)
+        source = np.zeros((4, 4), np.float32)
+        source[2, 2] = 1
+        for colour in (None, np.repeat(source[..., None], 3, axis=2)):
+            actual, _, _ = sbsbench._exact_expected_source_luma(
+                source.shape, source, mapping[:, 4:], self.shape, src_rgb=colour, taps=right)
+            self.assertAlmostEqual(actual[1, 1], (.25 + .5 * (9/16)**2) * .75, places=6)
+
     def test_rejects_old_layout_overweight_rows_and_impossible_cubic_samples(self):
         self.path.write_bytes(struct.pack("<4sIIQ3I", b"TAP1", 8, 2, 9, 0, 0, 0))
         with self.assertRaises(ValueError):
             sbsbench.load_scene_taps(self.path, self.shape, 9)
         self.shape = harness_run.warp_map_shape((4, 4), (4, 4))
         for kinds in ({0: (.5, .5, .3), 3: (.5, .5, .8)}, {7: (.5, .5, .6)},
-                      {4: (.5, .5, .3), 9: (.5, .5, .5)}, {9: (.1, .5, .5)},
+                      {4: (.5, .5, .3), 9: (.5, .5, .8)}, {9: (.1, .5, .5)},
                       {9: (.5, .5, 1.01)}, {9: (.5, .5, float("nan"))}):
             groups = [[] for _ in range(10)]
             for kind, sample in kinds.items():

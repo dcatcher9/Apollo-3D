@@ -1,21 +1,7 @@
-// Sideways place of everything, the same in both eyes: near things are drawn a little wider, and
-// at an outline the background comes in by as much as the eyes would otherwise uncover beside it.
-//
-// One equation over the picture, unknown m in cells:
-//   inside surfaces a cell keeps its width, near things grow
-//   links across an outline only pull: covering more than needed is free, an open strip is not
-//   everything is loosely tied to its own place, and at the picture's sides both eyes stay filled
-//
-// It is solved from nothing on every picture (depth_field_solve_cs.hlsl), so what moves keeps the
-// width it has standing still: first on a grid of a few hundred cells, then on ever finer ones up to
-// every fourth cell. The last answer is touched up on every second cell and in full.
-//
-//   gaps_main       which share of its strip an outline gets: of a gap between two near things a
-//                   quarter can be pulled away, and behind a thing lies no more than what it hides
-//   sides_main      how far the picture has to reach beyond its own two sides
-//   equation_main   link right, link down, wanted step right, tie
-//   coarser_main    the same on a grid half as fine
-//   system_main     which outline links and sides hold with an answer, and what is then to be solved
+// Shared placement. A surface resists change of scale and shear.
+// At an outline balance the remaining opening and the relative translation:
+// (g-x)^2/2 + x^2/2 with x = m_left - m_right. No imposed growth.
+// Preserve Q's coverage measurement, support budget and placement springs.
 #include "include/depth_field_warp.hlsl"
 
 Texture2D<float> Gaps : register(t3);
@@ -32,13 +18,8 @@ RWTexture2D<float> Output : register(u2);
 
 static const float OF_A_GAP = 0.25f;                        // of its width, from both sides together
 static const float PULLED_BY = 6.0f;                        // % of the width: more bends what lies behind too much
-static const float SLACK = 0.02f;                           // a link lets go beyond this
-static const float OUTLINE_FROM = 0.6f;                     // cells from one cell to the next: from here on an outline,
-static const float OUTLINE_TO = 1.2f;                       // from here on nothing else. A round rim stays below
-static const uint FROM_NOTHING = 0u;                        // modes of system_main: every link holds,
-static const uint FROM_VALUES = 1u;                         // this grid's answer decides (with 2 the coarser's),
-static const uint ON_FINER = 4u;                            // or every outline link holds, because beside a
-                                                            // slanted outline the coarser answer mixes both sides
+static const uint FROM_NOTHING = 0u;
+static const uint FROM_VALUES = 1u;
 
 // --- gaps ---------------------------------------------------------------------------------------
 
@@ -70,6 +51,7 @@ void MeasureUncovered(int i, int n, int dir, int radius) {
     int start = max(-radius, dir > 0 ? -i : i+1-n);
     int stop  = min( 2*radius, dir > 0 ? n-1-i : i);
     float nearest = 1.0e9f, prior = 0.0f;
+    float exposure = 1.0f;
     int owner = -1;
     // Test the exposed end at i against *every* layer that can reach it.
     // d is the distance of a projected centre from this projected centre.
@@ -78,7 +60,13 @@ void MeasureUncovered(int i, int n, int dir, int radius) {
         float v = peaks[j].x;
         float d = k + (v - s);
         if (d > 0.0f) {
-            if (d <= 1.0f || (k > start && abs(v - prior) <= OUTLINE_FROM && (k-1) + (prior-s) <= 0.0f)) return;
+            if (d <= 1.0f) return;
+            // The equation weights the owning crossing once. Every other
+            // crossing can close the same opening, even on another layer.
+            if (owner >= 0 && (k-1) + (prior-s) <= 0.0f) {
+                exposure = min(exposure, DepthFieldStep(OUTLINE_FROM, OUTLINE_TO, abs(v - prior)));
+                if (exposure <= 0.0f) return;
+            }
             if (owner < 0) owner = j;
             nearest = min(nearest, d);
         } else if (k>0 && d == 0.0f) return;
@@ -87,7 +75,7 @@ void MeasureUncovered(int i, int n, int dir, int radius) {
     }
     if (owner >= 0) {
         int edge = owner - (dir>0 ? 1 : 0);
-        if (edge >= 0 && edge+1<n) InterlockedAdd(asked[edge], (uint)round((nearest-1.0f)*65536.0f));
+        if (edge >= 0 && edge+1<n) InterlockedAdd(asked[edge], (uint)round(exposure*(nearest-1.0f)*65536.0f));
     }
 }
 
@@ -169,21 +157,6 @@ void gaps_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
     }
 }
 
-// --- sides --------------------------------------------------------------------------------------
-
-[numthreads(LINE_THREADS, 1, 1)]
-void sides_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
-    bool right_side = group.x != 0u;
-    uint count = min(cells.y, (uint)LINE_LIMIT);
-    int column = right_side ? (int)cells.x - 1 : 0;
-    EACH_CELL(a, count) {
-        // Share this row's stereo step with the existing edge taper.
-        // Let the placement solve handle continuity between rows.
-        float shift = abs(Widened(int2(column, a))) * (float)cells.x;
-        Output[uint2(group.x, a)] = (right_side ? 0.5f : -0.5f) * shift;
-    }
-}
-
 // --- equation -----------------------------------------------------------------------------------
 
 float HorizontalTarget(int2 p) {
@@ -205,19 +178,20 @@ void equation_main(uint3 id : SV_DispatchThreadID) {
     float4 e = 0.0f;
     if (has_right) {
         float jump = abs(right - here) * (float)cells.x;
-        float outline = DepthFieldStep(OUTLINE_FROM, OUTLINE_TO, jump);
-        float strip = outline * min(jump, Gaps[p]);
-        // Match the corrected horizontal derivative on surfaces, closing only the remaining gap.
+        float surface = SurfaceBond(jump);
+        float gap = min(jump, Gaps[p]);
         float stiffness = 0.5f * (firm + Firmness(DepthFieldNearness(right, far_shift), top));
-        e.x = lerp(2.0f * stiffness, 1.0f, outline);
-        e.z = (1.0f - outline) * HorizontalTarget(p) - strip;
+        float a = surface * stiffness;
+        float o = 1.0f - surface;
+        e.x = 2.0f * (a + o);
+        e.z = (a * HorizontalTarget(p) - 0.5f * o * gap) / (a + o);
     }
     if (has_down) {
         float jump = abs(below - here) * (float)cells.x;
         float link = 0.5f * (firm + Firmness(DepthFieldNearness(below, far_shift), top));
-        e.y = 2.0f * max(1.0f - DepthFieldStep(1.2f, 2.4f, jump), 0.002f) * link;
+        e.y = 2.0f * SurfaceBond(jump) * link;
     }
-    e.w = 2.0f * PlacementTie(firm, GROWTH_REACH, p.x, cells.x - 1u, picture_inset.xz * (float)cells.x);
+    e.w = 2.0f * PlacementTie(firm, PLACEMENT_REACH, p.x, cells.x - 1u, picture_inset.xz * (float)cells.x);
     EquationOut[p] = e;
 }
 
@@ -241,7 +215,6 @@ void coarser_main(uint3 id : SV_DispatchThreadID) {
     bool has_right = id.x + 1u < coarse.x;
     bool has_down = id.y + 1u < coarse.y;
     float link = 0.0f, pull = 0.0f, below = 0.0f, tie = 0.0f;
-    float2 inner = 0.0f, outer = 0.0f;
     [unroll] for (int r = 0; r < 2; ++r) {
         int2 row = p + int2(0, r);
         float4 a = Equation[row], b = Equation[row + int2(1, 0)], c = Equation[row + int2(2, 0)];
@@ -255,36 +228,17 @@ void coarser_main(uint3 id : SV_DispatchThreadID) {
             below += 1.0f / (0.5f / (LinkDown(column) + e) + 1.0f / (LinkDown(column + int2(0, 1)) + e) + 0.5f / (LinkDown(column + int2(0, 2)) + e));
         }
         tie += a.w + b.w;
-        int y = min(row.y, end.y - 1);
-        inner[r] = Equation[int2(0, y)].z;
-        outer[r] = (end.x & 1) == 0 ? Equation[int2(end.x - 2, y)].z : 0.0f;
     }
     float wanted = pull / max(link, 1.0e-12f);
     EquationOut[id.xy] = float4(link, below, wanted, tie);
-    if (id.x == 0u) {
-        // The outermost coarse cell stands in the middle of two: half a step inside the side.
-        int first = p.y, second = min(p.y + 1, end.y - 1);
-        Output[uint2(0u, id.y)] = 0.5f * (Sides[int2(0, first)] + Sides[int2(0, second)]) + 0.25f * (inner.x + inner.y);
-        Output[uint2(1u, id.y)] = 0.5f * (Sides[int2(1, first)] + Sides[int2(1, second)]) - 0.25f * (outer.x + outer.y);
-    }
 }
 
-// --- what holds ----------------------------------------------------------------------------------
-
-// Only negative steps can release. Blend towards zero residual as the
-// requested closure grows from zero to a full outline on this grid.
-float2 InUse(float4 e, float current_step) {
-    float release = DepthFieldStep(0.0f, OUTLINE_FROM, -e.z);
-    float target = e.z - release * max(e.z - current_step, 0.0f);
-    return e.x * float2(1.0f, target);
-}
-
-// Links to the right and left as used, the grid's own link down, the ties, and the right side.
-void WriteSystem(int2 p, float2 right, float2 left, float2 left_side, float2 right_side) {
+// A signed slope may be compression on a surface. No sign-based release.
+void WriteSystem(int2 p, float2 right, float2 left) {
     float4 here = Equation[p];
     float tie = here.w;
     float wish = left.y - right.y;
-    // Both cross derivatives use the same correction. stride is the spacing of
+    // The third component targets m_y. stride is the spacing of
     // this grid in depth cells. Coarse initialization has no shear correction.
     if (stride > 0.0f) {
         float2 extent = 4.0f * (float2)((cells + 3u) / 4u);
@@ -292,14 +246,6 @@ void WriteSystem(int2 p, float2 right, float2 left, float2 left_side, float2 rig
         float cross0 = Reference.SampleLevel(Linear, edge, 0.0f).z;
         float cross1 = Reference.SampleLevel(Linear, edge + float2(0, stride / extent.y), 0.0f).z;
         wish -= stride * (here.y * cross1 - Equation[p - int2(0,1)].y * cross0);
-    }
-    if (p.x == 0) {
-        tie += left_side.x;
-        wish += left_side.x * left_side.y;
-    }
-    if (p.x + 1 == (int)size.x) {
-        tie += right_side.x;
-        wish += right_side.x * right_side.y;
     }
     EquationOut[p] = float4(right.x, here.y, tie, 1.0f / max(tie + right.x + left.x + here.y + Equation[p - int2(0, 1)].y, 1.0e-12f));
     Output[p] = wish;
@@ -318,16 +264,7 @@ float Value(int2 p) {
 void system_main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= size)) return;
     int2 p = (int2)id.xy;
-    int2 before = p - int2(1, 0), after = p + int2(1, 0);
-    float4 here = Equation[p], left = Equation[before];
-    float first = Sides[int2(0, p.y)], last = Sides[int2(1, p.y)], x = 0.0f;
-    float2 steps = float2(here.z, left.z);
-    float2 sides = 1.0f;
-    [branch] if (mode != FROM_NOTHING) {
-        x = Value(p);
-        sides = saturate(1.0f + float2(x - first, last - x) / SLACK);
-        [branch] if (mode != ON_FINER) steps = float2(Value(after) - x, x - Value(before));
-    }
-    WriteSystem(p, InUse(here, steps.x), InUse(left, steps.y), float2(sides.x, first), float2(sides.y, last));
-    X[p] = x;
+    float4 r = Equation[p], l = Equation[p - int2(1,0)];
+    WriteSystem(p, r.x * float2(1.0f,r.z), l.x * float2(1.0f,l.z));
+    X[p] = mode == FROM_NOTHING ? 0.0f : Value(p);
 }

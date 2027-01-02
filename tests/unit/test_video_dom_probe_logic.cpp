@@ -79,12 +79,11 @@ TEST(VideoDomProbeLogic, RejectsMalformedOrConflictingAttributes) {
 
 #ifdef _WIN32
 TEST(VideoDomExtension, WindowsReceiverDropsExpiredRevokedAndDisconnectedReports) {
-  std::atomic_uint64_t generation {1};
   // Keep the real WM_COPYDATA and PID checks, but control the focus signal
   // without activating a window or depending on the desktop's current focus.
   static thread_local HWND focused;
   ext::receiver_t receiver([] { return focused; });
-  ASSERT_TRUE(receiver.start(generation, [](const ext::packet_t &p) {
+  ASSERT_TRUE(receiver.start([](const ext::packet_t &p) {
     const probe::rect_t viewport {0, 0, p.width, p.height};
     return ext::select(p, viewport, viewport, false).has_value();
   }));
@@ -125,6 +124,14 @@ TEST(VideoDomExtension, WindowsReceiverDropsExpiredRevokedAndDisconnectedReports
   ASSERT_NE(other.window, nullptr);
   const auto previous = *packet;
   focused = other.window;
+  // A different browser moves on top. Revoke pixels immediately, but
+  // a blank or unusable challenger has not replaced the old document.
+  receiver.dirty = false;
+  receiver.covered(root.window);
+  EXPECT_TRUE(receiver.dirty);
+  EXPECT_FALSE(receiver.fresh());
+  EXPECT_EQ(receiver.loss_reason(), "covered");
+  EXPECT_EQ(receiver.packet.sent_ms, previous.sent_ms);
   receiver.dirty = false;
   packet->window = reinterpret_cast<std::uintptr_t>(other.window);
   packet->document = 46;
@@ -138,10 +145,42 @@ TEST(VideoDomExtension, WindowsReceiverDropsExpiredRevokedAndDisconnectedReports
   const auto challenger = *packet;
   *packet = previous;
   data.dwData = ext::continuation_message_id;
-  EXPECT_TRUE(send());
+  ++packet->document;
+  EXPECT_FALSE(send());
+  --packet->document;
+  receiver.invalidate_document(other.window);
+  EXPECT_FALSE(receiver.fresh());
+  packet->elements[0].rect = packet->elements[0].visible = {30, 40, 900, 540};
+  ASSERT_TRUE(send());
+  EXPECT_TRUE(receiver.fresh());
+  EXPECT_EQ(receiver.packet.elements[0].visible, packet->elements[0].visible);
+  // While B still covers A, even repeated valid heartbeats from A must
+  // leave B's IA2 traversal running. Moving B aside restores A without focus.
+  bool uncovered = false;
+  const auto visible = [&](HWND window, probe::rect_t rect) {
+    EXPECT_EQ(window, root.window);
+    EXPECT_EQ(rect, packet->elements[0].visible);
+    return uncovered;
+  };
+  const auto browser = [&](HWND window) { return window == other.window; };
+  for (int i = 0; i < 3; ++i) {
+    ASSERT_TRUE(send());
+    EXPECT_FALSE(receiver.can_publish(packet->elements[0].visible, visible, browser));
+    EXPECT_TRUE(receiver.fresh());
+  }
+  uncovered = true;
+  ASSERT_TRUE(send());
+  EXPECT_TRUE(receiver.can_publish(packet->elements[0].visible, visible, browser));
+  EXPECT_FALSE(receiver.can_publish({}, visible, browser));
   data.dwData = ext::message_id;
   *packet = challenger;
   packet->elements[0].rect = packet->elements[0].visible = {0, 0, 1280, 720};
+  packet->elements[0].cause = 1;
+  packet->elements[0].media_id = 62;
+  packet->pictures[0] = ext::empty_picture;
+  EXPECT_FALSE(send());
+  EXPECT_EQ(receiver.packet.document, previous.document);
+  packet->pictures[0] = {};
   ASSERT_TRUE(send());
   EXPECT_EQ(receiver.packet.document, challenger.document);
   packet->document = previous.document;
@@ -160,6 +199,14 @@ TEST(VideoDomExtension, WindowsReceiverDropsExpiredRevokedAndDisconnectedReports
   packet->release_reason = ext::no_visible_player;
   ASSERT_TRUE(send());
   EXPECT_FALSE(receiver.fresh());
+  receiver.covered(root.window);
+  const auto suspension_started = receiver.packet.sent_ms;
+  *packet = challenger;
+  focused = other.window;
+  EXPECT_FALSE(send());
+  EXPECT_EQ(receiver.packet.sent_ms, suspension_started);
+  *packet = previous;
+  focused = nullptr;
   packet->count = 1;
   packet->release_reason = 0;
   data.dwData = ext::continuation_message_id;
@@ -172,13 +219,20 @@ TEST(VideoDomExtension, WindowsReceiverDropsExpiredRevokedAndDisconnectedReports
   ++receiver.packet.pid;
   EXPECT_FALSE(receiver.fresh());
   --receiver.packet.pid;
-  ++generation;
+  receiver.covered(root.window);
+  receiver.invalidate_document(root.window);
+  receiver.covered(root.window);
+  EXPECT_EQ(receiver.loss_reason(), "page-event");
   EXPECT_FALSE(receiver.fresh());
   EXPECT_FALSE(send());
   focused = root.window;
   ASSERT_TRUE(send());
+  receiver.covered(root.window);
   receiver.packet.sent_ms -= ext::lifetime_ms + 1;
   EXPECT_FALSE(receiver.fresh());
+  data.dwData = ext::continuation_message_id;
+  EXPECT_FALSE(send());
+  data.dwData = ext::message_id;
   ASSERT_TRUE(send());
   packet->count = 0;
   ++packet->bridge;
@@ -467,6 +521,64 @@ TEST(VideoDomExtension, PosterCannotClaimFullscreenBeforeOrAfterPreloading) {
   EXPECT_FALSE(ext::valid(*report));
   report->pictures[0] = {-2, -2, -2, -2};
   EXPECT_FALSE(ext::valid(*report));
+}
+
+TEST(VideoDomExtension, AccessibilityCanVerifyAnotherFrameButCannotRestoreTheCoveredPlayer) {
+  auto report = ext::decode(
+    "[6,1000,45,1920,980,1,"
+    "21,42,1,100,-100,1300,700,100,0,1300,600,-1,-1,-1,-1,"
+    "1400,0,1900,500]", 1020);
+  ASSERT_TRUE(report);
+  constexpr probe::rect_t client {-1920, 0, 0, 1080};
+  constexpr probe::rect_t viewport {-1920, 100, 0, 1080};
+  ext::selection_detail_t detail;
+  EXPECT_FALSE(ext::select(*report, client, viewport, false, &detail));
+  EXPECT_FALSE(detail.known_clipped_player);
+  EXPECT_TRUE(ext::matches_empty_player(*report, client, viewport, {-1820, 100, -620, 700}));
+  EXPECT_TRUE(ext::matches_empty_player(*report, client, viewport, {-1821, 100, -620, 800}));
+  EXPECT_FALSE(ext::matches_empty_player(*report, client, viewport, {-520, 100, -20, 600}));
+  EXPECT_FALSE(ext::matches_empty_player(*report, client, viewport, {-1700, 110, -700, 550}));
+  EXPECT_TRUE(ext::matches_empty_player(*report, client, viewport, {-1820, 100, -620, 700}, true));
+  report->frames[0] = {100, 0, 1300, 600};
+  EXPECT_FALSE(ext::matches_empty_player(*report, client, viewport, {-1820, 100, -620, 700}, true));
+  EXPECT_TRUE(ext::matches_empty_player(*report, client, viewport, {-1820, 100, -620, 700}, false));
+  EXPECT_FALSE(ext::matches_empty_player(*report, client, client, {-1820, 0, -620, 600}));
+  report->pictures[0] = {};
+  EXPECT_FALSE(ext::matches_empty_player(*report, client, viewport, {-1820, 100, -620, 700}));
+}
+
+TEST(VideoDomExtension, SameSizedEmbeddedReplacementRequiresBothDocumentAndFrameEvidence) {
+  auto report = ext::decode(
+    "[5,1000,45,1920,1080,1,21,42,1,0,0,1920,1080,0,0,1920,1080,-1,-1,-1,-1,0,0,1920,1080]", 1020);
+  ASSERT_TRUE(report);
+  ext::selection_detail_t detail;
+  EXPECT_FALSE(ext::select(*report, browser, browser, true, &detail));
+  EXPECT_FALSE(detail.known_clipped_player);
+  EXPECT_TRUE(ext::matches_empty_player(*report, browser, browser, browser, false));
+  EXPECT_FALSE(ext::matches_empty_player(*report, browser, browser, browser, true));
+  struct observed_t {
+    probe::video_candidate_t geometry;
+    probe::video_path_t path;
+  };
+  for (const auto fullscreen : {false, true}) {
+    for (const auto rect : {browser, probe::rect_t {40, 50, 900, 700}}) {
+      report->elements[0].rect = report->elements[0].visible = report->frames[0] = rect;
+      std::array<observed_t, 2> players {{{candidate(21, rect), {}}, {candidate(99, rect), {}}}};
+      ext::resolve_embedded_replacement(*report, browser, browser, players);
+      EXPECT_TRUE(players[0].geometry.available);
+      players[1].path.embedded_document = true;
+      ext::resolve_embedded_replacement(*report, browser, browser, players);
+      const std::array ranked {players[0].geometry, players[1].geometry};
+      const auto chosen = probe::select_authority_candidate(ranked, browser, 1, fullscreen);
+      ASSERT_TRUE(chosen.index);
+      EXPECT_EQ(ranked[*chosen.index].unique_id, 99);
+    }
+  }
+  report->elements[0].rect = report->elements[0].visible = browser;
+  report->frame_count = 0;
+  EXPECT_FALSE(ext::select(*report, browser, browser, true, &detail));
+  EXPECT_TRUE(detail.known_clipped_player);
+  EXPECT_TRUE(ext::matches_empty_player(*report, browser, browser, browser, true));
 }
 
 TEST(VideoDomExtension, FinalRendererClipCannotExpandALostPictureToThePlayer) {

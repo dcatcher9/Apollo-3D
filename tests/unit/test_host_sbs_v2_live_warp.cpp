@@ -1776,6 +1776,73 @@ TEST(HostSbsV2LiveWarpGpuTest, MagnifiedInteriorReconstructsHdrAndRespectsRemove
   }
 }
 
+TEST(HostSbsV2LiveWarpGpuTest, MagnifiedDetailIsContinuousWhenShearStartsFiltering) {
+  constexpr UINT w = 128u, h = 64u, x = 64u, y = 32u;
+  std::vector<rgba32f_t> source(w * h, {1, 1, 1, 1});
+  for (UINT j = 0u; j < h; ++j) {
+    source[j * w + x + 5u] = {0, 0, 0, 1};
+  }
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  // Fix the right eye at a quarter texel past the black line. The inverse
+  // lookup has derivatives (step, 0) and (shear, 1). Cross the onset of
+  // the two-row blend without changing the phase or centre colour.
+  constexpr float step = 0.675f;
+  const float onset = std::sqrt(0.5f - (step - 1) * (step - 1));
+  for (const float shear : {onset - 0.0001f, onset + 0.0001f}) {
+    SCOPED_TRACE(shear);
+    const auto fields = host_sbs_test::make_draw_fields(
+      w, h, {0u, 0u, w, h},
+      [=](unsigned u, unsigned v, int) {
+        const float shift = 5.25f + (1.0f - 1.0f / step) * (float(u) - x - 5.25f) + shear / step * (float(v) - y);
+        return std::clamp(shift, 0.0f, 10.0f) / w;
+      },
+      [](float, float) { return 0.0f; }
+    );
+    std::vector<std::byte> bytes;
+    ASSERT_TRUE(live.render({.width = w, .height = h, .pixels = source.data(), .fields = &fields}, bytes, error)) << error;
+    const auto output = unpack<rgba32f_t>(bytes);
+    // At onset the footprint is 0.925, so detail mixes bilinear 1/4
+    // towards cubic 17/128 by smoothstep(0, 1, 0.375).
+    constexpr float detail = 0.375f * 0.375f * (3.0f - 2.0f * 0.375f);
+    EXPECT_NEAR(output[2u * w * y + w + x].r, std::lerp(0.25f, 17.0f / 128.0f, detail), 0.001f);
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, MagnifiedDetailReplacesOnlyTheVisibleCentreAtACut) {
+  constexpr UINT w = 256u, h = 32u, y = 16u;
+  std::vector<rgba32f_t> source(w * h);
+  for (UINT i = 0; i < source.size(); ++i) {
+    const UINT x = i % w;
+    const bool front = x >= 94u && x <= 161u;
+    source[i] = front ? rgba32f_t {i / w == y + 1u ? 1.0f : 0.0f, 0, 0, 1} : rgba32f_t {0, 0, 1, 1};
+  }
+  std::string error;
+  live_v2_warp_fixture_t live;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  for (const float covered : {0.0f, 1.0f / 4096, 0.0625f, 0.125f}) {
+    SCOPED_TRACE(covered);
+    const auto fields = host_sbs_test::make_draw_fields(
+      w, h, {0u, 0u, w, h},
+      [=](unsigned x, unsigned, int) { return ((x >= 96u && x < 160u ? 8.0f : -8.0f) + 0.5f - covered) / w; },
+      [=](float, float v) { return (0.5f - 0.25f * (v * h - (y + 0.5f))) / h; }
+    );
+    std::vector<std::byte> bytes;
+    ASSERT_TRUE(live.render({.width = w, .height = h, .pixels = source.data(), .fields = &fields}, bytes, error)) << error;
+    const auto output = unpack<rgba32f_t>(bytes);
+    // At half phase the red line gives 9/16 for cubic, 1/2 for the two
+    // half-rows. The blue surface keeps its full share throughout.
+    const float t = covered / 0.125f;
+    const float filter = t * t * (3.0f - 2.0f * t);
+    for (const UINT x : {167u, w + 88u}) {
+      const auto &p = output[2u * w * y + x];
+      EXPECT_NEAR(p.r, (1.0f - covered) * std::lerp(9.0f / 16.0f, 0.5f, filter), 0.001f);
+      EXPECT_NEAR(p.b, covered, 0.001f);
+    }
+  }
+}
+
 TEST(HostSbsV2LiveWarpGpuTest, HdrLightPassesBitForBit) {
   constexpr UINT w = 16, h = 8;
   // -0.5, 0.5, 4.0: tone mapping belongs to the model's input, never to the draw.

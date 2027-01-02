@@ -278,15 +278,16 @@ float3 SideTap(float2 shown, float eye_sign, float pixel, int side, float width,
     return float3(saturate(across), width / pixel);
 }
 
-float4 RowColour(float2 shown, float eye_sign, float pixel, float2 base, float2 coverage, float adjustY) {
+float4 RowColour(float2 shown, float eye_sign, float pixel, float2 base, float2 coverage, float adjustY,
+                 out float3 centre) {
     base.y += adjustY;
     if (HasVideoPicture()) base = VideoTexel(base);
     float taken;
     float4 scene = SceneColour(saturate(base), taken);
+    centre = scene.rgb;
     // Average the visible portions of the pixel. Each side contributes
     // at its midpoint. Blending coordinates would sample hidden material.
     [branch] if (any(coverage > 0.0f)) {
-        float3 centre = scene.rgb;
         [loop] for (int side = 0; side < 2; ++side) {
             float width = coverage[side];
             [branch] if (width > 0.0f) {
@@ -335,13 +336,14 @@ float3 FootprintColour(float2 shown, float eye_sign, float2 base, float2 pixel, 
         float2 tap, at, coverage;
         float adjustY;
         float weight = FootprintTap(shown, eye_sign, pixel, rows, i, tap, at, coverage, adjustY);
-        sum += RowColour(tap, eye_sign, pixel.x, at, coverage, adjustY).rgb * weight;
+        float3 unused;
+        sum += RowColour(tap, eye_sign, pixel.x, at, coverage, adjustY, unused).rgb * weight;
     }
     return sum;
 }
 
-// Cardinal cubic reconstruction. Only replace the ordinary interior scene
-// sample. Exact texel centres, page pixels and multi-surface colour stay native.
+// Cardinal cubic reconstruction replaces only the centre's own contribution.
+// Side and half-row samples retain their original colours and weights.
 float4 CubicKernel(float f) {
     float g = 1.0f - f;
     return float4(-0.5f * f * g * g, 1.0f - f * f * (2.5f - 1.5f * f),
@@ -412,7 +414,8 @@ bool SceneFootprint(PS_INPUT input, out float2 shown, out float eye_sign, out fl
     float2 dy = ddy_fine(displacement);
     float across = ddx_fine(lane) == 0.0f ? dot(dx, dx) : 0.0f;
     float down = ddy_fine(lane) == 0.0f ? dot(dy, dy) : 0.0f;
-    float cut = smoothstep(0.0f, 0.125f, (coverage.x + coverage.y) / size.x);
+    float covered = (coverage.x + coverage.y) / size.x;
+    float cut = smoothstep(0.0f, 0.125f, covered);
     filterWeight = max(cut, smoothstep(0.5f, 2.0f, across + down));
     // Compare the source area sampled per output pixel with one texel.
     // Keep derivatives within this eye and inside the picture.
@@ -420,7 +423,10 @@ bool SceneFootprint(PS_INPUT input, out float2 shown, out float eye_sign, out fl
     float2 stepX = ddx_fine(base) * dimensions;
     float2 stepY = ddy_fine(base) * dimensions;
     float footprint = 0.5f * (dot(stepX, stepX) + dot(stepY, stepY));
-    detail = smoothstep(0.0f, 0.2f, 1.0f - footprint);
+    // A cut or shear starting to enter a pixel must not switch its entire
+    // centre back to bilinear. Spend only the remaining centre weight.
+    float centreWeight = (1.0f - filterWeight) * saturate(1.0f - covered);
+    detail = centreWeight * smoothstep(0.0f, 0.2f, 1.0f - footprint);
     if (ddx_fine(lane) != 0.0f || ddy_fine(lane) != 0.0f) detail = 0.0f;
     return valid;
 }
@@ -439,20 +445,21 @@ float4 main_ps(PS_INPUT input) : SV_TARGET {
         plate.rgb = plate.rgb * (1.0f - alpha) + projected;
         return plate;
     }
-    float4 scene = RowColour(shown, eye_sign, pixel, base, filterWeight < 1.0f ? coverage : 0.0f, 0.0f);
+    float3 centre;
+    float4 scene = RowColour(shown, eye_sign, pixel, base, filterWeight < 1.0f ? coverage : 0.0f, 0.0f, centre);
+    // Keep the two expensive paths independent. Either or both may contribute.
     [branch] if (filterWeight > 0.0f) {
         AnalysedPicture grid;
         if (WarpAuthorized() && FindPicture(grid)) {
             scene.rgb = lerp(scene.rgb, FootprintColour(shown, eye_sign, base, size, grid), filterWeight);
         }
     }
-    [branch] if (detail > 0.0f && filterWeight == 0.0f && !any(coverage > 0.0f)) {
+    [branch] if (detail > 0.0f) {
         float2 texel = base * dimensions - 0.5f;
         float2 cell = floor(texel);
-        float2 phase = texel - cell;
         AnalysedPicture picture;
         [branch] if (WarpAuthorized() && FindPicture(picture) && InteriorSupport(cell, dimensions)) {
-            scene.rgb = lerp(scene.rgb, Reconstruct(cell, phase), detail);
+            scene.rgb += (Reconstruct(cell, texel - cell) - centre) * detail;
         }
     }
     scene.rgb = RestoreSoftEdge(shown, eye_sign, base, scene.rgb);

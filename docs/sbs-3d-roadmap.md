@@ -44,7 +44,7 @@ Sunshine's V2 provider.
 Host V2 uses an authenticated DAV2 Small backbone with frozen ZipDepth convex-2x reconstruction,
 one high-resolution model input/output and one high-resolution downstream grid. Its sole pipeline
 follows the range of each scene, lays it out between two numbers, [In front and Behind](host-sbs.md#depth-setting),
-draws near things slightly larger and pulls the background in beside their outlines, and lays the
+adjusts shared placement where projecting the two eyes exposes gaps at outlines, and lays the
 picture's own letters over the finished scene, each text at one depth. The
 [depth formula](host-sbs.md#depth-formula) and its [limits](host-sbs.md#limits-at-outlines) give every
 output place of an eye exactly one origin. Invalid or unauthenticated scene geometry renders flat.

@@ -33,14 +33,14 @@ float4 scene_tap(PS_INPUT input, int kind) {
     AnalysedPicture grid;
     if (!WarpAuthorized() || !FindPicture(grid)) return 0.0f;
     if (kind == 9) {
-        if (detail <= 0.0f || filterWeight > 0.0f || any(coverage > 0.0f)) return 0.0f;
+        if (detail <= 0.0f) return 0.0f;
         float2 dimensions = LetterSourceSize();
         float2 cell = floor(base * dimensions - 0.5f);
         if (!InteriorSupport(cell, dimensions)) return 0.0f;
         return float4(base, detail, 0.0f);
     }
 
-    // The centre contributes the remainder of the linear weights. The
+    // The bilinear centre contributes the remainder after all other taps. The
     // separate soft-edge blend is applied last, as in the production draw.
     float share = 1.0f - filterWeight;
     float adjustY = 0.0f;

@@ -384,7 +384,8 @@ namespace models {
    * The source rectangle is never cropped or stretched. A centered integer half-open content
    * rectangle letterboxes it into the fixed tensor, and the preprocess edge-replicates pixels
    * outside that rectangle. A full-capture rectangle remains ordinary full-frame V2 and returns
-   * no ROI plan.
+   * no ROI plan. The same fallback applies if the fused picture is too narrow or short for
+   * the depth solver, even when it fits inside the tensor.
    */
   inline std::optional<depth_video_region_plan_t> plan_host_sbs_v2_video_region(
     const depth_source_rect_t video_rect,
@@ -392,9 +393,9 @@ namespace models {
     const std::uint32_t source_height,
     const depth_tensor_shape_t required_shape
   ) noexcept {
+    const auto field = host_sbs_convex2x_field_shape(required_shape);
     if (!video_rect.valid() || video_rect.right > source_width ||
-        video_rect.bottom > source_height ||
-        !host_sbs_v2_depth_shape_is_authenticated(required_shape)) {
+        video_rect.bottom > source_height || !field) {
       return std::nullopt;
     }
     // A semantic video that already covers the complete captured source is the ordinary
@@ -408,7 +409,10 @@ namespace models {
     const auto content = host_sbs_resolution_detail::contained_cells(
       video_rect.width(), video_rect.height(), required_shape
     );
-    if (!content.valid(required_shape)) {
+    const auto picture = host_sbs_convex2x_content_rect(content, required_shape);
+    if (!picture || !depth_coordinate_v2::field_extents_supported(
+                      field->width, field->height, picture->width(), picture->height()
+                    )) {
       return std::nullopt;
     }
     const double content_area = static_cast<double>(content.width()) * content.height();

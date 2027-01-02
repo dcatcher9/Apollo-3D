@@ -1,20 +1,19 @@
-// Coupled placement on a four-cell grid. For a displacement (m,n), the
-// Jacobian splits into a uniform scale and rotation plus [a,b; b,-a],
-// where 2a = m_x - n_y and 2b = m_y + n_x. Feed only the latter back
-// to both global solves. All iterations belong to this picture.
+// Coupled displacement u=(m,n), driven only by missing coverage.
+// Surface energy: f/2 * (|grad u|^2 + (m_x-n_y)^2 + (m_y+n_x)^2).
+// The conditional target gradients are (n_y,-n_x)/2 and (-m_y,m_x)/2.
 #include "include/depth_field_warp.hlsl"
 
 Texture2D<float2> Pooled : register(t3);
 Texture2D<float> Growth : register(t4);                     // n
 Texture2D<float> Across : register(t5);                    // m
-Texture2D<float4> Target : register(t6);                   // xx, yy, xy = yx, initial xx
+Texture2D<float4> Target : register(t6);                   // m_x, n_y, m_y, n_x
 
 RWTexture2D<float2> PooledOut : register(u0);
 RWTexture2D<float4> LinksOut : register(u1);
 RWTexture2D<float> Output : register(u2);
 RWTexture2D<float4> NextTarget : register(u3);
 
-static const float REACH = GROWTH_REACH / 4.0f;
+static const float REACH = PLACEMENT_REACH / 4.0f;
 
 [numthreads(8, 8, 1)]
 void pool_main(uint3 id : SV_DispatchThreadID) {
@@ -31,29 +30,27 @@ void pool_main(uint3 id : SV_DispatchThreadID) {
             if (all(p < end)) {
                 float s = Widened(p);
                 float w = Firmness(DepthFieldNearness(s, far_shift), top);
-                sum += float2(w, w * Larger(s, far_shift));
+                sum += float2(w, s * (float)cells.x);
                 count += 1.0f;
             }
         }
     }
-    float2 cellsum = sum / max(count, 1.0f);
-    // Estimate one-eye parallax exposed beside this surface in units of
-    // the existing growth reach. A nearer neighbour cannot open this edge.
-    float cap = cellsum.y / max(cellsum.x, 1.0e-6f);
-    float here = far_shift + cap / GROWTH;
-    const int samples = 32;
-    float2 opened = 0.0f;
-    [loop] for (int k = 0; k < samples; ++k) {
-        int dx = (int)round((k + 0.5f) * (GROWTH_REACH / samples));
-        int2 c = begin + int2(1,1);
-        float2 other = float2(Widened(c - int2(dx,0)), Widened(c + int2(dx,0)));
-        float2 width = (float)cells.x * max(0.0f, here - other);
-        opened = max(opened, width);
-    }
-    float predicted = max(opened.x, opened.y) / GROWTH_REACH;
-    float g = min(cap, predicted);
-    PooledOut[id.xy] = float2(cellsum.x, g);
-    NextTarget[id.xy] = float4(g, g, 0.0f, g);
+    PooledOut[id.xy] = sum / max(count, 1.0f);
+    // Zero derivative targets give an identically zero vertical solution.
+    Output[id.xy] = 0.0f;
+    NextTarget[id.xy] = 0.0f;
+}
+
+// One coarse step spans four cells. Exclude disparity breaks from the
+// surface gradient so a closure across layers is not a local scale.
+float Bond(float2 p, float2 q) {
+    return SurfaceBond((p.y - q.y) * 0.25f);
+}
+
+float Weight(float2 p, float2 q) {
+    // The height V-cycle interpolates across every link. Keep the positive
+    // placement weights there. Only Tangent transfers surface derivatives.
+    return 0.5f * (p.x + q.x);
 }
 
 [numthreads(8, 8, 1)]
@@ -64,73 +61,38 @@ void links_main(uint3 id : SV_DispatchThreadID) {
     float2 here = Pooled[p], left = Pooled[p - int2(1, 0)], above = Pooled[p - int2(0, 1)];
     float2 right = Pooled[p + int2(1, 0)], below = Pooled[p + int2(0, 1)];
     float4 k;
-    k.x = has_right ? 0.5f * (here.x + right.x) : 0.0f;
-    k.y = has_down ? 0.5f * (here.x + below.x) : 0.0f;
+    k.x = has_right ? Weight(here, right) : 0.0f;
+    k.y = has_down ? Weight(here, below) : 0.0f;
     k.z = PlacementTie(here.x, REACH, p.y, size.y - 1u, picture_inset.yw * (cells.y * 0.25f));
-    float back = p.x > 0 ? 0.5f * (here.x + left.x) : 0.0f;
-    float up = p.y > 0 ? 0.5f * (here.x + above.x) : 0.0f;
+    float back = p.x > 0 ? Weight(here, left) : 0.0f;
+    float up = p.y > 0 ? Weight(here, above) : 0.0f;
     k.w = 1.0f / max(k.x + k.y + k.z + back + up, 1.0e-12f);
     LinksOut[p] = k;
     // Average derivative targets at the endpoints of each four-cell link.
     float4 center = Target[p];
-    Output[p] = 2.0f * (back * (center.z + Target[p - int2(1,0)].z)
-                      - k.x * (center.z + Target[p + int2(1,0)].z)
+    Output[p] = 2.0f * (back * (center.w + Target[p - int2(1,0)].w)
+                      - k.x * (center.w + Target[p + int2(1,0)].w)
                       + up * (center.y + Target[p - int2(0,1)].y)
                       - k.y * (center.y + Target[p + int2(0,1)].y));
-}
-
-// An anchored surface expands faster at its free ends. Matching that local
-// derivative alone pinches its sides. Measure the scale over the placement
-// reach, fading back to the local slope when firmness changes along the way.
-float VerticalScale(int2 p, float local) {
-    int lo = max(p.y - (int)REACH, 0);
-    int hi = min(p.y + (int)REACH, (int)size.y - 1);
-    float rise = Growth[int2(p.x, hi)] - Growth[int2(p.x, lo)];
-    float along = rise / max(4.0f * (hi - lo), 1.0f);
-    float firm = Pooled[p].x;
-    float2 support = 1.0f;
-    [unroll] for (int s = 1; s <= 4; ++s) {
-        int2 q = p.y + (int2(lo - p.y, hi - p.y) * s) / 4;
-        float2 f = float2(Pooled[int2(p.x, q.x)].x, Pooled[int2(p.x, q.y)].x);
-        support *= min(f, firm) / max(f, firm);
-    }
-    return lerp(local, along, support.x * support.y);
 }
 
 float2 Movement(int2 p) {
     return float2(Across[p], Growth[p]);
 }
 
-// Measure the conformal residual in both axes on the same iterate.
+float2 Tangent(int2 p, int2 dir) {
+    int2 lo = max(p-dir, int2(0,0));
+    int2 hi = min(p+dir, (int2)size-1);
+    float2 a = Movement(p);
+    float2 left = Bond(Pooled[lo], Pooled[p]) * (a - Movement(lo));
+    float2 right = Bond(Pooled[p], Pooled[hi]) * (Movement(hi) - a);
+    return (left + right) * 0.25f / max(1.0f, (float)dot(hi-lo, dir));
+}
+
 float4 Correct(int2 p) {
-    const int2 directions[4] = {int2(1,0), int2(0,1), int2(-1,0), int2(0,-1)};
-    float2 here = Pooled[p];
-    float2 uv = Movement(p);
-    float2 dx = 0.0f, dy = 0.0f;
-    float2 mass = 0.0f;
-    [unroll] for (int i = 0; i < 4; ++i) {
-        int2 dir = directions[i];
-        int2 q = p + dir;
-        if (all(q >= 0) && all(q < (int2)size)) {
-            float w = min(here.x, Pooled[q].x);
-            float2 du = (Movement(q) - uv) * 0.25f;
-            // Cauchy weights reduce the influence of disocclusion jumps.
-            w *= rcp(1.0f + dot(du,du) / max(here.y * here.y, 1.0e-12f));
-            dx += w * dir.x * du;
-            dy += w * dir.y * du;
-            mass += w * abs(dir);
-        }
-    }
-    dx /= max(mass.x, 1.0e-12f);
-    dy /= max(mass.y, 1.0e-12f);
-    float2 error = 0.5f * float2(dx.x - VerticalScale(p, dy.y), dx.y + dy.x);
-    float4 prior = Target[p];
-    // A bounded dual update: opposite corrections preserve the sum of
-    // the two scale targets. Do not turn a surface link into a gap link.
-    float2 stress = float2(prior.w - prior.x, -prior.z) + error;
-    stress *= here.y * rsqrt(dot(stress,stress) + here.y * here.y + 1.0e-12f);
-    stress.x = min(prior.w, stress.x);
-    return float4(prior.w - stress.x, here.y + stress.x, -stress.y, prior.w);
+    float2 dx = Tangent(p, int2(1,0));
+    float2 dy = Tangent(p, int2(0,1));
+    return 0.5f * float4(dy.y, dx.x, -dx.y, -dy.x);
 }
 
 // Invert the piecewise-linear row map at its own knots. The two virtual
@@ -153,17 +115,6 @@ float ShownRow(int2 p, float row) {
 [numthreads(8, 8, 1)]
 void rows_main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= size)) return;
-    // First estimate x expansion from the initial y solve. Subsequent
-    // passes correct both components and finally publish inverse rows.
-    if (mode == 2u) {
-        int2 p = (int2)id.xy;
-        int lo = max(p.y - 1, 0), hi = min(p.y + 1, (int)size.y - 1);
-        float rise = Growth[int2(p.x,hi)] - Growth[int2(p.x,lo)];
-        float g = Pooled[p].y;
-        float start = clamp(VerticalScale(p, rise / max(4.0f * (hi - lo), 1.0f)), 0.0f, g);
-        NextTarget[p] = float4(start, g, 0.0f, start);
-        return;
-    }
     if (mode == 1u) {
         NextTarget[id.xy] = Correct(int2(id.xy));
         return;

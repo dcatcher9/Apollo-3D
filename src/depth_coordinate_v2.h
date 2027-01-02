@@ -19,6 +19,17 @@ namespace models::depth_coordinate_v2 {
   // must bump the value without pretending the depth field itself changed.
   inline constexpr std::uint32_t v2_state_dump_schema = 22u;
 
+  /** The solver runs on the active picture, while its output covers the whole field.
+   * Both sizes are in fused cells, after the integer fit and exact 2x expansion. */
+  constexpr bool field_extents_supported(
+    std::uint32_t field_width, std::uint32_t field_height,
+    std::uint32_t picture_width, std::uint32_t picture_height
+  ) noexcept {
+    return picture_width >= 32u && picture_height >= 32u &&
+           picture_width <= field_width && picture_height <= field_height &&
+           field_width <= 2080u && field_height <= 2080u;
+  }
+
   /** The clock of the picture whose depth the record describes, in microseconds. */
   constexpr std::uint64_t state_clock(const state_words_t &words) {
     return std::uint64_t {words[state_clock_low]} | (std::uint64_t {words[state_clock_high]} << 32u);

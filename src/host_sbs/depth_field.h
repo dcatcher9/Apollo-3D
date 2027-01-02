@@ -5,11 +5,11 @@
  * One picture goes through these stages (each shader file says what its passes do):
  *
  *   scene    has it been cut? The depth without its tremble; far end, scale and page
- *   shape    one shift per cell: the depth curve with weak shapes inside surfaces made stronger and
- *            thin near things kept from sagging towards one side
+ *   shape    one shift per cell: the depth curve with weak shapes inside surfaces made stronger
+ *   scale    fit excess slopes with coupled controls on a shared 2D basis
  *   limit    a near thing's shift reaches a little beyond its outline, narrow gaps between rows close
- *   place    sideways: near things wider, the background pulled in at outlines ("pull");
- *            up and down: near things taller ("height")
+ *   place    cover gaps at outlines with coupled horizontal and vertical displacements,
+ *            balancing local scale changes and shear in both eyes
  *   eyes     one field per eye that the renderer looks up
  *
  * The passes are laid out once for a picture area and then only replayed. Within a stage those that
@@ -32,7 +32,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
-#include "src/generated/depth_coordinate_v2_contract.h"
+#include "src/depth_coordinate_v2.h"
 
 namespace models::host_sbs_depth_field {
   using Microsoft::WRL::ComPtr;
@@ -53,9 +53,12 @@ namespace models::host_sbs_depth_field {
     shape_spread,
     shape_wish,
     shape_depth,
+    scale_x,
+    scale_y,
+    synthesize_x,
+    synthesize_y,
     limit,
     pull_gaps,
-    pull_sides,
     pull_equation,
     pull_coarser,
     pull_system,
@@ -93,9 +96,12 @@ namespace models::host_sbs_depth_field {
     {"depth_field_shape_cs.hlsl", "spread_main"},
     {"depth_field_shape_cs.hlsl", "wish_main"},
     {"depth_field_shape_cs.hlsl", "depth_main"},
+    {"depth_field_scale_cs.hlsl", "ScaleX"},
+    {"depth_field_scale_cs.hlsl", "ScaleY"},
+    {"depth_field_scale_cs.hlsl", "SynthesizeX"},
+    {"depth_field_scale_cs.hlsl", "SynthesizeY"},
     {"depth_field_limit_cs.hlsl", "main"},
     {"depth_field_pull_cs.hlsl", "gaps_main"},
-    {"depth_field_pull_cs.hlsl", "sides_main"},
     {"depth_field_pull_cs.hlsl", "equation_main"},
     {"depth_field_pull_cs.hlsl", "coarser_main"},
     {"depth_field_pull_cs.hlsl", "system_main"},
@@ -134,8 +140,8 @@ namespace models::host_sbs_depth_field {
     }
 
     constexpr bool valid() const noexcept {
-      return width() >= 32u && height() >= 32u && right <= field_width && bottom <= field_height &&
-             field_width <= 2080u && field_height <= 2080u;
+      return right <= field_width && bottom <= field_height &&
+             depth_coordinate_v2::field_extents_supported(field_width, field_height, width(), height());
     }
 
     constexpr bool operator==(const area_t &) const = default;
@@ -292,6 +298,7 @@ namespace models::host_sbs_depth_field {
     std::vector<image_t> images_;
     std::vector<std::pair<std::string_view, ID3D11ShaderResourceView *>> names_;
     std::vector<grid_buffer_t> grids_;
+    std::array<ID3D11Buffer *, 2> decision_modes_ {};  ///< Unchanged and remapped settings, owned by grids_.
     std::vector<pass_t> passes_;
     data_t state_, now_, before_, colours_, rest_, tails_, picture_kept_, nearest_, sizes_;
     ComPtr<ID3D11UnorderedAccessView> kept_;

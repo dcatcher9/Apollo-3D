@@ -1,4 +1,4 @@
-// What the pull-in and the growth share: how firm a cell is and how much larger it is drawn.
+// Shared surface compliance and placement length. No target scale.
 #ifndef DEPTH_FIELD_WARP_HLSL
 #define DEPTH_FIELD_WARP_HLSL
 
@@ -9,16 +9,16 @@ StructuredBuffer<DepthFieldState> State : register(t1);
 StructuredBuffer<uint> Nearest : register(t2);
 
 static const float FAR_SOFTNESS = 0.05f;                    // how loose the background is against near things
-static const float GROWTH_REACH = 300.0f;                  // cells, shared by the two axes in the foreground
-static const float GROWTH = 4.1f;                           // per unit of actual eye shift
+static const float PLACEMENT_REACH = 300.0f;
+static const float OUTLINE_FROM = 0.6f;
+static const float OUTLINE_TO = 1.2f;
+
+float SurfaceBond(float jump) {
+    return 1.0f - DepthFieldStep(OUTLINE_FROM, OUTLINE_TO, abs(jump));
+}
 
 float Widened(int2 cell) {
     return Base[(int2)field_origin + clamp(cell, 0, (int2)cells - 1)];
-}
-
-// Isotropic growth follows the actual shift above the far plane.
-float Larger(float shift, float far_shift) {
-    return GROWTH * max(shift - far_shift, 0.0f);
 }
 
 // 1 for the nearest things of this picture, a twentieth and less for a background far behind them.

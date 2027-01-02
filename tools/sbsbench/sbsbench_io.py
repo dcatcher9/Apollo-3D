@@ -174,13 +174,16 @@ def load_scene_taps(path: str | os.PathLike[str], shape: dict[str, Any], frame_i
             # Compact the sparse indices before summing. A malformed header
             # cannot force an allocation the size of the declared canvas.
             pixels, index = np.unique(linear["pixel"], return_inverse=True)
-            if np.any(np.bincount(index.ravel(), weights=linear["weight"]) > 1.0 + 1e-6):
+            total = np.bincount(index.ravel(), weights=linear["weight"])
+            # Cubic detail uses part of the remaining centre share. Look up
+            # only overlaps, since the cubic list can cover most of the eye.
+            cubic = groups[9]
+            if cubic.size:
+                pos = np.minimum(np.searchsorted(cubic["pixel"], pixels), cubic.size - 1)
+                overlap = cubic["pixel"][pos] == pixels
+                total[overlap] += cubic["weight"][pos[overlap]]
+            if np.any(total > 1.0 + 1e-6):
                 raise ValueError("scene sample weights exceed unit coverage")
-            cubic = groups[9]["pixel"]
-            matches = np.searchsorted(cubic, pixels)
-            inside = matches < cubic.size
-            if np.any(cubic[matches[inside]] == pixels[inside]):
-                raise ValueError("cubic scene sample overlaps linear extras")
         return eyes
 
 

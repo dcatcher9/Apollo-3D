@@ -91,8 +91,8 @@ Use the `.f32` files for measurements. The PNG files are previews: HDR pictures 
 A shift is a share of the analysed picture's width, for one eye. Positive is in front of the screen.
 Multiplied by the width of `inference_rect_px` it is in pixels of the source.
 
-- `base_parallax.f32` is the scene's own shift, before near things are drawn larger and the
-  background beside them is pulled in. Between the two eyes a point is apart by twice this shift.
+- `base_parallax.f32` is the scene's shift before the shared placement solve covers exposed gaps
+  at outlines. The intended separation between the two eyes is twice this shift.
 - `eye_shifts.f32` is what the draw looks the picture up with. A number belongs to a column of the
   source and a row of the output: the left eye shows column `x` at `x + shift`, the right eye at
   `x - shift`.

@@ -40,9 +40,9 @@ flowchart LR
     MASKNET["Text mask network (whole picture, nearest trained shape)"]
     TEXTPLANE["Current matte and observation identity"]
     CALM["Calmed depth, cut test, range of the scene"]
-    SHAPE["Fixed layout curve, weak shapes made stronger"]
-    LIMIT["Reach of near things, narrow gaps closed"]
-    PLACE["Near things larger, background pulled in"]
+    SHAPE["Layout, surface relief and fitted tilt"]
+    LIMIT["Redistribute steep slopes, extend outlines and close narrow gaps"]
+    PLACE["Shared displacement to reduce exposed gaps"]
     EYES["One slope-limited field per eye"]
     LOOKUP["Exact lookup, at most 14 reads"]
     LETTERS["Letters: one flat piece per text"]
@@ -100,8 +100,8 @@ path; diagnostic groups remain dump-only.
 | Closure group | Ordered roots | Source-closure SHA-256 |
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
-| `parallax_v2_producer` | 37 | `56e7ee8b1e312af3e5e9bb0efc1a6cce2e6ceb18a893a847536b2717c283bb59` |
-| `parallax_v2_live_renderer` | 3 | `754e0ca9a13beed82a0d26cfeba9912e390df242a328386f93d54a79a8caac28` |
+| `parallax_v2_producer` | 40 | `2311d4ca6f174ece433ae721a6596edb2799cbae681fe28fa990674860fc9702` |
+| `parallax_v2_live_renderer` | 3 | `7ad7f841b8732edff94fa10c248268a5167f78ec3991606bd22014dfe3fb7664` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -215,50 +215,9 @@ come from `include/scene_depth.hlsl`.
    only with the root of it. The page factor `a` falls to 0 on a picture without depth of its own,
    such as a document, and is 1 in every real scene. All three follow over one second and jump at
    a cut.
-4. **Layout** (`depth_field_shape_cs.hlsl`). One curve for every picture,
-   `y = t - 0.32 sin(2 pi t) / (2 pi)`, straight on beyond both ends: the middle of a scene gets a
-   third more depth, its two ends a third less. Before that `t` is raised where a thin near thing
-   sags. A thing is hardly deeper than it is wide, yet the network lets a wrist or a pole fall off
-   towards one outline, and then one eye sees it wide and the other one narrow. Where a thing has an
-   outline on both sides and stands in front of both, its shift falls from its nearest part by at
-   most 0.04 cells per cell. This holds in full up to 3% of the picture's width and no longer from 6%
-   on. A thing counts as wide as its widest part, less half a cell
-   for every row to there, so an arm turns into a body without a seam.
-
-   For corresponding endpoints, the left width minus the right width equals the disparity at
-   the right end minus the disparity at the left end. A tilted plane needs that difference.
-   A depth estimate biased to one side can exaggerate it. The row pass fits a straight line
-   at every position, on the same grid as the shape calculation. The weight of a sample is the
-   product of the weights along the row from here to there. For a step of magnitude
-   `h = |Δz|` in scaled depth, use `(1 - smoothstep(0.03, 0.07, h)) exp(-h / 0.3)`.
-   An outline stops the fit in either direction, so a nearby surface cannot enter the
-   fit from just one side of a gap.
-
-   Let `x` be position on that grid, `z` scaled depth and `d` the layout including shape and
-   near compression. Write `S` for weighted central sums. The unexplained fraction of depth
-   variance is `r = 1 - Sxz² / (Sxx Szz)` and the layout slope is `b = Sxd / Sxx`. A constant
-   or affine depth needs no change. For other surfaces express `b` in cells of one eye's
-   shift per cell as `q` (one grid step spans two cells). The slope that minimises
-   `(b' - b)² + r (q / 0.04)² b'²` is `b' = b / (1 + r (q / 0.04)²)`.
-
-   A second scan converts the desired changes of slope to offsets. On each link take
-   `a` as the mean of `b - b'` at its two ends, signed in the direction of the scan, and
-   `h` as the absolute step in layout there. Accumulate `a h / sqrt(a² + h²)`, zero at a
-   flat link. The change is bounded by both the fitted correction and the step already
-   present. Take the weighted mean of the offsets from this point to every other point
-   in the fit using the same weights as above. This protects the sign of a step within
-   a fit. Fits vary from point to point and smoothing follows, so local order, real tilt
-   and relief on partly hidden or curved surfaces can still change.
-
-   When the available width changes between rows, the fitted offsets can jump even
-   where the surface stays flat. Average only the signed correction up and down the
-   column. Reuse the bidirectional scan, with step weight
-   `(1 - smoothstep(0.03, 0.07, h)) exp(-1 / (0.06 W) - h / 0.03)` for grid width `W`.
-   Weights multiply along the path, so a gap interrupts the average even when the
-   depth beyond it happens to match. Count the centre once. This leaves the original
-   depth and fine detail in place. Use the complement of the existing thin-surface
-   blend above and fade in over layout 0 to 0.3. Apply before the far tail and the
-   final shift limit.
+4. **Layout** (`depth_field_shape_cs.hlsl`). Use `y = t - 0.32 sin(2 pi t) / (2 pi)`
+   between zero and one. Continue with slope 0.68 beyond both ends. The middle of a
+   scene gets about a third more depth and its two ends about a third less.
 5. **Shapes** (`depth_field_shape_cs.hlsl`). A correction `c`, [solved](#one-solver) over the whole
    picture on every second cell, makes weak slopes inside surfaces stronger, sideways and up and
    down alike. Slopes and outline statistics use a triangular filter along each axis. Two
@@ -310,64 +269,93 @@ come from `include/scene_depth.hlsl`.
    For base layout `y` above one, compress the excess to
    `0.3 ln(1 + (y - 1) / 0.3)` and add one. Combine the resulting base and
    signed correction as `z = r y + v c`. Above `s = r max(1,y)`, replace
-   the excess `z - s` by `0.4 r ln(1 + (z - s) / (0.4 r))`. Apply the fitted
-   slope adjustment with its fade between zero and `0.3 r`. Below `t = 0.02 r`,
-   use `t exp((z - t) / t)` to keep the far tail within **Behind**.
-6. **Shift.** The disparity in percent for both eyes is `d = (B z - P) a`.
+   the excess `z - s` by `0.4 r ln(1 + (z - s) / (0.4 r))`.
+6. **Fitted tilt** (`depth_field_shape_cs.hlsl`). For corresponding endpoints, the
+   left width minus the right width equals the change in disparity across the span.
+   Even a small slope can accumulate a large width difference. A sloping plane needs
+   that difference. An estimate biased towards one side of a curved surface can
+   exaggerate it. Use one fit for all widths.
+
+   On the shape grid, fit scaled depth `u = depth / N` and layout `z` against
+   horizontal position `x`. Every point has its own fit. Weight each sample by
+   the product of the intervening link weights in its direction. For a change
+   `h = |Δu|`, the link passes `(1 - smoothstep(0.03, 0.07, h)) exp(-h / 0.3)`.
+   An outline can stop the fit even when the depth beyond a gap matches.
+
+   Write `S` for weighted central sums and `M` for total weight. The fraction of
+   depth variance explained by the fit is `R² = Sxu² / (Sxx Suu)`, clamped to
+   [0, 1]. Floor `Sxx` at `10⁻¹²` and the product in the denominator at `10⁻²⁰`
+   so that constant depth gives zero. Let `W` be the picture width in depth cells
+   and `b = 1 + 2 floor(3 W / 200)`. The triangular filter in step 8 has variance
+   `(b² - 1) / 24` in shape-grid units. Compare the horizontal variance of the
+   samples to this support. The residual is
+   `ρ = 1 - R² saturate(24 Sxx / ((b² - 1) M))`. The shader floors the denominator
+   at `10⁻¹²`. A well-supported plane keeps its full tilt. A short straight span
+   gives less evidence for its tilt.
+
+   The fitted layout slope is `p = Sxz / Sxx`. One grid step spans two cells,
+   so the corresponding change in one eye's shift per cell is `q = p B a W / 400`.
+   Retain `p' = p / sqrt(1 + 2 ρ (q / 0.04)²)`. At fixed support and fit quality,
+   the response to increasing slope stays monotone.
+
+   A second scan integrates the mean of `p - p'` at each pair of endpoints,
+   signed in the direction of travel. At each point take the weighted mean of
+   those accumulated offsets to the other points, using the fit weights. Smooth
+   just the signed offset up and down each column with link weight
+   `(1 - smoothstep(0.03, 0.07, h)) exp(-1/b - h/0.03)`. Count the centre once.
+   Interpolate back to the full grid, dividing each bilinear weight by
+   `0.01 + |u_sample - u_cell|` and renormalising. Add the offset to `z` with
+   weight `smoothstep(0, 0.3 r, z)`. A constant tilt correction has zero curvature,
+   but varying support, smoothing and the fade can still change local relief.
+7. **Shift.** Below `t₀ = 0.02 r`, replace `z` by `t₀ exp((z - t₀) / t₀)` to
+   keep the far tail within **Behind**. The disparity in percent for both eyes
+   is `d = (B z - P) a`.
    The shift for one eye is `d / 200` as a share of picture width, bounded
-   by the renderer's shift limit. The outline pass publishes `Base`.
+   by the renderer's shift limit.
+8. **Redistribute steep slopes** (`depth_field_scale_cs.hlsl`). For each cell
+   compare its shift `s` with its two horizontal neighbours. For each difference
+   `j = W (s - s_neighbour)`, sum the excess
+   `(1 - smoothstep(0.6, 1.2, |j|)) (j - clamp(j, -0.125, 0.125)) / W`.
+   Gentle slopes and sharp outlines exert no force. Filter that sum along both
+   axes with the triangular weights `(b - |k|) / b²` for `|k| < b`, reflecting
+   at picture edges. Multiply by `-b²` to obtain the driving term `t`.
+
+   For each input shift compute the distance to the nearer end of
+   `[max(-0.18, -P a / 200), 0.18]`. Bound each coefficient in magnitude by
+   the minimum of those distances over its filter footprint and by
+   `0.125 b / (2 W)`. Start the coefficients at zero. On each row take twelve
+   steps of `c[x] = (c_old[x-b] + c_old[x+b] + t[x]) / 3` with reflected
+   indices, clamping to the symmetric bounds at every step. The iteration
+   contracts by at most 2/3 per step. Filter the result with the same two axes
+   and add it to the shift. This smooth correction reduces excessive horizontal
+   slope without imposing a hard slope limit. The [outline pass](#limits-at-outlines)
+   takes this adjusted field (`spread`) and publishes `Base`.
 
 When fewer than half the sampled depths are finite the picture publishes `authorised = 0`
 and is drawn flat. The depth-health record counts it. The range, picture and cut counts
 and the depth owner's clock stay unchanged. The next valid picture starts a fresh history.
 
-### Near things larger, background pulled in
+### Placement from missing coverage
 
 A source point has shared displacement `(m,n)` in depth cells and an opposite
-horizontal shift in each eye. The renderer inverts that projection. Uniform
-scale and in-plane rotation should cost less than a change of aspect or shear.
+horizontal shift in each eye. Before the final eye constraints the two horizontal
+positions are `x + m ± W Base` and the height is `y + n`. Shared movement changes
+where a surface appears and how much space it occupies. The opposite shifts give
+it disparity. Only a gap in the projected coverage drives shared movement.
+If the projection leaves no gaps anywhere, zero displacement solves both axes.
+A surface can still expand or contract as the solver distributes a nearby gap.
 
-- `depth_field_height_cs.hlsl` pools firmness and requested growth on a four-cell
-  grid. Growth starts at 4.1 times the one-eye shift above the far end, weighted
-  by firmness. Compare the corresponding shift with 32 samples on each side out
-  to 300 cells. Limit growth to the largest positive difference in cells divided
-  by 300. Call this bound `g`. Solve the vertical displacement for that target.
-- An anchored column expands more at its ends than at its centre. Matching
-  only that local rate can pinch an otherwise straight surface. For `∂y n`
-  blend the local derivative with the secant over the same 300-cell reach above
-  and below, clipped to the grid. The secant weight is the product of eight
-  firmness ratios, four evenly spaced probes in each direction. Each ratio
-  divides the smaller of probe and centre firmness by the larger. This reduces
-  coupling across depth breaks, though a narrow intervening layer can be missed.
-  Use that scale for both initialization and the normal strain corrections.
-- `depth_field_pull_cs.hlsl` starts with horizontal target `c = clamp(∂y n,0,g)`.
-  Trace both projected eyes along each row, joining
+- **Measure the opening.** `depth_field_pull_cs.hlsl` traces both projected
+  eyes along each row before shared placement, joining
   neighbours whose shifts differ by at most 0.6 cells. Each disconnected end
   extends half a cell. Assign the remaining gap to the first crossing in source
-  order in that eye. An intervening layer can cover some or all of the gap.
-- Two corrections use both components of the previous solution within this
-  picture. Estimate the local derivatives from adjacent grid points. Each
-  four-cell step `u = (Δm,Δn) / 4` has weight equal to the smaller endpoint
-  firmness divided by `1 + |u|² / max(g²,1e-12)`. This limits the contribution
-  of jumps at occlusions. Accumulate the error
-  `((∂x m - ∂y n)/2, (∂y m + ∂x n)/2)` into a pair `p` starting at zero.
-  Bound it by multiplying by `g / sqrt(|p|² + g² + 1e-12)` and cap its first
-  component at `c`. The new normal targets are `c - p.x` and `g + p.x`.
-  Their sum stays fixed. Both cross derivatives target `-p.y`. Resolve both
-  axes with these targets. Refine the horizontal field at half and full resolution.
-  This finite solve reduces anisotropy without guaranteeing an exact similarity.
-  A foreground surface may extend less far beyond the visible frame as a result.
-
-  At an outline, multiply the uncovered width by the local share, cap it at the shift
-  jump and apply the outline weight `o = smoothstep(0.6, 1.2, jump)`. The target
-  step is `w = (1-o) * growth - strip`. Blend the surface stiffness towards unit
-  stiffness with the outline weight. Merge positive stiffness and signed targets
-  on each coarser grid. Start each finer grid at the requested step. For a current
-  step `v`, use `w - smoothstep(0, 0.6, -w) * max(w-v, 0)` on later iterations.
-  A fully one-sided link releases if the gap is already covered. The side constraints
-  also release continuously over their 0.02-cell allowance.
-
-  Measure a gap and an occluder symmetrically. For each radius `r = 1, 2, 4, ...`
+  order in that eye. For each subsequent crossing of that same exposed end,
+  use the intervening link's outline weight as an upper bound on the exposed
+  fraction. Multiply the remaining width by the smallest such bound, or by
+  one when there are no other crossings. The owning link receives its own
+  outline weight only in the placement equation below.
+- **Limit the request.** Measure a gap and an occluder symmetrically.
+  For each radius `r = 1, 2, 4, ...`
   with a complete window on both sides, find the largest one-eye shift in each
   window. The smaller of these two maxima minus the centre shift, floored at zero,
   is the depth `h` of the gap. Negating the shifts gives the occluder height `k`.
@@ -376,25 +364,59 @@ scale and in-plane rotation should cost less than a change of aspect or shear.
   The budget is the maximum of `(2h / (0.25 L))^4 + (2k / L)^4` over these radii
   and the four cells on each side of the link. The share is
   `(1 + budget + (D/6)^4)^(-1/4)`. This keeps support independent of any depth
-  threshold. A small change in shift gives a continuous change in budget.
-  Each side asks for half the magnitude of that row's one-eye shift at its
-  own edge, directed outwards. The horizontal solve couples adjacent rows.
-  A large shift on one row no longer sets a lower bound for distant rows.
+  threshold. Multiply the total exposed width assigned to the link by this share
+  and cap it at the absolute one-eye shift jump. Call the result `g`.
+- **Balance closure against movement.** On an outline let `x = m_left - m_right`.
+  The cost `((g - x)² + x²) / 2` penalises the remaining opening and relative
+  translation equally. An isolated outline therefore asks for `x = g/2`. The
+  surrounding surfaces and their anchors determine how much it actually gets.
+  Per-eye slope limits handle the remaining stretch.
+- **Preserve shape.** On a smooth surface of firmness `f`, the displacement
+  `u = (m,n)` costs
+  `f (‖∇u‖² + (∂x m - ∂y n)² + (∂y m + ∂x n)²) / 2`.
+  The first term resists changes in size and orientation. The others penalise
+  unequal scale and shear. Near surfaces are firmer. For one-eye shift `s`,
+  nearness is `p = saturate((s + P a / 200) / (0.0044 max(D, 0.1)))`.
+  With maximum nearness `p_max` in the picture, use
+  `f = ((1 - p_max)² + 0.05) / ((1 - p)² + 0.05)`.
+
+  Holding one component fixed gives target gradients
+  `∇m = (∂y n, -∂x n) / 2` and `∇n = (-∂y m, ∂x m) / 2`.
+  On each horizontal link let `o = smoothstep(0.6, 1.2, jump)` with the absolute
+  jump in cells, and `A = (1 - o)` times the mean endpoint firmness. For target
+  `t` of `∂x m`, the horizontal equation uses weight `2 (A + o)` and step
+  `(A t - o g / 2) / (A + o)`. Its vertical links use weight `2 A` with the
+  corresponding vertical jump. A negative target can compress a continuous
+  surface. There is no separate outward force at the picture sides.
+- **Couple the axes.** `depth_field_height_cs.hlsl` averages firmness and shift
+  in four-by-four blocks. Start with zero vertical displacement and zero
+  derivative targets. Solve for `m` from the gaps. Then make two corrections,
+  each using both fields from the preceding solution of this picture. For each
+  derivative average the available adjacent differences divided by four.
+  Weight each difference by `1 - smoothstep(0.6, 1.2, |Δshift| / 4)` using
+  pooled shifts in cells. This reduces the transfer of scale across outlines.
+  The vertical solve itself keeps positive links of mean pooled firmness.
+  Both axes take their targets from the same derivative estimates. In the
+  first correction the horizontal targets are still zero, so the solver can
+  reuse its initial horizontal equations. Refine `m` at half and full resolution.
+  This finite solve reduces anisotropy without guaranteeing exact similarity.
 
 Both axes use the same boundary condition for the normal component of the shared
 displacement. For firmness `f > 0`, reach `R` in the current grid's cells and
-`b` the sum of the two visible edge weights on this cell, add this diagonal coefficient to the
-placement equation (the reference position has zero displacement).
+`b` the sum of the two visible edge weights on this cell, compute the following
+coefficient for a spring towards zero displacement.
 
     a = sqrt(f) / R² + b * FAR_SOFTNESS * max(1/f - 1, 0) / R
 
-The first term anchors every cell. The second models a continuation of the
+The vertical equation adds `a` to the diagonal. The horizontal equation doubles
+both its link weights and its spring, adding `2 a`. The first term anchors every
+cell. The second models a continuation of the
 displacement outside the solved domain. An exponential decay with length `R`
 contributes a boundary spring proportional to `1/R`. Its chosen weight uses
 the relative compliance of the surface. A surface with unit firmness has a
 free end. A more compliant surface returns towards its original position more
-strongly. This keeps the interior solve intact and adds no pass. The vertical
-grid has a four-cell pitch and uses a reach of 75 grid steps. A one-cell axis
+strongly. `FAR_SOFTNESS` is 0.05. The reach is 300 cells on the horizontal grid
+and 75 four-cell steps on the vertical grid. A one-cell axis
 receives both weights. The producer's 64-byte picture buffer at b0 ends with the
 matched picture's four margins in analysis-relative units. Recover integer source
 edges before subtracting the analysis origin. Translation alone leaves the margins
@@ -414,8 +436,8 @@ reads an earlier displacement, including on a setting-only remap of a kept depth
 
 ### One solver
 
-`depth_field_solve_cs.hlsl` solves all three equations, for `c`, `m` and `n`, from nothing on every
-picture, so a thing that moves is drawn as large as one that stands still. A few turns settle on a
+`depth_field_solve_cs.hlsl` solves the three multigrid equations for shape `c` and shared
+displacement `m` and `n`. None uses a previous picture's solution. A few turns settle on a
 grid what is near, coarser grids what is far. It begins on a grid of a few hundred cells and goes on
 to finer and finer ones, each visited together with all the coarser ones below it: up to every second
 cell for `c`, up to every fourth for `m` and `n`. The coarsest grid gets twenty turns on every visit.
@@ -741,7 +763,7 @@ Continuously visible text keeps its match across a long frame interval. Depth an
 stay in the scene's own scale and follow changes of the setting at once.
 
 **Place.** Exactly where the frame has the letters. Only where the depth under them is even do they
-go along with the scene's growth and pull-in, by the share `1 / (1 + D²)`, with `D` the 95 % point
+go along with the scene's shared displacement, by the share `1 / (1 + D²)`, with `D` the 95 % point
 minus the 5 % point in pixels of one eye at 1920. A text close to a side of the picture moves
 inwards by the same few pixels in both eyes, so that no eye loses a letter.
 
@@ -934,9 +956,9 @@ something or inventing missing pixels. Sunshine 3D invents nothing. Five rules b
 | Slope per cell beside a near thing | 1 where it covers the background, 0.5 where background is uncovered |
 | Between two rows of the eye fields | the fractional output row gives the same linear weight for both eyes at all columns |
 
-The first is a guard and one fixed number in every program: 24 pictures use at most 0.091 of it.
-It does not flatten the setting's upper end: in steps of 0.5 from 0.5 to 12 the depth, the size and
-the relief of near and middle things went on growing in each of them.
+The first limit bounds each eye after adding the shared horizontal displacement.
+Increasing strength changes disparity and relief. It need not increase the apparent
+size of a surface at every step.
 
 The reach is there because the network's outline often lies a little inside the thing. More of it
 carries a strip of background along that is seen as a second edge. A narrow gap between near things
@@ -1272,18 +1294,22 @@ ordinary RGB and fused P010 start from a bilinear sample of the original texture
 ### Colour in magnified interiors
 
 Let `dx` and `dy` be the fine horizontal and vertical differences in the centre lookup,
-measured in source texels per output pixel. The blend weight is
-`smoothstep(0, 0.2, 1 - (dot(dx, dx) + dot(dy, dy)) / 2)`. At positive weight, reconstruct
-RGB with separable Catmull–Rom interpolation on the surrounding 4 × 4 texels. Limit each
-channel to the range of the central 2 × 2 samples before blending with the bilinear
-colour. This preserves negative values and highlights in linear HDR. Alpha stays bilinear.
+measured in source texels per output pixel. Let `f` be the two-row filter weight and
+`aL`, `aR` the [occlusion fractions](#subpixel-coverage-at-an-occlusion) of the centre row.
+The bilinear centre has a remaining share of `c = (1 - f) * max(0, 1 - aL - aR)`.
+Replace `w = c * smoothstep(0, 0.2, 1 - (dot(dx, dx) + dot(dy, dy)) / 2)` of the
+whole pixel with a separable 4 × 4 Catmull–Rom reconstruction at the same centre.
+Clamp each reconstructed channel to the central 2 × 2 range, then add
+`w * (cubic - bilinear centre)` to the filtered RGB. This preserves the side and
+half-row weights as a cut or shear enters the pixel. Negative values and highlights
+remain in linear HDR. Alpha stays bilinear.
 
 The full kernel must fit inside the source, active analysis rectangle and visible video.
 A removed letter anywhere in the kernel keeps the bilinear background reconstruction.
 Skip the blend at packed-eye and padding transitions, outside the video, during an
-unauthorised draw, or when any [occlusion coverage](#subpixel-coverage-at-an-occlusion)
-or displacement filtering applies. Soft-edge restoration and lettering follow in the
-same draw. No previous frame enters the filter. Focus retains its own sampling path.
+unauthorised draw, or when the centre has no remaining weight. Soft-edge restoration
+and lettering follow in the same draw. No previous frame enters the filter. Focus
+retains its own sampling path.
 
 There is no forward owner, multi-root visibility choice, inpaint pass, or synthetic internal fill
 of the scene. Only samples outside the finite source rectangle clamp to its nearest edge; the
@@ -2140,7 +2166,8 @@ timer-boundary shift for a regression.
 against the retained matched source. ROI samples therefore appear in that timer
 without a separate live crop allocation or copy.
 The depth passes report one interval per stage: `depth_field_scene_gpu` (cut, calm and range),
-`depth_field_shape_gpu`, `depth_field_limit_gpu`, `depth_field_place_gpu` (sideways, up and down)
+`depth_field_shape_gpu` (relief, layout and fitted tilt), `depth_field_limit_gpu` (slope
+redistribution and outline reach), `depth_field_place_gpu` (sideways, up and down)
 and `depth_field_eyes_gpu`. The passes of a stage overlap, so nothing smaller has a time of its own.
 `depth_history_gpu` covers copying the three padded NCHW planes into model-input history and
 publishing the depth owner and health. `depth_parallax_gpu` spans all of them. The cadence
@@ -2478,7 +2505,14 @@ A different focused browser window takes over a live or suspended binding only a
 its actual viewport and player pass the same native selection used for capture. Until
 the receiver accepts it, the old document can still refresh. A tiny player, an ambiguous
 layout or a clipped strip in another window cannot cancel it. A negative sample in
-the retained window still withdraws its own geometry. The bridge echoes the numeric
+the retained window still withdraws its own geometry. When a browser takes focus
+and covers the player, the helper drops the old geometry and invalidates the
+accessibility walk. The document keeps its original refresh deadline. Resumption
+requires a new sample from the same document, bridge, process and window.
+While a sibling browser covers the player, fresh reports maintain its binding
+without interrupting the sibling's accessibility scan.
+The host checks actual window coverage on every crop. A confirmed page change
+retires the binding for that window. The bridge echoes the numeric
 document token, sample time and acceptance bit for focused reports. Releases include
 the document token so a late cancellation cannot revoke a different window.
 A visible player can supply geometry during network loading,
@@ -2551,8 +2585,26 @@ covering video's ancestors. It keeps both candidates if the evidence disagrees
 or either element is absent from a sample. A paused player can be in front.
 Changes to layer styles trigger a new sample even when playback is paused.
 
+For an ordinary opaque overlay the same HTML element must precede the player
+at all five points and its visible background must span the whole fitted picture.
+The check requires a single axis-aligned box with an opaque sRGB background
+and no uncertain clipping, masking, rounding or compositing. It keeps the
+player in the ranking with an empty picture until the cover disappears. Small
+controls, translucent layers and missing hit-test evidence leave it eligible.
+Layers excluded from hit testing by `pointer-events: none` can go undetected.
+When an iframe or a tie requires accessibility verification, a fresh empty
+picture also vetoes the matching top-level accessibility rectangle for that
+window. A replacement with identical bounds can still qualify when IA2 verifies
+a nested document and a reported iframe contains its visible player. The helper
+applies that distinction when ranking a tie and when refreshing cached geometry.
+
 The extension applies the same visibility check to embedded frames and reports
-up to sixteen visible iframe rectangles without reading their contents. For one
+up to sixteen distinct visible iframe rectangles without reading their contents.
+Each layout sample shares point queries across layers and uses at most eighty
+additional queries for iframes. With more than sixteen frames, the script can
+skip rectangles below the minimum possible client area threshold. Unproven
+coverage keeps the frame as a constraint. More than sixteen distinct surviving
+constraints require accessibility verification. For one
 ready player overlapping a smaller iframe that extends past just one edge, the
 same five hit tests over the intersection can establish that the player covers
 it. The exposed strip still goes to the native selector. Uncertain paint order,
@@ -2578,13 +2630,14 @@ rectangle invalidates V3 geometry even when the old crop still fits in the new w
 Fullscreen must cover precisely the verified client. This check also applies to cached
 accessibility observations.
 
-Extension 0.6.2 sends V5 (focused) or V6 (continuation) geometry to the native bridge.
+Extension 0.6.3 sends V5 (focused) or V6 (continuation) geometry to the native bridge.
 Each player also reports its visible video pixels. Fit the intrinsic media size into the
 CSS content box using `object-fit` and `object-position`, snap the origin and extent to
 device pixels, then intersect with the visible player. Paint containment clips both axes.
 Fitting before clipping avoids a change in scale while scrolling. Four zeros mean unknown
 geometry. Four minus ones mean the visible box contains no video pixels, for example
-when only matte remains after scrolling or a poster is still visible. Rank the player
+when only matte remains after scrolling, a poster is still visible or an opaque
+overlay covers the picture. Rank the player
 before withdrawing its video geometry so a smaller ad cannot take its place.
 The helper checks containment and passes the selected
 picture in screen coordinates in a V4 positive record. V3 records remain usable when

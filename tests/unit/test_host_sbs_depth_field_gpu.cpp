@@ -215,7 +215,8 @@ namespace {
       const double seconds,
       const float in_front = 5.0f,
       const float behind = 2.0f,
-      const field::decision_t *gpu_decision = nullptr
+      const field::decision_t *gpu_decision = nullptr,
+      const std::array<float, 4> &inset = {}
     ) {
       const auto raw = buffer(depth), input = buffer(colours);
       return chain.record(
@@ -226,6 +227,7 @@ namespace {
           .timestamp_us = static_cast<std::uint64_t>(1'000'000.0 + seconds * 1'000'000.0),
           .in_front = in_front,
           .behind = behind,
+          .picture_inset = inset,
         },
         gpu_decision
       );
@@ -366,6 +368,26 @@ namespace {
   }
 }  // namespace
 
+TEST_F(DepthFieldGpuTest, FailedProgramReloadDiscardsBorrowedViewsAndCanRetryTheSameArea) {
+  field::chain_t chain;
+  const auto area = whole(160u, 90u);
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), area));
+  ASSERT_NE(chain.find("eyes"), nullptr);
+  ASSERT_FALSE(chain.create(device_.Get(), [](const field::program_t &) {
+    return ComPtr<ID3D11ComputeShader> {};
+  }));
+  EXPECT_FALSE(chain.configure(context_.Get(), area));
+  EXPECT_EQ(chain.pass_count(), 0u);
+  EXPECT_EQ(chain.state_buffer(), nullptr);
+  EXPECT_EQ(chain.find("eyes"), nullptr);
+  EXPECT_EQ(chain.outputs().eyes, nullptr);
+  chain.reset(context_.Get());
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), area));
+  EXPECT_NE(chain.outputs().eyes, nullptr);
+}
+
 TEST_F(DepthFieldGpuTest, EveryInputLeavesFiniteFieldsThatKeepTheOrder) {
   constexpr float nan = std::numeric_limits<float>::quiet_NaN();
   constexpr float infinity = std::numeric_limits<float>::infinity();
@@ -497,7 +519,7 @@ TEST_F(DepthFieldGpuTest, SettingPlacesTheNearestInFrontAndTheFarEndBehind) {
   EXPECT_NEAR(smallest(flat.base), 0.0f, 1.0e-6f);
   EXPECT_EQ(behind.state.in_front, 5.0f);
   EXPECT_EQ(behind.state.behind, 2.0f);
-  // Near things grow in height; without depth every row shows itself.
+  // Closing the gap around the object also moves rows. At zero depth every row shows itself.
   EXPECT_GT(largest(ordinary.rows) - smallest(ordinary.rows), 0.004f);
   EXPECT_NEAR(largest(flat.rows), 0.0f, 1.0e-6f);
   EXPECT_NEAR(smallest(flat.rows), 0.0f, 1.0e-6f);
@@ -521,7 +543,7 @@ TEST_F(DepthFieldGpuTest, BehindBoundsBothEyesEvenPastTheAverageFarTail) {
     ASSERT_TRUE(record(chain, depth, picture, 0.0, 5.0f, behind));
     const auto now = result(chain);
     ASSERT_TRUE(authorised(now.state));
-    // The common magnification cancels in the signed sum of the two eye pulls.
+    // The shared displacement cancels in the signed sum of the two eye pulls.
     float furthest = 0.0f;
     for (UINT i = 0; i < count; ++i) {
       furthest = std::min(furthest, 100.0f * (now.eyes[i] + now.eyes[i + count]));
@@ -578,6 +600,66 @@ TEST_F(DepthFieldGpuTest, RejectedDepthNeitherAdvancesTimeNorSeedsTheNextPicture
   }
 }
 
+TEST_F(DepthFieldGpuTest, AnInterveningLayerOpensAnotherEdgesGapContinuouslyInBothEyes) {
+  // Feed the actual gap pass a known projection, independently of depth estimation and widening.
+  // Across each row only the second crossing changes. The first crossing owns the opening.
+  constexpr UINT width = 1024u;
+  constexpr std::array offsets {0.59999f, 0.60001f, 0.9f, 1.19999f, 1.20001f};
+  constexpr UINT height = 2u * offsets.size();
+  values_t shifts(width * height);
+  for (UINT y = 0; y < height; ++y) {
+    for (UINT i = 0; i < width; ++i) {
+      const UINT x = y % 2 ? width - 1u - i : i;
+      const float step = i < 140u ? 0.0f : i < 150u ? 20.0f : i == 150u ? 0.0f : offsets[y / 2];
+      shifts[y * width + x] = (10.0f + step) / width;
+    }
+  }
+  const auto &code = code_[field::pull_gaps];
+  ASSERT_TRUE(code);
+  ComPtr<ID3D11ComputeShader> shader;
+  ASSERT_TRUE(SUCCEEDED(device_->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader)));
+  // DepthFieldPicture b0. Only dimensions, origin and strength enter gaps_main.
+  struct {
+    UINT cells[2], field[2], origin[2], cut[2], clock[2];
+    float front, behind, inset[4];
+  } picture {{width, height}, {width, height}, {}, {}, {}, 12.0f, 0.0f, {}};
+  static_assert(sizeof(picture) == 64u);
+  const D3D11_BUFFER_DESC desc {sizeof(picture), D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER};
+  const D3D11_SUBRESOURCE_DATA data {&picture};
+  ComPtr<ID3D11Buffer> constants;
+  ASSERT_TRUE(SUCCEEDED(device_->CreateBuffer(&desc, &data, &constants)));
+  const D3D11_TEXTURE2D_DESC texture {
+    width, height, 1u, 1u, DXGI_FORMAT_R32_FLOAT, {1u, 0u}, D3D11_USAGE_DEFAULT,
+    D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS
+  };
+  const D3D11_SUBRESOURCE_DATA pixels {shifts.data(), width * sizeof(float)};
+  ComPtr<ID3D11Texture2D> input, output;
+  ComPtr<ID3D11ShaderResourceView> base, gaps;
+  ComPtr<ID3D11UnorderedAccessView> target;
+  ASSERT_TRUE(SUCCEEDED(device_->CreateTexture2D(&texture, &pixels, &input)));
+  ASSERT_TRUE(SUCCEEDED(device_->CreateTexture2D(&texture, nullptr, &output)));
+  ASSERT_TRUE(SUCCEEDED(device_->CreateShaderResourceView(input.Get(), nullptr, &base)));
+  ASSERT_TRUE(SUCCEEDED(device_->CreateShaderResourceView(output.Get(), nullptr, &gaps)));
+  ASSERT_TRUE(SUCCEEDED(device_->CreateUnorderedAccessView(output.Get(), nullptr, &target)));
+  context_->CSSetShader(shader.Get(), nullptr, 0u);
+  context_->CSSetConstantBuffers(0u, 1u, constants.GetAddressOf());
+  context_->CSSetShaderResources(0u, 1u, base.GetAddressOf());
+  context_->CSSetUnorderedAccessViews(2u, 1u, target.GetAddressOf(), nullptr);
+  context_->Dispatch(height, 1u, 1u);
+  context_->ClearState();
+  const auto result = read(gaps.Get());
+  ASSERT_EQ(result.size(), shifts.size());
+  for (const auto eye : {0u, 1u}) {
+    const UINT edge = eye ? width - 2u - 139u : 139u;
+    const auto gap = [&](UINT row) { return result[(2u * row + eye) * width + edge]; };
+    EXPECT_GT(gap(0), 0.0f);
+    EXPECT_NEAR(gap(0), gap(1), 0.001f);
+    EXPECT_LT(gap(1), gap(2));
+    EXPECT_LT(gap(2), gap(3));
+    EXPECT_NEAR(gap(3), gap(4), 0.001f);
+  }
+}
+
 TEST_F(DepthFieldGpuTest, NearThingsReachTwoCellsAllRoundAndCloseNarrowGapsBetweenRows) {
   constexpr UINT width = 320u, height = 180u;
   field::chain_t chain;
@@ -592,7 +674,8 @@ TEST_F(DepthFieldGpuTest, NearThingsReachTwoCellsAllRoundAndCloseNarrowGapsBetwe
     }
   }
   ASSERT_TRUE(record(chain, depth, colours(width, height, 1u), 0.0, 8.0f, 0.0f));
-  const auto shift = read(chain.find("shift")), base = read(chain.outputs().base);
+  auto *const spread = chain.find("spread");
+  const auto shift = read(spread ? spread : chain.find("shift")), base = read(chain.outputs().base);
   ASSERT_EQ(shift.size(), base.size());
   // The highest within two cells; up to eight rows left between two are then filled up to the lower one.
   const auto over = [&](const std::array<float, height> &line, const int y, const auto &pick) {
@@ -685,7 +768,31 @@ TEST_F(DepthFieldGpuTest, BesideSlantedNearThingsTheEyesShowNoSawtooth) {
   }
 }
 
-TEST_F(DepthFieldGpuTest, ThinNearThingsAreAsWideInBothEyesAndBroadOnesKeepTheirDepth) {
+TEST_F(DepthFieldGpuTest, ASlopingSurfaceKeepsDisparityWithoutSharedMagnification) {
+  field::chain_t chain;
+  ASSERT_TRUE(create(chain));
+  ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
+  // A continuous plane spans the depth range. Neither eye uncovers a gap,
+  // even at full strength, so there is no reason to move the shared image.
+  values_t depth(card_cells);
+  for (std::size_t i = 0; i < card_cells; ++i) {
+    depth[i] = 2.0f + 9.0f * static_cast<float>(i % card_width) / (card_width - 1u);
+  }
+  ASSERT_TRUE(record(chain, depth, colours(card_width, card_height, 1u), 0.0, 12.0f, 0.0f));
+  const auto eyes = read(chain.outputs().eyes), rows = read(chain.outputs().rows);
+  ASSERT_EQ(eyes.size(), 2u * card_cells);
+  ASSERT_TRUE(finite(eyes) && finite(rows));
+  EXPECT_GT(apart(eyes, card_middle + card_width / 4u) - apart(eyes, card_middle - card_width / 4u),
+            0.25f * host_sbs_test::scene_depth(12.0f));
+  float sideways = 0.0f;
+  for (std::size_t i = 0; i < card_cells; ++i) {
+    sideways = std::max(sideways, std::abs(eyes[i] - eyes[i + card_cells]));
+  }
+  EXPECT_LT(sideways * (0.5f * card_width), 0.001f);
+  EXPECT_LT(std::max(largest(rows), -smallest(rows)) * card_height, 0.001f);
+}
+
+TEST_F(DepthFieldGpuTest, ThinNearThingsLimitWidthMismatchAndBroadOnesKeepTheirDepth) {
   field::chain_t chain;
   ASSERT_TRUE(create(chain));
   ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
@@ -721,11 +828,20 @@ TEST_F(DepthFieldGpuTest, ThinNearThingsAreAsWideInBothEyesAndBroadOnesKeepTheir
     const float side = down < 0.0f ? 18.0f : 180.0f;
     return across >= -side && across < side ? 7.0f - 0.4f * (1.0f - std::clamp(across / 18.0f, -1.0f, 1.0f)) : 0.0f;
   };
+  // Measure the cumulative width mismatch at the endpoints. A local slope
+  // bound alone can leave the entire narrow panel skewed. Keep its real tilt.
+  float last_gap = 0.0f;
+  for (const float in_front : {1.0f, 5.0f, 12.0f}) {
+    SCOPED_TRACE(in_front);
+    const float gap = wider(draw(in_front, panel(18)), -18, 17, 0);
+    EXPECT_GT(gap, last_gap);
+    EXPECT_LT(gap, 4.0f);
+    last_gap = gap;
+  }
   for (const float in_front : {5.0f, 12.0f}) {
     SCOPED_TRACE(in_front);
-    EXPECT_LT(std::abs(wider(draw(in_front, panel(18)), -18, 17, 0)), 4.0f);
     EXPECT_GT(wider(draw(in_front, panel(180)), -180, 179, 0), 1.2f * host_sbs_test::scene_depth(in_front));
-    // The arm is raised and the body is not. From one to the other nothing jumps between two rows.
+    // The same slope spans different widths. Nothing jumps between adjacent rows.
     const auto eyes = draw(in_front, arm);
     float jump = 0.0f;
     for (int down = -200; down < 40; ++down) {
@@ -736,13 +852,13 @@ TEST_F(DepthFieldGpuTest, ThinNearThingsAreAsWideInBothEyesAndBroadOnesKeepTheir
   }
 }
 
-TEST_F(DepthFieldGpuTest, ATallSurfaceGrowsAtTheSameRateAcrossAndUp) {
+TEST_F(DepthFieldGpuTest, ATallSurfaceKeepsItsSizeAndAspectAsStrengthChanges) {
   field::chain_t chain;
   ASSERT_TRUE(create(chain));
   ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
   const auto picture = colours(card_width, card_height, 1u);
   // A tall post on a panel, beside a nearer strip that holds the scene's range.
-  // The post fills the height, so its sides have much more room to grow than its ends.
+  // Only the sides expose gaps. The ends must still keep pace with the sides.
   values_t depth(card_cells, 2.0f);
   for (std::size_t y = 0; y < card_height; ++y) {
     const auto middle = y * card_width + card_width / 2u;
@@ -781,19 +897,21 @@ TEST_F(DepthFieldGpuTest, ATallSurfaceGrowsAtTheSameRateAcrossAndUp) {
       narrowest = std::min(narrowest, scale);
       widest = std::max(widest, scale);
     }
-    EXPECT_LT(widest - narrowest, 0.02f);
+    EXPECT_LT(widest - narrowest, 0.01f);
     const float shown = rows[centre + 32u * stride] - rows[centre - 32u * stride];
     const float height = 256.0f / (256.0f + static_cast<float>(card_height) * shown);
-    EXPECT_GT(width, last_width);
-    EXPECT_GT(height, last_height);
+    // The gap solve may enlarge or shrink a surface slightly. Bound the
+    // absolute scale as well as the ratio so a uniform zoom cannot pass.
+    EXPECT_NEAR(width, 1.0f, 0.02f);
+    EXPECT_NEAR(height, 1.0f, 0.02f);
     if (strength == 0) {
       EXPECT_NEAR(width, 1.0f, 1.0e-5f);
       EXPECT_NEAR(height, 1.0f, 1.0e-5f);
     } else {
-      EXPECT_LT(width - last_width, 0.025f);
-      EXPECT_LT(height - last_height, 0.025f);
+      EXPECT_NEAR(width, last_width, 0.005f);
+      EXPECT_NEAR(height, last_height, 0.005f);
     }
-    EXPECT_NEAR(width / height, 1.0f, 0.03f);
+    EXPECT_NEAR(width / height, 1.0f, 0.02f);
     last_width = width;
     last_height = height;
   }
@@ -813,15 +931,17 @@ TEST_F(DepthFieldGpuTest, AFullHeightSurfaceExtendsFurtherThanTheAdjacentPlane) 
   constexpr auto stride = (card_width + 3u) / 4u;
   constexpr auto height = (card_height + 3u) / 4u;
   ASSERT_EQ(rows.size(), stride * height);
-  // Inverse coordinates move inward at either end. The plane may move
-  // with its neighbour, but must not inherit the whole expansion.
+  // Inverse offsets toward the interior keep the source covering both ends. An
+  // isolated post should extend more than the plane while moving each
+  // boundary by less than one depth cell on this four-cell grid.
   for (const auto y : {0u, static_cast<unsigned>(height - 1u)}) {
     const auto middle = y * stride + stride / 2u;
     const float outward = (y == 0u ? 1.0f : -1.0f) * card_height;
     const float extension = outward * rows[middle];
-    EXPECT_GT(extension, 1.0f);
+    EXPECT_GT(extension, 0.0f);
+    EXPECT_LT(extension, 1.0f);
     for (const auto x : {middle - 64u, middle + 64u}) {
-      EXPECT_LT(std::abs(outward * rows[x]), 0.5f * extension);
+      EXPECT_LT(std::abs(outward * rows[x]), extension);
     }
   }
 }
@@ -1512,7 +1632,7 @@ TEST_F(DepthFieldGpuTest, LettersThatMoveOnBlackTakeTheirDepthAlong) {
   }
 }
 
-TEST_F(DepthFieldGpuTest, EverythingGrowsWithTheSettingFromItsStartToItsEnd) {
+TEST_F(DepthFieldGpuTest, StrengthIncreasesDepthAndReliefWithoutZoomingTheCard) {
   field::chain_t chain;
   ASSERT_TRUE(create(chain));
   ASSERT_TRUE(chain.configure(context_.Get(), whole(card_width, card_height)));
@@ -1549,19 +1669,24 @@ TEST_F(DepthFieldGpuTest, EverythingGrowsWithTheSettingFromItsStartToItsEnd) {
     SCOPED_TRACE(in_front);
     const auto now = at(in_front);
     const float share = in_front / 5.0f, deeper = host_sbs_test::scene_depth(in_front) / host_sbs_test::scene_depth(5.0f);
-    // The flat part of the card sees a fixed wall. Both its growth cap and
-    // the parallax gap scale with scene span D, not the raw slider position.
+    // The flat part of the card sees a fixed wall. Its disparity follows
+    // the camera calibration. The shared displacement only compensates gaps.
     EXPECT_NEAR(now.depth, deeper * usual.depth, 0.03f * deeper * usual.depth);
-    EXPECT_GT(now.wider, last.wider);
-    EXPECT_GT(now.taller, last.taller);
-    EXPECT_NEAR(now.wider, deeper * usual.wider, 0.1f * deeper * usual.wider);
-    EXPECT_NEAR(now.taller, deeper * usual.taller, 0.1f * deeper * usual.taller);
+    EXPECT_GT(now.depth, last.depth);
+    EXPECT_NEAR(now.wider, 0.0f, 1.0f);
+    EXPECT_NEAR(now.taller, 0.0f, 1.0f);
+    EXPECT_NEAR(now.wider, now.taller, 0.5f);
     // The shallower the picture, the more of its shape is kept.
     EXPECT_GT(now.relief, last.relief + 0.02f);
     if (share < 1.0f) {
       EXPECT_GT(now.relief, 1.1f * share * usual.relief);
     }
-    EXPECT_GT(now.pulled_in, last.pulled_in + 0.5f);
+    // Both sides share the work of closing the opening. Pull-in should
+    // increase with disparity but only take a fraction of the full gap.
+    const float disparity_cells = 0.01f * card_width * now.depth;
+    EXPECT_GT(now.pulled_in, last.pulled_in);
+    EXPECT_GT(now.pulled_in, 0.1f * disparity_cells);
+    EXPECT_LT(now.pulled_in, 0.25f * disparity_cells);
     last = now;
   }
 }
@@ -1751,6 +1876,18 @@ TEST_F(DepthFieldGpuTest, PictureDecidedOnTheGpuEqualsAKnownOneAndAKeptOneChange
   EXPECT_TRUE(after.rows == at_new_setting.rows);
   EXPECT_TRUE(after.eyes == at_new_setting.eyes);
   EXPECT_GT(smallest(after.base), -0.001f);
+
+  // A margin change needs a new placement even when both strength values stay unchanged.
+  constexpr std::array inset {0.07f, 0.05f, 0.02f, 0.08f};
+  ASSERT_TRUE(record(decided, other, picture, 4.5 / 60.0, 2.5f, 0.0f, &kept_with_new_setting, inset));
+  const auto moved = result(decided);
+  EXPECT_EQ(moved.state.clock_low, after.state.clock_low);
+  EXPECT_EQ(moved.state.pictures, after.state.pictures);
+  EXPECT_TRUE(moved.kept == after.kept);
+  EXPECT_TRUE(moved.base == after.base);
+  EXPECT_TRUE(moved.eyes != after.eyes || moved.rows != after.rows);
+  ASSERT_TRUE(record(decided, other, picture, 4.75 / 60.0, 2.5f, 0.0f, &kept_with_new_setting));
+  EXPECT_TRUE(result(decided) == after);
 
   // The next new picture goes on as if nothing had happened in between.
   const auto next = scene(width, height, 0.51f);
@@ -2328,12 +2465,13 @@ TEST_F(DepthFieldGpuTest, SurroundingsDoNotSwayWithTheTrembleOfWhatStandsBeforeT
       previous_error = std::move(now);
       previous_alone = std::move(now_alone);
     }
-    EXPECT_GT(sway_alone[0], 0.2) << "There is no tremble to test.";
-    EXPECT_GT(sway_alone[1], 0.02) << "There is no tremble to test.";
+    // A stable reference may itself barely move. Bound actual wall motion
+    // in cells and also require attenuation relative to the noisy input.
     for (std::size_t way = 0; way < 2u; ++way) {
       SCOPED_TRACE(way);
-      EXPECT_LT(sway[way], 0.3 * sway_alone[way]);
-      EXPECT_LT(drift[way], 0.3 * sway_alone[way]);
+      const double limit = std::min(0.05, 0.3 * sway_alone[way]);
+      EXPECT_LE(sway[way], limit);
+      EXPECT_LE(drift[way], limit);
     }
   }
 

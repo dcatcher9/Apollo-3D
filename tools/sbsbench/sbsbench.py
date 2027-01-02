@@ -428,8 +428,8 @@ def source_relative_metrics(
 
     Horizontal source search makes intended stereo displacement free. Coverage measures how much
     of the interior can still be explained by source content, while integrity measures retention
-    of observed source texture. The search knows nothing of near things that are drawn larger and
-    of rows that move with them, so a faultless picture reaches about 70 percent. It is
+    of observed source texture. Shared placement may shift a row or change local scale to cover
+    an exposed gap. The search can penalize either effect even on a correct draw. It is
     diagnostic only; ``exact_source_relative_metrics`` uses the exact production map.
     """
     original_h, original_w = eye.shape

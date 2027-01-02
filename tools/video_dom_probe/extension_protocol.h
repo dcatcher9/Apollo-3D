@@ -18,7 +18,7 @@ namespace video_dom_probe::extension {
   inline constexpr std::uint32_t no_visible_player = 5;
   inline constexpr std::uint64_t suspension_ms = 4000;
   inline constexpr long limit = 65536;
-  // V5/V6 reserve this exact value for a poster or a fully clipped video.
+  // V5/V6 reserve this exact value for a poster or fully clipped/covered video.
   // Earlier bridges reject it as an invalid rectangle. Zero remains unknown.
   inline constexpr rect_t empty_picture {-1, -1, -1, -1};
   // Only a release can carry a diagnostic. Never log browser-supplied text.
@@ -247,17 +247,77 @@ namespace video_dom_probe::extension {
     return full_monitor && viewport_matches(packet, client);
   }
 
+  inline bool valid_layout(const packet_t &p, rect_t client, rect_t viewport) {
+    return valid(p) && viewport_matches(p, viewport) && rect_contains_with_tolerance(client, viewport, 1) &&
+           viewport.left >= -1000000 && viewport.top >= -1000000 &&
+           viewport.right <= 1000000 && viewport.bottom <= 1000000;
+  }
+
+  inline rect_t screen_rect(rect_t viewport, rect_t box) {
+    return {viewport.left + box.left, viewport.top + box.top,
+            viewport.left + box.right, viewport.top + box.bottom};
+  }
+
+  // A competing iframe or tied candidates require an accessibility walk.
+  // Its own player may qualify, but it cannot restore a known empty player
+  // from the same window. IA2 can omit the CSS ancestor clip.
+  inline bool reported_frame_contains(const packet_t &p, rect_t client, rect_t viewport, rect_t candidate) {
+    // Browser tokens and IA2 IDs are unrelated. A nested IA2 document and
+    // an independently reported iframe together distinguish a replacement
+    // at the same coordinates, including an exact fullscreen overlap.
+    for (std::size_t i = 0; i < p.frame_count; ++i) {
+      const auto frame = screen_rect(viewport, p.frames[i]);
+      if (credible_video_extent(frame, client) && rect_contains_with_tolerance(frame, candidate, 1)) return true;
+    }
+    return false;
+  }
+
+  inline bool matches_player_bounds(const element_t &element, rect_t client, rect_t viewport, rect_t candidate) {
+    const auto matches = [&](rect_t box) {
+      const auto visible = windowed_video_viewport(client, viewport, screen_rect(viewport, box));
+      return visible && rect_contains_with_tolerance(*visible, candidate, 1) &&
+             rect_contains_with_tolerance(candidate, *visible, 1);
+    };
+    return matches(element.visible) || matches(element.rect);
+  }
+
+  inline bool matches_empty_player(const packet_t &p, rect_t client, rect_t viewport, rect_t candidate,
+                                   bool embedded_document = false) {
+    if (!valid_layout(p, client, viewport) ||
+        (embedded_document && reported_frame_contains(p, client, viewport, candidate))) return false;
+    for (std::size_t i = 0; i < p.count; ++i) {
+      if (p.pictures[i] == empty_picture && matches_player_bounds(p.elements[i], client, viewport, candidate)) return true;
+    }
+    return false;
+  }
+
+  // Keep a hidden player in the ordinary ranking so a smaller advert cannot
+  // replace it. Resolve a tie only for a verified embedded replacement.
+  template<class Candidates>
+  void resolve_embedded_replacement(const packet_t &p, rect_t client, rect_t viewport, Candidates &candidates) {
+    if (!valid_layout(p, client, viewport)) return;
+    for (std::size_t i = 0; i < p.count; ++i) {
+      if (p.pictures[i] != empty_picture) continue;
+      const auto matches = [&](const auto &c) {
+        return matches_player_bounds(p.elements[i], client, viewport, c.geometry.visible_rect);
+      };
+      if (!std::ranges::any_of(candidates, [&](const auto &c) {
+            return c.path.embedded_document && c.geometry.available && matches(c) &&
+                   reported_frame_contains(p, client, viewport, c.geometry.visible_rect);
+          })) continue;
+      for (auto &c : candidates) {
+        if (c.path.embedded_document || !matches(c)) continue;
+        c.geometry.available = c.geometry.fullscreen_available = false;
+      }
+    }
+  }
+
   inline std::optional<selected_t> select(const packet_t &p, rect_t client, rect_t viewport, bool full_monitor,
                                           selection_detail_t *detail = nullptr) {
     if (detail) *detail = {};
-    if (!valid(p) || !viewport_matches(p, viewport) || !rect_contains_with_tolerance(client, viewport, 1) ||
-        viewport.left < -1000000 || viewport.top < -1000000 ||
-        viewport.right > 1000000 || viewport.bottom > 1000000) return {};
+    if (!valid_layout(p, client, viewport)) return {};
     std::array<video_candidate_t, max_videos> candidates {};
-    const auto screen = [&](rect_t box) {
-      return rect_t {viewport.left + box.left, viewport.top + box.top,
-                     viewport.left + box.right, viewport.top + box.bottom};
-    };
+    const auto screen = [&](rect_t box) { return screen_rect(viewport, box); };
     for (std::size_t i = 0; i < p.count; ++i) {
       // Rank using the original area. An ancestor clip must never turn a
       // smaller advert into the winner or allow a cropped fullscreen clone.

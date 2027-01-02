@@ -134,11 +134,6 @@ DEPTH_FIELD_PULL_GAPS = ShaderSpec(
     source_entrypoint="gaps_main",
     source_target="cs_5_0",
 )
-DEPTH_FIELD_PULL_SIDES = ShaderSpec(
-    source_file="depth_field_pull_cs.hlsl",
-    source_entrypoint="sides_main",
-    source_target="cs_5_0",
-)
 DEPTH_FIELD_PULL_EQUATION = ShaderSpec(
     source_file="depth_field_pull_cs.hlsl",
     source_entrypoint="equation_main",
@@ -449,6 +444,26 @@ HOST_SBS_TEXT_GIVEN_MASK_MATTE = ShaderSpec(
     source_entrypoint="given_matte_main",
     source_target="cs_5_0",
 )
+DEPTH_FIELD_SCALE_X = ShaderSpec(
+    source_file="depth_field_scale_cs.hlsl",
+    source_entrypoint="ScaleX",
+    source_target="cs_5_0",
+)
+DEPTH_FIELD_SCALE_Y = ShaderSpec(
+    source_file="depth_field_scale_cs.hlsl",
+    source_entrypoint="ScaleY",
+    source_target="cs_5_0",
+)
+DEPTH_FIELD_SYNTHESIZE_X = ShaderSpec(
+    source_file="depth_field_scale_cs.hlsl",
+    source_entrypoint="SynthesizeX",
+    source_target="cs_5_0",
+)
+DEPTH_FIELD_SYNTHESIZE_Y = ShaderSpec(
+    source_file="depth_field_scale_cs.hlsl",
+    source_entrypoint="SynthesizeY",
+    source_target="cs_5_0",
+)
 
 SHADER_SPECS: Dict[str, ShaderSpec] = {
     "depth_field_cut_picture": DEPTH_FIELD_CUT_PICTURE,
@@ -468,7 +483,6 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "depth_field_shape_depth": DEPTH_FIELD_SHAPE_DEPTH,
     "depth_field_limit": DEPTH_FIELD_LIMIT,
     "depth_field_pull_gaps": DEPTH_FIELD_PULL_GAPS,
-    "depth_field_pull_sides": DEPTH_FIELD_PULL_SIDES,
     "depth_field_pull_equation": DEPTH_FIELD_PULL_EQUATION,
     "depth_field_pull_coarser": DEPTH_FIELD_PULL_COARSER,
     "depth_field_pull_system": DEPTH_FIELD_PULL_SYSTEM,
@@ -531,6 +545,10 @@ SHADER_SPECS: Dict[str, ShaderSpec] = {
     "host_sbs_text_given_mask_observe": HOST_SBS_TEXT_GIVEN_MASK_OBSERVE,
     "host_sbs_text_given_mask_judge": HOST_SBS_TEXT_GIVEN_MASK_JUDGE,
     "host_sbs_text_given_mask_matte": HOST_SBS_TEXT_GIVEN_MASK_MATTE,
+    "depth_field_scale_x": DEPTH_FIELD_SCALE_X,
+    "depth_field_scale_y": DEPTH_FIELD_SCALE_Y,
+    "depth_field_synthesize_x": DEPTH_FIELD_SYNTHESIZE_X,
+    "depth_field_synthesize_y": DEPTH_FIELD_SYNTHESIZE_Y,
 }
 
 PREPROCESS_GROUP = ClosureGroup(
@@ -569,9 +587,12 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         DEPTH_FIELD_SHAPE_SPREAD,
         DEPTH_FIELD_SHAPE_WISH,
         DEPTH_FIELD_SHAPE_DEPTH,
+        DEPTH_FIELD_SCALE_X,
+        DEPTH_FIELD_SCALE_Y,
+        DEPTH_FIELD_SYNTHESIZE_X,
+        DEPTH_FIELD_SYNTHESIZE_Y,
         DEPTH_FIELD_LIMIT,
         DEPTH_FIELD_PULL_GAPS,
-        DEPTH_FIELD_PULL_SIDES,
         DEPTH_FIELD_PULL_EQUATION,
         DEPTH_FIELD_PULL_COARSER,
         DEPTH_FIELD_PULL_SYSTEM,
@@ -591,7 +612,7 @@ PARALLAX_V2_PRODUCER_GROUP = ClosureGroup(
         HOST_SBS_TEXT_MASK_RESOLVE,
     ),
     root="",
-    pinned_source_closure_sha256="56e7ee8b1e312af3e5e9bb0efc1a6cce2e6ceb18a893a847536b2717c283bb59",
+    pinned_source_closure_sha256="2311d4ca6f174ece433ae721a6596edb2799cbae681fe28fa990674860fc9702",
 )
 
 NEAR_IDENTICAL_DETECTOR_GROUP = ClosureGroup(
@@ -630,7 +651,7 @@ PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
         SBS_SOFT_EDGE,
     ),
     root="",
-    pinned_source_closure_sha256="754e0ca9a13beed82a0d26cfeba9912e390df242a328386f93d54a79a8caac28",
+    pinned_source_closure_sha256="7ad7f841b8732edff94fa10c248268a5167f78ec3991606bd22014dfe3fb7664",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(

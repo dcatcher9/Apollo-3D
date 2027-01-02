@@ -109,14 +109,15 @@ weight. Within a list the indices strictly increase.
 | 9 | [Magnified interior reconstruction](../../docs/host-sbs.md#colour-in-magnified-interiors) at the original centre |
 
 Begin with a bilinear sample at the geometric centre. Each contribution in lists
-0, 1 and 3–8 already includes its row and filter weights. Add its weighted
-difference from the original centre. Their combined weight can be at most one.
-At pixels with list 9, blend the centre towards its 4×4 cardinal cubic reconstruction,
-clamped per RGB channel to the central 2×2 range. These pixels cannot also carry
-linear contributions. Apply list 2 to the resulting colour. All samples come from
-the original source. Check the rendered SBS frame for visible texture, highlights
-and edges even when reconstruction passes. Earlier TAP1 evidence omitted the
-two-row filter and cubic reconstruction and cannot qualify these draws.
+0, 1 and 3–9 includes its final coverage and filter weights. List 9 reconstructs
+the centre with a 4×4 cardinal cubic kernel clamped per channel to the central
+2×2 range. It can share a pixel with linear taps. For every contribution add
+its weighted difference from the **original** bilinear centre. The combined
+weight of lists 0, 1 and 3–9 can be at most one. Apply list 2 to the resulting
+colour. All samples come from the original source. Check the rendered SBS frame
+for visible texture, highlights and edges even when reconstruction passes.
+Earlier TAP1 evidence omitted the two-row filter and cubic reconstruction and
+cannot qualify these draws.
 
 Use `--results-root <directory>` to put the labelled run on a volume with space
 for these artifacts. The build location and verification stay the same.
@@ -442,7 +443,7 @@ between the three connected-depth views on the same frame. All use the same sour
 - `surface` samples the captured inverse maps directly.
 - `strip` moves horizontal foreground strips by the scene's own shift at each source pixel,
   `base_parallax_*.f32`, to the right in the left eye and to the left in the right eye. It leaves
-  out that the native draw shows near things a little larger and moves their rows.
+  out the shared horizontal and vertical displacement used to cover exposed gaps.
 - `forward` carries the shift four source pixels inside each strip out to its edge. Runs of
   nine pixels or fewer translate at the midpoint shift. This tests sensitivity to the depth
   ramp around silhouettes. It can change apparent depth and flatten genuine narrow detail.

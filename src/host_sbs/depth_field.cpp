@@ -31,7 +31,8 @@ namespace models::host_sbs_depth_field {
     constexpr UINT coarsest_cells = 512u;
     constexpr UINT solver_block = 16u;  // a group of the solver writes so many cells each way
     constexpr UINT joint_rounds = 3u;  // initial guess and two coupled corrections
-    constexpr UINT extra_height_rounds = 2u;
+    constexpr UINT plan_threads = 64u;  // dispatch_main reads a full group, including padded entries
+    static_assert(pass_limit % plan_threads == 0u);
 
     constexpr UINT groups(UINT cells, UINT size = 8u) {
       return (cells + size - 1u) / size;
@@ -55,10 +56,15 @@ namespace models::host_sbs_depth_field {
   }  // namespace
 
   bool chain_t::create(ID3D11Device *device, const program_loader_t &load) {
-    device_ = device;
+    // Passes borrow raw pointers. Never let a recreated device inherit a cached plan.
+    *this = chain_t {};
+    if (!device || !load) {
+      return false;
+    }
+    decltype(shaders_) shaders;
     for (std::size_t index = 0; index < programs.size(); ++index) {
-      shaders_[index] = load(programs[index]);
-      if (!shaders_[index]) {
+      shaders[index] = load(programs[index]);
+      if (!shaders[index]) {
         return false;
       }
     }
@@ -70,8 +76,15 @@ namespace models::host_sbs_depth_field {
     constants.ByteWidth = sizeof(picture_constants_t);
     constants.Usage = D3D11_USAGE_DEFAULT;
     constants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    return SUCCEEDED(device->CreateSamplerState(&sampler, linear_.ReleaseAndGetAddressOf())) &&
-           SUCCEEDED(device->CreateBuffer(&constants, nullptr, picture_constants_.ReleaseAndGetAddressOf()));
+    ComPtr<ID3D11SamplerState> linear;
+    if (FAILED(device->CreateSamplerState(&sampler, &linear)) ||
+        FAILED(device->CreateBuffer(&constants, nullptr, &picture_constants_))) {
+      return false;
+    }
+    shaders_ = std::move(shaders);
+    linear_ = std::move(linear);
+    device_ = device;
+    return true;
   }
 
   ID3D11Buffer *chain_t::grid(const grid_constants_t &values) {
@@ -86,7 +99,10 @@ namespace models::host_sbs_depth_field {
     desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     const D3D11_SUBRESOURCE_DATA initial {&values, 0u, 0u};
     ComPtr<ID3D11Buffer> buffer;
-    failed_ = failed_ || FAILED(device_->CreateBuffer(&desc, &initial, &buffer));
+    if (failed_ || FAILED(device_->CreateBuffer(&desc, &initial, &buffer))) {
+      failed_ = true;
+      return nullptr;
+    }
     grids_.push_back({values, buffer});
     return buffer.Get();
   }
@@ -138,7 +154,8 @@ namespace models::host_sbs_depth_field {
   }
 
   void chain_t::reset(ID3D11DeviceContext *context) {
-    if (!state_.uav) {
+    // A failed configuration may have allocated only some of the history views.
+    if (passes_.empty() || !state_.uav) {
       return;
     }
     constexpr UINT zero[4] {};
@@ -153,19 +170,31 @@ namespace models::host_sbs_depth_field {
   }
 
   bool chain_t::configure(ID3D11DeviceContext *context, const area_t &area) {
+    if (!context || !device_ || !area.valid()) {
+      return false;
+    }
     if (area == area_ && !passes_.empty()) {
       return true;
     }
-    if (!device_ || !area.valid()) {
-      return false;
-    }
-    area_ = {};
-    failed_ = false;
-    images_.clear();
-    names_.clear();
-    grids_.clear();
-    passes_.clear();
-    outputs_ = {};
+    // Drop all area-dependent owners as well as their borrowed views. A late
+    // allocation failure must leave memory available to the fallback pipeline.
+    const auto clear_configuration = [this] {
+      area_ = {};
+      failed_ = false;
+      outputs_ = {};
+      passes_.clear();
+      decision_modes_ = {};
+      names_.clear();
+      images_.clear();
+      grids_.clear();
+      for (auto *entry : {&state_, &now_, &before_, &colours_, &rest_, &tails_, &picture_kept_, &nearest_, &sizes_}) {
+        *entry = {};
+      }
+      kept_.Reset();
+      dispatches_uav_.Reset();
+      dispatches_.Reset();
+    };
+    clear_configuration();
 
     constexpr auto number = DXGI_FORMAT_R32_FLOAT;
     constexpr auto two_numbers = DXGI_FORMAT_R32G32_FLOAT;
@@ -265,8 +294,14 @@ namespace models::host_sbs_depth_field {
       do {
         result.levels.push_back(halved(result.levels.back()));
       } while (result.levels.back().width * result.levels.back().height > coarsest_cells);
-      for (const auto size : result.levels) {
+      for (std::size_t level = 0u; level < result.levels.size(); ++level) {
+        const auto size = result.levels[level];
         result.links.push_back(image(size.width, size.height, four_numbers));
+        // solve_pair handles the last two levels in one group. On the last
+        // level only the links are external. Its right side and iterates are local.
+        if (level + 1u == result.levels.size()) {
+          break;
+        }
         result.wish.push_back(image(size.width, size.height, number));
         result.x.push_back({image(size.width, size.height, number), image(size.width, size.height, number)});
         result.now.push_back(0u);
@@ -311,8 +346,8 @@ namespace models::host_sbs_depth_field {
             groups(size.width, solver_block), groups(size.height, solver_block));
       }
     };
-    // From nothing: a coarse grid's answer is what the next finer one starts from. Then more visits.
-    const auto solve = [&](solver_t &solver, UINT more = 0u) {
+    // From nothing: a coarse grid's answer is what the next finer one starts from.
+    const auto solve = [&](solver_t &solver) {
       coarsen(solver, 0u);
       const auto pair = solver.pair();
       for (std::size_t level = 0u; level < pair; ++level) {
@@ -321,9 +356,6 @@ namespace models::host_sbs_depth_field {
       visit(solver, pair, from_nothing);
       for (std::size_t level = pair; level-- > 0u;) {
         visit(solver, level, from_coarser);
-      }
-      for (UINT turn = 0u; turn < more; ++turn) {
-        visit(solver, 0u, from_values);
       }
     };
     auto *const plain = grid(constants(full));
@@ -375,38 +407,49 @@ namespace models::host_sbs_depth_field {
 
     // Kept depth can be laid out with new strength or visible margins without updating history.
     runs = runs_e::also_new_setting;
-    const std::array<image_t, 2> raised {image(second.width, second.height, four_halves), image(second.width, second.height, four_halves)};
+    // The slope blur scratch is dead after the shape solve, including on strength-only replays.
+    const std::array<image_t, 2> trend {blurred, image(second.width, second.height, four_halves)};
     const auto shift = image(w, h, number, "shift");
     add(shape_depth, grid(constants(second, {}, 0u)), {kept.srv.Get(), state, nullptr, nullptr, nullptr, shapes.values(0u)},
-        {raised[0].uav.Get()}, second.height, 1u);
-    add(shape_depth, grid(constants(second, {}, 1u)), {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, raised[0].srv.Get()}, {raised[1].uav.Get()}, second.width, 1u);
-    add(shape_depth, grid(constants(second, {}, 2u)), {kept.srv.Get(), state, nullptr, nullptr, nullptr, shapes.values(0u), raised[1].srv.Get()},
+        {trend[0].uav.Get()}, second.height, 1u);
+    add(shape_depth, grid(constants(second, {}, 1u)), {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, trend[0].srv.Get()}, {trend[1].uav.Get()}, second.width, 1u);
+    add(shape_depth, grid(constants(second, {}, 2u)), {kept.srv.Get(), state, nullptr, nullptr, nullptr, shapes.values(0u), trend[1].srv.Get()},
         {nullptr, shift.uav.Get()}, groups(w, 32u), groups(h));
 
     // --- limit ---
     stage = stage_limit;
     const auto base = image(area.field_width, area.field_height, number, "base");
-    add(limit, plain, {shift.srv.Get(), state}, {base.uav.Get(), nearest_.uav.Get()}, area.field_width, 1u);
+    const auto spread = image(w, h, number, "spread");
+    const auto gaps = image(w, h, number, "gaps");
+    // ScaleY consumes room before SynthesizeY writes spread. SynthesizeY
+    // consumes flux before the placement stage writes gaps. All four are R32F.
+    const auto &flux = gaps;
+    const auto &room = spread;
+    const auto system = image(w, h, two_numbers, "scale_system");
+    add(scale_x, plain, {shift.srv.Get(), state}, {flux.uav.Get(), room.uav.Get()}, groups(w, 256u), h);
+    add(scale_y, plain, {nullptr, nullptr, nullptr, flux.srv.Get(), room.srv.Get()}, {nullptr, nullptr, system.uav.Get()}, groups(w, 16u), groups(h, 64u));
+    add(synthesize_x, plain, {nullptr, nullptr, nullptr, nullptr, nullptr, system.srv.Get()}, {flux.uav.Get()}, 1u, h);
+    add(synthesize_y, plain, {shift.srv.Get(), nullptr, nullptr, flux.srv.Get()}, {spread.uav.Get()}, groups(w, 16u), groups(h, 64u));
+    add(limit, plain, {spread.srv.Get(), state}, {base.uav.Get(), nearest_.uav.Get()}, area.field_width, 1u);
 
     // --- placement in the current picture ---
     stage = stage_place;
-    const auto gaps = image(w, h, number, "gaps");
-    const std::array<image_t, 3> sides {image(2u, h, number, "sides"), image(2u, second.height, number), image(2u, quarter.height, number)};
+    // The shape solve has at least two levels. Placement reuses its quarter-grid
+    // links here and its half-grid workspace below. The shape solution stays live.
     const std::array<image_t, 3> equation {image(w, h, four_numbers, "equation"), image(second.width, second.height, four_numbers),
-                                           image(quarter.width, quarter.height, four_numbers, "equation4")};
+                                           shapes.links[1]};
+    names_.emplace_back("equation4", equation[2].srv.Get());
     auto *const base_srv = base.srv.Get();
     auto *const nearest = nearest_.srv.Get();
     add(pull_gaps, plain, {base_srv, state, nearest}, {nullptr, nullptr, gaps.uav.Get()}, h, 1u);
-    add(pull_sides, plain, {base_srv, state, nearest}, {nullptr, nullptr, sides[0].uav.Get()}, 2u, 1u);
 
-    // Store the desired stretch and common cross derivative on the quarter grid.
-    // Use both components of the same iterate. No cross-picture state.
+    // The initial vertical right hand side vanishes. Seed the exact zero solution
+    // in the pooling pass. Both corrections then use the same visits as before.
     const auto pooled = image(quarter_w, quarter_h, two_numbers);
-    auto targets = image(quarter_w, quarter_h, four_numbers);
-    auto next_targets = image(quarter_w, quarter_h, four_numbers);
+    const auto targets = image(quarter_w, quarter_h, four_numbers);
     const auto rows = image(quarter_w, quarter_h, number, "rows");
     auto growth = solver(quarter, 2u, 0.25f);
-    add(height_pool, grid(constants(quarter)), {base_srv, state, nearest}, {pooled.uav.Get(), nullptr, nullptr, targets.uav.Get()},
+    add(height_pool, grid(constants(quarter)), {base_srv, state, nearest}, {pooled.uav.Get(), nullptr, growth.next(0u), targets.uav.Get()},
         groups(quarter_w), groups(quarter_h));
     const auto vertical_system = [&] {
       add(height_links, grid(constants(quarter)), {nullptr, nullptr, nullptr, pooled.srv.Get(), nullptr, nullptr, targets.srv.Get()},
@@ -415,28 +458,21 @@ namespace models::host_sbs_depth_field {
     const auto horizontal_system = [&] {
       add(pull_equation, plain, {base_srv, state, nearest, gaps.srv.Get(), nullptr, nullptr, targets.srv.Get()},
           {nullptr, equation[0].uav.Get()}, groups(w), groups(h));
-      add(pull_coarser, grid(constants(full, second)), {nullptr, nullptr, nullptr, nullptr, sides[0].srv.Get(), equation[0].srv.Get()},
-          {nullptr, equation[1].uav.Get(), sides[1].uav.Get()}, groups(second.width), groups(second.height));
-      add(pull_coarser, grid(constants(second, quarter)), {nullptr, nullptr, nullptr, nullptr, sides[1].srv.Get(), equation[1].srv.Get()},
-          {nullptr, equation[2].uav.Get(), sides[2].uav.Get()}, groups(quarter.width), groups(quarter.height));
+      add(pull_coarser, grid(constants(full, second)), {nullptr, nullptr, nullptr, nullptr, nullptr, equation[0].srv.Get()},
+          {nullptr, equation[1].uav.Get()}, groups(second.width), groups(second.height));
+      add(pull_coarser, grid(constants(second, quarter)), {nullptr, nullptr, nullptr, nullptr, nullptr, equation[1].srv.Get()},
+          {nullptr, equation[2].uav.Get()}, groups(quarter.width), groups(quarter.height));
     };
-    vertical_system();
-    solve(growth, extra_height_rounds);
-    // Use a feasible surface expansion as the initial estimate. Both axes
-    // will be updated from the shared residual below.
-    add(height_rows, grid(constants(quarter, {}, 2u)), {nullptr, nullptr, nullptr, pooled.srv.Get(), growth.values(0u)},
-        {nullptr, nullptr, nullptr, targets.uav.Get()}, groups(quarter_w), groups(quarter_h));
     horizontal_system();
 
     // The equation itself on ever coarser grids: which outline links hold is decided on each of them.
     auto places = solver(quarter, 4u, 0.0f);
-    std::vector<image_t> equations {equation[2]}, edges {sides[2]};
+    std::vector<image_t> equations {equation[2]};
     for (std::size_t level = 0u; level < places.pair(); ++level) {
       const auto next = places.levels[level + 1u];
       equations.push_back(image(next.width, next.height, four_numbers));
-      edges.push_back(image(2u, next.height, number));
-      add(pull_coarser, grid(constants(places.levels[level], next)), {nullptr, nullptr, nullptr, nullptr, edges[level].srv.Get(), equations[level].srv.Get()},
-          {nullptr, equations[level + 1u].uav.Get(), edges[level + 1u].uav.Get()}, groups(next.width), groups(next.height));
+      add(pull_coarser, grid(constants(places.levels[level], next)), {nullptr, nullptr, nullptr, nullptr, nullptr, equations[level].srv.Get()},
+          {nullptr, equations[level + 1u].uav.Get()}, groups(next.width), groups(next.height));
     }
     // On the coarsest of them all links hold. Then the coarser grid's answer decides, and this grid
     // starts from it; at last the finest one's own.
@@ -446,9 +482,11 @@ namespace models::host_sbs_depth_field {
       auto settings = constants(size, {}, start);
       settings.stride = level == 0u ? 4.0f : 0.0f;
       add(pull_system, grid(settings),
-          {nullptr, nullptr, nullptr, nullptr, edges[level].srv.Get(), equations[level].srv.Get(), level == 0u ? targets.srv.Get() : nullptr, answer},
+          {nullptr, nullptr, nullptr, nullptr, nullptr, equations[level].srv.Get(), level == 0u ? targets.srv.Get() : nullptr, answer},
           {start == from_coarser ? places.next(level) : nullptr, places.links[level].uav.Get(), places.wish[level].uav.Get()}, groups(size.width), groups(size.height));
-      coarsen(places, level);
+      // A correction only changes the requested derivatives. Link weights
+      // and placement ties are independent of the iterate on this picture.
+      if (start != from_values) coarsen(places, level);
     };
     decide(places.pair(), from_nothing);
     visit(places, places.pair(), from_nothing);
@@ -459,13 +497,18 @@ namespace models::host_sbs_depth_field {
     for (UINT round = 1u; round < joint_rounds; ++round) {
       // Project the current strain onto the nonconformal component. Both solves use its correction.
       add(height_rows, grid(constants(quarter, {}, 1u)),
-          {nullptr, nullptr, nullptr, pooled.srv.Get(), growth.values(0u), places.values(0u), targets.srv.Get()},
-          {nullptr, nullptr, nullptr, next_targets.uav.Get()}, groups(quarter_w), groups(quarter_h));
-      std::swap(targets, next_targets);
+          {nullptr, nullptr, nullptr, pooled.srv.Get(), growth.values(0u), places.values(0u)},
+          {nullptr, nullptr, nullptr, targets.uav.Get()}, groups(quarter_w), groups(quarter_h));
       vertical_system();
-      horizontal_system();
+      // With zero initial vertical movement both horizontal targets are
+      // still zero on the first correction. Reuse the system, not the answer.
+      if (round == 1u) {
+        coarsen(growth, 0u);
+      } else {
+        horizontal_system();
+        decide(0u, from_values);
+      }
       visit(growth, 0u, from_values);
-      decide(0u, from_values);
       visit(places, 0u, from_values);
     }
     auto *const vertical = growth.values(0u);
@@ -478,10 +521,13 @@ namespace models::host_sbs_depth_field {
     for (std::size_t level = 2u; level-- > 0u;) {
       const auto size = level ? second : full;
       const image_t begin = image(size.width, size.height, number), done = image(size.width, size.height, number, level ? "pull2" : "pull");
-      const image_t links = image(size.width, size.height, four_numbers), wish = image(size.width, size.height, number);
+      // Both finer-grid systems write every cell. The half-resolution shape
+      // solve is finished, and a strength-only remap reads its solution alone.
+      const auto links = level ? shapes.links.front() : image(size.width, size.height, four_numbers);
+      const auto wish = level ? shapes.wish.front() : image(size.width, size.height, number);
       auto refine = constants(size, {}, on_finer);
       refine.stride = level ? 2.0f : 1.0f;
-      add(pull_system, grid(refine), {nullptr, nullptr, nullptr, nullptr, sides[level].srv.Get(), equation[level].srv.Get(), targets.srv.Get(), finer},
+      add(pull_system, grid(refine), {nullptr, nullptr, nullptr, nullptr, nullptr, equation[level].srv.Get(), targets.srv.Get(), finer},
           {begin.uav.Get(), links.uav.Get(), wish.uav.Get()}, groups(size.width), groups(size.height));
       auto last = constants(size, {}, from_values);
       last.turns = 8u;
@@ -497,8 +543,10 @@ namespace models::host_sbs_depth_field {
     add(eyes, plain, {base_srv, pull, rows.srv.Get()}, {both.uav.Get()}, area.field_height, 1u);
     add(plan_done, plain, {}, {nullptr, nullptr, nullptr, state_.uav.Get(), nearest_.uav.Get()}, 1u, 1u);
 
+    // Both reuse paths must be ready before this configuration can be published.
+    decision_modes_ = {grid({}), grid(grid_constants_t {.mode = 1u})};
     if (failed_ || points > cut_point_limit || passes_.size() > pass_limit) {
-      passes_.clear();
+      clear_configuration();
       return false;
     }
     order();
@@ -553,7 +601,8 @@ namespace models::host_sbs_depth_field {
   }
 
   bool chain_t::record(ID3D11DeviceContext *context, const picture_t &picture, const decision_t *decision, std::span<ID3D11Query *const> marks) {
-    if (passes_.empty() || !picture.raw_depth || !picture.model_input || (decision && (!decision->infer || !decision->remap))) {
+    auto *const mode = decision ? decision_modes_[decision->new_setting ? 1u : 0u] : nullptr;
+    if (passes_.empty() || !picture.raw_depth || !picture.model_input || (decision && (!mode || !decision->infer || !decision->remap))) {
       return false;
     }
     const auto cut = cut_size(area_.width(), area_.height());
@@ -574,14 +623,14 @@ namespace models::host_sbs_depth_field {
     // Binding a texture for writing takes it off the reading slots by itself. So the outputs are
     // always bound first, and nothing has to be cleared between the passes.
     if (decision) {
-      auto *const mode = grid(grid_constants_t {.mode = decision->new_setting ? 1u : 0u});
       ID3D11UnorderedAccessView *const outputs[] {dispatches_uav_.Get(), decision->infer, decision->remap, nullptr, nullptr};
       ID3D11ShaderResourceView *const inputs[] {sizes_.srv.Get()};
       context->CSSetUnorderedAccessViews(0u, output_slots, outputs, nullptr);
       context->CSSetShaderResources(0u, 1u, inputs);
       context->CSSetConstantBuffers(1u, 1u, &mode);
       context->CSSetShader(shaders_[plan_dispatch].Get(), nullptr, 0u);
-      context->Dispatch(groups(pass_limit, 64u), 1u, 1u);
+      // Only entries consumed by the indirect calls below need a new decision.
+      context->Dispatch(groups(static_cast<UINT>(passes_.size()), plan_threads), 1u, 1u);
       ID3D11UnorderedAccessView *const none[output_slots] {};
       context->CSSetUnorderedAccessViews(0u, output_slots, none, nullptr);
     }

@@ -125,7 +125,7 @@ def _exact_binocular_geometry(
     at each sample, and ``row_difference`` how much lower the right eye's row lies than the left
     eye's, in output pixels.  A sample that is not valid has the output row's own place.
     ``common_shift`` is how far beside its own place both eyes together show a sample, in output
-    pixels: near things are drawn a little larger and the background comes in at their outlines.
+    pixels. Covering gaps at outlines can move both eyes in the same direction.
 
     Returned ``weight`` is the mean left/right output Jacobian in output-eye pixels.  Columns outside
     [0, 1], bars, folds, map gaps, ambiguous duplicate runs, and (when supplied) invalid forward

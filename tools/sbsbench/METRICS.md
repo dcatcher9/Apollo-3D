@@ -153,10 +153,10 @@ it with the plateau fraction and swallowed-depth-span metrics. The span is a sha
 already flat there or in the network's depth; compare `raw_*.f32` when attributing upstream
 flattening.
 
-The common shift is not a fault of the draw. The
-[depth formula](../../docs/host-sbs.md#near-things-larger-background-pulled-in) shows near things
-wider and lets the background come in beside them, the same in both eyes, and this grows with the
-setting. The metric says how much of the picture's own drawing that costs.
+The [placement solve](../../docs/host-sbs.md#placement-from-missing-coverage) moves both eyes
+together to cover gaps that stereo projection exposes at outlines. This can change local size
+and shear. Common shift measures how far this moves the picture from its original position.
+It can stay near zero even at high disparity on an uninterrupted surface.
 
 The cross-row shear metric complements stretch/fold: stretch and fold inspect horizontal mapping
 inside one row, while shear detects a whole row jumping sideways. It excludes source-supported

@@ -1771,7 +1771,7 @@ METRIC_DEFS = [
          "Exact source-coordinate steps that reverse direction, indicating a horizontal warp fold.",
          "lower = fewer folds"),
     ("exact_common_shift_p95_pct", "common_shift",
-         "P95 of how far beside its own place both eyes together show the picture. The depth formula draws near things a little larger and lets the background come in at their outlines, so it is not zero; it is not stereo disparity.",
+         "P95 of the horizontal displacement shared by both eyes. Covering gaps at outlines can move the picture even when its stereo disparity stays the same.",
          "lower = less change to the flat picture"),
     ("warp_cross_row_shear_severity_pct", "row_shear",
          "Unsupported change in horizontal warp displacement between adjacent rows, normalized through image coordinates. Source-authored horizontal boundaries, aspect-fit bars, clamps, folds and collapsed topology are excluded before the strongest horizontal tear runs are summarized.",

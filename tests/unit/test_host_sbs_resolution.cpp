@@ -285,6 +285,32 @@ TEST(HostSbsResolutionTest, KeepsAFullCaptureVideoOnTheOrdinaryFullFrameRoute) {
   ));
 }
 
+TEST(HostSbsResolutionTest, ChecksTheFusedPictureSizeBeforeSelectingARegion) {
+  // At a 1920-pixel span, the widest profile fits 15 coarse rows at 29 pixels
+  // and 16 at 30. Only the latter reaches the solver's 32-cell minimum.
+  for (const bool portrait : {false, true}) {
+    const auto capture_width = portrait ? 1080u : 1920u;
+    const auto capture_height = portrait ? 1920u : 1080u;
+    const auto strip = [portrait](std::uint32_t extent) {
+      return portrait ? models::depth_source_rect_t {17u, 0u, 17u + extent, 1920u} :
+                        models::depth_source_rect_t {0u, 17u, 1920u, 17u + extent};
+    };
+    const auto boundary = models::plan_host_sbs_v2_adaptive_video_region(
+      strip(30u), capture_width, capture_height
+    );
+    ASSERT_TRUE(boundary);
+    EXPECT_EQ(boundary->source_rect, strip(30u));
+    const auto picture = models::host_sbs_convex2x_content_rect(boundary->tensor_content, boundary->tensor_shape);
+    ASSERT_TRUE(picture);
+    EXPECT_EQ(portrait ? picture->width() : picture->height(), 32u);
+    EXPECT_FALSE(models::plan_host_sbs_v2_adaptive_video_region(strip(29u), capture_width, capture_height));
+    EXPECT_FALSE(models::plan_host_sbs_v2_video_region(strip(29u), capture_width, capture_height, boundary->tensor_shape));
+  }
+
+  // The limit is on active cells, not source pixels.
+  EXPECT_TRUE(models::plan_host_sbs_v2_adaptive_video_region({0u, 0u, 12u, 12u}, 1920u, 1080u));
+}
+
 TEST(HostSbsResolutionTest, EveryCalibratedProfileCanBeSelectedWithinOneCapture) {
   const auto &profiles = models::depth_coordinate_v2::model_calibrated_shapes;
   ASSERT_EQ(profiles.size(), 25u);

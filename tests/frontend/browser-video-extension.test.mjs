@@ -912,6 +912,159 @@ test('sidebar and clipped iframe bounds accompany the same player for native sel
   assert.deepEqual(output.at(-1).slice(-4), [900, 45, 1500, 495]);
 });
 
+function overlay(left = 0, top = 0, width = 1000, height = 700) {
+  const node = container(left, top, width, height, 'visible', 'visible');
+  Object.assign(node.style, {
+    opacity: '1', clip: 'auto', clipPath: 'none', borderRadius: '0px', visibility: 'visible',
+    backgroundColor: 'rgb(12, 34, 56)', backgroundClip: 'border-box',
+  });
+  return Object.assign(node, {namespaceURI: 'http://www.w3.org/1999/xhtml', localName: 'div',
+    contains: () => false, getClientRects: () => [node.getBoundingClientRect()]});
+}
+
+test('a single opaque box covering the picture withdraws it until a fresh unfocused sample', async () => {
+  const {player, document, frame, output, heartbeat, blur} = page();
+  player.videoHeight = 240;
+  const modal = overlay(20, 90, 640, 240);
+  const controls = overlay(300, 150, 80, 80);
+  document.elementsFromPoint = () => [player];
+  frame();
+  await flush();
+  const initial = output.at(-1);
+  assert.deepEqual(initial.slice(-4), [30, 135, 990, 495]);
+  blur();
+  document.elementsFromPoint = () => [controls, modal, player];
+  heartbeat();
+  await flush();
+  const covered = output.at(-1);
+  assert.equal(covered[0], 6);
+  assert.deepEqual(covered.slice(2, -4), initial.slice(2, -4));
+  assert.deepEqual(covered.slice(-4), [-1, -1, -1, -1]);
+  document.elementsFromPoint = () => [controls, player];
+  heartbeat();
+  await flush();
+  assert.deepEqual(output.at(-1).slice(2), initial.slice(2));
+});
+
+test('partial controls and uncertain opacity, clipping or paint order do not hide the player', async () => {
+  const {player, document, frame, output, heartbeat} = page();
+  const layer = overlay(), another = overlay();
+  const controls = [overlay(0, 0, 640, 80), overlay(0, 200, 800, 100), overlay(50, 90, 590, 360)];
+  frame();
+  await flush();
+  const baseline = output.at(-1).slice(2);
+  for (const stack of [
+    () => [...controls, player],
+    () => [overlay(21, 30, 639, 360), player],
+    () => [layer],
+    () => [player, layer],
+    x => x < 25 ? [another, player] : [layer, player],
+    (x, y) => x > 650 && y > 380 ? [player, layer] : [layer, player],
+  ]) {
+    document.elementsFromPoint = stack;
+    heartbeat();
+    await flush();
+    assert.deepEqual(output.at(-1).slice(2), baseline);
+  }
+  document.elementsFromPoint = () => [layer, player];
+  for (const change of [
+    {opacity: '0.9'}, {backgroundColor: 'rgba(0, 0, 0, 0.5)'}, {backgroundClip: 'text'},
+    {maskImage: 'linear-gradient(red, transparent)'}, {filter: 'opacity(0.2)'}, {borderRadius: '8px'},
+    {clipPath: 'circle(30%)'}, {mixBlendMode: 'multiply'}, {rotate: '20deg'},
+  ]) {
+    layer.style = {...overlay().style, ...change};
+    heartbeat();
+    await flush();
+    assert.deepEqual(output.at(-1).slice(2), baseline);
+  }
+  layer.style = overlay().style;
+  layer.parentElement = overlay();
+  layer.parentElement.style.opacity = '0.8';
+  heartbeat();
+  await flush();
+  assert.deepEqual(output.at(-1).slice(2), baseline);
+  layer.parentElement = undefined;
+  layer.contains = target => target === player;
+  heartbeat();
+  await flush();
+  assert.deepEqual(output.at(-1).slice(2), baseline);
+});
+
+test('a covered loading player drops only a similarly covered iframe from the native constraints', async () => {
+  const {player, document, frame, output, heartbeat, iframes} = page();
+  const modal = overlay();
+  const iframe = {checkVisibility: () => true, getBoundingClientRect: player.getBoundingClientRect};
+  iframes.push(iframe);
+  Object.assign(player, {readyState: 0, videoWidth: 0, networkState: 2});
+  document.elementsFromPoint = () => [modal, iframe, player];
+  frame();
+  await flush();
+  assert.equal(output[0][7], 0);
+  assert.equal(output[0].length, 21);
+  assert.deepEqual(output[0].slice(-4), [-1, -1, -1, -1]);
+  // A visible competing frame must still reach the native verifier.
+  document.elementsFromPoint = () => [iframe, modal, player];
+  heartbeat();
+  await flush();
+  assert.deepEqual(output.at(-1).slice(-8), [-1, -1, -1, -1, 30, 45, 990, 585]);
+});
+
+test('stacked frames share five hit tests per sample and the next sample sees a replacement', async () => {
+  for (const count of [16, 32, 128]) {
+    const {player, document, frame, output, heartbeat, iframes} = page();
+    const modal = overlay();
+    for (let i = 0; i < count; ++i) {
+      iframes.push({localName: 'iframe', checkVisibility: () => true, getBoundingClientRect: player.getBoundingClientRect});
+    }
+    let calls = 0;
+    let stack = [modal, ...iframes, player];
+    document.elementsFromPoint = () => { ++calls; return stack; };
+    frame();
+    await flush();
+    assert.equal(calls, 5);
+    assert.equal(output.at(-1).length, 21);
+    assert.deepEqual(output.at(-1).slice(-4), [-1, -1, -1, -1]);
+    calls = 0;
+    stack = [...iframes, modal, player];
+    heartbeat();
+    await flush();
+    assert.equal(calls, 5);
+    assert.deepEqual(output.at(-1).slice(-8), [-1, -1, -1, -1, 30, 45, 990, 585]);
+    calls = 0;
+    stack = [player, ...iframes];
+    heartbeat();
+    await flush();
+    assert.equal(calls, 5);
+    assert.deepEqual(output.at(-1).slice(-4), [30, 45, 990, 585]);
+  }
+});
+
+test('busy pages bound hit tests before discarding covered frames and keep tiny frames out of the budget', async () => {
+  const {player, document, frame, output, heartbeat, iframes} = page();
+  frame();
+  await flush();
+  const baseline = output.at(-1).slice(2);
+  let calls = 0;
+  document.elementsFromPoint = () => { ++calls; return [player, ...iframes]; };
+  for (let i = 0; i < 128; ++i) {
+    iframes.push({checkVisibility: () => true, getBoundingClientRect: () => ({left: i, top: 32, right: i + 4, bottom: 38})});
+  }
+  heartbeat();
+  await flush();
+  assert.equal(calls, 1);
+  assert.deepEqual(output.at(-1).slice(2), baseline);
+  calls = 0;
+  for (let i = 0; i < 128; ++i) {
+    iframes[i].getBoundingClientRect = () => ({left: 20 + i, top: 32, right: 440 + i, bottom: 310});
+  }
+  heartbeat();
+  await flush();
+  assert.ok(calls <= 81, calls);
+  // More than sixteen distinct, unverified, credible competitors still
+  // require a native accessibility scan rather than a partial report.
+  assert.deepEqual(output.at(-1).slice(2), [0, 9, 1]);
+});
+
 test('the front paused video wins over a playing duplicate, in either DOM order', async () => {
   const {player, videos, document, events, output, frame, heartbeat} = page();
   player.paused = false;

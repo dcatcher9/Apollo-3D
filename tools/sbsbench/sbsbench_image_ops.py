@@ -113,7 +113,7 @@ def _sample_cubic_uv(source, u, v):
 
 
 def _compose_scene_samples(expected, source, valid, taps, *, source_pair=None):
-    """Combine linear or cubic contributions at the original centre, then blend the soft edge."""
+    """Combine linear and cubic contributions at the original centre, then blend the soft edge."""
     sample = _sample_rgb_uv if expected.ndim == 3 else _sample_scalar_uv
     if len(taps) != 10:
         raise ValueError("scene sample evidence requires all ten TAP2 lists")
@@ -128,10 +128,9 @@ def _compose_scene_samples(expected, source, valid, taps, *, source_pair=None):
         weight = group["weight"][:, None] if expected.ndim == 3 else group["weight"]
         delta = sample(source, group["u"], group["v"]) - expected[y, x]
         additions.append((y, x, delta * weight))
-    for y, x, change in additions:
-        expected[y, x] += change
     # A magnified interior can span most of a UHD image. Bound all gathers
-    # to a strip's worth of records. Cubic and linear extras are disjoint.
+    # to a strip's worth of records. Both kinds of delta use the original
+    # bilinear centre, so keep the linear changes pending until after cubic.
     for start in range(0, taps[9].size, 65536):
         group = taps[9][start:start + 65536]
         y, x = np.divmod(group["pixel"], expected.shape[1])
@@ -149,6 +148,8 @@ def _compose_scene_samples(expected, source, valid, taps, *, source_pair=None):
                 value = rgb_luma(value)
         weight = group["weight"][:, None] if expected.ndim == 3 else group["weight"]
         expected[y, x] += (value - expected[y, x]) * weight
+    for y, x, change in additions:
+        expected[y, x] += change
     soft = taps[2]
     if soft.size:
         y, x = np.divmod(soft["pixel"], expected.shape[1])

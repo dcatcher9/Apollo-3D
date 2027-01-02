@@ -35,7 +35,6 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec depth_field_shape_depth {"depth_field_shape_cs.hlsl", "depth_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_limit {"depth_field_limit_cs.hlsl", "main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_gaps {"depth_field_pull_cs.hlsl", "gaps_main", "cs_5_0"};
-  inline constexpr shader_spec depth_field_pull_sides {"depth_field_pull_cs.hlsl", "sides_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_equation {"depth_field_pull_cs.hlsl", "equation_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_coarser {"depth_field_pull_cs.hlsl", "coarser_main", "cs_5_0"};
   inline constexpr shader_spec depth_field_pull_system {"depth_field_pull_cs.hlsl", "system_main", "cs_5_0"};
@@ -98,6 +97,10 @@ namespace models::host_sbs_shader_cache {
   inline constexpr shader_spec host_sbs_text_given_mask_observe {"host_sbs_text_given_mask_cs.hlsl", "given_observe_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_given_mask_judge {"host_sbs_text_given_mask_cs.hlsl", "given_judge_main", "cs_5_0"};
   inline constexpr shader_spec host_sbs_text_given_mask_matte {"host_sbs_text_given_mask_cs.hlsl", "given_matte_main", "cs_5_0"};
+  inline constexpr shader_spec depth_field_scale_x {"depth_field_scale_cs.hlsl", "ScaleX", "cs_5_0"};
+  inline constexpr shader_spec depth_field_scale_y {"depth_field_scale_cs.hlsl", "ScaleY", "cs_5_0"};
+  inline constexpr shader_spec depth_field_synthesize_x {"depth_field_scale_cs.hlsl", "SynthesizeX", "cs_5_0"};
+  inline constexpr shader_spec depth_field_synthesize_y {"depth_field_scale_cs.hlsl", "SynthesizeY", "cs_5_0"};
 
   inline constexpr std::array preprocess_specs {
     host_sbs_near_identical_fused_preprocess,
@@ -124,9 +127,12 @@ namespace models::host_sbs_shader_cache {
     depth_field_shape_spread,
     depth_field_shape_wish,
     depth_field_shape_depth,
+    depth_field_scale_x,
+    depth_field_scale_y,
+    depth_field_synthesize_x,
+    depth_field_synthesize_y,
     depth_field_limit,
     depth_field_pull_gaps,
-    depth_field_pull_sides,
     depth_field_pull_equation,
     depth_field_pull_coarser,
     depth_field_pull_system,
@@ -146,7 +152,7 @@ namespace models::host_sbs_shader_cache {
     host_sbs_text_mask_resolve,
   };
   inline constexpr std::string_view parallax_v2_producer_source_closure_sha256 =
-    "56e7ee8b1e312af3e5e9bb0efc1a6cce2e6ceb18a893a847536b2717c283bb59";
+    "2311d4ca6f174ece433ae721a6596edb2799cbae681fe28fa990674860fc9702";
 
   inline constexpr std::array near_identical_detector_specs {
     host_sbs_near_identical_resolve,
@@ -163,7 +169,7 @@ namespace models::host_sbs_shader_cache {
     sbs_soft_edge,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "754e0ca9a13beed82a0d26cfeba9912e390df242a328386f93d54a79a8caac28";
+    "7ad7f841b8732edff94fa10c248268a5167f78ec3991606bd22014dfe3fb7664";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,

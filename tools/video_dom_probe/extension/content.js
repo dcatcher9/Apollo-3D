@@ -188,48 +188,75 @@
     return {left, top, right, bottom, aligned};
   }
 
-  // A tab can keep the outgoing video mounted underneath its replacement.
-  // Omit only fully covered elements. The native selector still handles
-  // ranking, and ties where the browser cannot establish the paint order.
-  function behindPlayer(element, box, players) {
-    if (!document.elementsFromPoint) return false;
-    const covering = players.filter(({video, visible, ready}) => video !== element && ready &&
-      visible.left <= box.left && visible.top <= box.top &&
-      visible.right >= box.right && visible.bottom >= box.bottom);
+  // Require the same layer above the target at every point. A collection
+  // of separate buttons, captions or hover controls is never a full cover.
+  function coveredBy(hit, element, box, eligible) {
+    const center = hit((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+    const end = center.indexOf(element);
+    if (end <= 0) return false;
+    const covering = center.slice(0, end).filter(eligible);
     if (!covering.length) return false;
     const dx = Math.min(1, (box.right - box.left) / 2);
     const dy = Math.min(1, (box.bottom - box.top) / 2);
     const inFront = (x, y) => {
-      const stack = document.elementsFromPoint(x, y);
+      const stack = hit(x, y);
       const index = stack.indexOf(element);
       if (index <= 0) return false;
-      // The same covering video must precede the target at every point.
       for (let i = covering.length - 1; i >= 0; --i) {
-        const layer = stack.indexOf(covering[i].video);
+        const layer = stack.indexOf(covering[i]);
         if (layer < 0 || layer >= index) covering.splice(i, 1);
       }
       return covering.length > 0;
     };
-    if (!inFront((box.left + box.right) / 2, (box.top + box.bottom) / 2) ||
-        !inFront(box.left + dx, box.top + dy) || !inFront(box.right - dx, box.top + dy) ||
-        !inFront(box.left + dx, box.bottom - dy) || !inFront(box.right - dx, box.bottom - dy)) return false;
-    return covering.some(({video}) => {
-      for (let node = video; node && node !== document.fullscreenElement?.parentElement; node = node.parentElement) {
-        const style = getComputedStyle(node);
-        if (style.opacity !== '1' || style.clipPath !== 'none' ||
-            (style.maskImage && style.maskImage !== 'none') ||
-            (style.filter && style.filter !== 'none') ||
-            (style.mixBlendMode && style.mixBlendMode !== 'normal')) return false;
-      }
-      return true;
+    return inFront(box.left + dx, box.top + dy) && inFront(box.right - dx, box.top + dy) &&
+           inFront(box.left + dx, box.bottom - dy) && inFront(box.right - dx, box.bottom - dy);
+  }
+
+  function opaqueLayer(element, rectangular) {
+    for (let node = element; node && node !== document.fullscreenElement?.parentElement; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.opacity !== '1' || style.clipPath !== 'none' ||
+          (style.maskImage && style.maskImage !== 'none') ||
+          (style.filter && style.filter !== 'none') ||
+          (style.mixBlendMode && style.mixBlendMode !== 'normal')) return false;
+      if (rectangular && (!axisAligned(style) || style.clip !== 'auto' || style.borderRadius !== '0px')) return false;
+    }
+    return true;
+  }
+
+  // A tab can keep the outgoing video mounted underneath its replacement.
+  function behindPlayer(hit, element, box, players) {
+    const covering = players.filter(({video, visible, ready}) => video !== element && ready &&
+      visible.left <= box.left && visible.top <= box.top &&
+      visible.right >= box.right && visible.bottom >= box.bottom);
+    return covering.length > 0 && coveredBy(hit, element, box, node =>
+      covering.some(({video}) => video === node) && opaqueLayer(node, false));
+  }
+
+  // Hit tests alone also find transparent control surfaces. Require a single
+  // opaque rectangular HTML background spanning the visible picture. Chromium
+  // serializes ordinary fully opaque sRGB as rgb(), alpha colors as rgba().
+  function behindOpaqueBox(hit, element, box) {
+    return coveredBy(hit, element, box, node => {
+      if (node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || node.localName === 'iframe' ||
+          node instanceof HTMLVideoElement || node.contains(element)) return false;
+      const rect = node.getBoundingClientRect();
+      if (rect.left > box.left || rect.top > box.top || rect.right < box.right || rect.bottom < box.bottom) return false;
+      const style = getComputedStyle(node);
+      if (style.visibility !== 'visible' || style.backgroundClip !== 'border-box' ||
+          !/^rgb\(\d+, \d+, \d+\)$/.test(style.backgroundColor) ||
+          node.getClientRects().length !== 1 || !opaqueLayer(node, true)) return false;
+      const visible = visibleBox(node, rect);
+      return visible && visible.left <= box.left && visible.top <= box.top &&
+             visible.right >= box.right && visible.bottom >= box.bottom;
     });
   }
 
   // A frame behind the player can protrude past one edge. Subtract only a
   // proven occluded overlap whose remainder is a single rectangle. Ambiguous
   // stacks and complex remainders keep the entire constraint for native ranking.
-  function exposedFrame(iframe, box, players) {
-    if (behindPlayer(iframe, box, players)) return null;
+  function exposedFrame(hit, iframe, box, players) {
+    if (behindPlayer(hit, iframe, box, players)) return null;
     if (players.length !== 1) return box;
     const {visible, ready, rect} = players[0];
     if (!ready || area(box) >= area(rect)) return box;
@@ -239,7 +266,7 @@
     };
     if (!area(overlap) || area(overlap) === area(box)) return box;
     const edges = ['left', 'right', 'top', 'bottom'].filter(edge => box[edge] !== overlap[edge]);
-    if (edges.length !== 1 || !behindPlayer(iframe, overlap, players)) return box;
+    if (edges.length !== 1 || !behindPlayer(hit, iframe, overlap, players)) return box;
     const opposite = {left: 'right', right: 'left', top: 'bottom', bottom: 'top'};
     return {...box, [opposite[edges[0]]]: overlap[edges[0]]};
   }
@@ -303,8 +330,21 @@
         state.readySource === (video.srcObject || video.currentSrc);
       candidates.push({video, visible, rect, state, ready, buffering});
     }
+    // Multiple layers often share one box. Cache only within this layout
+    // sample. Bound hit tests even when every iframe ends up being omitted.
+    // Missing evidence keeps the iframe as a constraint for native ranking.
+    const stacks = new Map();
+    let limit = 5 * 2 * candidates.length; // full player and fitted picture
+    const hit = (x, y) => {
+      const key = x + ',' + y;
+      if (stacks.has(key)) return stacks.get(key);
+      if (!document.elementsFromPoint || stacks.size >= limit) return [];
+      const stack = document.elementsFromPoint(x, y);
+      stacks.set(key, stack);
+      return stack;
+    };
     const players = candidates.length < 2 ? candidates :
-      candidates.filter(({video, visible}) => !behindPlayer(video, visible, candidates));
+      candidates.filter(({video, visible}) => !behindPlayer(hit, video, visible, candidates));
     result[3] = players.length;
     for (const {video, visible, rect, state, ready, buffering} of players) {
       const bounds = [px(rect.left), px(rect.top), px(rect.right), px(rect.bottom)];
@@ -321,7 +361,14 @@
       const poster = video.paused && video.getAttribute('poster')?.trim() &&
         !posterDismissed.has(video) && !video.played.length &&
         !(ready && !video.seeking && video.currentTime > 0);
-      const picture = poster ? emptyPicture : ready || buffering ? pictureBox(video, rect, visible, px) : null;
+      let picture = poster ? emptyPicture : ready || buffering ? pictureBox(video, rect, visible, px) : null;
+      if (picture !== emptyPicture) {
+        const box = picture ? {left: picture[0] / scale, top: picture[1] / scale,
+                               right: picture[2] / scale, bottom: picture[3] / scale} : visible;
+        // Keep ranking and the heartbeat alive. Releasing the document here
+        // would let accessibility immediately reselect the hidden player.
+        if (behindOpaqueBox(hit, video, box)) picture = emptyPicture;
+      }
       result.push(state.player, ready || buffering ? state.media : 0, buffering ? cause.buffering : state.cause,
                   ...bounds,
                   px(visible.left), px(visible.top), px(visible.right), px(visible.bottom),
@@ -330,7 +377,12 @@
     if (!result[3]) return [5];
     // Send only the visible boxes. The native helper ranks the videos once
     // and checks the winning rectangle against possible embedded players.
-    let frameCount = 0;
+    limit = stacks.size + 5 * 16;
+    const reported = new Set();
+    // A verified client contains a viewport within rounding tolerance.
+    // On busy pages avoid spending the frame budget on rectangles below
+    // even the smallest possible native five-percent minimum.
+    const minArea = Math.max(0, result[1] - 4) * Math.max(0, result[2] - 4) / 20;
     for (const iframe of frames) {
       if (fullscreen && !fullscreen.contains(iframe)) continue;
       const rect = iframe.getBoundingClientRect();
@@ -339,10 +391,16 @@
       const box = visibleBox(iframe, rect);
       if (!box) return [7];
       if (!area(box) || px(box.left) >= px(box.right) || px(box.top) >= px(box.bottom)) continue;
-      const exposed = exposedFrame(iframe, box, players);
-      if (!exposed || px(exposed.left) >= px(exposed.right) || px(exposed.top) >= px(exposed.bottom)) continue;
-      if (++frameCount > 16) return [9];
-      result.push(px(exposed.left), px(exposed.top), px(exposed.right), px(exposed.bottom));
+      if (frames.length > 16 && (px(box.right) - px(box.left)) * (px(box.bottom) - px(box.top)) < minArea) continue;
+      const exposed = exposedFrame(hit, iframe, box, players);
+      if (!exposed || px(exposed.left) >= px(exposed.right) || px(exposed.top) >= px(exposed.bottom) ||
+          behindOpaqueBox(hit, iframe, exposed)) continue;
+      const bounds = [px(exposed.left), px(exposed.top), px(exposed.right), px(exposed.bottom)];
+      const key = bounds.join(',');
+      if (reported.has(key)) continue;
+      reported.add(key);
+      if (reported.size > 16) return [9];
+      result.push(...bounds);
     }
     return result;
   }

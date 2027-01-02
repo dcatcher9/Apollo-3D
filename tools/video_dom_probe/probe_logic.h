@@ -298,6 +298,7 @@ namespace video_dom_probe {
     std::vector<long> children;
     std::size_t document_depth {};
     bool sole_windowed_player {};  // Established by a complete census only.
+    bool embedded_document {};  // A document ancestor was observed above this player's document.
   };
 
   struct tab_hint_t {

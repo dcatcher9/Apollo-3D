@@ -484,6 +484,7 @@ namespace {
   struct document_context_t {
     LONG unique_id {};
     std::size_t depth {};
+    bool embedded {};
     probe::rect_t rect {};
     bool state_available {};
     IAccessible *accessible {};
@@ -895,6 +896,7 @@ namespace {
             current_document = document_context_t {
               .unique_id = unique_id_before,
               .depth = node.depth,
+              .embedded = current_document.has_value(),
               .rect = *document_rect,
               .state_available = state_available,
               .accessible = retained_documents.back().get(),
@@ -933,6 +935,7 @@ namespace {
               if (current_document && node.parent) {
                 auto &path = result.candidates.back().path;
                 path.document_depth = current_document->depth;
+                path.embedded_document = current_document->embedded;
                 path.children.push_back(node.index_in_parent);
                 for (auto *up = node.parent.get(); up && up->parent; up = up->parent.get()) {
                   path.children.push_back(up->index_in_parent);
@@ -1410,6 +1413,7 @@ namespace {
 
   void invalidate_page(page_event_t event) {
     page_change = event;
+    extension.invalidate_document(event.root);
     // Keep only the root to search again when a covered renderer returns.
     // No old object, rectangle or pending extension report can authorize it.
     browser_owner.video = {};
@@ -1439,6 +1443,7 @@ namespace {
             !supported_browser(process_name_for_window(window, pid))) {
           return;
         }
+        extension.covered(owner);
         browser_owner = {};
       }
       foreground_change_generation.fetch_add(1, std::memory_order_relaxed);
@@ -1579,6 +1584,7 @@ namespace {
     probe::rect_t browser_client {};
     bool clipped {};
     probe::rect_t picture {};
+    bool embedded_document {};  // IA2-only evidence. Never sent in a machine record.
 
     [[nodiscard]] bool operator==(const machine_record_t &) const = default;
   };
@@ -1618,33 +1624,33 @@ namespace {
 
   // Native reports contain no trusted screen origin. Resolve the visible
   // renderer under the current physical browser client on every poll.
-  [[nodiscard]] std::optional<probe::extension::selected_t> select_extension_player(
-      const probe::extension::packet_t &packet, const probe::rect_t &client,
-      probe::extension::selection_detail_t &detail) {
+  [[nodiscard]] std::optional<probe::rect_t> extension_viewport(
+      const probe::extension::packet_t &packet, const probe::rect_t &client, bool full_monitor) {
     const auto window = reinterpret_cast<HWND>(packet.window);
-    const bool full_monitor = client_fills_monitor(window, client);
-    const auto viewport = probe::extension::fullscreen_viewport(packet, client, full_monitor) ?
-                            std::optional {client} : probe::extension::renderer_viewport(window, client, packet);
-    if (!viewport || !probe::rect_contains_with_tolerance(client, *viewport, 1)) {
-      detail.reason = "viewport-mismatch";
-      detail.viewport = {0, 0, packet.width, packet.height};
-      detail.client = client;
-      return {};
-    }
-    return probe::extension::select(packet, client, *viewport, full_monitor, &detail);
+    return probe::extension::fullscreen_viewport(packet, client, full_monitor) ?
+             std::optional {client} : probe::extension::renderer_viewport(window, client, packet);
   }
 
-  [[nodiscard]] bool can_take_over(const probe::extension::packet_t &packet) {
-    const auto window = reinterpret_cast<HWND>(packet.window);
-    const auto client = foreground_client_rect(window);
-    probe::extension::selection_detail_t detail;
-    return client && IsWindowVisible(window) && !IsIconic(window) &&
-           select_extension_player(packet, *client, detail).has_value();
+  [[nodiscard]] std::optional<probe::rect_t> empty_extension_viewport(HWND window, DWORD pid, probe::rect_t client) {
+    const auto &packet = extension.packet;
+    if (!window || reinterpret_cast<HWND>(packet.window) != window || packet.pid != pid || !extension.fresh() ||
+        std::ranges::find(packet.pictures, probe::extension::empty_picture) == packet.pictures.end() ||
+        !bridge_running(packet.bridge)) return {};
+    return extension_viewport(packet, client, client_fills_monitor(window, client));
   }
 
-  [[nodiscard]] std::optional<machine_record_t> extension_record(probe::extension::selection_detail_t &detail) {
-    if (!extension.fresh()) return {};
-    const auto packet = extension.packet;
+  [[nodiscard]] bool empty_extension_player(const machine_record_t &fallback) {
+    if (!fallback.window || fallback.media_id >= 0) return false;
+    const auto viewport = empty_extension_viewport(
+      reinterpret_cast<HWND>(fallback.window), fallback.process_id, fallback.browser_client);
+    return viewport && probe::extension::matches_empty_player(
+      extension.packet, fallback.browser_client, *viewport, fallback.rect, fallback.embedded_document);
+  }
+
+  // A challenger must pass the same browser, bridge and viewport checks as
+  // publication before it can displace another window's binding.
+  [[nodiscard]] std::optional<machine_record_t> validated_extension_record(
+      const probe::extension::packet_t &packet, probe::extension::selection_detail_t &detail) {
     const auto window = reinterpret_cast<HWND>(packet.window);
     DWORD pid = 0;
     const auto client = foreground_client_rect(window);
@@ -1653,8 +1659,16 @@ namespace {
       detail.reason = "browser-window-unavailable";
       return {};
     }
-    const auto selected = select_extension_player(packet, *client, detail);
-    if (!browser_unchanged(window, pid, *client) || !extension.fresh()) {
+    const bool full_monitor = client_fills_monitor(window, *client);
+    const auto viewport = extension_viewport(packet, *client, full_monitor);
+    if (!viewport || !probe::rect_contains_with_tolerance(*client, *viewport, 1)) {
+      detail.reason = "viewport-mismatch";
+      detail.viewport = {0, 0, packet.width, packet.height};
+      detail.client = *client;
+      return {};
+    }
+    const auto selected = probe::extension::select(packet, *client, *viewport, full_monitor, &detail);
+    if (!browser_unchanged(window, pid, *client)) {
       detail.reason = "foreground-transition";
       return {};
     }
@@ -1675,6 +1689,36 @@ namespace {
       .clipped = selected->clipped,
       .picture = selected->picture
     };
+  }
+
+  [[nodiscard]] bool uncovered_player(HWND window, const probe::rect_t &rect) {
+    const RECT bounds {rect.left, rect.top, rect.right, rect.bottom};
+    return platf::picture_visibility::uncovered(window, bounds, nullptr, bounds);
+  }
+
+  [[nodiscard]] bool can_take_over(const probe::extension::packet_t &packet) {
+    probe::extension::selection_detail_t detail;
+    const auto record = validated_extension_record(packet, detail);
+    const auto window = reinterpret_cast<HWND>(packet.window);
+    return record && record->window && window == GetForegroundWindow() && uncovered_player(window, record->rect);
+  }
+
+  [[nodiscard]] std::optional<machine_record_t> extension_record(probe::extension::selection_detail_t &detail) {
+    if (!extension.fresh()) return {};
+    const auto packet = extension.packet;
+    const auto record = validated_extension_record(packet, detail);
+    if (!extension.fresh()) return {};
+    if (record && !extension.can_publish(record->rect, uncovered_player, [](HWND focused) {
+          DWORD pid {};
+          return supported_browser(process_name_for_window(focused, pid));
+        })) {
+      // The focused browser may only have an embedded player. Its census
+      // must not be interrupted by another heartbeat from the covered page.
+      if (browser_owner.window == reinterpret_cast<HWND>(packet.window)) browser_owner = {};
+      detail.reason = "covered";
+      return {};
+    }
+    return record;
   }
 
   [[nodiscard]] machine_record_t machine_record_for_result(
@@ -1723,6 +1767,7 @@ namespace {
       .browser_client = result.client_rect,
       .clipped = result.selection.reason != probe::selection_reason_e::fullscreen &&
                  !probe::rect_contains_with_tolerance(*authority_rect, candidate.geometry.element_rect, 1),
+      .embedded_document = candidate.path.embedded_document,
     };
   }
 
@@ -1738,6 +1783,7 @@ namespace {
       .rect = cached.visible_rect,
       .browser_client = cached.client_rect,
       .clipped = !cached.fullscreen && !probe::rect_contains_with_tolerance(cached.visible_rect, cached.element_rect, 1),
+      .embedded_document = cached.path.embedded_document,
     };
   }
 
@@ -2101,7 +2147,7 @@ namespace {
   }
 
   int run_machine(const options_t &options) {
-    if (!extension.start(foreground_change_generation, can_take_over)) {
+    if (!extension.start(can_take_over)) {
       print_machine_note("extension receiver unavailable, using accessibility");
     }
     bool extension_active = false;
@@ -2171,6 +2217,8 @@ namespace {
       // A COM call may have pumped a page change since the last validation.
       if (page_change) {
         record = invalid_machine_record("changed");
+      } else if (empty_extension_player(record)) {
+        record = invalid_machine_record("no-video");
       }
       const auto now = std::chrono::steady_clock::now();
       current = record;
@@ -2658,6 +2706,11 @@ namespace {
         }
       } else if (result.status == scan_status_e::warming_up) {
         cold_warmup_scans = 0;
+      }
+      if (result.candidates.size() > 1 && extension.packet.frame_count) {
+        if (const auto viewport = empty_extension_viewport(result.window, result.process_id, result.client_rect)) {
+          probe::extension::resolve_embedded_replacement(extension.packet, result.client_rect, *viewport, result.candidates);
+        }
       }
       const auto tentative_selection = select_video(result);
       const bool ready_observation =

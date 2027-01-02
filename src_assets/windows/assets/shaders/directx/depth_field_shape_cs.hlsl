@@ -1,7 +1,6 @@
 // From the calmed depth to one shift per cell.
 //
 //   t = (depth - far end) / scale            one fixed camera: the scene keeps its scale
-//   t + raise                                thin near things do not sag, see RaiseRow()
 //   y = t - 0.32 sin(2 pi t) / (2 pi)        the middle of the scene gets a third more depth
 //   y + r c                                  c: weak shapes inside surfaces made stronger,
 //                                            r: the more the shallower the setting
@@ -18,8 +17,8 @@
 //   rims_main     outlines and changes of slope on every fourth cell
 //   spread_main   outlines made wide and soft, mean change of slope (mode 0, 1 widen; 2, 3 soften)
 //   wish_main     the equation: links, how firmly each place is held at zero, and its right side
-//   depth_main    estimate sag and disparity tilt in rows (mode 0), combine down columns (mode 1)
-//                 and apply both to the layout with its detail, soft ends and strength (mode 2)
+//   depth_main    measure the affine component in rows, average the correction
+//                 vertically within the surface, then apply it to the layout.
 #include "include/depth_field.hlsl"
 
 Texture2D<float> Kept : register(t0);
@@ -28,10 +27,10 @@ Texture2D<float4> Slopes : register(t2);                    // step right x shar
 Texture2D<float4> Smooth : register(t3);
 Texture2D<float4> Rims : register(t4);                      // outline, mean squared curvature matrix xx, yy, xy
 Texture2D<float> Shapes : register(t5);
-Texture2D<float4> Raised : register(t6);                    // by how much; the depth there; after mode 0 the width
+Texture2D<float4> TrendIn : register(t6);                  // signed layout correction and depth
 SamplerState Linear : register(s0);
 
-RWTexture2D<float4> SlopesOut : register(u0);               // slopes, rims, links or Raised
+RWTexture2D<float4> SlopesOut : register(u0);               // slopes, rims, links or trend
 RWTexture2D<float> Output : register(u1);
 
 static const float WEAKEST_GAIN = 12.0f;                    // gain at vanishing curvature slope
@@ -229,59 +228,21 @@ void wish_main(uint3 id : SV_DispatchThreadID) {
     Output[place] = Lack(place - int2(1, 0), false) - Lack(place, false) + Lack(place - int2(0, 1), true) - Lack(place, true);
 }
 
-// A thing is hardly deeper than it is wide, yet the network lets thin near things sag towards an
-// outline, often on one side only. One eye would then see them wide and the other one narrow. So
-// where a thing has an outline on both sides and stands in front of both, its shift falls from its
-// nearest part by no more than SHIFT_SLOPE. The rest is added to the depth, on every second cell.
-static const float THIN = 0.03f;                            // of the picture's width; from twice that on a thing is broad
-static const float SHIFT_SLOPE = 0.04f;                     // cells of one eye's shift per cell
-static const float OUTLINE_FROM = 0.03f;                    // depth from one place to the next: still one surface
-static const float OUTLINE_TO = 0.07f;                      // an outline
-static const float TAPER = 0.5f;                            // see RaiseColumn()
+// An affine fit can retain its full tilt only where the support resolves it.
+// Measure spatial support against the same triangular kernel as ScaleX.
+static const float SHIFT_SLOPE = 0.04f;
+static const float OUTLINE_FROM = 0.03f;
+static const float OUTLINE_TO = 0.07f;
 
 #define LINE_LIMIT 1040
 #define LINE_THREADS 256
 #define EACH(i, count) [loop] for (uint i = thread; i < count; i += LINE_THREADS)
 groupshared float line_depth[LINE_LIMIT];
 groupshared float line_layout[LINE_LIMIT];
-// In half floats: the highest value that comes here and what it loses on the way to the next place;
-// the way to the nearest outline, back and on.
-groupshared uint2 line_carried[2][LINE_LIMIT];
-
-uint Halves(float2 values) {
-    uint2 halves = f32tof16(values);
-    return halves.x | halves.y << 16;
-}
-
-float2 Halves(uint packed) {
-    return f16tof32(uint2(packed & 0xffffu, packed >> 16));
-}
+groupshared uint2 line_carried[2][4 * LINE_THREADS];
 
 float Outline(float change) {
     return DepthFieldStep(OUTLINE_FROM, OUTLINE_TO, change);
-}
-
-// Hops of 1, 2, 4 .. 64 places, more than twice THIN in the widest picture.
-void Carry(uint thread, uint count) {
-    [unroll] for (uint turn = 0u; turn < 7u; ++turn) {
-        uint from = turn & 1u, hop = 1u << turn;
-        EACH(i, count) {
-            float2 value = Halves(line_carried[from][i].x), way = Halves(line_carried[from][i].y);
-            float loss = value.y;
-            if (i >= hop) {
-                uint2 back = line_carried[from][i - hop];
-                value.x = max(value.x, Halves(back.x).x - Halves(back.x).y);
-                way.x = min(way.x, Halves(back.y).x + (float)hop);
-            }
-            if (i + hop < count) {
-                uint2 on = line_carried[from][i + hop];
-                value = float2(max(value.x, Halves(on.x).x - loss), min(loss + Halves(on.x).y, 60.0f));
-                way.y = min(way.y, Halves(on.y).y + (float)hop);
-            }
-            line_carried[1u - from][i] = uint2(Halves(value), Halves(way));
-        }
-        GroupMemoryBarrierWithGroupSync();
-    }
 }
 
 float Layout(float t, float shape) {
@@ -356,27 +317,24 @@ Fit PointFit(uint operation, int x, int step, int count) {
         float change = abs(line_depth[x] - line_depth[next]);
         float across = 1.0f - Outline(change);
         if (operation == AVERAGE_COLUMN) {
-            float decay = 1.0f / (2.0f * THIN * (float)size.x);
+            float decay = 1.0f / ((float)(1u + 2u * ((3u * cells.x) / 200u)));
             float carry = across * exp(-decay - change / OUTLINE_FROM);
             a.centre = float4(1.0f, trend[x], 0.0f, carry);
             return a;
         }
         a.centre = float4((float)x, line_depth[x], line_layout[x], 1.0f);
         a.through = across * exp(-change / NEAR_SURFACE);
-        // During integration, limit the change by the original step as well as
-        // the requested correction. A flat link introduces no offset.
+        // Integrate the fitted tilt as a signed affine correction. It can move
+        // the crown of a biased curve without damping its second derivative.
         if (integrate) {
-            float goal = (float)step * 0.5f * (trend[x] + trend[next]);
-            float rise = abs(line_layout[x] - line_layout[next]);
-            float offset = goal * rise * rsqrt(max(goal * goal + rise * rise, 1.0e-20f));
+            float offset = (float)step * 0.5f * (trend[x] + trend[next]);
             a.centre = float4(1.0f, 0.0f, offset, a.through);
         }
     }
     return a;
 }
 
-// Reuse both banks before Carry. Four uint2 per thread fit each bank.
-// All group-shared storage together takes 31,168 bytes on shader model 5.
+// Each thread owns four words in each bank.
 void PutFit(bool integrate, uint bank, uint i, Fit a) {
     line_carried[bank][4u * i] = asuint(a.centre.xy);
     line_carried[bank][4u * i + 1u] = asuint(a.centre.zw);
@@ -396,16 +354,21 @@ Fit GetFit(bool integrate, uint bank, uint i) {
 }
 
 float TiltChange(Fit fit, float unit) {
-    // Width(left) - width(right) is the change in disparity across a span.
-    // If affine depth explains the surface, residual = 1 - R^2 = 0 and we
-    // keep the full slope. Otherwise soften only the fitted linear part
-    // about its weighted centre. Minimise (kept - slope)^2 + residual *
-    // ratio^2 * kept^2. One fitting interval spans two cells.
+    // A fitted tilt changes the width difference, while its affine part
+    // contributes no curvature. Keep the fraction of explained variance
+    // supported within the second moment of the reconstruction basis.
     float xx = max(fit.sum.x, 1.0e-12f);
-    float residual = max(fit.sum.y - fit.sum.z * fit.sum.z / xx, 0.0f) / max(fit.sum.y, 1.0e-12f);
+    float explained = saturate(fit.sum.z * fit.sum.z / max(xx * fit.sum.y, 1.0e-20f));
+    float b = (float)(1u + 2u * ((3u * cells.x) / 200u));
+    // A triangular kernel has variance (b^2-1)/6, or a quarter as
+    // much in the units of this half-resolution regression.
+    float support = saturate(24.0f * xx / max((b*b - 1.0f) * fit.centre.w, 1.0e-12f));
+    float residual = 1.0f - explained * support;
     float slope = fit.sum.w / xx;
     float ratio = slope * unit / (2.0f * SHIFT_SLOPE);
-    float keep = rcp(1.0f + residual * ratio * ratio);
+    // Match the weak-tilt correction to third order. For a fixed fit quality,
+    // d(s / sqrt(1 + 2 r s^2)) / ds = (1 + 2 r s^2)^(-3/2) stays positive.
+    float keep = rsqrt(1.0f + 2.0f * residual * ratio * ratio);
     return slope * (1.0f - keep);
 }
 
@@ -471,11 +434,8 @@ void ScanLine(uint thread, int count, float unit, uint operation) {
     GroupMemoryBarrierWithGroupSync();
 }
 
-void RaiseRow(uint thread, uint row) {
+void FitRow(uint thread, uint row) {
     uint count = min(size.x, (uint)LINE_LIMIT);
-    int last = (int)count - 1;
-    float broad = 2.0f * THIN * (float)count;
-    float unit = SceneDepth(in_front + behind) * State[0].page / 200.0f * (float)cells.x;    // cells of shift per 1 of depth
     EACH(a, count) {
         float depth = Depth(int2(a, row));
         line_depth[a] = depth;
@@ -483,71 +443,40 @@ void RaiseRow(uint thread, uint row) {
     }
     GroupMemoryBarrierWithGroupSync();
     ScanLine(thread, (int)count, (in_front + behind) * State[0].page / 200.0f * (float)cells.x, FIT_ROW);
-    ScanLine(thread, (int)count, unit, INTEGRATE_ROW);
-    EACH(b, count) {
-        float here = line_depth[b], back = line_depth[max((int)b - 1, 0)], on = line_depth[min((int)b + 1, last)];
-        float loss = 2.0f * SHIFT_SLOPE / max(unit, 1.0e-3f) + 4.0f * Outline(abs(on - here));
-        line_carried[0][b] = uint2(Halves(float2(here, loss)), Halves(broad * (1.0f - float2(Outline(here - back), Outline(here - on)))));
-    }
-    GroupMemoryBarrierWithGroupSync();
-    Carry(thread, count);
-    EACH(c, count) {
-        float here = line_depth[c], highest = Halves(line_carried[1][c].x).x;
-        float2 way = Halves(line_carried[1][c].y);
-        float beyond = max(line_depth[max((int)((float)c - way.x) - 3, 0)], line_depth[min((int)((float)c + way.y) + 3, last)]);
-        float width = lerp(1.0f, min((way.x + way.y) / broad, 1.0f), Outline(highest - beyond));
-        SlopesOut[uint2(c, row)] = float4(max(highest - here, 0.0f), here, width, trend[c]);
-    }
+    ScanLine(thread, (int)count, 0.0f, INTEGRATE_ROW);
+    EACH(c, count) SlopesOut[uint2(c, row)] = float4(trend[c], line_depth[c], 0.0f, 0.0f);
 }
 
-// A thing counts as wide as its widest part, less TAPER for every place up or down to there. So the
-// top of a head is not thin, and an arm turns from thin to broad over many rows, not in one step.
-void RaiseColumn(uint thread, uint column) {
+void AverageColumn(uint thread, uint column) {
     uint count = min(size.y, (uint)LINE_LIMIT);
-    float taper = TAPER / (2.0f * THIN * (float)size.x);
     EACH(a, count) {
-        float4 here = Raised[uint2(column, a)];
+        float2 here = TrendIn[uint2(column, a)].xy;
         line_depth[a] = here.y;
-        line_layout[a] = here.z;                           // keep width while the scan reuses line_carried
-        trend[a] = here.w;
+        trend[a] = here.x;
     }
     GroupMemoryBarrierWithGroupSync();
     ScanLine(thread, (int)count, 0.0f, AVERAGE_COLUMN);
-    EACH(j, count) {
-        float fall = abs(line_depth[min(j + 1u, count - 1u)] - line_depth[j]);
-        line_carried[0][j] = uint2(Halves(float2(line_layout[j], taper + 4.0f * Outline(fall))), 0u);
-    }
-    GroupMemoryBarrierWithGroupSync();
-    Carry(thread, count);
-    EACH(b, count) {
-        float2 here = Raised[uint2(column, b)].xy;
-        float width = Halves(line_carried[1][b].x).x;
-        float broad = DepthFieldStep(0.5f, 1.0f, width);
-        SlopesOut[uint2(column, b)] = float4(here.x * (1.0f - broad), here.y, broad * trend[b], 0.0f);
-    }
+    EACH(c, count) SlopesOut[uint2(column, c)] = float4(trend[c], line_depth[c], 0.0f, 0.0f);
 }
 
-// For one cell: of the four places around it those at its own depth count.
-float2 Raise(uint2 cell, float depth) {
-    float2 place = ((float2)cell + 0.5f) / (2.0f * (float2)size), part = frac(0.5f * (float2)cell - 0.25f);
-    float4 raises = Raised.GatherRed(Linear, place), depths = Raised.GatherGreen(Linear, place);
+float Correction(uint2 cell, float depth) {
+    float2 place = ((float2)cell + 0.5f) / (2.0f * (float2)size);
+    float2 part = frac(0.5f * (float2)cell - 0.25f);
+    float4 depths = TrendIn.GatherGreen(Linear, place);
     float4 share = float4(1.0f - part.x, part.x, part.x, 1.0f - part.x) * float4(part.y, part.y, 1.0f - part.y, 1.0f - part.y);
     share /= 0.01f + abs(depths - depth);
-    share /= dot(share, 1.0f);
-    float raise = clamp(dot(raises + depths, share) - depth, 0.0f, dot(raises, share));
-    return float2(raise, dot(Raised.GatherBlue(Linear, place), share));
+    return dot(TrendIn.GatherRed(Linear, place), share) / dot(share, 1.0f);
 }
 
 float Shift(uint2 cell) {
     DepthFieldState state = State[0];
     float depth = Kept[cell] / state.scale;
-    float2 correction = Raise(cell, depth);
-    float t = depth - state.far_end / state.scale + correction.x;
+    float t = depth - state.far_end / state.scale;
     float shape = Shapes.SampleLevel(Linear, ((float2)cell + 0.5f) / (2.0f * (float2)size), 0.0f);
     float y = Layout(t, shape);
     float percent = in_front + behind;
     float scene = SceneRates(percent).x;
-    y += correction.y * DepthFieldStep(0.0f, 0.3f * scene, y);
+    y += Correction(cell, depth) * DepthFieldStep(0.0f, 0.3f * scene, y);
     float tail = 0.02f * scene;
     if (y < tail) y = tail * exp((y - tail) / tail);
     return clamp((percent * y - behind) * state.page / 200.0f, -V2_SHIFT_LIMIT, V2_SHIFT_LIMIT);
@@ -556,9 +485,9 @@ float Shift(uint2 cell) {
 [numthreads(LINE_THREADS, 1, 1)]
 void depth_main(uint thread : SV_GroupIndex, uint3 group : SV_GroupID) {
     if (mode == 0u) {
-        RaiseRow(thread, group.x);
+        FitRow(thread, group.x);
     } else if (mode == 1u) {
-        RaiseColumn(thread, group.x);
+        AverageColumn(thread, group.x);
     } else {
         uint2 cell = group.xy * uint2(32u, 8u) + uint2(thread % 32u, thread / 32u);
         if (all(cell < cells)) Output[cell] = Shift(cell);
