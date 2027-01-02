@@ -76,7 +76,9 @@ U along each output row. Follow V down that path and interpolate output X at the
 row that reaches the reference V. This gives both eyes the same source point even when their
 output rows differ. Nearer is positive and disparity is `100 * (x_left - x_right) / eye_width`.
 Require a single monotone run in each inversion. Reject uncovered samples, missing rows,
-ambiguous overlaps and gaps. The separate vertical misalignment check still measures the
+ambiguous overlaps and gaps. An isolated valid sample at a border or beside a gap
+cannot provide an inverse, but a match to it invalidates a competing inverse on
+either axis. The separate vertical misalignment check still measures the
 difference between eyes on common output rows.
 
 Use reference disparity or reciprocal metric depth, respecting the validity mask. Measure the

@@ -124,12 +124,17 @@ def _invert_row(eye_row, source_u_row, content_x, target_u, *,
     # The live shader clamps raw U before sampling.  Samples outside [0, 1] therefore no longer
     # preserve an invertible source coordinate and must not be called mutually visible evidence.
     invertible = content_x & (source_u_row >= 0.0) & (source_u_row <= 1.0)
+    endpoint_tolerance = 1e-7
+    if require_unique_run:
+        isolated = invertible.copy()
     for run in _monotonic_runs(source_u_row, invertible):
+        if require_unique_run:
+            isolated[run] = False
         run_u = source_u_row[run]
         lo, hi = max(float(run_u[0]), 0.0), min(float(run_u[-1]), 1.0)
         if hi < lo:
             continue
-        selected = (target_u >= lo - 1e-7) & (target_u <= hi + 1e-7)
+        selected = (target_u >= lo - endpoint_tolerance) & (target_u <= hi + endpoint_tolerance)
         if not selected.any():
             continue
         targets = target_u[selected]
@@ -148,6 +153,13 @@ def _invert_row(eye_row, source_u_row, content_x, target_u, *,
     # duplicates on a plateau can name different values on the other axis.
     unique = ((count == 1) if require_unique_run else
               (count > 0) & ((max_position - min_position) <= 1.05))
+    if require_unique_run and isolated.any():
+        # An isolated sample cannot supply an inverse, but it can contradict one.
+        # Count overlapping endpoint intervals in bulk, even for a long plateau.
+        points = np.sort(source_u_row[isolated])
+        started = np.searchsorted(points - endpoint_tolerance, target_u, side="right")
+        ended = np.searchsorted(points + endpoint_tolerance, target_u, side="left")
+        unique &= started == ended
     registered = np.full(width, np.nan, dtype=np.float32)
     registered[unique] = (value_sum[unique] / count[unique]).astype(np.float32)
     return registered, unique

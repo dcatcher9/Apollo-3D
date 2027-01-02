@@ -330,10 +330,12 @@ V2 preserves foreground continuity while limiting the slope required by its inve
 large raw cliff this converts one discontinuity into a wider safe ramp. Hair crowns, transparent
 glass rims, and small near-object tops can therefore bend or stretch differently in the two eyes.
 
-The current [tilt fit](host-sbs.md#depth-formula) and
-[two-row colour filter](host-sbs.md#subpixel-coverage-at-an-occlusion) correspond to the
-W105 + Perf106 evaluation build. They reduce sudden horizontal jumps as a depth step crosses
-half a row. A thin moving feature can hold its width yet still move in depth. A broad object
+The [tilt fit](host-sbs.md#depth-formula) and inverse projection retain the W105 + Perf106
+geometry. The [two-row colour filter](host-sbs.md#subpixel-coverage-at-an-occlusion)
+uses the variation in slope to separate a depth step from a continuous shear. This
+keeps a slanted stripe from splitting into two copies. It cannot undo a horizontal
+stretch already present in the inverse coordinates, as seen near a moving fingertip.
+A thin moving feature can hold its width yet still move in depth. A broad object
 can keep nearly the same overall width in both eyes while a narrow band along its outline
 stretches in one eye and shrinks in the other.
 

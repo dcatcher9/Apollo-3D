@@ -58,6 +58,43 @@ class ReliefTests(unittest.TestCase):
         self.assertTrue(np.isnan(z[30]).all())
         self.assertTrue(np.isfinite(z[29, 19]))
 
+    def test_duplicate_singletons_at_eye_edges_veto_both_inverse_passes(self):
+        eye = self.eye(self.x, self.y)
+        broken = eye.copy()
+        broken[:, 0, 0] = broken[:, 1, 0]
+        broken[-1, :, 1] = broken[-2, :, 1]
+        z = self.field([eye, broken])
+        self.assertTrue(np.isnan(z[:, 1]).all())
+        self.assertTrue(np.isnan(z[-2]).all())
+        np.testing.assert_allclose(z[:-2, 2:], 0)
+
+    def test_duplicate_singletons_beside_coverage_holes_veto_both_inverse_passes(self):
+        eye = self.eye(self.x, self.y)
+        broken = eye.copy()
+        broken[:, 21, 0] = broken[:, 20, 0]
+        broken[31, :, 1] = broken[32, :, 1]
+        valid = np.ones((self.h, self.w * 2), dtype=bool)
+        valid[:, 22] = False
+        valid[30, :self.w] = False
+        z = self.field([broken, eye], valid)
+        self.assertTrue(np.isnan(z[:, 20]).all())
+        self.assertTrue(np.isnan(z[32]).all())
+        self.assertTrue(np.isfinite(z[33, 19]))
+        # Removing the competing samples restores the surviving run endpoints.
+        valid[:, 21] = False
+        valid[31, :self.w] = False
+        self.assertTrue(np.isfinite(self.field([broken, eye], valid)[32, 20]))
+
+    def test_isolated_samples_cannot_supply_an_inverse(self):
+        eye = self.eye(self.x, self.y)
+        valid = np.ones((self.h, self.w * 2), dtype=bool)
+        valid[:, [19, 21]] = False
+        valid[[29, 31], :self.w] = False
+        z = self.field([eye, eye], valid)
+        self.assertTrue(np.isnan(z[:, 20]).all())
+        self.assertTrue(np.isnan(z[30]).all())
+        self.assertTrue(np.isfinite(z[32, 22]))
+
     def test_letterbox_and_eye_width_units(self):
         self.shape.update(content_scale_y=.5, content_scale_x=.8)
         def eye(shift):

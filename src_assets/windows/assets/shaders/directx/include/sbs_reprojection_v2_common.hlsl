@@ -111,7 +111,7 @@ bool FindPicture(out AnalysedPicture picture) {
     picture.area = float4(0.0f, 0.0f, 1.0f, 1.0f);
     picture.content = uint4(0u, 0u, picture.field);
     bool valid = true;
-    if (video_roi_active != 0.0f) {
+    [branch] if (video_roi_active != 0.0f) {
         picture.area = video_roi_source_uv;
         picture.content = video_roi_tensor_content_rect;
         valid = VideoRoiRectValid() && VideoRoiContentValid(picture.field);
@@ -126,7 +126,7 @@ float2 SegmentShifts(float cell, float width, float first, float texel, float ga
     float gather_u = (first + cell) * texel;
     float4 corners = EyeShifts.GatherRed(LinearSampler, float2(gather_u, gather_v));
     float2 ends = lerp(corners.wz, corners.xy, below);
-    if (video_roi_active != 0.0f) {
+    [branch] if (video_roi_active != 0.0f) {
         float2 centre = cell + float2(0.5f, 1.5f);
         float2 lost = V2_SEEN_SLOPE * max(max(-centre, centre - width), 0.0f) / width + lost_down;
         ends = sign(ends) * max(abs(ends) - lost, 0.0f);
@@ -299,6 +299,27 @@ float4 RowColour(float2 shown, float eye_sign, float pixel, float2 base, float2 
     return scene;
 }
 
+// Measure curvature on four equal intervals. Move only the measurement
+// window inwards at a boundary. Clamping individual samples there can
+// hide the flat side of a step. The visible origins remain centred at y.
+float RowBreak(float2 u, float y, float2 bounds, float texel, float cells, float3 profile) {
+    float stepY = min(1.0f, 0.25f * (bounds.y - bounds.x));
+    float centre = clamp(y, bounds.x + 2.0f * stepY, bounds.y - 2.0f * stepY);
+    // Reuse the three samples already needed by the visibility fit.
+    [branch] if (centre != y || stepY != 1.0f) {
+        profile.x = EyeShifts.SampleLevel(LinearSampler, u + float2(0.0f, (centre - 2.0f * stepY) * texel), 0.0f);
+        profile.y = EyeShifts.SampleLevel(LinearSampler, u + float2(0.0f, centre * texel), 0.0f);
+        profile.z = EyeShifts.SampleLevel(LinearSampler, u + float2(0.0f, (centre + 2.0f * stepY) * texel), 0.0f);
+    }
+    float l = EyeShifts.SampleLevel(LinearSampler, u + float2(0.0f, (centre - stepY) * texel), 0.0f);
+    float h = EyeShifts.SampleLevel(LinearSampler, u + float2(0.0f, (centre + stepY) * texel), 0.0f);
+    float4 delta = float4(l - profile.x, profile.y - l, h - profile.y, profile.z - h) * cells;
+    // The two linear interpolations spread one step over at most three
+    // unit intervals. Its residual energy is at least span^2 (1/3 - 1/4).
+    float4 residual = delta - 0.25f * (profile.z - profile.x) * cells;
+    return sqrt(12.0f * dot(residual, residual));
+}
+
 // Resolve the visible colours of a sheared pixel. On a steep depth step
 // evaluate each row at its own displacement and blend radiance. Mixing
 // these displacements would reveal a horizontal strip of hidden texture.
@@ -307,22 +328,42 @@ float4 FootprintRows(float2 shown, float eye_sign, float2 base, AnalysedPicture 
     float2 pitch = (grid.area.zw - grid.area.xy) / cells;
     float2 pos = (float2(base.x, shown.y) - grid.area.xy) / pitch - 0.5f;
 
-    // Look two pitches each way (support of both linear interpolants). A displacement between two visible rows
-    // has a unique positive two-point quadrature preserving its first moment.
+    // Use the same displacement support as the inverse walk. Clamping a
+    // texture coordinate must not extend an edge step across the desktop.
+    float loss = 0.0f;
+    [branch] if (video_roi_active != 0.0f) {
+        float2 beyond = max(abs(pos + 0.5f - 0.5f * cells) - 0.5f * cells, 0.0f);
+        loss = dot(beyond, float2(V2_SEEN_SLOPE, V2_VERTICAL_SHIFT_CELLS)) / cells.x;
+        if (filterWeight == 0.0f && loss >= V2_SHIFT_LIMIT) return 0.0f;
+    }
+    // Look two pitches each way (support of both linear interpolants).
     float2 texel = rcp(float2(grid.field.x, 2u * grid.field.y));
     float2 start = grid.content.xy + 0.5f;
     if (eye_sign > 0.0f) start.y += grid.field.y;
     float2 u = float2(start.x + clamp(pos.x, 0.0f, cells.x - 1.0f), start.y) * texel;
-    float3 v = clamp(pos.y + float3(-2.0f, 0.0f, 2.0f), 0.0f, cells.y - 1.0f);
+    float2 bounds = float2(0.0f, cells.y - 1.0f);
+    [branch] if (HasVideoPicture()) {
+        float2 limits = float2(VideoTexel(0.0f).y, VideoTexel(1.0f).y);
+        bounds = clamp((limits - grid.area.y) / pitch.y - 0.5f, bounds.x, bounds.y);
+    }
+    float3 v = clamp(pos.y + float3(-2.0f, 0.0f, 2.0f), bounds.x, bounds.y);
     float a = EyeShifts.SampleLevel(LinearSampler, u + float2(0.0f, v.x * texel.y), 0.0f);
     float c = EyeShifts.SampleLevel(LinearSampler, u + float2(0.0f, v.z * texel.y), 0.0f);
     float span = (c - a) * cells.x;
-    float separation = smoothstep(V2_ROW_STEP_CELLS, 2.0f * V2_ROW_STEP_CELLS, abs(span));
-    // With zero separation, q is zero for every possible centre and residual.
-    // A cut or shear can still use the pair, so skip the other five reads only
-    // when neither contribution can give the two-row filter any weight.
-    [branch] if (filterWeight == 0.0f && separation == 0.0f) return 0.0f;
+    float reach = abs(span);
+    [branch] if (video_roi_active != 0.0f) {
+        float2 effective = sign(float2(a,c)) * max(abs(float2(a,c)) - loss, 0.0f);
+        reach = abs(effective.y - effective.x) * cells.x;
+    }
+    // The residual can only lower this upper bound, never activate a flat pixel.
+    [branch] if (filterWeight == 0.0f && reach <= V2_ROW_STEP_CELLS) return 0.0f;
     float b = EyeShifts.SampleLevel(LinearSampler, u + float2(0.0f, v.y * texel.y), 0.0f);
+    float separation = 0.0f;
+    [branch] if (reach > V2_ROW_STEP_CELLS) {
+        float jump = RowBreak(u, pos.y, bounds, texel.y, cells.x, float3(a, b, c));
+        separation = smoothstep(V2_ROW_STEP_CELLS, 2.0f * V2_ROW_STEP_CELLS, min(reach, jump));
+        if (filterWeight == 0.0f && separation == 0.0f) return 0.0f;
+    }
     float residual = (b - clamp(b, min(a, c), max(a, c))) * cells.x;
     float prior = saturate(0.5f + (b - 0.5f * (a + c)) * cells.x * span / max(span * span, V2_ROW_STEP_CELLS * V2_ROW_STEP_CELLS));
     // Two translated sheets predict the centre shift and their own shift
@@ -350,25 +391,30 @@ struct RowSample {
 // Fit the first moment in the inverse map, where a highly compressed surface
 // has already disappeared. The two visible origins, not the field gradients,
 // are the endpoints of the line segment. Degeneracy tends to equal weights.
-float RowPair(float2 shown, float eye, float2 pixel, float4 rows, float2 base, out RowSample pair[2]) {
+float RowPair(float2 shown, float eye, float2 pixel, float4 rows, float2 base,
+              AnalysedPicture grid, out RowSample pair[2]) {
     float dy = lerp(0.25f * pixel.y, rows.z, rows.y);
     [loop] for (int k=0; k<2; ++k) {
-        pair[k].tap = shown + float2(0.0f, k == 0 ? -dy : dy);
-        pair[k].at = SourcePlace(pair[k].tap, eye, 0.5f * pixel.x, pair[k].coverage);
+        float y = shown.y + (k == 0 ? -dy : dy);
+        // Keep a colour lookup on the same side of the picture boundary
+        // as its centre. Only the exterior projection may leave the video.
+        pair[k].tap = float2(shown.x, HasVideoPicture() ? VideoTexel(float2(shown.x, y)).y : saturate(y));
+        pair[k].at = SourcePlaceKnown(pair[k].tap, eye, 0.5f * pixel.x, pair[k].coverage, grid);
     }
     float span = (pair[1].at.x - pair[0].at.x) / rows.x;
     float centre = (base.x - 0.5f * (pair[0].at.x + pair[1].at.x)) / rows.x;
     // Keep the field prior in unresolved regions. In covered regions the
     // inverse residual dominates in proportion to its squared screen span.
     float w = saturate((rows.w + (centre + 0.5f * span) * span) / (1.0f + span * span));
-    pair[0].adjustY = dy - 0.5f * w * pixel.y;
-    pair[1].adjustY = 0.5f * (1.0f - w) * pixel.y - dy;
+    // Undo only the distance actually traversed, retaining the local lift.
+    pair[0].adjustY = (shown.y - pair[0].tap.y) - 0.5f * w * pixel.y;
+    pair[1].adjustY = (shown.y - pair[1].tap.y) + 0.5f * (1.0f - w) * pixel.y;
     return w;
 }
 
-float3 FootprintColour(float2 shown, float eye_sign, float2 pixel, float4 rows, float2 base) {
+float3 FootprintColour(float2 shown, float eye_sign, float2 pixel, float4 rows, float2 base, AnalysedPicture grid) {
     RowSample pair[2];
-    float w = RowPair(shown, eye_sign, pixel, rows, base, pair);
+    float w = RowPair(shown, eye_sign, pixel, rows, base, grid, pair);
     float3 sum = 0.0f;
     [loop] for (int i = 0; i < 2; ++i) {
         float3 unused;
@@ -387,11 +433,11 @@ float4 CubicKernel(float f) {
 
 bool InteriorSupport(float2 cell, float2 dimensions) {
     float2 lo = 0.0f, hi = dimensions;
-    if (video_roi_active != 0.0f) {
+    [branch] if (video_roi_active != 0.0f) {
         lo = video_roi_source_uv.xy * dimensions;
         hi = video_roi_source_uv.zw * dimensions;
     }
-    if (HasVideoPicture()) {
+    [branch] if (HasVideoPicture()) {
         lo = max(lo, video_picture_uv.xy * dimensions);
         hi = min(hi, video_picture_uv.zw * dimensions);
     }
@@ -495,7 +541,7 @@ float4 main_ps(PS_INPUT input) : SV_TARGET {
     [branch] if (filterWeight > 0.0f) {
         AnalysedPicture grid;
         if (WarpAuthorized() && FindPicture(grid)) {
-            scene.rgb = lerp(scene.rgb, FootprintColour(shown, eye_sign, size, rows, base), filterWeight);
+            scene.rgb = lerp(scene.rgb, FootprintColour(shown, eye_sign, size, rows, base, grid), filterWeight);
         }
     }
     [branch] if (detail > 0.0f) {

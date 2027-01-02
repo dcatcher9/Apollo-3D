@@ -1345,6 +1345,168 @@ TEST(HostSbsV2LiveWarpGpuTest, ASlopingEdgeOutsideThePixelDoesNotColourItsInteri
   }
 }
 
+TEST(HostSbsV2LiveWarpGpuTest, ContinuousShearKeepsTheStripeAtItsProjectedCentre) {
+  constexpr UINT w = 1540u, h = 868u;
+  constexpr bgra8_t red {0, 0, 255, 255}, green {0, 255, 0, 255};
+  std::vector<bgra8_t> source(w * h, green);
+  for (UINT y = 0; y < h; ++y) {
+    std::fill_n(source.begin() + y * w + 768u, 5u, red);
+  }
+  // At row 434 the slope moves the origin at most one column over
+  // either half of the pixel. Both origins two rows away are green.
+  const auto fields = host_sbs_test::make_draw_fields(
+    w, h, {0u, 0u, w, h},
+    [](unsigned, unsigned y, int) {
+      const int distance = std::min(int(y) - 434, 534 - int(y));
+      return (8.0f + 2.0f * std::clamp(distance, -4, 4)) / w;
+    },
+    [](float, float) { return 0.0f; }
+  );
+  live_v2_warp_fixture_t live;
+  std::string error;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(live.render({.format = DXGI_FORMAT_B8G8R8A8_UNORM, .width = w, .height = h,
+                           .pixels = source.data(), .fields = &fields}, bytes, error)) << error;
+  const auto pixels = unpack<bgra8_t>(bytes);
+  for (const UINT y : {434u, 534u}) {
+    const UINT row = y * 2u * w;
+    for (const UINT centre : {778u, w + 762u}) {
+      EXPECT_EQ(pixels[row + centre], red);
+      EXPECT_EQ(pixels[row + centre - 4u], green);
+      EXPECT_EQ(pixels[row + centre + 4u], green);
+    }
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, InsetCornerRowsKeepTheTaperedColumnAtBothSides) {
+  constexpr UINT w = 1540u, h = 868u;
+  const host_sbs_v2_geometry_t box {
+    .picture_left = 200.0f / w, .picture_top = 434.0f / h,
+    .picture_right = 1340.0f / w, .picture_bottom = 740.0f / h,
+  };
+  constexpr bgra8_t red {0, 0, 255, 255}, green {0, 255, 0, 255};
+  std::vector<bgra8_t> source(w * h, green);
+  for (UINT y = 434u; y < 740u; ++y) {
+    std::fill_n(source.begin() + y * w + 204u, 3u, red);
+    std::fill_n(source.begin() + y * w + 1333u, 3u, red);
+  }
+  const auto fields = host_sbs_test::make_draw_fields(
+    w, h, {0u, 0u, w, h},
+    [](unsigned, unsigned y, int) { return (y < 436u || y >= 738u ? 12.0f : 4.0f) / w; },
+    [](float, float) { return 0.0f; }
+  );
+  live_v2_warp_fixture_t live;
+  std::string error;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(live.render({.format = DXGI_FORMAT_B8G8R8A8_UNORM, .width = w, .height = h,
+                           .pixels = source.data(), .fields = &fields, .geometry = box}, bytes, error)) << error;
+  const auto pixels = unpack<bgra8_t>(bytes);
+  // With 12.5 pixels of room the tapered 12-pixel step reaches
+  // columns 205.1 and 1333.9. Above the inset the step has no taper.
+  for (const UINT y : {434u, 739u}) {
+    const UINT row = y * 2u * w;
+    EXPECT_EQ(pixels[row + 212u], red);
+    EXPECT_EQ(pixels[row + w + 1327u], red);
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, StepsNearTheFramePreserveBothOuterPairsOfRows) {
+  constexpr UINT w = 256u, h = 64u;
+  std::vector<rgba32f_t> source(w * h);
+  for (UINT y = 0; y < h; ++y) {
+    for (UINT x = 0; x < w; ++x) {
+      source[y * w + x] = {float(x), 0, float(y), 1};
+    }
+  }
+  const auto fields = host_sbs_test::make_draw_fields(
+    w, h, {0u, 0u, w, h},
+    [](unsigned, unsigned y, int) { return y < 2u || y >= h - 2u ? 0.0f : 8.0f / w; },
+    [](float, float) { return 0.0f; }
+  );
+  live_v2_warp_fixture_t live;
+  std::string error;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(live.render({.width = w, .height = h, .pixels = source.data(), .fields = &fields}, bytes, error)) << error;
+  const auto pixels = unpack<rgba32f_t>(bytes);
+  for (const UINT eye : {0u, w}) {
+    SCOPED_TRACE(eye);
+    const UINT centre = eye + w / 2u;
+    for (const UINT y : {0u, 1u, h - 2u, h - 1u}) {
+      EXPECT_NEAR(pixels[y * 2u * w + centre].b, float(y), 0.001f);
+    }
+    EXPECT_NEAR(pixels[4u * 2u * w + centre].r, eye ? 136.0f : 120.0f, 0.001f);
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, RowStepInsideAnalysisLeavesDesktopBeyondTheCollarSharp) {
+  constexpr UINT w = 512u, h = 128u, columns = 256u, rows = 64u;
+  const host_sbs_v2_geometry_t box {
+    .video_roi_active = 1.0f,
+    .video_roi_left = 0.25f, .video_roi_top = 0.25f, .video_roi_right = 0.75f, .video_roi_bottom = 0.75f,
+    .tensor_content_right = columns, .tensor_content_bottom = rows,
+  };
+  constexpr bgra8_t white {255, 255, 255, 255}, black {0, 0, 0, 255};
+  std::vector<bgra8_t> source(w * h, black);
+  std::fill_n(source.begin() + 64u * w, w, white);
+  const auto fields = host_sbs_test::make_draw_fields(
+    columns, rows, {0u, 0u, columns, rows},
+    [](unsigned, unsigned y, int) { return (y < 32u ? 0.0f : y == 32u ? 4.0f : 8.0f) / columns; },
+    [](float, float) { return 0.0f; }
+  );
+  live_v2_warp_fixture_t live;
+  std::string error;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(live.render({.format = DXGI_FORMAT_B8G8R8A8_UNORM, .width = w, .height = h,
+                           .pixels = source.data(), .fields = &fields, .geometry = box}, bytes, error)) << error;
+  const auto pixels = unpack<bgra8_t>(bytes);
+  for (const UINT eye : {0u, w}) {
+    for (const UINT x : {8u, 64u, 447u, 503u}) {
+      SCOPED_TRACE(::testing::Message() << "eye offset=" << eye << " x=" << x);
+      const UINT centre = 64u * 2u * w + eye + x;
+      EXPECT_EQ(pixels[centre - 2u * w], black);
+      EXPECT_EQ(pixels[centre], white);
+      EXPECT_EQ(pixels[centre + 2u * w], black);
+    }
+  }
+}
+
+TEST(HostSbsV2LiveWarpGpuTest, ClippedStepKeepsItsTwoVisibleOrigins) {
+  // A step halfway between field rows 0 and 1. At the second output
+  // row the local profile is nearly a straight line until row 2.
+  constexpr UINT w = 256u, h = 32u, width = 2u * w, height = 2u * h;
+  std::vector<rgba32f_t> source(width * height, {0, 0, 0, 1});
+  for (UINT y = 0; y < height; ++y) {
+    std::fill_n(source.begin() + y * width + w - 1u, 3u, rgba32f_t {0, 1, 0, 1});
+  }
+  const auto fields = host_sbs_test::make_draw_fields(
+    w, h, {0u, 0u, w, h},
+    [](unsigned, unsigned y, int) { return 6.0f * std::min({y, h - 1u - y, 2u}) / w; },
+    [](float, float) { return 0.0f; }
+  );
+  live_v2_warp_fixture_t live;
+  std::string error;
+  ASSERT_TRUE(live.initialize(error)) << error;
+  std::vector<std::byte> bytes;
+  ASSERT_TRUE(live.render({.width = width, .height = height, .pixels = source.data(), .fields = &fields}, bytes, error)) << error;
+  const auto pixels = unpack<rgba32f_t>(bytes);
+  for (const UINT y : {1u, height - 2u}) {
+    for (const int sign : {-1, 1}) {
+      const auto centre = pixels.begin() + (2u * y + (sign < 0)) * width + w;
+      double hidden = 0.0;
+      for (int dx = 2; dx <= 22; ++dx) {
+        hidden += centre[sign * dx].g;
+      }
+      EXPECT_NEAR(hidden, 0.0, 0.001);
+      EXPECT_NEAR(centre[0].g, 0.875, 0.001);
+      EXPECT_NEAR(centre[sign * 24].g, 0.125, 0.001);
+    }
+  }
+}
+
 TEST(HostSbsV2LiveWarpGpuTest, SteepStepCarriesTheVisibleStripContinuouslyAcrossHalfARow) {
   // Two screen pixels per field cell. The green line has just two visible
   // origins, even when the eye pass puts the intermediate row halfway across.

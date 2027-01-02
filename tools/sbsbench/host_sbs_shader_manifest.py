@@ -651,7 +651,7 @@ PARALLAX_V2_LIVE_RENDERER_GROUP = ClosureGroup(
         SBS_SOFT_EDGE,
     ),
     root="",
-    pinned_source_closure_sha256="f3bb5ec7f97e3fefd71bee47a0fff3b997a8fb6adcb3b552db07fd9a26ddad40",
+    pinned_source_closure_sha256="750c232331628a9d314be77d5b56ea55f4c59752def3119361d7c95299649180",
 )
 
 PARALLAX_V2_P010_Y_GROUP = ClosureGroup(

@@ -101,7 +101,7 @@ path; diagnostic groups remain dump-only.
 | --- | ---: | --- |
 | `preprocess` | 2 | `4a6027c1e6bca33cbe215b0f3ccc3858b5b226293a744cf96b971c85d9903427` |
 | `parallax_v2_producer` | 40 | `df94d24c133c252623d22b2a7f04b767079841bd4172ab94a6846c619257444a` |
-| `parallax_v2_live_renderer` | 3 | `f3bb5ec7f97e3fefd71bee47a0fff3b997a8fb6adcb3b552db07fd9a26ddad40` |
+| `parallax_v2_live_renderer` | 3 | `750c232331628a9d314be77d5b56ea55f4c59752def3119361d7c95299649180` |
 <!-- END GENERATED HOST SBS SHADER CLOSURES -->
 
 The contract admits the following production calibration:
@@ -1016,25 +1016,43 @@ integration at two independently inverted rows. The filter estimates how well tw
 translated surfaces explain the samples. This matters at narrow tips, where a distant
 row can point to an unrelated highlight.
 
-At the centre's source column `x` and the output row, take three horizontal shift
-profiles `A, B, C` from two field rows above, the current row and two rows below.
+At the centre's source column `x` take horizontal shifts at offsets
+`-2, 0, 2` field rows. Call those profiles `A, B, C`.
 All shifts and horizontal positions here are in field cells. Clamp field lookups to
-the analysed picture. Write `a = A(x)`, `b = B(x)`, `c = C(x)` and `s = -1` for the
+the analysed picture and lookup heights to the visible image where present.
+Write `a = A(x)`, `b = B(x)`, `c = C(x)` and `s = -1` for the
 left eye or `+1` for the right. The two implied origins are `u = x + s(a - b)` and
 `v = x + s(c - b)`. Check both the centre shift and each proposed surface there.
 
+Measure the change in slope with five evenly spaced samples at offsets
+`-2, -1, 0, 1, 2` field rows. Translate this measurement window just enough to
+fit the visible domain, reducing its spacing only if that domain spans fewer
+than four intervals. This preserves the flat side of a step at the frame edge.
+The visibility fit and the actual colour samples stay centred on the output row.
+For four successive shift increments `δ`, subtract their mean. The residual
+vanishes on an affine shear. With unit spacing, a single step spread over at
+most three intervals by the two linear interpolations has `sum(δ²) ≥ (c-a)²/3`.
+Removing its mean increment leaves at least `(c-a)²/12` of residual energy.
+This sets the scale for retaining a step without extending a continuous ramp.
+Let `D` be the absolute endpoint difference after the same distance attenuation
+used by the inverse walk outside a cropped field. For a whole picture `D = |c-a|`.
+
 ```text
+e = δ - mean(δ)
+J = min(D, |c-a|, sqrt(12 sum(e²)))
 E = (B(u) - b)² + (B(v) - b)² + (A(u) - a)² + (C(v) - c)²
 ρ = 1 / (1 + E)
 r = b - clamp(b, min(a,c), max(a,c))
-q = smoothstep(4, 8, |c - a|) / (1 + E + r²)
+q = smoothstep(4, 8, J) / (1 + E + r²)
 ```
 
 The blend towards the two-row estimate is the maximum of `q`, a smooth step over
 the first eighth of a pixel of covered width, and a smooth step from 0.5 to 2 in the
 sum of squared displacement differences along both axes in output pixels. Exclude
-differences across eyes or padding. When the latter two weights and the numerator
-of `q` are all zero, the centre path suffices. The shader skips five field reads.
+differences across eyes or padding. The two endpoint reads bound `J`. When
+`D ≤ 4` and both other weights are zero the centre path suffices. Only a
+potentially separated pair needs the slope measurement. It reuses the three
+visibility samples wherever the window already fits the image.
 
 Use `q` to interpolate the vertical search radius from a quarter of an output pixel
 to two field rows. Invert at both offsets. Let `x₀, x₁` denote the resulting source
@@ -1046,7 +1064,10 @@ p = 0.5 + ρ (saturate(0.5 + (b - (a+c)/2) (c-a) / max((c-a)², 16)) - 0.5)
 w = saturate((p + ρ (x - x₀) d) / (1 + ρ d²))
 ```
 
-Retain each row's own vertical lift. Sample its colour at the centroid of its
+Constrain both lookup rows to the frame or the visible video's texel centres.
+Subtract the actual distance travelled to each lookup so clipping at an edge
+cannot shift the colour back into the picture. Retain each row's own vertical
+lift. Sample its colour at the centroid of its
 visible fraction, `-w/2` and `(1-w)/2` output pixels from the centre, and combine
 the two colours with weights `1-w` and `w`. Each row keeps its own horizontal
 cut fractions. RGB and P010 use this same filter before soft-edge restoration

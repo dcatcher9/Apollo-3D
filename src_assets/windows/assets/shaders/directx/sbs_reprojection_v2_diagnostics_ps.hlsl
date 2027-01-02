@@ -50,7 +50,7 @@ float4 scene_tap(PS_INPUT input, int kind) {
         [branch] if (filterWeight <= 0.0f) return 0.0f;
         RowSample pair[2];
         int j = (kind - 3) / 3;
-        float w = RowPair(shown, eye, size, rows, base, pair);
+        float w = RowPair(shown, eye, size, rows, base, grid, pair);
         share = filterWeight * (j == 0 ? 1.0f - w : w);
         side = (kind - 3) % 3 - 1;
         shown = pair[j].tap;

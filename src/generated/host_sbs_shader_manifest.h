@@ -169,7 +169,7 @@ namespace models::host_sbs_shader_cache {
     sbs_soft_edge,
   };
   inline constexpr std::string_view parallax_v2_live_renderer_source_closure_sha256 =
-    "f3bb5ec7f97e3fefd71bee47a0fff3b997a8fb6adcb3b552db07fd9a26ddad40";
+    "750c232331628a9d314be77d5b56ea55f4c59752def3119361d7c95299649180";
 
   inline constexpr std::array parallax_v2_p010_y_specs {
     parallax_v2_p010_y_renderer,
